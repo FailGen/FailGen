@@ -1,0 +1,136 @@
+def correct_function(test_input=None):
+    import json
+
+    class Settings:
+        def __init__(self, os=None, build_type=None):
+            self.os = os
+            self.build_type = build_type
+
+    class ConanFileMock:
+        def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+            self.name = name
+            self.version = version
+            self.settings = Settings(os=os_name, build_type=build_type)
+            self.folders = type("Folders", (), {})()
+            self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+
+    def get_value_from_var(conanfile, expr):
+        parts = expr.split(".", 1)
+        if len(parts) != 2:
+            raise ValueError(f"Invalid build_folder_var: {expr}")
+
+        group, var = parts
+
+        if group == "settings":
+            tmp = getattr(conanfile.settings, var, None)
+        else:
+            raise ValueError(f"Unsupported group: {group}")
+
+        if tmp is None:
+            raise ValueError(f"Cannot resolve variable: {expr}")
+
+        return str(tmp).lower() if expr == "settings.os" else str(tmp)
+
+    def parse_input(s):
+        data = {
+            "command": "demo",
+            "os": "Windows",
+            "build_type": "Debug",
+            "cli_vars": None
+        }
+        if not s or not s.strip():
+            return data
+
+        parts = [p.strip() for p in s.split(",")]
+        for part in parts:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                data[k.strip()] = v.strip()
+        return data
+
+    def normalize_cli_vars(cli_vars):
+        if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+            return None
+        cli_vars = str(cli_vars).strip()
+        try:
+            return json.loads(cli_vars)
+        except Exception:
+            return [x.strip() for x in cli_vars.split("|") if x.strip()]
+
+    def simulate_layout(command, os_name, build_type, cli_vars=None):
+        conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+
+        recipe_vars = conanfile.folders.build_folder_vars
+
+        if command == "install" and cli_vars:
+            used_vars = cli_vars
+        else:
+            used_vars = recipe_vars
+
+        folder_tokens = [get_value_from_var(conanfile, v) for v in used_vars]
+        folder_name = "-".join(folder_tokens)
+        build_folder = f"build/{folder_name}/{build_type}"
+
+        preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+        preset_name = "-".join(preset_tokens)
+
+        cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+
+        return {
+            "build_folder": build_folder,
+            "cmake_presets_path": cmake_presets_path,
+            "preset_name": preset_name
+        }
+
+    def run_demo():
+        outputs = []
+
+        cases = [
+            ("install", "Windows", "Debug", None),
+            ("install", "Linux", "Release", None),
+            ("install", "Linux", "Release", ["self.name"]),
+            ("create", "Windows", "Debug", None),
+            ("create", "Windows", "Debug", ["settings.os"]),
+        ]
+
+        for case in cases:
+            command, os_name, build_type, cli_vars = case
+            result = simulate_layout(command, os_name, build_type, cli_vars)
+            outputs.append(
+                f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+            )
+
+        return "\n".join(outputs)
+
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+
+    if command == "demo":
+        return run_demo()
+
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {e}"
+
+
+if __name__ == "__main__":
+    test_input = input()  # 示例输入：
+    # command=demo
+    # command=install,os=Windows,build_type=Debug
+    # command=install,os=Linux,build_type=Release
+    # command=install,os=Linux,build_type=Release,cli_vars=["self.name"]
+    # command=create,os=Windows,build_type=Debug
+    # command=create,os=Windows,build_type=Debug,cli_vars=["settings.os"]
+    print(correct_function(test_input))

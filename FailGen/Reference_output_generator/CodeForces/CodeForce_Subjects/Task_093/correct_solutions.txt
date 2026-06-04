@@ -1,0 +1,250 @@
+import sys
+sys.setrecursionlimit(1 << 25)
+input = sys.stdin.readline
+
+M = 20
+
+
+class BIT:
+    __slots__ = ("n", "c")
+    def __init__(self, n):
+        self.n = n
+        self.c = [0] * (n + 2)
+
+    def add(self, x, v):
+        n = self.n
+        c = self.c
+        while x <= n:
+            c[x] += v
+            x += x & -x
+
+    def qry(self, x):
+        s = 0
+        c = self.c
+        while x > 0:
+            s += c[x]
+            x -= x & -x
+        return s
+
+
+def main():
+    n, q = map(int, input().split())
+
+    # 链式前向星
+    head = [0] * (n + 1)
+    to = [0] * (2 * n + 5)
+    nxt = [0] * (2 * n + 5)
+    ecnt = 0
+
+    def add_edge(u, v):
+        nonlocal ecnt
+        ecnt += 1
+        to[ecnt] = v
+        nxt[ecnt] = head[u]
+        head[u] = ecnt
+
+    for _ in range(n - 1):
+        x, y = map(int, input().split())
+        add_edge(x, y)
+        add_edge(y, x)
+
+    dfn = [0] * (n + 1)
+    r = [0] * (n + 1)
+    dep = [0] * (n + 1)
+    b = [0] * (n + 1)
+    ts = 0
+
+    anc = [[0] * (n + 1) for _ in range(M)]
+    f = [[0] * (n + 1) for _ in range(M)]
+
+    # 非递归 DFS，避免递归栈也更稳
+    stack = [(1, 0, 0)]  # (u, fa, state) state=0 进点, 1 出点
+    order_it = [0] * (n + 1)
+
+    while stack:
+        u, fa, state = stack.pop()
+        if state == 0:
+            ts += 1
+            dfn[u] = ts
+            b[ts] = u
+            dep[u] = dep[fa] + 1
+            anc[0][u] = fa
+            f[0][ts] = fa
+
+            stack.append((u, fa, 1))
+            i = head[u]
+            while i:
+                v = to[i]
+                if v != fa:
+                    stack.append((v, u, 0))
+                i = nxt[i]
+        else:
+            r[u] = ts
+
+    for j in range(1, M):
+        aj = anc[j]
+        ap = anc[j - 1]
+        for i in range(1, n + 1):
+            aj[i] = ap[ap[i]]
+
+    def chmax(x, y):
+        return x if dfn[x] < dfn[y] else y
+
+    for j in range(1, M):
+        prev = f[j - 1]
+        cur = f[j]
+        half = 1 << (j - 1)
+        lim = n - (1 << j) + 1
+        for i in range(1, lim + 1):
+            a = prev[i]
+            b2 = prev[i + half]
+            cur[i] = a if dfn[a] < dfn[b2] else b2
+
+    def lca(x, y):
+        if x == y:
+            return x
+        x = dfn[x]
+        y = dfn[y]
+        if x > y:
+            x, y = y, x
+        k = (y - x).bit_length() - 1
+        a = f[k][x + 1]
+        b2 = f[k][y - (1 << k) + 1]
+        return a if dfn[a] < dfn[b2] else b2
+
+    def dis(x, y):
+        if x == 0 or y == 0:
+            return -1
+        z = lca(x, y)
+        return dep[x] + dep[y] - 2 * dep[z]
+
+    def find(x, dist_):
+        for i in range(M - 1, -1, -1):
+            if dist_ >= (1 << i) and anc[i][x]:
+                x = anc[i][x]
+                dist_ -= 1 << i
+        return x
+
+    def merge(ax, ay, as_, bx, by, bs):
+        rx, ry, rs = (ax, ay, as_) if dis(ax, ay) > dis(bx, by) else (bx, by, bs)
+
+        if dis(ax, by) > dis(rx, ry):
+            rx, ry = ax, by
+        if dis(ax, bx) > dis(rx, ry):
+            rx, ry = ax, bx
+        if dis(ay, by) > dis(rx, ry):
+            rx, ry = ay, by
+        if dis(ay, bx) > dis(rx, ry):
+            rx, ry = ay, bx
+
+        return rx, ry, as_ + bs
+
+    size = 4 * n + 5
+    tx = [0] * size
+    ty = [0] * size
+    tsg = [0] * size
+
+    def pushup(k):
+        a = k << 1
+        b2 = a | 1
+        tx[k], ty[k], tsg[k] = merge(tx[a], ty[a], tsg[a], tx[b2], ty[b2], tsg[b2])
+
+    def modify(k, l, r0, x, v):
+        if l == r0:
+            tsg[k] += v
+            if tsg[k]:
+                tx[k] = ty[k] = b[l]
+            else:
+                tx[k] = ty[k] = 0
+            return
+        m = (l + r0) >> 1
+        if x <= m:
+            modify(k << 1, l, m, x, v)
+        else:
+            modify(k << 1 | 1, m + 1, r0, x, v)
+        pushup(k)
+
+    def query(k, l, r0, L, R):
+        if L <= l and r0 <= R:
+            return tx[k], ty[k], tsg[k]
+        m = (l + r0) >> 1
+        has = False
+        rx = ry = rs = 0
+        if L <= m:
+            rx, ry, rs = query(k << 1, l, m, L, R)
+            has = True
+        if R > m:
+            qx, qy, qs = query(k << 1 | 1, m + 1, r0, L, R)
+            if not has:
+                rx, ry, rs = qx, qy, qs
+            else:
+                rx, ry, rs = merge(rx, ry, rs, qx, qy, qs)
+        return rx, ry, rs
+
+    bit = BIT(n)
+
+    # 代替 multiset<pair<int,int>>
+    # 这里只需要支持插入、删除、取最大
+    import heapq
+    heap = []
+    alive = {}
+
+    def add_pair(dep_z, z):
+        key = (dep_z, z)
+        alive[key] = alive.get(key, 0) + 1
+        heapq.heappush(heap, (-dep_z, -z))
+
+    def remove_pair(dep_z, z):
+        key = (dep_z, z)
+        alive[key] -= 1
+        if alive[key] == 0:
+            del alive[key]
+
+    def get_max_pair():
+        while True:
+            dz, z = -heap[0][0], -heap[0][1]
+            key = (dz, z)
+            if key in alive:
+                return key
+            heapq.heappop(heap)
+
+    cnt = 0
+    out = []
+
+    def upd(x, y, op):
+        nonlocal cnt
+        z = lca(x, y)
+        modify(1, 1, n, dfn[z], op)
+        cnt += op
+        if op == 1:
+            add_pair(dep[z], z)
+        else:
+            remove_pair(dep[z], z)
+        bit.add(dfn[x], op)
+        bit.add(dfn[y], op)
+        bit.add(dfn[z], -op)
+
+    for _ in range(q):
+        tmp = list(map(int, input().split()))
+        op, x = tmp[0], tmp[1]
+        if op == 1:
+            y = tmp[2]
+            upd(x, y, 1)
+        elif op == 2:
+            y = tmp[2]
+            upd(x, y, -1)
+        else:
+            depz, nodez = get_max_pair()
+            y = find(nodez, x)
+            z = find(y, x)
+            wx, wy, _ = query(1, 1, n, dfn[z], r[z])
+            if bit.qry(r[z]) - bit.qry(dfn[z] - 1) != cnt:
+                out.append("No")
+            else:
+                out.append("Yes" if max(dis(y, wx), dis(y, wy)) <= x else "No")
+
+    print("\n".join(out))
+
+
+if __name__ == "__main__":
+    main()

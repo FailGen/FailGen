@@ -1,0 +1,3129 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_040
+文件大小: 53671 字节
+提取的字符串数量: 1477
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+ fsspec/implementations/cached.py
+signature
+None
+description
+Requirements Document:
+Background
+In the implementation of `cached filesystem`, `protocol` is a class attribute, not in the instance's `__dict__`. Previously, when forwarding attributes via `__getattribute__`, if class attributes weren't processed first, the underlying target filesystem's protocol would be incorrectly returned, causing the cached filesystem's own protocol to be lost.
+Requirement
+It is necessary to ensure that the `cached filesystem`'s protocol is correctly preserved.
+In other words:
+When accessing the `protocol` attribute of a wrapped `cached filesystem` instance;
+The protocol from the `cached filesystem`'s own class should be returned first;
+The underlying target filesystem's protocol should not be incorrectly returned.
+Key Fixes
+In `__getattribute__`, treat `protocol` as a class attribute, prioritizing it like `_cache` and `transaction_type`:
+`if item in {"_cache", "transaction_type", "protocol"}: return getattr(type(self), item)`
+Related Testing Requirements
+The following scenarios need to be covered:
+(1) Protocol Preservation Test
+`def test_cache_protocol_is_preserved():
+fs = fsspec.filesystem("filecache", target_protocol="file")
+assert fs.protocol == "filecache"`
+Expected:
+`fs.protocol` must return "filecache", not the underlying "file".
+(2) Write transaction tests (background related tests)
+def test_write_transaction(tmpdir, m, monkeypatch): 
+called = [0] 
+orig = m.put 
+def patched_put(*args, **kwargs): 
+called[0] += 1 
+orig(*args, **kwargs) 
+monkeypatch.setattr(m, "put", patched_put) 
+tmpdir = str(tmpdir) 
+fs, _ = fsspec.core.url_to_fs("simplecache::memory://", cache_storage=tmpdir) 
+with fs.transaction: 
+fs.pipe("myfile", b"1") 
+fs.pipe("otherfile", b"2") 
+with fs.open("blarh", "wb") as f: 
+f.write(b"ff") 
+assert not m.find("") 
+assert `m.cat("myfile") == b"1"`
+`assert m.cat("otherfile") == b"2"`
+`assert called[0] == 1` # copy was done in one go
+This test mainly illustrates the transaction behavior background of the cached filesystem, but the core fix is ​​the preservation of the `protocol` attribute.
+the preservation of the `protocol` attribute.
+Simplified Target for Local Execution
+To facilitate independent execution, the correct code needs to be organized into a separate function, independent of other modules in the project.
+This function should:
+Construct a simplified underlying filesystem object with `protocol = "file"`;
+Construct a simplified cached filesystem object with the class attribute `protocol = "filecache"`;
+Use the given `__getattribute__` logic;
+Return the result when several test items (e.g., "protocol", "fs_protocol", "class_name") are input for easy manual debugging;
+The default test input should be able to verify that the `protocol` is correctly preserved.
+canonical_solution
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            }:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+                    *args, **kw
+                )
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol                  # 期望: filecache
+: filecache
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol               # 期望: file
+: file
+    elif test_input == "local_name":
+        return fs.local_name                # 期望: cached_fs
+: cached_fs
+    elif test_input == "target_name":
+        return fs.name                      # 期望: target_fs
+: target_fs
+    elif test_input == "hello":
+        return fs.hello()                   # 期望: hello from target
+: hello from target
+    elif test_input == "transaction":
+        return fs.transaction               # 期望: transaction_property
+: transaction_property
+    elif test_input == "class_name":
+        return fs.__class__.__name__        # 期望: CachedFS
+: CachedFS
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()  # 可手工输入: protocol / fs_protocol / hello / run_tests
+: protocol / fs_protocol / hello / run_tests
+    print(correct_function(test_input))
+task_id
+Task_040
+test_cases
+protocol
+fs_protocol
+hello
+run_tests
+imports
+constraints
+additional_information
+code
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            }:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+                    *args, **kw
+                )
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol                  # Expected: filecache
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol               # Expected: file
+    elif test_input == "local_name":
+        return fs.local_name                # Expected: cached_fs
+    elif test_input == "target_name":
+        return fs.name                      # Expected: target_fs
+    elif test_input == "hello":
+        return fs.hello()                   # Expected: hello from target
+    elif test_input == "transaction":
+        return fs.transaction               # Expected: transaction_property
+    elif test_input == "class_name":
+        return fs.__class__.__name__        # Expected: CachedFS
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()  # Can input: protocol / fs_protocol / hello / run_tests
+    print(correct_function(test_input))
+h#X>
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            }:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+                    *args, **kw
+                )
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol                  # Expected: filecache
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol               # Expected: file
+    elif test_input == "local_name":
+        return fs.local_name                # Expected: cached_fs
+    elif test_input == "target_name":
+        return fs.name                      # Expected: target_fs
+    elif test_input == "hello":
+        return fs.hello()                   # Expected: hello from target
+    elif test_input == "transaction":
+        return fs.transaction               # Expected: transaction_property
+    elif test_input == "class_name":
+        return fs.__class__.__name__        # Expected: CachedFS
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()  # Can input: protocol / fs_protocol / hello / run_tests
+    print(correct_function(test_input))
+h#XD
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            }:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+                    *args, **kw
+                )
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol                  # Expected: filecache
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol               # Expected: file
+    elif test_input == "local_name":
+        return fs.local_name                # Expected: cached_fs
+    elif test_input == "target_name":
+        return fs.name                      # Expected: target_fs
+    elif test_input == "hello":
+        return fs.hello()                   # Expected: hello from target
+    elif test_input == "transaction":
+        return fs.transaction               # Expected: transaction_property
+    elif test_input == "class_name":
+        return fs.__class__.__name__        # Expected: CachedFS
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()  # Possible inputs: protocol / fs_protocol / hello / run_tests
+    print(correct_function(test_input))
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item in [
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            ]:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(*args, **kw)
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol
+    elif test_input == "local_name":
+        return fs.local_name
+    elif test_input == "target_name":
+        return fs.name
+    elif test_input == "hello":
+        return fs.hello()
+    elif test_input == "transaction":
+        return fs.transaction
+    elif test_input == "class_name":
+        return fs.__class__.__name__
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()
+    print(correct_function(test_input))
+h#X>
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            }:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+                    *args, **kw
+                )
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol                  # Expected: filecache
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol               # Expected: file
+    elif test_input == "local_name":
+        return fs.local_name                # Expected: cached_fs
+    elif test_input == "target_name":
+        return fs.name                      # Expected: target_fs
+    elif test_input == "hello":
+        return fs.hello()                   # Expected: hello from target
+    elif test_input == "transaction":
+        return fs.transaction               # Expected: transaction_property
+    elif test_input == "class_name":
+        return fs.__class__.__name__        # Expected: CachedFS
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()  # Can input: protocol / fs_protocol / hello / run_tests
+    print(correct_function(test_input))
+h#XG
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            }:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+                    *args, **kw
+                )
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol                  # Expected: filecache
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol               # Expected: file
+    elif test_input == "local_name":
+        return fs.local_name                # Expected: cached_fs
+    elif test_input == "target_name":
+        return fs.name                      # Expected: target_fs
+    elif test_input == "hello":
+        return fs.hello()                   # Expected: hello from target
+    elif test_input == "transaction":
+        return fs.transaction               # Expected: transaction_property
+    elif test_input == "class_name":
+        return fs.__class__.__name__        # Expected: CachedFS
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()  # Can manually input: protocol / fs_protocol / hello / run_tests
+    print(correct_function(test_input))
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item in [
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            ]:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(*args, **kw)
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol
+    elif test_input == "local_name":
+        return fs.local_name
+    elif test_input == "target_name":
+        return fs.name
+    elif test_input == "hello":
+        return fs.hello()
+    elif test_input == "transaction":
+        return fs.transaction
+    elif test_input == "class_name":
+        return fs.__class__.__name__
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()
+    print(correct_function(test_input))
+h#X>
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            }:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+                    *args, **kw
+                )
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol                  # Expected: filecache
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol               # Expected: file
+    elif test_input == "local_name":
+        return fs.local_name                # Expected: cached_fs
+    elif test_input == "target_name":
+        return fs.name                      # Expected: target_fs
+    elif test_input == "hello":
+        return fs.hello()                   # Expected: hello from target
+    elif test_input == "transaction":
+        return fs.transaction               # Expected: transaction_property
+    elif test_input == "class_name":
+        return fs.__class__.__name__        # Expected: CachedFS
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()  # Can input: protocol / fs_protocol / hello / run_tests
+    print(correct_function(test_input))
+h#X^
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def hello(self):
+            return self.fs.hello()
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            }:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(*args, **kw)
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol                  # Expected: filecache
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol               # Expected: file
+    elif test_input == "local_name":
+        return fs.local_name                # Expected: cached_fs
+    elif test_input == "target_name":
+        return fs.name                      # Expected: target_fs
+    elif test_input == "hello":
+        return fs.hello()                   # Expected: hello from target
+    elif test_input == "transaction":
+        return fs.transaction               # Expected: transaction_property
+    elif test_input == "class_name":
+        return fs.__class__.__name__        # Expected: CachedFS
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()  # Can manually input: protocol / fs_protocol / hello / run_tests
+    print(correct_function(test_input))
+def correct_function(test_input=None):
+    import inspect
+    class TargetFS:
+        protocol = "file"
+        def __init__(self):
+            self.name = "target_fs"
+        def hello(self):
+            return "hello from target"
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+        @property
+        def transaction(self):
+            return "transaction_property"
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+        def load_cache(self):
+            return "load_cache_called"
+        def open(self):
+            return "open_called"
+        def __getattribute__(self, item):
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item in [
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            ]:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(*args, **kw)
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item == "__class__":
+                return type(self)
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+    fs = CachedFS(TargetFS())
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+    if test_input == "protocol":
+        return fs.protocol
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol
+    elif test_input == "local_name":
+        return fs.local_name
+    elif test_input == "target_name":
+        return fs.name
+    elif test_input == "hello":
+        return fs.hello()
+    elif test_input == "transaction":
+        return fs.transaction
+    elif test_input == "class_name":
+        return fs.__class__.__name__
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+if __name__ == "__main__":
+    test_input = input().strip()
+    print(correct_function(test_input))
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129):  fsspec/implementations/cached.py
+偏移 0x0000a5 (     165): signature
+偏移 0x0000b1 (     177): None
+偏移 0x0000b8 (     184): description
+偏移 0x0000c9 (     201): Requirements Document:
+偏移 0x0000e1 (     225): Background
+偏移 0x0000ec (     236): In the implementation of `cached filesystem`, `protocol` is a class attribute, not in the instance's `__dict__`. Previously, when forwarding attributes via `__getattribute__`, if class attributes weren't processed first, the underlying target filesystem's protocol would be incorrectly returned, causing the cached filesystem's own protocol to be lost.
+偏移 0x00024e (     590): Requirement
+偏移 0x00025a (     602): It is necessary to ensure that the `cached filesystem`'s protocol is correctly preserved.
+偏移 0x0002b5 (     693): In other words:
+偏移 0x0002c6 (     710): When accessing the `protocol` attribute of a wrapped `cached filesystem` instance;
+偏移 0x00031a (     794): The protocol from the `cached filesystem`'s own class should be returned first;
+偏移 0x00036b (     875): The underlying target filesystem's protocol should not be incorrectly returned.
+偏移 0x0003bc (     956): Key Fixes
+偏移 0x0003c7 (     967): In `__getattribute__`, treat `protocol` as a class attribute, prioritizing it like `_cache` and `transaction_type`:
+偏移 0x00043c (    1084): `if item in {"_cache", "transaction_type", "protocol"}: return getattr(type(self), item)`
+偏移 0x000496 (    1174): Related Testing Requirements
+偏移 0x0004b4 (    1204): The following scenarios need to be covered:
+偏移 0x0004e1 (    1249): (1) Protocol Preservation Test
+偏移 0x000501 (    1281): `def test_cache_protocol_is_preserved():
+偏移 0x00052b (    1323): fs = fsspec.filesystem("filecache", target_protocol="file")
+偏移 0x000568 (    1384): assert fs.protocol == "filecache"`
+偏移 0x00058c (    1420): Expected:
+偏移 0x000597 (    1431): `fs.protocol` must return "filecache", not the underlying "file".
+偏移 0x0005da (    1498): (2) Write transaction tests (background related tests)
+偏移 0x000612 (    1554): def test_write_transaction(tmpdir, m, monkeypatch): 
+偏移 0x000647 (    1607): called = [0] 
+偏移 0x000655 (    1621): orig = m.put 
+偏移 0x000664 (    1636): def patched_put(*args, **kwargs): 
+偏移 0x000687 (    1671): called[0] += 1 
+偏移 0x000697 (    1687): orig(*args, **kwargs) 
+偏移 0x0006af (    1711): monkeypatch.setattr(m, "put", patched_put) 
+偏移 0x0006db (    1755): tmpdir = str(tmpdir) 
+偏移 0x0006f1 (    1777): fs, _ = fsspec.core.url_to_fs("simplecache::memory://", cache_storage=tmpdir) 
+偏移 0x000740 (    1856): with fs.transaction: 
+偏移 0x000756 (    1878): fs.pipe("myfile", b"1") 
+偏移 0x00076f (    1903): fs.pipe("otherfile", b"2") 
+偏移 0x00078b (    1931): with fs.open("blarh", "wb") as f: 
+偏移 0x0007ae (    1966): f.write(b"ff") 
+偏移 0x0007be (    1982): assert not m.find("") 
+偏移 0x0007d6 (    2006): assert `m.cat("myfile") == b"1"`
+偏移 0x0007f7 (    2039): `assert m.cat("otherfile") == b"2"`
+偏移 0x00081b (    2075): `assert called[0] == 1` # copy was done in one go
+偏移 0x00084e (    2126): This test mainly illustrates the transaction behavior background of the cached filesystem, but the core fix is ​​the preservation of the `protocol` attribute.
+偏移 0x0008c3 (    2243): the preservation of the `protocol` attribute.
+偏移 0x0008f2 (    2290): Simplified Target for Local Execution
+偏移 0x000919 (    2329): To facilitate independent execution, the correct code needs to be organized into a separate function, independent of other modules in the project.
+偏移 0x0009ad (    2477): This function should:
+偏移 0x0009c4 (    2500): Construct a simplified underlying filesystem object with `protocol = "file"`;
+偏移 0x000a12 (    2578): Construct a simplified cached filesystem object with the class attribute `protocol = "filecache"`;
+偏移 0x000a75 (    2677): Use the given `__getattribute__` logic;
+偏移 0x000a9d (    2717): Return the result when several test items (e.g., "protocol", "fs_protocol", "class_name") are input for easy manual debugging;
+偏移 0x000b1c (    2844): The default test input should be able to verify that the `protocol` is correctly preserved.
+偏移 0x000b7a (    2938): canonical_solution
+偏移 0x000b92 (    2962): def correct_function(test_input=None):
+偏移 0x000bb9 (    3001):     import inspect
+偏移 0x000bcd (    3021):     class TargetFS:
+偏移 0x000be1 (    3041):         protocol = "file"
+偏移 0x000bfc (    3068):         def __init__(self):
+偏移 0x000c18 (    3096):             self.name = "target_fs"
+偏移 0x000c3d (    3133):         def hello(self):
+偏移 0x000c56 (    3158):             return "hello from target"
+偏移 0x000c7e (    3198):     class CachedFS:
+偏移 0x000c92 (    3218):         protocol = "filecache"
+偏移 0x000cb1 (    3249):         _cache = {}
+偏移 0x000cc5 (    3269):         transaction_type = "cached"
+偏移 0x000cea (    3306):         @property
+偏移 0x000cfc (    3324):         def transaction(self):
+偏移 0x000d1b (    3355):             return "transaction_property"
+偏移 0x000d46 (    3398):         def __init__(self, fs):
+偏移 0x000d66 (    3430):             self.fs = fs
+偏移 0x000d7f (    3455):             self.local_name = "cached_fs"
+偏移 0x000daa (    3498):         def load_cache(self):
+偏移 0x000dc8 (    3528):             return "load_cache_called"
+偏移 0x000df0 (    3568):         def open(self):
+偏移 0x000e08 (    3592):             return "open_called"
+偏移 0x000e2a (    3626):         def __getattribute__(self, item):
+偏移 0x000e54 (    3668):             if item in {
+偏移 0x000e6d (    3693):                 "load_cache",
+偏移 0x000e8b (    3723):                 "_open",
+偏移 0x000ea4 (    3748):                 "save_cache",
+偏移 0x000ec2 (    3778):                 "close_and_update",
+偏移 0x000ee6 (    3814):                 "__init__",
+偏移 0x000f02 (    3842):                 "__getattribute__",
+偏移 0x000f26 (    3878):                 "__reduce__",
+偏移 0x000f44 (    3908):                 "_make_local_details",
+偏移 0x000f6b (    3947):                 "open",
+偏移 0x000f83 (    3971):                 "cat",
+偏移 0x000f9a (    3994):                 "cat_file",
+偏移 0x000fb6 (    4022):                 "_cat_file",
+偏移 0x000fd3 (    4051):                 "cat_ranges",
+偏移 0x000ff1 (    4081):                 "_cat_ranges",
+偏移 0x001010 (    4112):                 "get",
+偏移 0x001027 (    4135):                 "read_block",
+偏移 0x001045 (    4165):                 "tail",
+偏移 0x00105d (    4189):                 "head",
+偏移 0x001075 (    4213):                 "info",
+偏移 0x00108d (    4237):                 "ls",
+偏移 0x0010a3 (    4259):                 "exists",
+偏移 0x0010bd (    4285):                 "isfile",
+偏移 0x0010d7 (    4311):                 "isdir",
+偏移 0x0010f0 (    4336):                 "_check_file",
+偏移 0x00110f (    4367):                 "_check_cache",
+偏移 0x00112f (    4399):                 "_mkcache",
+偏移 0x00114b (    4427):                 "clear_cache",
+偏移 0x00116a (    4458):                 "clear_expired_cache",
+偏移 0x001191 (    4497):                 "pop_from_cache",
+偏移 0x0011b3 (    4531):                 "local_file",
+偏移 0x0011d1 (    4561):                 "_paths_from_path",
+偏移 0x0011f5 (    4597):                 "get_mapper",
+偏移 0x001213 (    4627):                 "open_many",
+偏移 0x001230 (    4656):                 "commit_many",
+偏移 0x00124f (    4687):                 "hash_name",
+偏移 0x00126c (    4716):                 "__hash__",
+偏移 0x001288 (    4744):                 "__eq__",
+偏移 0x0012a2 (    4770):                 "to_json",
+偏移 0x0012bd (    4797):                 "to_dict",
+偏移 0x0012d8 (    4824):                 "cache_size",
+偏移 0x0012f6 (    4854):                 "pipe_file",
+偏移 0x001313 (    4883):                 "pipe",
+偏移 0x00132b (    4907):                 "start_transaction",
+偏移 0x001350 (    4944):                 "end_transaction",
+偏移 0x001373 (    4979):             }:
+偏移 0x001382 (    4994):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+偏移 0x0013d6 (    5078):                     *args, **kw
+偏移 0x0013f6 (    5110):                 )
+偏移 0x001408 (    5128):             if item in ["__reduce_ex__"]:
+偏移 0x001432 (    5170):                 raise AttributeError
+偏移 0x001457 (    5207):             if item in ["transaction"]:
+偏移 0x00147f (    5247):                 return type(self).transaction.__get__(self)
+偏移 0x0014bb (    5307):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x0014fe (    5374):                 return getattr(type(self), item)
+偏移 0x00152f (    5423):             if item == "__class__":
+偏移 0x001553 (    5459):                 return type(self)
+偏移 0x001576 (    5494):             d = object.__getattribute__(self, "__dict__")
+偏移 0x0015b0 (    5552):             fs = d.get("fs", None)
+偏移 0x0015d4 (    5588):             if item in d:
+偏移 0x0015ee (    5614):                 return d[item]
+偏移 0x00160d (    5645):             elif fs is not None:
+偏移 0x00162e (    5678):                 if item in fs.__dict__:
+偏移 0x001656 (    5718):                     return fs.__dict__[item]
+偏移 0x001683 (    5763):                 cls = type(fs)
+偏移 0x0016a2 (    5794):                 m = getattr(cls, item)
+偏移 0x0016c9 (    5833):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x001719 (    5913):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x00175e (    5982):                 ):
+偏移 0x001771 (    6001):                     return m.__get__(fs, cls)
+偏移 0x00179f (    6047):                 return m
+偏移 0x0017b8 (    6072):             else:
+偏移 0x0017ca (    6090):                 return object.__getattribute__(self, item)
+偏移 0x001806 (    6150):     fs = CachedFS(TargetFS())
+偏移 0x001825 (    6181):     if test_input is None or test_input == "":
+偏移 0x001854 (    6228):         test_input = "protocol"
+偏移 0x001875 (    6261):     if test_input == "protocol":
+偏移 0x001896 (    6294):         return fs.protocol                  # 期望: filecache
+偏移 0x0018ca (    6346): : filecache
+偏移 0x0018d6 (    6358):     elif test_input == "fs_protocol":
+偏移 0x0018fc (    6396):         return fs.fs.protocol               # 期望: file
+偏移 0x001930 (    6448): : file
+偏移 0x001937 (    6455):     elif test_input == "local_name":
+偏移 0x00195c (    6492):         return fs.local_name                # 期望: cached_fs
+偏移 0x001990 (    6544): : cached_fs
+偏移 0x00199c (    6556):     elif test_input == "target_name":
+偏移 0x0019c2 (    6594):         return fs.name                      # 期望: target_fs
+偏移 0x0019f6 (    6646): : target_fs
+偏移 0x001a02 (    6658):     elif test_input == "hello":
+偏移 0x001a22 (    6690):         return fs.hello()                   # 期望: hello from target
+偏移 0x001a56 (    6742): : hello from target
+偏移 0x001a6a (    6762):     elif test_input == "transaction":
+偏移 0x001a90 (    6800):         return fs.transaction               # 期望: transaction_property
+偏移 0x001ac4 (    6852): : transaction_property
+偏移 0x001adb (    6875):     elif test_input == "class_name":
+偏移 0x001b00 (    6912):         return fs.__class__.__name__        # 期望: CachedFS
+偏移 0x001b34 (    6964): : CachedFS
+偏移 0x001b3f (    6975):     elif test_input == "run_tests":
+偏移 0x001b63 (    7011):         results = {
+偏移 0x001b77 (    7031):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x001bc3 (    7107):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x001c09 (    7177):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x001c4c (    7244):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x001c87 (    7303):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x001cc6 (    7366):         }
+偏移 0x001cd0 (    7376):         return results
+偏移 0x001ce7 (    7399):     else:
+偏移 0x001cf1 (    7409):         return f"unknown test input: {test_input}"
+偏移 0x001d26 (    7462): if __name__ == "__main__":
+偏移 0x001d41 (    7489):     test_input = input().strip()  # 可手工输入: protocol / fs_protocol / hello / run_tests
+偏移 0x001d74 (    7540): : protocol / fs_protocol / hello / run_tests
+偏移 0x001da1 (    7585):     print(correct_function(test_input))
+偏移 0x001dcb (    7627): task_id
+偏移 0x001dd5 (    7637): Task_040
+偏移 0x001de0 (    7648): test_cases
+偏移 0x001df2 (    7666): protocol
+偏移 0x001e00 (    7680): fs_protocol
+偏移 0x001e11 (    7697): hello
+偏移 0x001e1c (    7708): run_tests
+偏移 0x001e2a (    7722): imports
+偏移 0x001e35 (    7733): constraints
+偏移 0x001e44 (    7748): additional_information
+偏移 0x001e60 (    7776): code
+偏移 0x001e6a (    7786): def correct_function(test_input=None):
+偏移 0x001e91 (    7825):     import inspect
+偏移 0x001ea5 (    7845):     class TargetFS:
+偏移 0x001eb9 (    7865):         protocol = "file"
+偏移 0x001ed4 (    7892):         def __init__(self):
+偏移 0x001ef0 (    7920):             self.name = "target_fs"
+偏移 0x001f15 (    7957):         def hello(self):
+偏移 0x001f2e (    7982):             return "hello from target"
+偏移 0x001f56 (    8022):     class CachedFS:
+偏移 0x001f6a (    8042):         protocol = "filecache"
+偏移 0x001f89 (    8073):         _cache = {}
+偏移 0x001f9d (    8093):         transaction_type = "cached"
+偏移 0x001fc2 (    8130):         @property
+偏移 0x001fd4 (    8148):         def transaction(self):
+偏移 0x001ff3 (    8179):             return "transaction_property"
+偏移 0x00201e (    8222):         def __init__(self, fs):
+偏移 0x00203e (    8254):             self.fs = fs
+偏移 0x002057 (    8279):             self.local_name = "cached_fs"
+偏移 0x002082 (    8322):         def load_cache(self):
+偏移 0x0020a0 (    8352):             return "load_cache_called"
+偏移 0x0020c8 (    8392):         def open(self):
+偏移 0x0020e0 (    8416):             return "open_called"
+偏移 0x002102 (    8450):         def __getattribute__(self, item):
+偏移 0x00212c (    8492):             if item in {
+偏移 0x002145 (    8517):                 "load_cache",
+偏移 0x002163 (    8547):                 "_open",
+偏移 0x00217c (    8572):                 "save_cache",
+偏移 0x00219a (    8602):                 "close_and_update",
+偏移 0x0021be (    8638):                 "__init__",
+偏移 0x0021da (    8666):                 "__getattribute__",
+偏移 0x0021fe (    8702):                 "__reduce__",
+偏移 0x00221c (    8732):                 "_make_local_details",
+偏移 0x002243 (    8771):                 "open",
+偏移 0x00225b (    8795):                 "cat",
+偏移 0x002272 (    8818):                 "cat_file",
+偏移 0x00228e (    8846):                 "_cat_file",
+偏移 0x0022ab (    8875):                 "cat_ranges",
+偏移 0x0022c9 (    8905):                 "_cat_ranges",
+偏移 0x0022e8 (    8936):                 "get",
+偏移 0x0022ff (    8959):                 "read_block",
+偏移 0x00231d (    8989):                 "tail",
+偏移 0x002335 (    9013):                 "head",
+偏移 0x00234d (    9037):                 "info",
+偏移 0x002365 (    9061):                 "ls",
+偏移 0x00237b (    9083):                 "exists",
+偏移 0x002395 (    9109):                 "isfile",
+偏移 0x0023af (    9135):                 "isdir",
+偏移 0x0023c8 (    9160):                 "_check_file",
+偏移 0x0023e7 (    9191):                 "_check_cache",
+偏移 0x002407 (    9223):                 "_mkcache",
+偏移 0x002423 (    9251):                 "clear_cache",
+偏移 0x002442 (    9282):                 "clear_expired_cache",
+偏移 0x002469 (    9321):                 "pop_from_cache",
+偏移 0x00248b (    9355):                 "local_file",
+偏移 0x0024a9 (    9385):                 "_paths_from_path",
+偏移 0x0024cd (    9421):                 "get_mapper",
+偏移 0x0024eb (    9451):                 "open_many",
+偏移 0x002508 (    9480):                 "commit_many",
+偏移 0x002527 (    9511):                 "hash_name",
+偏移 0x002544 (    9540):                 "__hash__",
+偏移 0x002560 (    9568):                 "__eq__",
+偏移 0x00257a (    9594):                 "to_json",
+偏移 0x002595 (    9621):                 "to_dict",
+偏移 0x0025b0 (    9648):                 "cache_size",
+偏移 0x0025ce (    9678):                 "pipe_file",
+偏移 0x0025eb (    9707):                 "pipe",
+偏移 0x002603 (    9731):                 "start_transaction",
+偏移 0x002628 (    9768):                 "end_transaction",
+偏移 0x00264b (    9803):             }:
+偏移 0x00265a (    9818):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+偏移 0x0026ae (    9902):                     *args, **kw
+偏移 0x0026ce (    9934):                 )
+偏移 0x0026e0 (    9952):             if item in ["__reduce_ex__"]:
+偏移 0x00270a (    9994):                 raise AttributeError
+偏移 0x00272f (   10031):             if item in ["transaction"]:
+偏移 0x002757 (   10071):                 return type(self).transaction.__get__(self)
+偏移 0x002793 (   10131):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x0027d6 (   10198):                 return getattr(type(self), item)
+偏移 0x002807 (   10247):             if item == "__class__":
+偏移 0x00282b (   10283):                 return type(self)
+偏移 0x00284e (   10318):             d = object.__getattribute__(self, "__dict__")
+偏移 0x002888 (   10376):             fs = d.get("fs", None)
+偏移 0x0028ac (   10412):             if item in d:
+偏移 0x0028c6 (   10438):                 return d[item]
+偏移 0x0028e5 (   10469):             elif fs is not None:
+偏移 0x002906 (   10502):                 if item in fs.__dict__:
+偏移 0x00292e (   10542):                     return fs.__dict__[item]
+偏移 0x00295b (   10587):                 cls = type(fs)
+偏移 0x00297a (   10618):                 m = getattr(cls, item)
+偏移 0x0029a1 (   10657):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x0029f1 (   10737):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x002a36 (   10806):                 ):
+偏移 0x002a49 (   10825):                     return m.__get__(fs, cls)
+偏移 0x002a77 (   10871):                 return m
+偏移 0x002a90 (   10896):             else:
+偏移 0x002aa2 (   10914):                 return object.__getattribute__(self, item)
+偏移 0x002ade (   10974):     fs = CachedFS(TargetFS())
+偏移 0x002afd (   11005):     if test_input is None or test_input == "":
+偏移 0x002b2c (   11052):         test_input = "protocol"
+偏移 0x002b4d (   11085):     if test_input == "protocol":
+偏移 0x002b6e (   11118):         return fs.protocol                  # Expected: filecache
+偏移 0x002bb0 (   11184):     elif test_input == "fs_protocol":
+偏移 0x002bd6 (   11222):         return fs.fs.protocol               # Expected: file
+偏移 0x002c13 (   11283):     elif test_input == "local_name":
+偏移 0x002c38 (   11320):         return fs.local_name                # Expected: cached_fs
+偏移 0x002c7a (   11386):     elif test_input == "target_name":
+偏移 0x002ca0 (   11424):         return fs.name                      # Expected: target_fs
+偏移 0x002ce2 (   11490):     elif test_input == "hello":
+偏移 0x002d02 (   11522):         return fs.hello()                   # Expected: hello from target
+偏移 0x002d4c (   11596):     elif test_input == "transaction":
+偏移 0x002d72 (   11634):         return fs.transaction               # Expected: transaction_property
+偏移 0x002dbf (   11711):     elif test_input == "class_name":
+偏移 0x002de4 (   11748):         return fs.__class__.__name__        # Expected: CachedFS
+偏移 0x002e25 (   11813):     elif test_input == "run_tests":
+偏移 0x002e49 (   11849):         results = {
+偏移 0x002e5d (   11869):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x002ea9 (   11945):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x002eef (   12015):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x002f32 (   12082):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x002f6d (   12141):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x002fac (   12204):         }
+偏移 0x002fb6 (   12214):         return results
+偏移 0x002fcd (   12237):     else:
+偏移 0x002fd7 (   12247):         return f"unknown test input: {test_input}"
+偏移 0x00300c (   12300): if __name__ == "__main__":
+偏移 0x003027 (   12327):     test_input = input().strip()  # Can input: protocol / fs_protocol / hello / run_tests
+偏移 0x003081 (   12417):     print(correct_function(test_input))
+偏移 0x0030bb (   12475): h#X>
+偏移 0x0030c2 (   12482): def correct_function(test_input=None):
+偏移 0x0030e9 (   12521):     import inspect
+偏移 0x0030fd (   12541):     class TargetFS:
+偏移 0x003111 (   12561):         protocol = "file"
+偏移 0x00312c (   12588):         def __init__(self):
+偏移 0x003148 (   12616):             self.name = "target_fs"
+偏移 0x00316d (   12653):         def hello(self):
+偏移 0x003186 (   12678):             return "hello from target"
+偏移 0x0031ae (   12718):     class CachedFS:
+偏移 0x0031c2 (   12738):         protocol = "filecache"
+偏移 0x0031e1 (   12769):         _cache = {}
+偏移 0x0031f5 (   12789):         transaction_type = "cached"
+偏移 0x00321a (   12826):         @property
+偏移 0x00322c (   12844):         def transaction(self):
+偏移 0x00324b (   12875):             return "transaction_property"
+偏移 0x003276 (   12918):         def __init__(self, fs):
+偏移 0x003296 (   12950):             self.fs = fs
+偏移 0x0032af (   12975):             self.local_name = "cached_fs"
+偏移 0x0032da (   13018):         def load_cache(self):
+偏移 0x0032f8 (   13048):             return "load_cache_called"
+偏移 0x003320 (   13088):         def open(self):
+偏移 0x003338 (   13112):             return "open_called"
+偏移 0x00335a (   13146):         def __getattribute__(self, item):
+偏移 0x003384 (   13188):             if item in {
+偏移 0x00339d (   13213):                 "load_cache",
+偏移 0x0033bb (   13243):                 "_open",
+偏移 0x0033d4 (   13268):                 "save_cache",
+偏移 0x0033f2 (   13298):                 "close_and_update",
+偏移 0x003416 (   13334):                 "__init__",
+偏移 0x003432 (   13362):                 "__getattribute__",
+偏移 0x003456 (   13398):                 "__reduce__",
+偏移 0x003474 (   13428):                 "_make_local_details",
+偏移 0x00349b (   13467):                 "open",
+偏移 0x0034b3 (   13491):                 "cat",
+偏移 0x0034ca (   13514):                 "cat_file",
+偏移 0x0034e6 (   13542):                 "_cat_file",
+偏移 0x003503 (   13571):                 "cat_ranges",
+偏移 0x003521 (   13601):                 "_cat_ranges",
+偏移 0x003540 (   13632):                 "get",
+偏移 0x003557 (   13655):                 "read_block",
+偏移 0x003575 (   13685):                 "tail",
+偏移 0x00358d (   13709):                 "head",
+偏移 0x0035a5 (   13733):                 "info",
+偏移 0x0035bd (   13757):                 "ls",
+偏移 0x0035d3 (   13779):                 "exists",
+偏移 0x0035ed (   13805):                 "isfile",
+偏移 0x003607 (   13831):                 "isdir",
+偏移 0x003620 (   13856):                 "_check_file",
+偏移 0x00363f (   13887):                 "_check_cache",
+偏移 0x00365f (   13919):                 "_mkcache",
+偏移 0x00367b (   13947):                 "clear_cache",
+偏移 0x00369a (   13978):                 "clear_expired_cache",
+偏移 0x0036c1 (   14017):                 "pop_from_cache",
+偏移 0x0036e3 (   14051):                 "local_file",
+偏移 0x003701 (   14081):                 "_paths_from_path",
+偏移 0x003725 (   14117):                 "get_mapper",
+偏移 0x003743 (   14147):                 "open_many",
+偏移 0x003760 (   14176):                 "commit_many",
+偏移 0x00377f (   14207):                 "hash_name",
+偏移 0x00379c (   14236):                 "__hash__",
+偏移 0x0037b8 (   14264):                 "__eq__",
+偏移 0x0037d2 (   14290):                 "to_json",
+偏移 0x0037ed (   14317):                 "to_dict",
+偏移 0x003808 (   14344):                 "cache_size",
+偏移 0x003826 (   14374):                 "pipe_file",
+偏移 0x003843 (   14403):                 "pipe",
+偏移 0x00385b (   14427):                 "start_transaction",
+偏移 0x003880 (   14464):                 "end_transaction",
+偏移 0x0038a3 (   14499):             }:
+偏移 0x0038b2 (   14514):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+偏移 0x003906 (   14598):                     *args, **kw
+偏移 0x003926 (   14630):                 )
+偏移 0x003938 (   14648):             if item in ["__reduce_ex__"]:
+偏移 0x003962 (   14690):                 raise AttributeError
+偏移 0x003987 (   14727):             if item in ["transaction"]:
+偏移 0x0039af (   14767):                 return type(self).transaction.__get__(self)
+偏移 0x0039eb (   14827):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x003a2e (   14894):                 return getattr(type(self), item)
+偏移 0x003a5f (   14943):             if item == "__class__":
+偏移 0x003a83 (   14979):                 return type(self)
+偏移 0x003aa6 (   15014):             d = object.__getattribute__(self, "__dict__")
+偏移 0x003ae0 (   15072):             fs = d.get("fs", None)
+偏移 0x003b04 (   15108):             if item in d:
+偏移 0x003b1e (   15134):                 return d[item]
+偏移 0x003b3d (   15165):             elif fs is not None:
+偏移 0x003b5e (   15198):                 if item in fs.__dict__:
+偏移 0x003b86 (   15238):                     return fs.__dict__[item]
+偏移 0x003bb3 (   15283):                 cls = type(fs)
+偏移 0x003bd2 (   15314):                 m = getattr(cls, item)
+偏移 0x003bf9 (   15353):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x003c49 (   15433):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x003c8e (   15502):                 ):
+偏移 0x003ca1 (   15521):                     return m.__get__(fs, cls)
+偏移 0x003ccf (   15567):                 return m
+偏移 0x003ce8 (   15592):             else:
+偏移 0x003cfa (   15610):                 return object.__getattribute__(self, item)
+偏移 0x003d36 (   15670):     fs = CachedFS(TargetFS())
+偏移 0x003d55 (   15701):     if test_input is None or test_input == "":
+偏移 0x003d84 (   15748):         test_input = "protocol"
+偏移 0x003da5 (   15781):     if test_input == "protocol":
+偏移 0x003dc6 (   15814):         return fs.protocol                  # Expected: filecache
+偏移 0x003e08 (   15880):     elif test_input == "fs_protocol":
+偏移 0x003e2e (   15918):         return fs.fs.protocol               # Expected: file
+偏移 0x003e6b (   15979):     elif test_input == "local_name":
+偏移 0x003e90 (   16016):         return fs.local_name                # Expected: cached_fs
+偏移 0x003ed2 (   16082):     elif test_input == "target_name":
+偏移 0x003ef8 (   16120):         return fs.name                      # Expected: target_fs
+偏移 0x003f3a (   16186):     elif test_input == "hello":
+偏移 0x003f5a (   16218):         return fs.hello()                   # Expected: hello from target
+偏移 0x003fa4 (   16292):     elif test_input == "transaction":
+偏移 0x003fca (   16330):         return fs.transaction               # Expected: transaction_property
+偏移 0x004017 (   16407):     elif test_input == "class_name":
+偏移 0x00403c (   16444):         return fs.__class__.__name__        # Expected: CachedFS
+偏移 0x00407d (   16509):     elif test_input == "run_tests":
+偏移 0x0040a1 (   16545):         results = {
+偏移 0x0040b5 (   16565):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x004101 (   16641):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x004147 (   16711):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x00418a (   16778):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x0041c5 (   16837):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x004204 (   16900):         }
+偏移 0x00420e (   16910):         return results
+偏移 0x004225 (   16933):     else:
+偏移 0x00422f (   16943):         return f"unknown test input: {test_input}"
+偏移 0x004264 (   16996): if __name__ == "__main__":
+偏移 0x00427f (   17023):     test_input = input().strip()  # Can input: protocol / fs_protocol / hello / run_tests
+偏移 0x0042d9 (   17113):     print(correct_function(test_input))
+偏移 0x004313 (   17171): h#XD
+偏移 0x00431a (   17178): def correct_function(test_input=None):
+偏移 0x004341 (   17217):     import inspect
+偏移 0x004355 (   17237):     class TargetFS:
+偏移 0x004369 (   17257):         protocol = "file"
+偏移 0x004384 (   17284):         def __init__(self):
+偏移 0x0043a0 (   17312):             self.name = "target_fs"
+偏移 0x0043c5 (   17349):         def hello(self):
+偏移 0x0043de (   17374):             return "hello from target"
+偏移 0x004406 (   17414):     class CachedFS:
+偏移 0x00441a (   17434):         protocol = "filecache"
+偏移 0x004439 (   17465):         _cache = {}
+偏移 0x00444d (   17485):         transaction_type = "cached"
+偏移 0x004472 (   17522):         @property
+偏移 0x004484 (   17540):         def transaction(self):
+偏移 0x0044a3 (   17571):             return "transaction_property"
+偏移 0x0044ce (   17614):         def __init__(self, fs):
+偏移 0x0044ee (   17646):             self.fs = fs
+偏移 0x004507 (   17671):             self.local_name = "cached_fs"
+偏移 0x004532 (   17714):         def load_cache(self):
+偏移 0x004550 (   17744):             return "load_cache_called"
+偏移 0x004578 (   17784):         def open(self):
+偏移 0x004590 (   17808):             return "open_called"
+偏移 0x0045b2 (   17842):         def __getattribute__(self, item):
+偏移 0x0045dc (   17884):             if item in {
+偏移 0x0045f5 (   17909):                 "load_cache",
+偏移 0x004613 (   17939):                 "_open",
+偏移 0x00462c (   17964):                 "save_cache",
+偏移 0x00464a (   17994):                 "close_and_update",
+偏移 0x00466e (   18030):                 "__init__",
+偏移 0x00468a (   18058):                 "__getattribute__",
+偏移 0x0046ae (   18094):                 "__reduce__",
+偏移 0x0046cc (   18124):                 "_make_local_details",
+偏移 0x0046f3 (   18163):                 "open",
+偏移 0x00470b (   18187):                 "cat",
+偏移 0x004722 (   18210):                 "cat_file",
+偏移 0x00473e (   18238):                 "_cat_file",
+偏移 0x00475b (   18267):                 "cat_ranges",
+偏移 0x004779 (   18297):                 "_cat_ranges",
+偏移 0x004798 (   18328):                 "get",
+偏移 0x0047af (   18351):                 "read_block",
+偏移 0x0047cd (   18381):                 "tail",
+偏移 0x0047e5 (   18405):                 "head",
+偏移 0x0047fd (   18429):                 "info",
+偏移 0x004815 (   18453):                 "ls",
+偏移 0x00482b (   18475):                 "exists",
+偏移 0x004845 (   18501):                 "isfile",
+偏移 0x00485f (   18527):                 "isdir",
+偏移 0x004878 (   18552):                 "_check_file",
+偏移 0x004897 (   18583):                 "_check_cache",
+偏移 0x0048b7 (   18615):                 "_mkcache",
+偏移 0x0048d3 (   18643):                 "clear_cache",
+偏移 0x0048f2 (   18674):                 "clear_expired_cache",
+偏移 0x004919 (   18713):                 "pop_from_cache",
+偏移 0x00493b (   18747):                 "local_file",
+偏移 0x004959 (   18777):                 "_paths_from_path",
+偏移 0x00497d (   18813):                 "get_mapper",
+偏移 0x00499b (   18843):                 "open_many",
+偏移 0x0049b8 (   18872):                 "commit_many",
+偏移 0x0049d7 (   18903):                 "hash_name",
+偏移 0x0049f4 (   18932):                 "__hash__",
+偏移 0x004a10 (   18960):                 "__eq__",
+偏移 0x004a2a (   18986):                 "to_json",
+偏移 0x004a45 (   19013):                 "to_dict",
+偏移 0x004a60 (   19040):                 "cache_size",
+偏移 0x004a7e (   19070):                 "pipe_file",
+偏移 0x004a9b (   19099):                 "pipe",
+偏移 0x004ab3 (   19123):                 "start_transaction",
+偏移 0x004ad8 (   19160):                 "end_transaction",
+偏移 0x004afb (   19195):             }:
+偏移 0x004b0a (   19210):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+偏移 0x004b5e (   19294):                     *args, **kw
+偏移 0x004b7e (   19326):                 )
+偏移 0x004b90 (   19344):             if item in ["__reduce_ex__"]:
+偏移 0x004bba (   19386):                 raise AttributeError
+偏移 0x004bdf (   19423):             if item in ["transaction"]:
+偏移 0x004c07 (   19463):                 return type(self).transaction.__get__(self)
+偏移 0x004c43 (   19523):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x004c86 (   19590):                 return getattr(type(self), item)
+偏移 0x004cb7 (   19639):             if item == "__class__":
+偏移 0x004cdb (   19675):                 return type(self)
+偏移 0x004cfe (   19710):             d = object.__getattribute__(self, "__dict__")
+偏移 0x004d38 (   19768):             fs = d.get("fs", None)
+偏移 0x004d5c (   19804):             if item in d:
+偏移 0x004d76 (   19830):                 return d[item]
+偏移 0x004d95 (   19861):             elif fs is not None:
+偏移 0x004db6 (   19894):                 if item in fs.__dict__:
+偏移 0x004dde (   19934):                     return fs.__dict__[item]
+偏移 0x004e0b (   19979):                 cls = type(fs)
+偏移 0x004e2a (   20010):                 m = getattr(cls, item)
+偏移 0x004e51 (   20049):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x004ea1 (   20129):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x004ee6 (   20198):                 ):
+偏移 0x004ef9 (   20217):                     return m.__get__(fs, cls)
+偏移 0x004f27 (   20263):                 return m
+偏移 0x004f40 (   20288):             else:
+偏移 0x004f52 (   20306):                 return object.__getattribute__(self, item)
+偏移 0x004f8e (   20366):     fs = CachedFS(TargetFS())
+偏移 0x004fad (   20397):     if test_input is None or test_input == "":
+偏移 0x004fdc (   20444):         test_input = "protocol"
+偏移 0x004ffd (   20477):     if test_input == "protocol":
+偏移 0x00501e (   20510):         return fs.protocol                  # Expected: filecache
+偏移 0x005060 (   20576):     elif test_input == "fs_protocol":
+偏移 0x005086 (   20614):         return fs.fs.protocol               # Expected: file
+偏移 0x0050c3 (   20675):     elif test_input == "local_name":
+偏移 0x0050e8 (   20712):         return fs.local_name                # Expected: cached_fs
+偏移 0x00512a (   20778):     elif test_input == "target_name":
+偏移 0x005150 (   20816):         return fs.name                      # Expected: target_fs
+偏移 0x005192 (   20882):     elif test_input == "hello":
+偏移 0x0051b2 (   20914):         return fs.hello()                   # Expected: hello from target
+偏移 0x0051fc (   20988):     elif test_input == "transaction":
+偏移 0x005222 (   21026):         return fs.transaction               # Expected: transaction_property
+偏移 0x00526f (   21103):     elif test_input == "class_name":
+偏移 0x005294 (   21140):         return fs.__class__.__name__        # Expected: CachedFS
+偏移 0x0052d5 (   21205):     elif test_input == "run_tests":
+偏移 0x0052f9 (   21241):         results = {
+偏移 0x00530d (   21261):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x005359 (   21337):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x00539f (   21407):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x0053e2 (   21474):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x00541d (   21533):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x00545c (   21596):         }
+偏移 0x005466 (   21606):         return results
+偏移 0x00547d (   21629):     else:
+偏移 0x005487 (   21639):         return f"unknown test input: {test_input}"
+偏移 0x0054bc (   21692): if __name__ == "__main__":
+偏移 0x0054d7 (   21719):     test_input = input().strip()  # Possible inputs: protocol / fs_protocol / hello / run_tests
+偏移 0x005537 (   21815):     print(correct_function(test_input))
+偏移 0x005578 (   21880): def correct_function(test_input=None):
+偏移 0x00559f (   21919):     import inspect
+偏移 0x0055b3 (   21939):     class TargetFS:
+偏移 0x0055c7 (   21959):         protocol = "file"
+偏移 0x0055e2 (   21986):         def __init__(self):
+偏移 0x0055fe (   22014):             self.name = "target_fs"
+偏移 0x005623 (   22051):         def hello(self):
+偏移 0x00563c (   22076):             return "hello from target"
+偏移 0x005664 (   22116):     class CachedFS:
+偏移 0x005678 (   22136):         protocol = "filecache"
+偏移 0x005697 (   22167):         _cache = {}
+偏移 0x0056ab (   22187):         transaction_type = "cached"
+偏移 0x0056d0 (   22224):         @property
+偏移 0x0056e2 (   22242):         def transaction(self):
+偏移 0x005701 (   22273):             return "transaction_property"
+偏移 0x00572c (   22316):         def __init__(self, fs):
+偏移 0x00574c (   22348):             self.fs = fs
+偏移 0x005765 (   22373):             self.local_name = "cached_fs"
+偏移 0x005790 (   22416):         def load_cache(self):
+偏移 0x0057ae (   22446):             return "load_cache_called"
+偏移 0x0057d6 (   22486):         def open(self):
+偏移 0x0057ee (   22510):             return "open_called"
+偏移 0x005810 (   22544):         def __getattribute__(self, item):
+偏移 0x00583a (   22586):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x00587d (   22653):                 return getattr(type(self), item)
+偏移 0x0058ae (   22702):             if item in [
+偏移 0x0058c7 (   22727):                 "load_cache",
+偏移 0x0058e5 (   22757):                 "_open",
+偏移 0x0058fe (   22782):                 "save_cache",
+偏移 0x00591c (   22812):                 "close_and_update",
+偏移 0x005940 (   22848):                 "__init__",
+偏移 0x00595c (   22876):                 "__getattribute__",
+偏移 0x005980 (   22912):                 "__reduce__",
+偏移 0x00599e (   22942):                 "_make_local_details",
+偏移 0x0059c5 (   22981):                 "open",
+偏移 0x0059dd (   23005):                 "cat",
+偏移 0x0059f4 (   23028):                 "cat_file",
+偏移 0x005a10 (   23056):                 "_cat_file",
+偏移 0x005a2d (   23085):                 "cat_ranges",
+偏移 0x005a4b (   23115):                 "_cat_ranges",
+偏移 0x005a6a (   23146):                 "get",
+偏移 0x005a81 (   23169):                 "read_block",
+偏移 0x005a9f (   23199):                 "tail",
+偏移 0x005ab7 (   23223):                 "head",
+偏移 0x005acf (   23247):                 "info",
+偏移 0x005ae7 (   23271):                 "ls",
+偏移 0x005afd (   23293):                 "exists",
+偏移 0x005b17 (   23319):                 "isfile",
+偏移 0x005b31 (   23345):                 "isdir",
+偏移 0x005b4a (   23370):                 "_check_file",
+偏移 0x005b69 (   23401):                 "_check_cache",
+偏移 0x005b89 (   23433):                 "_mkcache",
+偏移 0x005ba5 (   23461):                 "clear_cache",
+偏移 0x005bc4 (   23492):                 "clear_expired_cache",
+偏移 0x005beb (   23531):                 "pop_from_cache",
+偏移 0x005c0d (   23565):                 "local_file",
+偏移 0x005c2b (   23595):                 "_paths_from_path",
+偏移 0x005c4f (   23631):                 "get_mapper",
+偏移 0x005c6d (   23661):                 "open_many",
+偏移 0x005c8a (   23690):                 "commit_many",
+偏移 0x005ca9 (   23721):                 "hash_name",
+偏移 0x005cc6 (   23750):                 "__hash__",
+偏移 0x005ce2 (   23778):                 "__eq__",
+偏移 0x005cfc (   23804):                 "to_json",
+偏移 0x005d17 (   23831):                 "to_dict",
+偏移 0x005d32 (   23858):                 "cache_size",
+偏移 0x005d50 (   23888):                 "pipe_file",
+偏移 0x005d6d (   23917):                 "pipe",
+偏移 0x005d85 (   23941):                 "start_transaction",
+偏移 0x005daa (   23978):                 "end_transaction",
+偏移 0x005dcd (   24013):             ]:
+偏移 0x005ddc (   24028):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(*args, **kw)
+偏移 0x005e3c (   24124):             if item in ["__reduce_ex__"]:
+偏移 0x005e66 (   24166):                 raise AttributeError
+偏移 0x005e8b (   24203):             if item in ["transaction"]:
+偏移 0x005eb3 (   24243):                 return type(self).transaction.__get__(self)
+偏移 0x005eef (   24303):             if item == "__class__":
+偏移 0x005f13 (   24339):                 return type(self)
+偏移 0x005f36 (   24374):             d = object.__getattribute__(self, "__dict__")
+偏移 0x005f70 (   24432):             fs = d.get("fs", None)
+偏移 0x005f94 (   24468):             if item in d:
+偏移 0x005fae (   24494):                 return d[item]
+偏移 0x005fcd (   24525):             elif fs is not None:
+偏移 0x005fee (   24558):                 if item in fs.__dict__:
+偏移 0x006016 (   24598):                     return fs.__dict__[item]
+偏移 0x006043 (   24643):                 cls = type(fs)
+偏移 0x006062 (   24674):                 m = getattr(cls, item)
+偏移 0x006089 (   24713):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x0060d9 (   24793):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x00611e (   24862):                 ):
+偏移 0x006131 (   24881):                     return m.__get__(fs, cls)
+偏移 0x00615f (   24927):                 return m
+偏移 0x006178 (   24952):             else:
+偏移 0x00618a (   24970):                 return object.__getattribute__(self, item)
+偏移 0x0061c6 (   25030):     fs = CachedFS(TargetFS())
+偏移 0x0061e5 (   25061):     if test_input is None or test_input == "":
+偏移 0x006214 (   25108):         test_input = "protocol"
+偏移 0x006235 (   25141):     if test_input == "protocol":
+偏移 0x006256 (   25174):         return fs.protocol
+偏移 0x006271 (   25201):     elif test_input == "fs_protocol":
+偏移 0x006297 (   25239):         return fs.fs.protocol
+偏移 0x0062b5 (   25269):     elif test_input == "local_name":
+偏移 0x0062da (   25306):         return fs.local_name
+偏移 0x0062f7 (   25335):     elif test_input == "target_name":
+偏移 0x00631d (   25373):         return fs.name
+偏移 0x006334 (   25396):     elif test_input == "hello":
+偏移 0x006354 (   25428):         return fs.hello()
+偏移 0x00636e (   25454):     elif test_input == "transaction":
+偏移 0x006394 (   25492):         return fs.transaction
+偏移 0x0063b2 (   25522):     elif test_input == "class_name":
+偏移 0x0063d7 (   25559):         return fs.__class__.__name__
+偏移 0x0063fc (   25596):     elif test_input == "run_tests":
+偏移 0x006420 (   25632):         results = {
+偏移 0x006434 (   25652):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x006480 (   25728):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x0064c6 (   25798):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x006509 (   25865):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x006544 (   25924):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x006583 (   25987):         }
+偏移 0x00658d (   25997):         return results
+偏移 0x0065a4 (   26020):     else:
+偏移 0x0065ae (   26030):         return f"unknown test input: {test_input}"
+偏移 0x0065e3 (   26083): if __name__ == "__main__":
+偏移 0x0065fe (   26110):     test_input = input().strip()
+偏移 0x00661f (   26143):     print(correct_function(test_input))
+偏移 0x006659 (   26201): h#X>
+偏移 0x006660 (   26208): def correct_function(test_input=None):
+偏移 0x006687 (   26247):     import inspect
+偏移 0x00669b (   26267):     class TargetFS:
+偏移 0x0066af (   26287):         protocol = "file"
+偏移 0x0066ca (   26314):         def __init__(self):
+偏移 0x0066e6 (   26342):             self.name = "target_fs"
+偏移 0x00670b (   26379):         def hello(self):
+偏移 0x006724 (   26404):             return "hello from target"
+偏移 0x00674c (   26444):     class CachedFS:
+偏移 0x006760 (   26464):         protocol = "filecache"
+偏移 0x00677f (   26495):         _cache = {}
+偏移 0x006793 (   26515):         transaction_type = "cached"
+偏移 0x0067b8 (   26552):         @property
+偏移 0x0067ca (   26570):         def transaction(self):
+偏移 0x0067e9 (   26601):             return "transaction_property"
+偏移 0x006814 (   26644):         def __init__(self, fs):
+偏移 0x006834 (   26676):             self.fs = fs
+偏移 0x00684d (   26701):             self.local_name = "cached_fs"
+偏移 0x006878 (   26744):         def load_cache(self):
+偏移 0x006896 (   26774):             return "load_cache_called"
+偏移 0x0068be (   26814):         def open(self):
+偏移 0x0068d6 (   26838):             return "open_called"
+偏移 0x0068f8 (   26872):         def __getattribute__(self, item):
+偏移 0x006922 (   26914):             if item in {
+偏移 0x00693b (   26939):                 "load_cache",
+偏移 0x006959 (   26969):                 "_open",
+偏移 0x006972 (   26994):                 "save_cache",
+偏移 0x006990 (   27024):                 "close_and_update",
+偏移 0x0069b4 (   27060):                 "__init__",
+偏移 0x0069d0 (   27088):                 "__getattribute__",
+偏移 0x0069f4 (   27124):                 "__reduce__",
+偏移 0x006a12 (   27154):                 "_make_local_details",
+偏移 0x006a39 (   27193):                 "open",
+偏移 0x006a51 (   27217):                 "cat",
+偏移 0x006a68 (   27240):                 "cat_file",
+偏移 0x006a84 (   27268):                 "_cat_file",
+偏移 0x006aa1 (   27297):                 "cat_ranges",
+偏移 0x006abf (   27327):                 "_cat_ranges",
+偏移 0x006ade (   27358):                 "get",
+偏移 0x006af5 (   27381):                 "read_block",
+偏移 0x006b13 (   27411):                 "tail",
+偏移 0x006b2b (   27435):                 "head",
+偏移 0x006b43 (   27459):                 "info",
+偏移 0x006b5b (   27483):                 "ls",
+偏移 0x006b71 (   27505):                 "exists",
+偏移 0x006b8b (   27531):                 "isfile",
+偏移 0x006ba5 (   27557):                 "isdir",
+偏移 0x006bbe (   27582):                 "_check_file",
+偏移 0x006bdd (   27613):                 "_check_cache",
+偏移 0x006bfd (   27645):                 "_mkcache",
+偏移 0x006c19 (   27673):                 "clear_cache",
+偏移 0x006c38 (   27704):                 "clear_expired_cache",
+偏移 0x006c5f (   27743):                 "pop_from_cache",
+偏移 0x006c81 (   27777):                 "local_file",
+偏移 0x006c9f (   27807):                 "_paths_from_path",
+偏移 0x006cc3 (   27843):                 "get_mapper",
+偏移 0x006ce1 (   27873):                 "open_many",
+偏移 0x006cfe (   27902):                 "commit_many",
+偏移 0x006d1d (   27933):                 "hash_name",
+偏移 0x006d3a (   27962):                 "__hash__",
+偏移 0x006d56 (   27990):                 "__eq__",
+偏移 0x006d70 (   28016):                 "to_json",
+偏移 0x006d8b (   28043):                 "to_dict",
+偏移 0x006da6 (   28070):                 "cache_size",
+偏移 0x006dc4 (   28100):                 "pipe_file",
+偏移 0x006de1 (   28129):                 "pipe",
+偏移 0x006df9 (   28153):                 "start_transaction",
+偏移 0x006e1e (   28190):                 "end_transaction",
+偏移 0x006e41 (   28225):             }:
+偏移 0x006e50 (   28240):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+偏移 0x006ea4 (   28324):                     *args, **kw
+偏移 0x006ec4 (   28356):                 )
+偏移 0x006ed6 (   28374):             if item in ["__reduce_ex__"]:
+偏移 0x006f00 (   28416):                 raise AttributeError
+偏移 0x006f25 (   28453):             if item in ["transaction"]:
+偏移 0x006f4d (   28493):                 return type(self).transaction.__get__(self)
+偏移 0x006f89 (   28553):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x006fcc (   28620):                 return getattr(type(self), item)
+偏移 0x006ffd (   28669):             if item == "__class__":
+偏移 0x007021 (   28705):                 return type(self)
+偏移 0x007044 (   28740):             d = object.__getattribute__(self, "__dict__")
+偏移 0x00707e (   28798):             fs = d.get("fs", None)
+偏移 0x0070a2 (   28834):             if item in d:
+偏移 0x0070bc (   28860):                 return d[item]
+偏移 0x0070db (   28891):             elif fs is not None:
+偏移 0x0070fc (   28924):                 if item in fs.__dict__:
+偏移 0x007124 (   28964):                     return fs.__dict__[item]
+偏移 0x007151 (   29009):                 cls = type(fs)
+偏移 0x007170 (   29040):                 m = getattr(cls, item)
+偏移 0x007197 (   29079):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x0071e7 (   29159):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x00722c (   29228):                 ):
+偏移 0x00723f (   29247):                     return m.__get__(fs, cls)
+偏移 0x00726d (   29293):                 return m
+偏移 0x007286 (   29318):             else:
+偏移 0x007298 (   29336):                 return object.__getattribute__(self, item)
+偏移 0x0072d4 (   29396):     fs = CachedFS(TargetFS())
+偏移 0x0072f3 (   29427):     if test_input is None or test_input == "":
+偏移 0x007322 (   29474):         test_input = "protocol"
+偏移 0x007343 (   29507):     if test_input == "protocol":
+偏移 0x007364 (   29540):         return fs.protocol                  # Expected: filecache
+偏移 0x0073a6 (   29606):     elif test_input == "fs_protocol":
+偏移 0x0073cc (   29644):         return fs.fs.protocol               # Expected: file
+偏移 0x007409 (   29705):     elif test_input == "local_name":
+偏移 0x00742e (   29742):         return fs.local_name                # Expected: cached_fs
+偏移 0x007470 (   29808):     elif test_input == "target_name":
+偏移 0x007496 (   29846):         return fs.name                      # Expected: target_fs
+偏移 0x0074d8 (   29912):     elif test_input == "hello":
+偏移 0x0074f8 (   29944):         return fs.hello()                   # Expected: hello from target
+偏移 0x007542 (   30018):     elif test_input == "transaction":
+偏移 0x007568 (   30056):         return fs.transaction               # Expected: transaction_property
+偏移 0x0075b5 (   30133):     elif test_input == "class_name":
+偏移 0x0075da (   30170):         return fs.__class__.__name__        # Expected: CachedFS
+偏移 0x00761b (   30235):     elif test_input == "run_tests":
+偏移 0x00763f (   30271):         results = {
+偏移 0x007653 (   30291):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x00769f (   30367):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x0076e5 (   30437):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x007728 (   30504):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x007763 (   30563):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x0077a2 (   30626):         }
+偏移 0x0077ac (   30636):         return results
+偏移 0x0077c3 (   30659):     else:
+偏移 0x0077cd (   30669):         return f"unknown test input: {test_input}"
+偏移 0x007802 (   30722): if __name__ == "__main__":
+偏移 0x00781d (   30749):     test_input = input().strip()  # Can input: protocol / fs_protocol / hello / run_tests
+偏移 0x007877 (   30839):     print(correct_function(test_input))
+偏移 0x0078b1 (   30897): h#XG
+偏移 0x0078b8 (   30904): def correct_function(test_input=None):
+偏移 0x0078df (   30943):     import inspect
+偏移 0x0078f3 (   30963):     class TargetFS:
+偏移 0x007907 (   30983):         protocol = "file"
+偏移 0x007922 (   31010):         def __init__(self):
+偏移 0x00793e (   31038):             self.name = "target_fs"
+偏移 0x007963 (   31075):         def hello(self):
+偏移 0x00797c (   31100):             return "hello from target"
+偏移 0x0079a4 (   31140):     class CachedFS:
+偏移 0x0079b8 (   31160):         protocol = "filecache"
+偏移 0x0079d7 (   31191):         _cache = {}
+偏移 0x0079eb (   31211):         transaction_type = "cached"
+偏移 0x007a10 (   31248):         @property
+偏移 0x007a22 (   31266):         def transaction(self):
+偏移 0x007a41 (   31297):             return "transaction_property"
+偏移 0x007a6c (   31340):         def __init__(self, fs):
+偏移 0x007a8c (   31372):             self.fs = fs
+偏移 0x007aa5 (   31397):             self.local_name = "cached_fs"
+偏移 0x007ad0 (   31440):         def load_cache(self):
+偏移 0x007aee (   31470):             return "load_cache_called"
+偏移 0x007b16 (   31510):         def open(self):
+偏移 0x007b2e (   31534):             return "open_called"
+偏移 0x007b50 (   31568):         def __getattribute__(self, item):
+偏移 0x007b7a (   31610):             if item in {
+偏移 0x007b93 (   31635):                 "load_cache",
+偏移 0x007bb1 (   31665):                 "_open",
+偏移 0x007bca (   31690):                 "save_cache",
+偏移 0x007be8 (   31720):                 "close_and_update",
+偏移 0x007c0c (   31756):                 "__init__",
+偏移 0x007c28 (   31784):                 "__getattribute__",
+偏移 0x007c4c (   31820):                 "__reduce__",
+偏移 0x007c6a (   31850):                 "_make_local_details",
+偏移 0x007c91 (   31889):                 "open",
+偏移 0x007ca9 (   31913):                 "cat",
+偏移 0x007cc0 (   31936):                 "cat_file",
+偏移 0x007cdc (   31964):                 "_cat_file",
+偏移 0x007cf9 (   31993):                 "cat_ranges",
+偏移 0x007d17 (   32023):                 "_cat_ranges",
+偏移 0x007d36 (   32054):                 "get",
+偏移 0x007d4d (   32077):                 "read_block",
+偏移 0x007d6b (   32107):                 "tail",
+偏移 0x007d83 (   32131):                 "head",
+偏移 0x007d9b (   32155):                 "info",
+偏移 0x007db3 (   32179):                 "ls",
+偏移 0x007dc9 (   32201):                 "exists",
+偏移 0x007de3 (   32227):                 "isfile",
+偏移 0x007dfd (   32253):                 "isdir",
+偏移 0x007e16 (   32278):                 "_check_file",
+偏移 0x007e35 (   32309):                 "_check_cache",
+偏移 0x007e55 (   32341):                 "_mkcache",
+偏移 0x007e71 (   32369):                 "clear_cache",
+偏移 0x007e90 (   32400):                 "clear_expired_cache",
+偏移 0x007eb7 (   32439):                 "pop_from_cache",
+偏移 0x007ed9 (   32473):                 "local_file",
+偏移 0x007ef7 (   32503):                 "_paths_from_path",
+偏移 0x007f1b (   32539):                 "get_mapper",
+偏移 0x007f39 (   32569):                 "open_many",
+偏移 0x007f56 (   32598):                 "commit_many",
+偏移 0x007f75 (   32629):                 "hash_name",
+偏移 0x007f92 (   32658):                 "__hash__",
+偏移 0x007fae (   32686):                 "__eq__",
+偏移 0x007fc8 (   32712):                 "to_json",
+偏移 0x007fe3 (   32739):                 "to_dict",
+偏移 0x007ffe (   32766):                 "cache_size",
+偏移 0x00801c (   32796):                 "pipe_file",
+偏移 0x008039 (   32825):                 "pipe",
+偏移 0x008051 (   32849):                 "start_transaction",
+偏移 0x008076 (   32886):                 "end_transaction",
+偏移 0x008099 (   32921):             }:
+偏移 0x0080a8 (   32936):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+偏移 0x0080fc (   33020):                     *args, **kw
+偏移 0x00811c (   33052):                 )
+偏移 0x00812e (   33070):             if item in ["__reduce_ex__"]:
+偏移 0x008158 (   33112):                 raise AttributeError
+偏移 0x00817d (   33149):             if item in ["transaction"]:
+偏移 0x0081a5 (   33189):                 return type(self).transaction.__get__(self)
+偏移 0x0081e1 (   33249):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x008224 (   33316):                 return getattr(type(self), item)
+偏移 0x008255 (   33365):             if item == "__class__":
+偏移 0x008279 (   33401):                 return type(self)
+偏移 0x00829c (   33436):             d = object.__getattribute__(self, "__dict__")
+偏移 0x0082d6 (   33494):             fs = d.get("fs", None)
+偏移 0x0082fa (   33530):             if item in d:
+偏移 0x008314 (   33556):                 return d[item]
+偏移 0x008333 (   33587):             elif fs is not None:
+偏移 0x008354 (   33620):                 if item in fs.__dict__:
+偏移 0x00837c (   33660):                     return fs.__dict__[item]
+偏移 0x0083a9 (   33705):                 cls = type(fs)
+偏移 0x0083c8 (   33736):                 m = getattr(cls, item)
+偏移 0x0083ef (   33775):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x00843f (   33855):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x008484 (   33924):                 ):
+偏移 0x008497 (   33943):                     return m.__get__(fs, cls)
+偏移 0x0084c5 (   33989):                 return m
+偏移 0x0084de (   34014):             else:
+偏移 0x0084f0 (   34032):                 return object.__getattribute__(self, item)
+偏移 0x00852c (   34092):     fs = CachedFS(TargetFS())
+偏移 0x00854b (   34123):     if test_input is None or test_input == "":
+偏移 0x00857a (   34170):         test_input = "protocol"
+偏移 0x00859b (   34203):     if test_input == "protocol":
+偏移 0x0085bc (   34236):         return fs.protocol                  # Expected: filecache
+偏移 0x0085fe (   34302):     elif test_input == "fs_protocol":
+偏移 0x008624 (   34340):         return fs.fs.protocol               # Expected: file
+偏移 0x008661 (   34401):     elif test_input == "local_name":
+偏移 0x008686 (   34438):         return fs.local_name                # Expected: cached_fs
+偏移 0x0086c8 (   34504):     elif test_input == "target_name":
+偏移 0x0086ee (   34542):         return fs.name                      # Expected: target_fs
+偏移 0x008730 (   34608):     elif test_input == "hello":
+偏移 0x008750 (   34640):         return fs.hello()                   # Expected: hello from target
+偏移 0x00879a (   34714):     elif test_input == "transaction":
+偏移 0x0087c0 (   34752):         return fs.transaction               # Expected: transaction_property
+偏移 0x00880d (   34829):     elif test_input == "class_name":
+偏移 0x008832 (   34866):         return fs.__class__.__name__        # Expected: CachedFS
+偏移 0x008873 (   34931):     elif test_input == "run_tests":
+偏移 0x008897 (   34967):         results = {
+偏移 0x0088ab (   34987):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x0088f7 (   35063):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x00893d (   35133):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x008980 (   35200):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x0089bb (   35259):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x0089fa (   35322):         }
+偏移 0x008a04 (   35332):         return results
+偏移 0x008a1b (   35355):     else:
+偏移 0x008a25 (   35365):         return f"unknown test input: {test_input}"
+偏移 0x008a5a (   35418): if __name__ == "__main__":
+偏移 0x008a75 (   35445):     test_input = input().strip()  # Can manually input: protocol / fs_protocol / hello / run_tests
+偏移 0x008ad8 (   35544):     print(correct_function(test_input))
+偏移 0x008b19 (   35609): def correct_function(test_input=None):
+偏移 0x008b40 (   35648):     import inspect
+偏移 0x008b54 (   35668):     class TargetFS:
+偏移 0x008b68 (   35688):         protocol = "file"
+偏移 0x008b83 (   35715):         def __init__(self):
+偏移 0x008b9f (   35743):             self.name = "target_fs"
+偏移 0x008bc4 (   35780):         def hello(self):
+偏移 0x008bdd (   35805):             return "hello from target"
+偏移 0x008c05 (   35845):     class CachedFS:
+偏移 0x008c19 (   35865):         protocol = "filecache"
+偏移 0x008c38 (   35896):         _cache = {}
+偏移 0x008c4c (   35916):         transaction_type = "cached"
+偏移 0x008c71 (   35953):         @property
+偏移 0x008c83 (   35971):         def transaction(self):
+偏移 0x008ca2 (   36002):             return "transaction_property"
+偏移 0x008ccd (   36045):         def __init__(self, fs):
+偏移 0x008ced (   36077):             self.fs = fs
+偏移 0x008d06 (   36102):             self.local_name = "cached_fs"
+偏移 0x008d31 (   36145):         def load_cache(self):
+偏移 0x008d4f (   36175):             return "load_cache_called"
+偏移 0x008d77 (   36215):         def open(self):
+偏移 0x008d8f (   36239):             return "open_called"
+偏移 0x008db1 (   36273):         def __getattribute__(self, item):
+偏移 0x008ddb (   36315):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x008e1e (   36382):                 return getattr(type(self), item)
+偏移 0x008e4f (   36431):             if item in [
+偏移 0x008e68 (   36456):                 "load_cache",
+偏移 0x008e86 (   36486):                 "_open",
+偏移 0x008e9f (   36511):                 "save_cache",
+偏移 0x008ebd (   36541):                 "close_and_update",
+偏移 0x008ee1 (   36577):                 "__init__",
+偏移 0x008efd (   36605):                 "__getattribute__",
+偏移 0x008f21 (   36641):                 "__reduce__",
+偏移 0x008f3f (   36671):                 "_make_local_details",
+偏移 0x008f66 (   36710):                 "open",
+偏移 0x008f7e (   36734):                 "cat",
+偏移 0x008f95 (   36757):                 "cat_file",
+偏移 0x008fb1 (   36785):                 "_cat_file",
+偏移 0x008fce (   36814):                 "cat_ranges",
+偏移 0x008fec (   36844):                 "_cat_ranges",
+偏移 0x00900b (   36875):                 "get",
+偏移 0x009022 (   36898):                 "read_block",
+偏移 0x009040 (   36928):                 "tail",
+偏移 0x009058 (   36952):                 "head",
+偏移 0x009070 (   36976):                 "info",
+偏移 0x009088 (   37000):                 "ls",
+偏移 0x00909e (   37022):                 "exists",
+偏移 0x0090b8 (   37048):                 "isfile",
+偏移 0x0090d2 (   37074):                 "isdir",
+偏移 0x0090eb (   37099):                 "_check_file",
+偏移 0x00910a (   37130):                 "_check_cache",
+偏移 0x00912a (   37162):                 "_mkcache",
+偏移 0x009146 (   37190):                 "clear_cache",
+偏移 0x009165 (   37221):                 "clear_expired_cache",
+偏移 0x00918c (   37260):                 "pop_from_cache",
+偏移 0x0091ae (   37294):                 "local_file",
+偏移 0x0091cc (   37324):                 "_paths_from_path",
+偏移 0x0091f0 (   37360):                 "get_mapper",
+偏移 0x00920e (   37390):                 "open_many",
+偏移 0x00922b (   37419):                 "commit_many",
+偏移 0x00924a (   37450):                 "hash_name",
+偏移 0x009267 (   37479):                 "__hash__",
+偏移 0x009283 (   37507):                 "__eq__",
+偏移 0x00929d (   37533):                 "to_json",
+偏移 0x0092b8 (   37560):                 "to_dict",
+偏移 0x0092d3 (   37587):                 "cache_size",
+偏移 0x0092f1 (   37617):                 "pipe_file",
+偏移 0x00930e (   37646):                 "pipe",
+偏移 0x009326 (   37670):                 "start_transaction",
+偏移 0x00934b (   37707):                 "end_transaction",
+偏移 0x00936e (   37742):             ]:
+偏移 0x00937d (   37757):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(*args, **kw)
+偏移 0x0093dd (   37853):             if item in ["__reduce_ex__"]:
+偏移 0x009407 (   37895):                 raise AttributeError
+偏移 0x00942c (   37932):             if item in ["transaction"]:
+偏移 0x009454 (   37972):                 return type(self).transaction.__get__(self)
+偏移 0x009490 (   38032):             if item == "__class__":
+偏移 0x0094b4 (   38068):                 return type(self)
+偏移 0x0094d7 (   38103):             d = object.__getattribute__(self, "__dict__")
+偏移 0x009511 (   38161):             fs = d.get("fs", None)
+偏移 0x009535 (   38197):             if item in d:
+偏移 0x00954f (   38223):                 return d[item]
+偏移 0x00956e (   38254):             elif fs is not None:
+偏移 0x00958f (   38287):                 if item in fs.__dict__:
+偏移 0x0095b7 (   38327):                     return fs.__dict__[item]
+偏移 0x0095e4 (   38372):                 cls = type(fs)
+偏移 0x009603 (   38403):                 m = getattr(cls, item)
+偏移 0x00962a (   38442):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x00967a (   38522):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x0096bf (   38591):                 ):
+偏移 0x0096d2 (   38610):                     return m.__get__(fs, cls)
+偏移 0x009700 (   38656):                 return m
+偏移 0x009719 (   38681):             else:
+偏移 0x00972b (   38699):                 return object.__getattribute__(self, item)
+偏移 0x009767 (   38759):     fs = CachedFS(TargetFS())
+偏移 0x009786 (   38790):     if test_input is None or test_input == "":
+偏移 0x0097b5 (   38837):         test_input = "protocol"
+偏移 0x0097d6 (   38870):     if test_input == "protocol":
+偏移 0x0097f7 (   38903):         return fs.protocol
+偏移 0x009812 (   38930):     elif test_input == "fs_protocol":
+偏移 0x009838 (   38968):         return fs.fs.protocol
+偏移 0x009856 (   38998):     elif test_input == "local_name":
+偏移 0x00987b (   39035):         return fs.local_name
+偏移 0x009898 (   39064):     elif test_input == "target_name":
+偏移 0x0098be (   39102):         return fs.name
+偏移 0x0098d5 (   39125):     elif test_input == "hello":
+偏移 0x0098f5 (   39157):         return fs.hello()
+偏移 0x00990f (   39183):     elif test_input == "transaction":
+偏移 0x009935 (   39221):         return fs.transaction
+偏移 0x009953 (   39251):     elif test_input == "class_name":
+偏移 0x009978 (   39288):         return fs.__class__.__name__
+偏移 0x00999d (   39325):     elif test_input == "run_tests":
+偏移 0x0099c1 (   39361):         results = {
+偏移 0x0099d5 (   39381):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x009a21 (   39457):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x009a67 (   39527):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x009aaa (   39594):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x009ae5 (   39653):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x009b24 (   39716):         }
+偏移 0x009b2e (   39726):         return results
+偏移 0x009b45 (   39749):     else:
+偏移 0x009b4f (   39759):         return f"unknown test input: {test_input}"
+偏移 0x009b83 (   39811): if __name__ == "__main__":
+偏移 0x009b9e (   39838):     test_input = input().strip()
+偏移 0x009bbf (   39871):     print(correct_function(test_input))
+偏移 0x009bf9 (   39929): h#X>
+偏移 0x009c00 (   39936): def correct_function(test_input=None):
+偏移 0x009c27 (   39975):     import inspect
+偏移 0x009c3b (   39995):     class TargetFS:
+偏移 0x009c4f (   40015):         protocol = "file"
+偏移 0x009c6a (   40042):         def __init__(self):
+偏移 0x009c86 (   40070):             self.name = "target_fs"
+偏移 0x009cab (   40107):         def hello(self):
+偏移 0x009cc4 (   40132):             return "hello from target"
+偏移 0x009cec (   40172):     class CachedFS:
+偏移 0x009d00 (   40192):         protocol = "filecache"
+偏移 0x009d1f (   40223):         _cache = {}
+偏移 0x009d33 (   40243):         transaction_type = "cached"
+偏移 0x009d58 (   40280):         @property
+偏移 0x009d6a (   40298):         def transaction(self):
+偏移 0x009d89 (   40329):             return "transaction_property"
+偏移 0x009db4 (   40372):         def __init__(self, fs):
+偏移 0x009dd4 (   40404):             self.fs = fs
+偏移 0x009ded (   40429):             self.local_name = "cached_fs"
+偏移 0x009e18 (   40472):         def load_cache(self):
+偏移 0x009e36 (   40502):             return "load_cache_called"
+偏移 0x009e5e (   40542):         def open(self):
+偏移 0x009e76 (   40566):             return "open_called"
+偏移 0x009e98 (   40600):         def __getattribute__(self, item):
+偏移 0x009ec2 (   40642):             if item in {
+偏移 0x009edb (   40667):                 "load_cache",
+偏移 0x009ef9 (   40697):                 "_open",
+偏移 0x009f12 (   40722):                 "save_cache",
+偏移 0x009f30 (   40752):                 "close_and_update",
+偏移 0x009f54 (   40788):                 "__init__",
+偏移 0x009f70 (   40816):                 "__getattribute__",
+偏移 0x009f94 (   40852):                 "__reduce__",
+偏移 0x009fb2 (   40882):                 "_make_local_details",
+偏移 0x009fd9 (   40921):                 "open",
+偏移 0x009ff1 (   40945):                 "cat",
+偏移 0x00a008 (   40968):                 "cat_file",
+偏移 0x00a024 (   40996):                 "_cat_file",
+偏移 0x00a041 (   41025):                 "cat_ranges",
+偏移 0x00a05f (   41055):                 "_cat_ranges",
+偏移 0x00a07e (   41086):                 "get",
+偏移 0x00a095 (   41109):                 "read_block",
+偏移 0x00a0b3 (   41139):                 "tail",
+偏移 0x00a0cb (   41163):                 "head",
+偏移 0x00a0e3 (   41187):                 "info",
+偏移 0x00a0fb (   41211):                 "ls",
+偏移 0x00a111 (   41233):                 "exists",
+偏移 0x00a12b (   41259):                 "isfile",
+偏移 0x00a145 (   41285):                 "isdir",
+偏移 0x00a15e (   41310):                 "_check_file",
+偏移 0x00a17d (   41341):                 "_check_cache",
+偏移 0x00a19d (   41373):                 "_mkcache",
+偏移 0x00a1b9 (   41401):                 "clear_cache",
+偏移 0x00a1d8 (   41432):                 "clear_expired_cache",
+偏移 0x00a1ff (   41471):                 "pop_from_cache",
+偏移 0x00a221 (   41505):                 "local_file",
+偏移 0x00a23f (   41535):                 "_paths_from_path",
+偏移 0x00a263 (   41571):                 "get_mapper",
+偏移 0x00a281 (   41601):                 "open_many",
+偏移 0x00a29e (   41630):                 "commit_many",
+偏移 0x00a2bd (   41661):                 "hash_name",
+偏移 0x00a2da (   41690):                 "__hash__",
+偏移 0x00a2f6 (   41718):                 "__eq__",
+偏移 0x00a310 (   41744):                 "to_json",
+偏移 0x00a32b (   41771):                 "to_dict",
+偏移 0x00a346 (   41798):                 "cache_size",
+偏移 0x00a364 (   41828):                 "pipe_file",
+偏移 0x00a381 (   41857):                 "pipe",
+偏移 0x00a399 (   41881):                 "start_transaction",
+偏移 0x00a3be (   41918):                 "end_transaction",
+偏移 0x00a3e1 (   41953):             }:
+偏移 0x00a3f0 (   41968):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+偏移 0x00a444 (   42052):                     *args, **kw
+偏移 0x00a464 (   42084):                 )
+偏移 0x00a476 (   42102):             if item in ["__reduce_ex__"]:
+偏移 0x00a4a0 (   42144):                 raise AttributeError
+偏移 0x00a4c5 (   42181):             if item in ["transaction"]:
+偏移 0x00a4ed (   42221):                 return type(self).transaction.__get__(self)
+偏移 0x00a529 (   42281):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x00a56c (   42348):                 return getattr(type(self), item)
+偏移 0x00a59d (   42397):             if item == "__class__":
+偏移 0x00a5c1 (   42433):                 return type(self)
+偏移 0x00a5e4 (   42468):             d = object.__getattribute__(self, "__dict__")
+偏移 0x00a61e (   42526):             fs = d.get("fs", None)
+偏移 0x00a642 (   42562):             if item in d:
+偏移 0x00a65c (   42588):                 return d[item]
+偏移 0x00a67b (   42619):             elif fs is not None:
+偏移 0x00a69c (   42652):                 if item in fs.__dict__:
+偏移 0x00a6c4 (   42692):                     return fs.__dict__[item]
+偏移 0x00a6f1 (   42737):                 cls = type(fs)
+偏移 0x00a710 (   42768):                 m = getattr(cls, item)
+偏移 0x00a737 (   42807):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x00a787 (   42887):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x00a7cc (   42956):                 ):
+偏移 0x00a7df (   42975):                     return m.__get__(fs, cls)
+偏移 0x00a80d (   43021):                 return m
+偏移 0x00a826 (   43046):             else:
+偏移 0x00a838 (   43064):                 return object.__getattribute__(self, item)
+偏移 0x00a874 (   43124):     fs = CachedFS(TargetFS())
+偏移 0x00a893 (   43155):     if test_input is None or test_input == "":
+偏移 0x00a8c2 (   43202):         test_input = "protocol"
+偏移 0x00a8e3 (   43235):     if test_input == "protocol":
+偏移 0x00a904 (   43268):         return fs.protocol                  # Expected: filecache
+偏移 0x00a946 (   43334):     elif test_input == "fs_protocol":
+偏移 0x00a96c (   43372):         return fs.fs.protocol               # Expected: file
+偏移 0x00a9a9 (   43433):     elif test_input == "local_name":
+偏移 0x00a9ce (   43470):         return fs.local_name                # Expected: cached_fs
+偏移 0x00aa10 (   43536):     elif test_input == "target_name":
+偏移 0x00aa36 (   43574):         return fs.name                      # Expected: target_fs
+偏移 0x00aa78 (   43640):     elif test_input == "hello":
+偏移 0x00aa98 (   43672):         return fs.hello()                   # Expected: hello from target
+偏移 0x00aae2 (   43746):     elif test_input == "transaction":
+偏移 0x00ab08 (   43784):         return fs.transaction               # Expected: transaction_property
+偏移 0x00ab55 (   43861):     elif test_input == "class_name":
+偏移 0x00ab7a (   43898):         return fs.__class__.__name__        # Expected: CachedFS
+偏移 0x00abbb (   43963):     elif test_input == "run_tests":
+偏移 0x00abdf (   43999):         results = {
+偏移 0x00abf3 (   44019):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x00ac3f (   44095):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x00ac85 (   44165):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x00acc8 (   44232):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x00ad03 (   44291):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x00ad42 (   44354):         }
+偏移 0x00ad4c (   44364):         return results
+偏移 0x00ad63 (   44387):     else:
+偏移 0x00ad6d (   44397):         return f"unknown test input: {test_input}"
+偏移 0x00ada2 (   44450): if __name__ == "__main__":
+偏移 0x00adbd (   44477):     test_input = input().strip()  # Can input: protocol / fs_protocol / hello / run_tests
+偏移 0x00ae17 (   44567):     print(correct_function(test_input))
+偏移 0x00ae51 (   44625): h#X^
+偏移 0x00ae58 (   44632): def correct_function(test_input=None):
+偏移 0x00ae7f (   44671):     import inspect
+偏移 0x00ae93 (   44691):     class TargetFS:
+偏移 0x00aea7 (   44711):         protocol = "file"
+偏移 0x00aec2 (   44738):         def __init__(self):
+偏移 0x00aede (   44766):             self.name = "target_fs"
+偏移 0x00af03 (   44803):         def hello(self):
+偏移 0x00af1c (   44828):             return "hello from target"
+偏移 0x00af44 (   44868):     class CachedFS:
+偏移 0x00af58 (   44888):         protocol = "filecache"
+偏移 0x00af77 (   44919):         _cache = {}
+偏移 0x00af8b (   44939):         transaction_type = "cached"
+偏移 0x00afb0 (   44976):         @property
+偏移 0x00afc2 (   44994):         def transaction(self):
+偏移 0x00afe1 (   45025):             return "transaction_property"
+偏移 0x00b00c (   45068):         def __init__(self, fs):
+偏移 0x00b02c (   45100):             self.fs = fs
+偏移 0x00b045 (   45125):             self.local_name = "cached_fs"
+偏移 0x00b070 (   45168):         def hello(self):
+偏移 0x00b089 (   45193):             return self.fs.hello()
+偏移 0x00b0ad (   45229):         def load_cache(self):
+偏移 0x00b0cb (   45259):             return "load_cache_called"
+偏移 0x00b0f3 (   45299):         def open(self):
+偏移 0x00b10b (   45323):             return "open_called"
+偏移 0x00b12d (   45357):         def __getattribute__(self, item):
+偏移 0x00b157 (   45399):             if item in {
+偏移 0x00b170 (   45424):                 "load_cache",
+偏移 0x00b18e (   45454):                 "_open",
+偏移 0x00b1a7 (   45479):                 "save_cache",
+偏移 0x00b1c5 (   45509):                 "close_and_update",
+偏移 0x00b1e9 (   45545):                 "__init__",
+偏移 0x00b205 (   45573):                 "__getattribute__",
+偏移 0x00b229 (   45609):                 "__reduce__",
+偏移 0x00b247 (   45639):                 "_make_local_details",
+偏移 0x00b26e (   45678):                 "open",
+偏移 0x00b286 (   45702):                 "cat",
+偏移 0x00b29d (   45725):                 "cat_file",
+偏移 0x00b2b9 (   45753):                 "_cat_file",
+偏移 0x00b2d6 (   45782):                 "cat_ranges",
+偏移 0x00b2f4 (   45812):                 "_cat_ranges",
+偏移 0x00b313 (   45843):                 "get",
+偏移 0x00b32a (   45866):                 "read_block",
+偏移 0x00b348 (   45896):                 "tail",
+偏移 0x00b360 (   45920):                 "head",
+偏移 0x00b378 (   45944):                 "info",
+偏移 0x00b390 (   45968):                 "ls",
+偏移 0x00b3a6 (   45990):                 "exists",
+偏移 0x00b3c0 (   46016):                 "isfile",
+偏移 0x00b3da (   46042):                 "isdir",
+偏移 0x00b3f3 (   46067):                 "_check_file",
+偏移 0x00b412 (   46098):                 "_check_cache",
+偏移 0x00b432 (   46130):                 "_mkcache",
+偏移 0x00b44e (   46158):                 "clear_cache",
+偏移 0x00b46d (   46189):                 "clear_expired_cache",
+偏移 0x00b494 (   46228):                 "pop_from_cache",
+偏移 0x00b4b6 (   46262):                 "local_file",
+偏移 0x00b4d4 (   46292):                 "_paths_from_path",
+偏移 0x00b4f8 (   46328):                 "get_mapper",
+偏移 0x00b516 (   46358):                 "open_many",
+偏移 0x00b533 (   46387):                 "commit_many",
+偏移 0x00b552 (   46418):                 "hash_name",
+偏移 0x00b56f (   46447):                 "__hash__",
+偏移 0x00b58b (   46475):                 "__eq__",
+偏移 0x00b5a5 (   46501):                 "to_json",
+偏移 0x00b5c0 (   46528):                 "to_dict",
+偏移 0x00b5db (   46555):                 "cache_size",
+偏移 0x00b5f9 (   46585):                 "pipe_file",
+偏移 0x00b616 (   46614):                 "pipe",
+偏移 0x00b62e (   46638):                 "start_transaction",
+偏移 0x00b653 (   46675):                 "end_transaction",
+偏移 0x00b676 (   46710):             }:
+偏移 0x00b685 (   46725):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(*args, **kw)
+偏移 0x00b6e5 (   46821):             if item in ["__reduce_ex__"]:
+偏移 0x00b70f (   46863):                 raise AttributeError
+偏移 0x00b734 (   46900):             if item in ["transaction"]:
+偏移 0x00b75c (   46940):                 return type(self).transaction.__get__(self)
+偏移 0x00b798 (   47000):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x00b7db (   47067):                 return getattr(type(self), item)
+偏移 0x00b80c (   47116):             if item == "__class__":
+偏移 0x00b830 (   47152):                 return type(self)
+偏移 0x00b853 (   47187):             d = object.__getattribute__(self, "__dict__")
+偏移 0x00b88d (   47245):             fs = d.get("fs", None)
+偏移 0x00b8b1 (   47281):             if item in d:
+偏移 0x00b8cb (   47307):                 return d[item]
+偏移 0x00b8ea (   47338):             elif fs is not None:
+偏移 0x00b90b (   47371):                 if item in fs.__dict__:
+偏移 0x00b933 (   47411):                     return fs.__dict__[item]
+偏移 0x00b960 (   47456):                 cls = type(fs)
+偏移 0x00b97f (   47487):                 m = getattr(cls, item)
+偏移 0x00b9a6 (   47526):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x00b9f6 (   47606):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x00ba3b (   47675):                 ):
+偏移 0x00ba4e (   47694):                     return m.__get__(fs, cls)
+偏移 0x00ba7c (   47740):                 return m
+偏移 0x00ba95 (   47765):             else:
+偏移 0x00baa7 (   47783):                 return object.__getattribute__(self, item)
+偏移 0x00bae3 (   47843):     fs = CachedFS(TargetFS())
+偏移 0x00bb02 (   47874):     if test_input is None or test_input == "":
+偏移 0x00bb31 (   47921):         test_input = "protocol"
+偏移 0x00bb52 (   47954):     if test_input == "protocol":
+偏移 0x00bb73 (   47987):         return fs.protocol                  # Expected: filecache
+偏移 0x00bbb5 (   48053):     elif test_input == "fs_protocol":
+偏移 0x00bbdb (   48091):         return fs.fs.protocol               # Expected: file
+偏移 0x00bc18 (   48152):     elif test_input == "local_name":
+偏移 0x00bc3d (   48189):         return fs.local_name                # Expected: cached_fs
+偏移 0x00bc7f (   48255):     elif test_input == "target_name":
+偏移 0x00bca5 (   48293):         return fs.name                      # Expected: target_fs
+偏移 0x00bce7 (   48359):     elif test_input == "hello":
+偏移 0x00bd07 (   48391):         return fs.hello()                   # Expected: hello from target
+偏移 0x00bd51 (   48465):     elif test_input == "transaction":
+偏移 0x00bd77 (   48503):         return fs.transaction               # Expected: transaction_property
+偏移 0x00bdc4 (   48580):     elif test_input == "class_name":
+偏移 0x00bde9 (   48617):         return fs.__class__.__name__        # Expected: CachedFS
+偏移 0x00be2a (   48682):     elif test_input == "run_tests":
+偏移 0x00be4e (   48718):         results = {
+偏移 0x00be62 (   48738):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x00beae (   48814):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x00bef4 (   48884):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x00bf37 (   48951):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x00bf72 (   49010):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x00bfb1 (   49073):         }
+偏移 0x00bfbb (   49083):         return results
+偏移 0x00bfd2 (   49106):     else:
+偏移 0x00bfdc (   49116):         return f"unknown test input: {test_input}"
+偏移 0x00c011 (   49169): if __name__ == "__main__":
+偏移 0x00c02c (   49196):     test_input = input().strip()  # Can manually input: protocol / fs_protocol / hello / run_tests
+偏移 0x00c08f (   49295):     print(correct_function(test_input))
+偏移 0x00c0d0 (   49360): def correct_function(test_input=None):
+偏移 0x00c0f7 (   49399):     import inspect
+偏移 0x00c10b (   49419):     class TargetFS:
+偏移 0x00c11f (   49439):         protocol = "file"
+偏移 0x00c13a (   49466):         def __init__(self):
+偏移 0x00c156 (   49494):             self.name = "target_fs"
+偏移 0x00c17b (   49531):         def hello(self):
+偏移 0x00c194 (   49556):             return "hello from target"
+偏移 0x00c1bc (   49596):     class CachedFS:
+偏移 0x00c1d0 (   49616):         protocol = "filecache"
+偏移 0x00c1ef (   49647):         _cache = {}
+偏移 0x00c203 (   49667):         transaction_type = "cached"
+偏移 0x00c228 (   49704):         @property
+偏移 0x00c23a (   49722):         def transaction(self):
+偏移 0x00c259 (   49753):             return "transaction_property"
+偏移 0x00c284 (   49796):         def __init__(self, fs):
+偏移 0x00c2a4 (   49828):             self.fs = fs
+偏移 0x00c2bd (   49853):             self.local_name = "cached_fs"
+偏移 0x00c2e8 (   49896):         def load_cache(self):
+偏移 0x00c306 (   49926):             return "load_cache_called"
+偏移 0x00c32e (   49966):         def open(self):
+偏移 0x00c346 (   49990):             return "open_called"
+偏移 0x00c368 (   50024):         def __getattribute__(self, item):
+偏移 0x00c392 (   50066):             if item in {"_cache", "transaction_type", "protocol"}:
+偏移 0x00c3d5 (   50133):                 return getattr(type(self), item)
+偏移 0x00c406 (   50182):             if item in [
+偏移 0x00c41f (   50207):                 "load_cache",
+偏移 0x00c43d (   50237):                 "_open",
+偏移 0x00c456 (   50262):                 "save_cache",
+偏移 0x00c474 (   50292):                 "close_and_update",
+偏移 0x00c498 (   50328):                 "__init__",
+偏移 0x00c4b4 (   50356):                 "__getattribute__",
+偏移 0x00c4d8 (   50392):                 "__reduce__",
+偏移 0x00c4f6 (   50422):                 "_make_local_details",
+偏移 0x00c51d (   50461):                 "open",
+偏移 0x00c535 (   50485):                 "cat",
+偏移 0x00c54c (   50508):                 "cat_file",
+偏移 0x00c568 (   50536):                 "_cat_file",
+偏移 0x00c585 (   50565):                 "cat_ranges",
+偏移 0x00c5a3 (   50595):                 "_cat_ranges",
+偏移 0x00c5c2 (   50626):                 "get",
+偏移 0x00c5d9 (   50649):                 "read_block",
+偏移 0x00c5f7 (   50679):                 "tail",
+偏移 0x00c60f (   50703):                 "head",
+偏移 0x00c627 (   50727):                 "info",
+偏移 0x00c63f (   50751):                 "ls",
+偏移 0x00c655 (   50773):                 "exists",
+偏移 0x00c66f (   50799):                 "isfile",
+偏移 0x00c689 (   50825):                 "isdir",
+偏移 0x00c6a2 (   50850):                 "_check_file",
+偏移 0x00c6c1 (   50881):                 "_check_cache",
+偏移 0x00c6e1 (   50913):                 "_mkcache",
+偏移 0x00c6fd (   50941):                 "clear_cache",
+偏移 0x00c71c (   50972):                 "clear_expired_cache",
+偏移 0x00c743 (   51011):                 "pop_from_cache",
+偏移 0x00c765 (   51045):                 "local_file",
+偏移 0x00c783 (   51075):                 "_paths_from_path",
+偏移 0x00c7a7 (   51111):                 "get_mapper",
+偏移 0x00c7c5 (   51141):                 "open_many",
+偏移 0x00c7e2 (   51170):                 "commit_many",
+偏移 0x00c801 (   51201):                 "hash_name",
+偏移 0x00c81e (   51230):                 "__hash__",
+偏移 0x00c83a (   51258):                 "__eq__",
+偏移 0x00c854 (   51284):                 "to_json",
+偏移 0x00c86f (   51311):                 "to_dict",
+偏移 0x00c88a (   51338):                 "cache_size",
+偏移 0x00c8a8 (   51368):                 "pipe_file",
+偏移 0x00c8c5 (   51397):                 "pipe",
+偏移 0x00c8dd (   51421):                 "start_transaction",
+偏移 0x00c902 (   51458):                 "end_transaction",
+偏移 0x00c925 (   51493):             ]:
+偏移 0x00c934 (   51508):                 return lambda *args, **kw: getattr(type(self), item).__get__(self)(*args, **kw)
+偏移 0x00c994 (   51604):             if item in ["__reduce_ex__"]:
+偏移 0x00c9be (   51646):                 raise AttributeError
+偏移 0x00c9e3 (   51683):             if item in ["transaction"]:
+偏移 0x00ca0b (   51723):                 return type(self).transaction.__get__(self)
+偏移 0x00ca47 (   51783):             if item == "__class__":
+偏移 0x00ca6b (   51819):                 return type(self)
+偏移 0x00ca8e (   51854):             d = object.__getattribute__(self, "__dict__")
+偏移 0x00cac8 (   51912):             fs = d.get("fs", None)
+偏移 0x00caec (   51948):             if item in d:
+偏移 0x00cb06 (   51974):                 return d[item]
+偏移 0x00cb25 (   52005):             elif fs is not None:
+偏移 0x00cb46 (   52038):                 if item in fs.__dict__:
+偏移 0x00cb6e (   52078):                     return fs.__dict__[item]
+偏移 0x00cb9b (   52123):                 cls = type(fs)
+偏移 0x00cbba (   52154):                 m = getattr(cls, item)
+偏移 0x00cbe1 (   52193):                 if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+偏移 0x00cc31 (   52273):                     not hasattr(m, "__self__") or m.__self__ is None
+偏移 0x00cc76 (   52342):                 ):
+偏移 0x00cc89 (   52361):                     return m.__get__(fs, cls)
+偏移 0x00ccb7 (   52407):                 return m
+偏移 0x00ccd0 (   52432):             else:
+偏移 0x00cce2 (   52450):                 return object.__getattribute__(self, item)
+偏移 0x00cd1e (   52510):     fs = CachedFS(TargetFS())
+偏移 0x00cd3d (   52541):     if test_input is None or test_input == "":
+偏移 0x00cd6c (   52588):         test_input = "protocol"
+偏移 0x00cd8d (   52621):     if test_input == "protocol":
+偏移 0x00cdae (   52654):         return fs.protocol
+偏移 0x00cdc9 (   52681):     elif test_input == "fs_protocol":
+偏移 0x00cdef (   52719):         return fs.fs.protocol
+偏移 0x00ce0d (   52749):     elif test_input == "local_name":
+偏移 0x00ce32 (   52786):         return fs.local_name
+偏移 0x00ce4f (   52815):     elif test_input == "target_name":
+偏移 0x00ce75 (   52853):         return fs.name
+偏移 0x00ce8c (   52876):     elif test_input == "hello":
+偏移 0x00ceac (   52908):         return fs.hello()
+偏移 0x00cec6 (   52934):     elif test_input == "transaction":
+偏移 0x00ceec (   52972):         return fs.transaction
+偏移 0x00cf0a (   53002):     elif test_input == "class_name":
+偏移 0x00cf2f (   53039):         return fs.__class__.__name__
+偏移 0x00cf54 (   53076):     elif test_input == "run_tests":
+偏移 0x00cf78 (   53112):         results = {
+偏移 0x00cf8c (   53132):             "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+偏移 0x00cfd8 (   53208):             "target_protocol_still_exists": fs.fs.protocol == "file",
+偏移 0x00d01e (   53278):             "delegated_method": fs.hello() == "hello from target",
+偏移 0x00d061 (   53345):             "instance_attr": fs.local_name == "cached_fs",
+偏移 0x00d09c (   53404):             "delegated_instance_attr": fs.name == "target_fs",
+偏移 0x00d0db (   53467):         }
+偏移 0x00d0e5 (   53477):         return results
+偏移 0x00d0fc (   53500):     else:
+偏移 0x00d106 (   53510):         return f"unknown test input: {test_input}"
+偏移 0x00d13b (   53563): if __name__ == "__main__":
+偏移 0x00d156 (   53590):     test_input = input().strip()
+偏移 0x00d177 (   53623):     print(correct_function(test_input))
+偏移 0x00d1a3 (   53667): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 11 个字符串
+  长度   5: 1 个字符串
+  长度   6: 1 个字符串
+  长度   7: 2 个字符串
+  长度   8: 3 个字符串
+  长度   9: 26 个字符串
+  长度  10: 3 个字符串
+  长度  11: 7 个字符串
+  长度  13: 3 个字符串
+  长度  14: 11 个字符串
+  长度  15: 3 个字符串
+  长度  17: 29 个字符串
+  长度  18: 23 个字符串
+  长度  19: 45 个字符串
+  长度  21: 14 个字符串
+  长度  22: 41 个字符串
+  长度  23: 67 个字符串
+  长度  24: 68 个字符串
+  长度  25: 58 个字符串
+  长度  26: 36 个字符串
+  长度  27: 56 个字符串
+  长度  28: 49 个字符串
+  长度  29: 116 个字符串
+  长度  30: 89 个字符串
+  长度  31: 51 个字符串
+  长度  32: 37 个字符串
+  长度  33: 23 个字符串
+  长度  34: 26 个字符串
+  长度  35: 78 个字符串
+  长度  36: 47 个字符串
+  长度  37: 34 个字符串
+  长度  38: 66 个字符串
+  长度  39: 34 个字符串
+  长度  40: 1 个字符串
+  长度  41: 44 个字符串
+  长度  43: 2 个字符串
+  长度  44: 12 个字符串
+  长度  45: 12 个字符串
+  长度  46: 11 个字符串
+  长度  48: 11 个字符串
+  长度  49: 1 个字符串
+  长度  50: 11 个字符串
+  长度  52: 1 个字符串
+  长度  54: 2 个字符串
+  长度  57: 11 个字符串
+  长度  58: 23 个字符串
+  长度  59: 15 个字符串
+  长度  60: 7 个字符串
+  长度  62: 11 个字符串
+  长度  64: 7 个字符串
+  长度  65: 22 个字符串
+  长度  66: 22 个字符串
+  长度  67: 1 个字符串
+  长度  68: 11 个字符串
+  长度  69: 11 个字符串
+  长度  70: 1 个字符串
+  长度  73: 7 个字符串
+  长度  75: 11 个字符串
+  长度  76: 7 个字符串
+  长度  77: 1 个字符串
+  长度  78: 1 个字符串
+  长度  79: 13 个字符串
+  长度  82: 1 个字符串
+  长度  83: 7 个字符串
+  长度  85: 1 个字符串
+  长度  89: 6 个字符串
+  长度  91: 1 个字符串
+  长度  95: 5 个字符串
+  长度  98: 3 个字符串
+  长度 115: 1 个字符串
+  长度 126: 1 个字符串
+  长度 146: 1 个字符串
+  长度 158: 1 个字符串
+  长度 352: 1 个字符串
+
+最长字符串 (长度 352):
+  偏移: 0x0000ec
+  内容: In the implementation of `cached filesystem`, `protocol` is a class attribute, not in the instance's `__dict__`. Previously, when forwarding attributes via `__getattribute__`, if class attributes were...
+
+包含关键词的字符串:
+
+  关键词 'main' (12 个):
+    This test mainly illustrates the transaction behavior background of the cached filesystem, but the core fix is ​​the preservation of the `protocol` attribute.
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 2 个
+
+  关键词 'func' (37 个):
+    difftrust.core.function
+    Function
+    To facilitate independent execution, the correct code needs to be organized into a separate function, independent of other modules in the project.
+    This function should:
+    def correct_function(test_input=None):
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+        print(correct_function(test_input))
+    def correct_function(test_input=None):
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+        print(correct_function(test_input))
+    ... 还有 27 个
+
+  关键词 'error' (11 个):
+                    raise AttributeError
+                    raise AttributeError
+                    raise AttributeError
+                    raise AttributeError
+                    raise AttributeError
+                    raise AttributeError
+                    raise AttributeError
+                    raise AttributeError
+                    raise AttributeError
+                    raise AttributeError
+    ... 还有 1 个
+
+  关键词 'data' (11 个):
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+    ... 还有 1 个
+
+  关键词 'code' (2 个):
+    To facilitate independent execution, the correct code needs to be organized into a separate function, independent of other modules in the project.
+    code
+
+  关键词 'file' (143 个):
+    In the implementation of `cached filesystem`, `protocol` is a class attribute, not in the instance's `__dict__`. Previously, when forwarding attributes via `__getattribute__`, if class attributes weren't processed first, the underlying target filesystem's protocol would be incorrectly returned, causing the cached filesystem's own protocol to be lost.
+    It is necessary to ensure that the `cached filesystem`'s protocol is correctly preserved.
+    When accessing the `protocol` attribute of a wrapped `cached filesystem` instance;
+    The protocol from the `cached filesystem`'s own class should be returned first;
+    The underlying target filesystem's protocol should not be incorrectly returned.
+    fs = fsspec.filesystem("filecache", target_protocol="file")
+    assert fs.protocol == "filecache"`
+    `fs.protocol` must return "filecache", not the underlying "file".
+    fs.pipe("myfile", b"1") 
+    fs.pipe("otherfile", b"2") 
+    ... 还有 133 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_040

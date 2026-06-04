@@ -1,0 +1,1 @@
+FAIL: Config version mssing

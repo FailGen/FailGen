@@ -1,0 +1,74 @@
+from collections import OrderedDict
+import numpy as np
+
+class MockPyStan3Fit:
+  """模拟 PyStan3 fit 对象，仅保留本函数所需的接口。"""
+  def __init__(self, param_names, dims, draws, num_chains):
+    self.param_names = param_names
+    self.dims = dims                 # 每个参数的维度元组
+    self._draws = draws               # 形状 (n_params, n_samples, n_chains)
+    self.num_chains = num_chains
+    self._param_idx = {name: i for i, name in enumerate(param_names)}
+
+  def _parameter_indexes(self, var):
+    return self._param_idx[var]
+
+
+def get_draws_stan3(fit, model=None, variables=None, ignore=None, dtypes=None):
+  """从 PyStan3 fit 提取采样（独立可运行版本，含 ignore 修复）。"""
+  if ignore is None:
+    ignore = []
+  if dtypes is None:
+    dtypes = {}
+  # 本独立实现省略 model 相关的 dtypes 推导，直接使用传入值
+
+  if variables is None:
+    variables = fit.param_names
+  elif isinstance(variables, str):
+    variables = [variables]
+  variables = list(variables)
+
+  data = OrderedDict()
+  for var in variables:
+    if var in ignore:                # ★ 修复：跳过忽略变量
+      continue
+    if var in data:
+      continue
+    dtype = dtypes.get(var, None)
+
+    idx = fit.param_names.index(var)
+    # 构造目标形状：参数自身维度 + (-1, fit.num_chains)
+    new_shape = (*fit.dims[idx], -1, fit.num_chains)
+    if 0 in new_shape:
+      continue
+    values = fit._draws[fit._parameter_indexes(var), :]
+    values = values.reshape(new_shape, order="F")
+    values = np.moveaxis(values, [-2, -1], [1, 0])   # 调整为 (chain, draw, *dims)
+    if dtype:
+      values = values.astype(dtype)
+    data[var] = values
+  return data
+
+
+if __name__ == "__main__":
+  # 测试输入：构造一个模拟 fit，包含两个标量参数（dims 为空，避免 reshape 失败）
+  param_names = ["theta", "~log_lik"]
+  dims = [(), ()]                   # 均为标量
+  n_samples = 10
+  n_chains = 2
+  # 随机数据，形状为 (参数个数, 样本数, 链数)
+  draws = np.random.randn(len(param_names), n_samples, n_chains)
+  fit = MockPyStan3Fit(param_names, dims, draws, n_chains)
+
+  print("可用变量:", param_names)
+  user_input = input("请输入要忽略的变量名，多个用逗号分隔（例如 theta 或 ~log_lik）：")
+  ignore = [v.strip() for v in user_input.split(",") if v.strip()]
+
+  result = get_draws_stan3(fit, ignore=ignore)
+  print("\n提取结果中的变量:", list(result.keys()))
+  for name, arr in result.items():
+    print(f"  {name} shape: {arr.shape}")
+  # 简单验证
+  for name in ignore:
+    assert name not in result, f"错误：已忽略的变量 '{name}' 仍被提取。"
+  print("\n忽略功能验证通过。")

@@ -1,0 +1,2588 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_064
+文件大小: 52405 字节
+提取的字符串数量: 1211
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+conan/cli/commands/list.py
+signature
+None
+description
+Requirement Title: Use * as default for conan list when no arguments are given.
+Goal:
+When executing the `list` command without passing either `pattern` or `graph`, use `*` as the default query pattern.
+Key Behaviors:
+If both `pattern` and `graph` are `None`, automatically assign `pattern = "*"`. If `graph` is specified, `pattern` cannot be specified simultaneously.
+`--graph-recipes` and `--graph-binaries` must depend on `--graph`.
+If not in binary mode (pattern does not contain `:*`), the following cannot be used:
+`--package-query`
+`--filter-profile`
+`--filter-settings`
+`--filter-options`
+If `--remote` and `--cache` are not specified, only the local cache is queried by default.
+If `--remote="*"` is specified, in a simplified scenario where no remote is available, the following error should occur:
+ERROR: Remotes for pattern '*' can't be found
+If `--remote remote1 --cache` is also specified, the following error should occur if the remote does not exist:
+ERROR: Remote 'remote1' can't be found or is disabled
+Test scenarios compiled based on the test code:
+`list` should be equivalent to the default `pattern="*"`. Output includes: Found 0 pkg/version
+`list -c`. Output includes: Found 0 pkg/version
+`list -r="*"`. Error: ERROR: Remotes for pattern '*' can't be found
+`list --remote remote1 --cache`. Error: ERROR: Remote 'remote1' can't be found or is disabled
+`list * --graph=myjson`. Error: ERROR: Cannot define both the pattern and the graph json file
+`list * --graph-binaries=x`. Error: ERROR: --graph-recipes and --graph-binaries require a --graph input
+list * --graph-recipes=x
+Error: ERROR: --graph-recipes and --graph-binaries require a --graph input
+list * -p os=Linux
+Error: ERROR: --package-query and --filter-xxx can only be done for binaries, a 'pkgname/version:*' pattern is necessary
+Test code summary:
+test_default_pattern
+test_query_param
+test_graph_file_error
+The core of this problem is the default pattern logic, so the relevant parameter validation logic is minimized and implemented as a standalone single-function version.
+canonical_solution
+def correct_function(test_input=None):
+    """
+    独立可运行函数，模拟 conan list 的核心逻辑。
+ conan list 
+    必须保留：
+        args.pattern = "*"  # All packages
+    """
+    import shlex
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    cmd = (test_input or "").strip()
+    tokens = shlex.split(cmd)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    # 这段逻辑不能丢
+    if args.pattern is None and args.graph is None:
+        args.pattern = "*"  # All packages
+    if args.graph:
+        if args.pattern:
+            return "ERROR: Cannot define both the pattern and the graph json file"
+        if args.lru:
+            return "ERROR: Cannot define lru when loading a graph json file"
+        if args.filter_profile or args.filter_settings or args.filter_options:
+            return "ERROR: Filtering binaries cannot be done when loading a graph json file"
+    if (args.graph_recipes or args.graph_binaries) and not args.graph:
+        return "ERROR: --graph-recipes and --graph-binaries require a --graph input"
+    if args.remote and args.lru:
+        return "ERROR: '--lru' cannot be used in remotes, only in cache"
+    is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+    if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                  args.filter_settings or args.filter_options):
+        return ("ERROR: --package-query and --filter-xxx can only be done for binaries, "
+                "a 'pkgname/version:*' pattern is necessary")
+    if args.remote:
+        if args.remote == ["*"]:
+            return "ERROR: Remotes for pattern '*' can't be found"
+        return "ERROR: Remote '{}' can't be found or is disabled".format(args.remote[0])
+    return "Found 0 pkg/version matching pattern '{}'".format(args.pattern)
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+    # 可手工调试输入：
+    # 1) 直接回车
+    #
+    # 2) -c
+    #
+    # 3) -r="*"
+    #
+    # 4) --remote remote1 --cache
+    #
+    # 5) * --graph=myjson
+    #
+    # 6) * --graph-binaries=x
+    #
+    # 7) * --graph-recipes=x
+    #
+    # 8) * -p os=Linux
+task_id
+Task_064
+test_cases
+-r="*
+--remote remote1 --cache
+* --graph=myjson
+* --graph-binaries=x
+* --graph-recipes=x
+* -p os=Linux
+imports
+constraints
+additional_information
+code
+import shlex
+class ConanException(Exception):
+    pass
+def main():
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    cmd = input().strip()
+    tokens = shlex.split(cmd)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    try:
+        # Default pattern logic
+        if args.pattern is None and args.graph is None:
+            args.pattern = "*"
+        if args.graph:
+            if args.pattern:
+                raise ConanException("Cannot define both the pattern and the graph json file")
+            if args.lru:
+                raise ConanException("Cannot define lru when loading a graph json file")
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+        if (args.graph_recipes or args.graph_binaries) and not args.graph:
+            raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+        if args.remote and args.lru:
+            raise ConanException("'--lru' cannot be used in remotes, only in cache")
+        is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+        if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                    args.filter_settings or args.filter_options):
+            raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+                               "a 'pkgname/version:*' pattern is necessary")
+        if args.remote:
+            if args.remote == ["*"]:
+                raise ConanException("Remotes for pattern '*' can't be found")
+            raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+        print(f"Found 0 pkg/version matching pattern '{args.pattern}'")
+    except ConanException as e:
+        print(f"ERROR: {str(e)}")
+if __name__ == "__main__":
+    main()
+h+Xs
+import shlex
+class ConanException(Exception):
+    pass
+def main():
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    cmd = input().strip()
+    tokens = shlex.split(cmd)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    try:
+        # Default pattern logic
+        if args.pattern is None and args.graph is None:
+            args.pattern = "*"
+        if args.graph:
+            if args.pattern:
+                raise ConanException("Cannot define both the pattern and the graph json file")
+            if args.lru:
+                raise ConanException("Cannot define lru when loading a graph json file")
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+        if (args.graph_recipes or args.graph_binaries) and not args.graph:
+            raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+        if args.remote and args.lru:
+            raise ConanException("'--lru' cannot be used in remotes, only in cache")
+        is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+        if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                    args.filter_settings or args.filter_options):
+            raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+                               "a 'pkgname/version:*' pattern is necessary")
+        if args.remote:
+            if args.remote == ["*"]:
+                raise ConanException("Remotes for pattern '*' can't be found")
+            raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+        print(f"Found 0 pkg/version matching pattern '{args.pattern}'")
+    except ConanException as e:
+        print(f"ERROR: {str(e)}")
+if __name__ == "__main__":
+    main()
+import shlex
+class ConanException(Exception):
+    pass
+def main():
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    cmd = input().strip()
+    tokens = shlex.split(cmd)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    try:
+        # Default pattern logic
+        if args.pattern is None and args.graph is None:
+            args.pattern = "*"
+        if args.graph:
+            if args.pattern:
+                raise ConanException("Cannot define both the pattern and the graph json file")
+            if args.lru:
+                raise ConanException("Cannot define lru when loading a graph json file")
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+        if (args.graph_recipes or args.graph_binaries) and not args.graph:
+            raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+        if args.remote and args.lru:
+            raise ConanException("'--lru' cannot be used in remotes, only in cache")
+        is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+        if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                    args.filter_settings or args.filter_options):
+            raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+                               "a 'pkgname/version:*' pattern is necessary")
+        if args.remote:
+            if args.remote == ["*"]:
+                raise ConanException("Remotes for pattern '*' can't be found")
+            raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+        return "Found 0 pkg/version matching pattern '{}'".format(args.pattern)
+    except ConanException as e:
+        return "ERROR: {}".format(str(e))
+if __name__ == "__main__":
+    print(main())
+import shlex
+class ConanException(Exception):
+    pass
+def main():
+    test_input = input().strip()
+    
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    tokens = shlex.split(test_input)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    try:
+        # Default pattern logic
+        if args.pattern is None and args.graph is None:
+            args.pattern = "*"
+        if args.graph:
+            if args.pattern:
+                raise ConanException("Cannot define both the pattern and the graph json file")
+            if args.lru:
+                raise ConanException("Cannot define lru when loading a graph json file")
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+        if (args.graph_recipes or args.graph_binaries) and not args.graph:
+            raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+        if args.remote and args.lru:
+            raise ConanException("'--lru' cannot be used in remotes, only in cache")
+        is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+        if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                    args.filter_settings or args.filter_options):
+            raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+                               "a 'pkgname/version:*' pattern is necessary")
+        if args.remote:
+            if args.remote == ["*"]:
+                raise ConanException("Remotes for pattern '*' can't be found")
+            raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+        print("Found 0 pkg/version matching pattern '{}'".format(args.pattern))
+    except ConanException as e:
+        print("ERROR: {}".format(str(e)))
+if __name__ == "__main__":
+    main()
+import shlex
+class ConanException(Exception):
+    pass
+def main():
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    cmd = input().strip()
+    tokens = shlex.split(cmd)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    try:
+        # Default pattern logic
+        if args.pattern is None and args.graph is None:
+            args.pattern = "*"
+        if args.graph:
+            if args.pattern:
+                raise ConanException("Cannot define both the pattern and the graph json file")
+            if args.lru:
+                raise ConanException("Cannot define lru when loading a graph json file")
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+        if (args.graph_recipes or args.graph_binaries) and not args.graph:
+            raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+        if args.remote and args.lru:
+            raise ConanException("'--lru' cannot be used in remotes, only in cache")
+        is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+        if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                    args.filter_settings or args.filter_options):
+            raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+                               "a 'pkgname/version:*' pattern is necessary")
+        if args.remote:
+            if args.remote == ["*"]:
+                raise ConanException("Remotes for pattern '*' can't be found")
+            raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+        print("Found 0 pkg/version matching pattern '{}'".format(args.pattern))
+    except ConanException as e:
+        print("ERROR: {}".format(str(e)))
+if __name__ == "__main__":
+    main()
+import shlex
+class ConanException(Exception):
+    pass
+def main():
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    cmd = input().strip()
+    tokens = shlex.split(cmd)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    try:
+        # Default pattern logic
+        if args.pattern is None and args.graph is None:
+            args.pattern = "*"
+        if args.graph:
+            if args.pattern:
+                raise ConanException("Cannot define both the pattern and the graph json file")
+            if args.lru:
+                raise ConanException("Cannot define lru when loading a graph json file")
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+        if (args.graph_recipes or args.graph_binaries) and not args.graph:
+            raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+        if args.remote and args.lru:
+            raise ConanException("'--lru' cannot be used in remotes, only in cache")
+        is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+        if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                    args.filter_settings or args.filter_options):
+            raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+                               "a 'pkgname/version:*' pattern is necessary")
+        if args.remote:
+            if args.remote == ["*"]:
+                raise ConanException("Remotes for pattern '*' can't be found")
+            raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+        return "Found 0 pkg/version matching pattern '{}'".format(args.pattern)
+    except ConanException as e:
+        return "ERROR: {}".format(str(e))
+if __name__ == "__main__":
+    print(main())
+import shlex
+class ConanException(Exception):
+    pass
+def main():
+    test_input = input().strip()
+    
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    tokens = shlex.split(test_input)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    try:
+        # Default pattern logic
+        if args.pattern is None and args.graph is None:
+            args.pattern = "*"
+        if args.graph:
+            if args.pattern:
+                raise ConanException("Cannot define both the pattern and the graph json file")
+            if args.lru:
+                raise ConanException("Cannot define lru when loading a graph json file")
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+        if (args.graph_recipes or args.graph_binaries) and not args.graph:
+            raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+        if args.remote and args.lru:
+            raise ConanException("'--lru' cannot be used in remotes, only in cache")
+        is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+        if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                    args.filter_settings or args.filter_options):
+            raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+                               "a 'pkgname/version:*' pattern is necessary")
+        if args.remote:
+            if args.remote == ["*"]:
+                raise ConanException("Remotes for pattern '*' can't be found")
+            raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+        print(f"Found 0 pkg/version matching pattern '{args.pattern}'")
+    except ConanException as e:
+        print(f"ERROR: {str(e)}")
+if __name__ == "__main__":
+    main()
+import shlex
+class ConanException(Exception):
+    pass
+def main():
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    cmd = input().strip()
+    tokens = shlex.split(cmd)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    try:
+        # Default pattern logic
+        if args.pattern is None and args.graph is None:
+            args.pattern = "*"
+        if args.graph:
+            if args.pattern:
+                raise ConanException("Cannot define both the pattern and the graph json file")
+            if args.lru:
+                raise ConanException("Cannot define lru when loading a graph json file")
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+        if (args.graph_recipes or args.graph_binaries) and not args.graph:
+            raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+        if args.remote and args.lru:
+            raise ConanException("'--lru' cannot be used in remotes, only in cache")
+        is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+        if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                    args.filter_settings or args.filter_options):
+            raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+                               "a 'pkgname/version:*' pattern is necessary")
+        if args.remote:
+            if args.remote == ["*"]:
+                raise ConanException("Remotes for pattern '*' can't be found")
+            raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+        print("Found 0 pkg/version matching pattern '{}'".format(args.pattern))
+    except ConanException as e:
+        print("ERROR: {}".format(str(e)))
+if __name__ == "__main__":
+    main()
+import shlex
+class ConanException(Exception):
+    pass
+def main():
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    cmd = input().strip()
+    tokens = shlex.split(cmd)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    try:
+        # Default pattern logic
+        if args.pattern is None and args.graph is None:
+            args.pattern = "*"
+        if args.graph:
+            if args.pattern:
+                raise ConanException("Cannot define both the pattern and the graph json file")
+            if args.lru:
+                raise ConanException("Cannot define lru when loading a graph json file")
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+        if (args.graph_recipes or args.graph_binaries) and not args.graph:
+            raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+        if args.remote and args.lru:
+            raise ConanException("'--lru' cannot be used in remotes, only in cache")
+        is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+        if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                    args.filter_settings or args.filter_options):
+            raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+                               "a 'pkgname/version:*' pattern is necessary")
+        if args.remote:
+            if args.remote == ["*"]:
+                raise ConanException("Remotes for pattern '*' can't be found")
+            raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+        print("Found 0 pkg/version matching pattern '{}'".format(args.pattern))
+    except ConanException as e:
+        print("ERROR: {}".format(str(e)))
+if __name__ == "__main__":
+    main()
+import shlex
+class ConanException(Exception):
+    pass
+def main():
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+    args = Args()
+    cmd = input().strip()
+    tokens = shlex.split(cmd)
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+        elif t in ("-c", "--cache"):
+            args.cache = True
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+        i += 1
+    try:
+        # Default pattern logic
+        if args.pattern is None and args.graph is None:
+            args.pattern = "*"
+        if args.graph:
+            if args.pattern:
+                raise ConanException("Cannot define both the pattern and the graph json file")
+            if args.lru:
+                raise ConanException("Cannot define lru when loading a graph json file")
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+        if (args.graph_recipes or args.graph_binaries) and not args.graph:
+            raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+        if args.remote and args.lru:
+            raise ConanException("'--lru' cannot be used in remotes, only in cache")
+        is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+        if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                    args.filter_settings or args.filter_options):
+            raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+                               "a 'pkgname/version:*' pattern is necessary")
+        if args.remote:
+            if args.remote == ["*"]:
+                raise ConanException("Remotes for pattern '*' can't be found")
+            raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+        print("Found 0 pkg/version matching pattern '{}'".format(args.pattern))
+    except ConanException as e:
+        print("ERROR: {}".format(str(e)))
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): conan/cli/commands/list.py
+偏移 0x00009f (     159): signature
+偏移 0x0000ab (     171): None
+偏移 0x0000b2 (     178): description
+偏移 0x0000c3 (     195): Requirement Title: Use * as default for conan list when no arguments are given.
+偏移 0x000114 (     276): Goal:
+偏移 0x00011b (     283): When executing the `list` command without passing either `pattern` or `graph`, use `*` as the default query pattern.
+偏移 0x000191 (     401): Key Behaviors:
+偏移 0x0001a1 (     417): If both `pattern` and `graph` are `None`, automatically assign `pattern = "*"`. If `graph` is specified, `pattern` cannot be specified simultaneously.
+偏移 0x000239 (     569): `--graph-recipes` and `--graph-binaries` must depend on `--graph`.
+偏移 0x00027d (     637): If not in binary mode (pattern does not contain `:*`), the following cannot be used:
+偏移 0x0002d3 (     723): `--package-query`
+偏移 0x0002e6 (     742): `--filter-profile`
+偏移 0x0002fa (     762): `--filter-settings`
+偏移 0x00030f (     783): `--filter-options`
+偏移 0x000323 (     803): If `--remote` and `--cache` are not specified, only the local cache is queried by default.
+偏移 0x00037f (     895): If `--remote="*"` is specified, in a simplified scenario where no remote is available, the following error should occur:
+偏移 0x0003f9 (    1017): ERROR: Remotes for pattern '*' can't be found
+偏移 0x000428 (    1064): If `--remote remote1 --cache` is also specified, the following error should occur if the remote does not exist:
+偏移 0x000499 (    1177): ERROR: Remote 'remote1' can't be found or is disabled
+偏移 0x0004d0 (    1232): Test scenarios compiled based on the test code:
+偏移 0x000501 (    1281): `list` should be equivalent to the default `pattern="*"`. Output includes: Found 0 pkg/version
+偏移 0x000561 (    1377): `list -c`. Output includes: Found 0 pkg/version
+偏移 0x000592 (    1426): `list -r="*"`. Error: ERROR: Remotes for pattern '*' can't be found
+偏移 0x0005d7 (    1495): `list --remote remote1 --cache`. Error: ERROR: Remote 'remote1' can't be found or is disabled
+偏移 0x000636 (    1590): `list * --graph=myjson`. Error: ERROR: Cannot define both the pattern and the graph json file
+偏移 0x000695 (    1685): `list * --graph-binaries=x`. Error: ERROR: --graph-recipes and --graph-binaries require a --graph input
+偏移 0x0006fd (    1789): list * --graph-recipes=x
+偏移 0x000716 (    1814): Error: ERROR: --graph-recipes and --graph-binaries require a --graph input
+偏移 0x000761 (    1889): list * -p os=Linux
+偏移 0x000774 (    1908): Error: ERROR: --package-query and --filter-xxx can only be done for binaries, a 'pkgname/version:*' pattern is necessary
+偏移 0x0007ed (    2029): Test code summary:
+偏移 0x000801 (    2049): test_default_pattern
+偏移 0x000816 (    2070): test_query_param
+偏移 0x000827 (    2087): test_graph_file_error
+偏移 0x00083d (    2109): The core of this problem is the default pattern logic, so the relevant parameter validation logic is minimized and implemented as a standalone single-function version.
+偏移 0x0008e7 (    2279): canonical_solution
+偏移 0x0008ff (    2303): def correct_function(test_input=None):
+偏移 0x000926 (    2342):     """
+偏移 0x00092e (    2350):     独立可运行函数，模拟 conan list 的核心逻辑。
+偏移 0x000950 (    2384):  conan list 
+偏移 0x00096f (    2415):     必须保留：
+偏移 0x000983 (    2435):         args.pattern = "*"  # All packages
+偏移 0x0009ae (    2478):     """
+偏移 0x0009b7 (    2487):     import shlex
+偏移 0x0009c9 (    2505):     class Args:
+偏移 0x0009d9 (    2521):         def __init__(self):
+偏移 0x0009f5 (    2549):             self.pattern = None
+偏移 0x000a15 (    2581):             self.package_query = None
+偏移 0x000a3b (    2619):             self.filter_profile = []
+偏移 0x000a60 (    2656):             self.filter_settings = []
+偏移 0x000a86 (    2694):             self.filter_options = []
+偏移 0x000aab (    2731):             self.remote = []
+偏移 0x000ac8 (    2760):             self.cache = False
+偏移 0x000ae7 (    2791):             self.graph = None
+偏移 0x000b05 (    2821):             self.graph_binaries = []
+偏移 0x000b2a (    2858):             self.graph_recipes = []
+偏移 0x000b4e (    2894):             self.lru = None
+偏移 0x000b6b (    2923):     args = Args()
+偏移 0x000b7e (    2942):     cmd = (test_input or "").strip()
+偏移 0x000ba3 (    2979):     tokens = shlex.split(cmd)
+偏移 0x000bc2 (    3010):     i = 0
+偏移 0x000bcc (    3020):     while i < len(tokens):
+偏移 0x000be7 (    3047):         t = tokens[i]
+偏移 0x000bfe (    3070):         if not t.startswith("-") and args.pattern is None:
+偏移 0x000c39 (    3129):             args.pattern = t
+偏移 0x000c57 (    3159):         elif t in ("-p", "--package-query"):
+偏移 0x000c84 (    3204):             if i + 1 < len(tokens):
+偏移 0x000ca8 (    3240):                 args.package_query = tokens[i + 1]
+偏移 0x000cdb (    3291):                 i += 1
+偏移 0x000cf3 (    3315):         elif t in ("-fp", "--filter-profile"):
+偏移 0x000d22 (    3362):             if i + 1 < len(tokens):
+偏移 0x000d46 (    3398):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x000d80 (    3456):                 i += 1
+偏移 0x000d98 (    3480):         elif t in ("-fs", "--filter-settings"):
+偏移 0x000dc8 (    3528):             if i + 1 < len(tokens):
+偏移 0x000dec (    3564):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x000e27 (    3623):                 i += 1
+偏移 0x000e3f (    3647):         elif t in ("-fo", "--filter-options"):
+偏移 0x000e6e (    3694):             if i + 1 < len(tokens):
+偏移 0x000e92 (    3730):                 args.filter_options.append(tokens[i + 1])
+偏移 0x000ecc (    3788):                 i += 1
+偏移 0x000ee4 (    3812):         elif t in ("-r", "--remote"):
+偏移 0x000f0a (    3850):             if i + 1 < len(tokens):
+偏移 0x000f2e (    3886):                 args.remote.append(tokens[i + 1])
+偏移 0x000f60 (    3936):                 i += 1
+偏移 0x000f77 (    3959):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x000fb6 (    4022):             args.remote.append(t.split("=", 1)[1])
+偏移 0x000fea (    4074):         elif t in ("-c", "--cache"):
+偏移 0x00100f (    4111):             args.cache = True
+偏移 0x00102e (    4142):         elif t in ("-g", "--graph"):
+偏移 0x001053 (    4179):             if i + 1 < len(tokens):
+偏移 0x001077 (    4215):                 args.graph = tokens[i + 1]
+偏移 0x0010a2 (    4258):                 i += 1
+偏移 0x0010b9 (    4281):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x0010f7 (    4343):             args.graph = t.split("=", 1)[1]
+偏移 0x001124 (    4388):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x001153 (    4435):             if i + 1 < len(tokens):
+偏移 0x001177 (    4471):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x0011b1 (    4529):                 i += 1
+偏移 0x0011c8 (    4552):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x001210 (    4624):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x00124c (    4684):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x00127a (    4730):             if i + 1 < len(tokens):
+偏移 0x00129e (    4766):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x0012d7 (    4823):                 i += 1
+偏移 0x0012ee (    4846):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x001335 (    4917):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x001370 (    4976):         elif t == "--lru":
+偏移 0x00138b (    5003):             if i + 1 < len(tokens):
+偏移 0x0013af (    5039):                 args.lru = tokens[i + 1]
+偏移 0x0013d8 (    5080):                 i += 1
+偏移 0x0013ef (    5103):         elif t.startswith("--lru="):
+偏移 0x001414 (    5140):             args.lru = t.split("=", 1)[1]
+偏移 0x00143f (    5183):         i += 1
+偏移 0x00144f (    5199):     # 这段逻辑不能丢
+偏移 0x00146b (    5227):     if args.pattern is None and args.graph is None:
+偏移 0x00149f (    5279):         args.pattern = "*"  # All packages
+偏移 0x0014cb (    5323):     if args.graph:
+偏移 0x0014de (    5342):         if args.pattern:
+偏移 0x0014f7 (    5367):             return "ERROR: Cannot define both the pattern and the graph json file"
+偏移 0x00154a (    5450):         if args.lru:
+偏移 0x00155f (    5471):             return "ERROR: Cannot define lru when loading a graph json file"
+偏移 0x0015ac (    5548):         if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x0015fb (    5627):             return "ERROR: Filtering binaries cannot be done when loading a graph json file"
+偏移 0x001659 (    5721):     if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x0016a0 (    5792):         return "ERROR: --graph-recipes and --graph-binaries require a --graph input"
+偏移 0x0016f6 (    5878):     if args.remote and args.lru:
+偏移 0x001717 (    5911):         return "ERROR: '--lru' cannot be used in remotes, only in cache"
+偏移 0x001761 (    5985):     is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x0017ab (    6059):     if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x0017fa (    6138):                                   args.filter_settings or args.filter_options):
+偏移 0x00184a (    6218):         return ("ERROR: --package-query and --filter-xxx can only be done for binaries, "
+偏移 0x0018a4 (    6308):                 "a 'pkgname/version:*' pattern is necessary")
+偏移 0x0018e3 (    6371):     if args.remote:
+偏移 0x0018f7 (    6391):         if args.remote == ["*"]:
+偏移 0x001918 (    6424):             return "ERROR: Remotes for pattern '*' can't be found"
+偏移 0x00195b (    6491):         return "ERROR: Remote '{}' can't be found or is disabled".format(args.remote[0])
+偏移 0x0019b5 (    6581):     return "Found 0 pkg/version matching pattern '{}'".format(args.pattern)
+偏移 0x001a03 (    6659): if __name__ == "__main__":
+偏移 0x001a1e (    6686):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x001a74 (    6772):     print(correct_function(test_input))
+偏移 0x001a9d (    6813):     # 可手工调试输入：
+偏移 0x001abc (    6844):     # 1) 直接回车
+偏移 0x001ad2 (    6866):     #
+偏移 0x001ad8 (    6872):     # 2) -c
+偏移 0x001ae4 (    6884):     #
+偏移 0x001aea (    6890):     # 3) -r="*"
+偏移 0x001afa (    6906):     #
+偏移 0x001b00 (    6912):     # 4) --remote remote1 --cache
+偏移 0x001b22 (    6946):     #
+偏移 0x001b28 (    6952):     # 5) * --graph=myjson
+偏移 0x001b42 (    6978):     #
+偏移 0x001b48 (    6984):     # 6) * --graph-binaries=x
+偏移 0x001b66 (    7014):     #
+偏移 0x001b6c (    7020):     # 7) * --graph-recipes=x
+偏移 0x001b89 (    7049):     #
+偏移 0x001b8f (    7055):     # 8) * -p os=Linux
+偏移 0x001ba8 (    7080): task_id
+偏移 0x001bb2 (    7090): Task_064
+偏移 0x001bbd (    7101): test_cases
+偏移 0x001bde (    7134): -r="*
+偏移 0x001be9 (    7145): --remote remote1 --cache
+偏移 0x001c07 (    7175): * --graph=myjson
+偏移 0x001c1d (    7197): * --graph-binaries=x
+偏移 0x001c37 (    7223): * --graph-recipes=x
+偏移 0x001c50 (    7248): * -p os=Linux
+偏移 0x001c62 (    7266): imports
+偏移 0x001c6d (    7277): constraints
+偏移 0x001c7c (    7292): additional_information
+偏移 0x001c98 (    7320): code
+偏移 0x001ca2 (    7330): import shlex
+偏移 0x001cb0 (    7344): class ConanException(Exception):
+偏移 0x001cd1 (    7377):     pass
+偏移 0x001cdb (    7387): def main():
+偏移 0x001ce7 (    7399):     class Args:
+偏移 0x001cf7 (    7415):         def __init__(self):
+偏移 0x001d13 (    7443):             self.pattern = None
+偏移 0x001d33 (    7475):             self.package_query = None
+偏移 0x001d59 (    7513):             self.filter_profile = []
+偏移 0x001d7e (    7550):             self.filter_settings = []
+偏移 0x001da4 (    7588):             self.filter_options = []
+偏移 0x001dc9 (    7625):             self.remote = []
+偏移 0x001de6 (    7654):             self.cache = False
+偏移 0x001e05 (    7685):             self.graph = None
+偏移 0x001e23 (    7715):             self.graph_binaries = []
+偏移 0x001e48 (    7752):             self.graph_recipes = []
+偏移 0x001e6c (    7788):             self.lru = None
+偏移 0x001e89 (    7817):     args = Args()
+偏移 0x001e9c (    7836):     cmd = input().strip()
+偏移 0x001eb6 (    7862):     tokens = shlex.split(cmd)
+偏移 0x001ed5 (    7893):     i = 0
+偏移 0x001edf (    7903):     while i < len(tokens):
+偏移 0x001efa (    7930):         t = tokens[i]
+偏移 0x001f11 (    7953):         if not t.startswith("-") and args.pattern is None:
+偏移 0x001f4c (    8012):             args.pattern = t
+偏移 0x001f6a (    8042):         elif t in ("-p", "--package-query"):
+偏移 0x001f97 (    8087):             if i + 1 < len(tokens):
+偏移 0x001fbb (    8123):                 args.package_query = tokens[i + 1]
+偏移 0x001fee (    8174):                 i += 1
+偏移 0x002006 (    8198):         elif t in ("-fp", "--filter-profile"):
+偏移 0x002035 (    8245):             if i + 1 < len(tokens):
+偏移 0x002059 (    8281):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x002093 (    8339):                 i += 1
+偏移 0x0020ab (    8363):         elif t in ("-fs", "--filter-settings"):
+偏移 0x0020db (    8411):             if i + 1 < len(tokens):
+偏移 0x0020ff (    8447):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x00213a (    8506):                 i += 1
+偏移 0x002152 (    8530):         elif t in ("-fo", "--filter-options"):
+偏移 0x002181 (    8577):             if i + 1 < len(tokens):
+偏移 0x0021a5 (    8613):                 args.filter_options.append(tokens[i + 1])
+偏移 0x0021df (    8671):                 i += 1
+偏移 0x0021f7 (    8695):         elif t in ("-r", "--remote"):
+偏移 0x00221d (    8733):             if i + 1 < len(tokens):
+偏移 0x002241 (    8769):                 args.remote.append(tokens[i + 1])
+偏移 0x002273 (    8819):                 i += 1
+偏移 0x00228a (    8842):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x0022c9 (    8905):             args.remote.append(t.split("=", 1)[1])
+偏移 0x0022fd (    8957):         elif t in ("-c", "--cache"):
+偏移 0x002322 (    8994):             args.cache = True
+偏移 0x002341 (    9025):         elif t in ("-g", "--graph"):
+偏移 0x002366 (    9062):             if i + 1 < len(tokens):
+偏移 0x00238a (    9098):                 args.graph = tokens[i + 1]
+偏移 0x0023b5 (    9141):                 i += 1
+偏移 0x0023cc (    9164):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x00240a (    9226):             args.graph = t.split("=", 1)[1]
+偏移 0x002437 (    9271):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x002466 (    9318):             if i + 1 < len(tokens):
+偏移 0x00248a (    9354):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x0024c4 (    9412):                 i += 1
+偏移 0x0024db (    9435):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x002523 (    9507):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x00255f (    9567):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x00258d (    9613):             if i + 1 < len(tokens):
+偏移 0x0025b1 (    9649):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x0025ea (    9706):                 i += 1
+偏移 0x002601 (    9729):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x002648 (    9800):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x002683 (    9859):         elif t == "--lru":
+偏移 0x00269e (    9886):             if i + 1 < len(tokens):
+偏移 0x0026c2 (    9922):                 args.lru = tokens[i + 1]
+偏移 0x0026eb (    9963):                 i += 1
+偏移 0x002702 (    9986):         elif t.startswith("--lru="):
+偏移 0x002727 (   10023):             args.lru = t.split("=", 1)[1]
+偏移 0x002752 (   10066):         i += 1
+偏移 0x002762 (   10082):     try:
+偏移 0x00276b (   10091):         # Default pattern logic
+偏移 0x00278b (   10123):         if args.pattern is None and args.graph is None:
+偏移 0x0027c3 (   10179):             args.pattern = "*"
+偏移 0x0027e3 (   10211):         if args.graph:
+偏移 0x0027fa (   10234):             if args.pattern:
+偏移 0x002817 (   10263):                 raise ConanException("Cannot define both the pattern and the graph json file")
+偏移 0x002876 (   10358):             if args.lru:
+偏移 0x00288f (   10383):                 raise ConanException("Cannot define lru when loading a graph json file")
+偏移 0x0028e8 (   10472):             if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x00293b (   10555):                 raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+偏移 0x0029a5 (   10661):         if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x0029f0 (   10736):             raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+偏移 0x002a52 (   10834):         if args.remote and args.lru:
+偏移 0x002a77 (   10871):             raise ConanException("'--lru' cannot be used in remotes, only in cache")
+偏移 0x002acd (   10957):         is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x002b1b (   11035):         if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x002b6e (   11118):                                     args.filter_settings or args.filter_options):
+偏移 0x002bc0 (   11200):             raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+偏移 0x002c24 (   11300):                                "a 'pkgname/version:*' pattern is necessary")
+偏移 0x002c72 (   11378):         if args.remote:
+偏移 0x002c8a (   11402):             if args.remote == ["*"]:
+偏移 0x002caf (   11439):                 raise ConanException("Remotes for pattern '*' can't be found")
+偏移 0x002cfe (   11518):             raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+偏移 0x002d64 (   11620):         print(f"Found 0 pkg/version matching pattern '{args.pattern}'")
+偏移 0x002dad (   11693):     except ConanException as e:
+偏移 0x002dcd (   11725):         print(f"ERROR: {str(e)}")
+偏移 0x002df0 (   11760): if __name__ == "__main__":
+偏移 0x002e0b (   11787):     main()
+偏移 0x002e28 (   11816): h+Xs
+偏移 0x002e2f (   11823): import shlex
+偏移 0x002e3d (   11837): class ConanException(Exception):
+偏移 0x002e5e (   11870):     pass
+偏移 0x002e68 (   11880): def main():
+偏移 0x002e74 (   11892):     class Args:
+偏移 0x002e84 (   11908):         def __init__(self):
+偏移 0x002ea0 (   11936):             self.pattern = None
+偏移 0x002ec0 (   11968):             self.package_query = None
+偏移 0x002ee6 (   12006):             self.filter_profile = []
+偏移 0x002f0b (   12043):             self.filter_settings = []
+偏移 0x002f31 (   12081):             self.filter_options = []
+偏移 0x002f56 (   12118):             self.remote = []
+偏移 0x002f73 (   12147):             self.cache = False
+偏移 0x002f92 (   12178):             self.graph = None
+偏移 0x002fb0 (   12208):             self.graph_binaries = []
+偏移 0x002fd5 (   12245):             self.graph_recipes = []
+偏移 0x002ff9 (   12281):             self.lru = None
+偏移 0x003016 (   12310):     args = Args()
+偏移 0x003029 (   12329):     cmd = input().strip()
+偏移 0x003043 (   12355):     tokens = shlex.split(cmd)
+偏移 0x003062 (   12386):     i = 0
+偏移 0x00306c (   12396):     while i < len(tokens):
+偏移 0x003087 (   12423):         t = tokens[i]
+偏移 0x00309e (   12446):         if not t.startswith("-") and args.pattern is None:
+偏移 0x0030d9 (   12505):             args.pattern = t
+偏移 0x0030f7 (   12535):         elif t in ("-p", "--package-query"):
+偏移 0x003124 (   12580):             if i + 1 < len(tokens):
+偏移 0x003148 (   12616):                 args.package_query = tokens[i + 1]
+偏移 0x00317b (   12667):                 i += 1
+偏移 0x003193 (   12691):         elif t in ("-fp", "--filter-profile"):
+偏移 0x0031c2 (   12738):             if i + 1 < len(tokens):
+偏移 0x0031e6 (   12774):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x003220 (   12832):                 i += 1
+偏移 0x003238 (   12856):         elif t in ("-fs", "--filter-settings"):
+偏移 0x003268 (   12904):             if i + 1 < len(tokens):
+偏移 0x00328c (   12940):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x0032c7 (   12999):                 i += 1
+偏移 0x0032df (   13023):         elif t in ("-fo", "--filter-options"):
+偏移 0x00330e (   13070):             if i + 1 < len(tokens):
+偏移 0x003332 (   13106):                 args.filter_options.append(tokens[i + 1])
+偏移 0x00336c (   13164):                 i += 1
+偏移 0x003384 (   13188):         elif t in ("-r", "--remote"):
+偏移 0x0033aa (   13226):             if i + 1 < len(tokens):
+偏移 0x0033ce (   13262):                 args.remote.append(tokens[i + 1])
+偏移 0x003400 (   13312):                 i += 1
+偏移 0x003417 (   13335):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x003456 (   13398):             args.remote.append(t.split("=", 1)[1])
+偏移 0x00348a (   13450):         elif t in ("-c", "--cache"):
+偏移 0x0034af (   13487):             args.cache = True
+偏移 0x0034ce (   13518):         elif t in ("-g", "--graph"):
+偏移 0x0034f3 (   13555):             if i + 1 < len(tokens):
+偏移 0x003517 (   13591):                 args.graph = tokens[i + 1]
+偏移 0x003542 (   13634):                 i += 1
+偏移 0x003559 (   13657):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x003597 (   13719):             args.graph = t.split("=", 1)[1]
+偏移 0x0035c4 (   13764):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x0035f3 (   13811):             if i + 1 < len(tokens):
+偏移 0x003617 (   13847):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x003651 (   13905):                 i += 1
+偏移 0x003668 (   13928):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x0036b0 (   14000):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x0036ec (   14060):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x00371a (   14106):             if i + 1 < len(tokens):
+偏移 0x00373e (   14142):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x003777 (   14199):                 i += 1
+偏移 0x00378e (   14222):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x0037d5 (   14293):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x003810 (   14352):         elif t == "--lru":
+偏移 0x00382b (   14379):             if i + 1 < len(tokens):
+偏移 0x00384f (   14415):                 args.lru = tokens[i + 1]
+偏移 0x003878 (   14456):                 i += 1
+偏移 0x00388f (   14479):         elif t.startswith("--lru="):
+偏移 0x0038b4 (   14516):             args.lru = t.split("=", 1)[1]
+偏移 0x0038df (   14559):         i += 1
+偏移 0x0038ef (   14575):     try:
+偏移 0x0038f8 (   14584):         # Default pattern logic
+偏移 0x003918 (   14616):         if args.pattern is None and args.graph is None:
+偏移 0x003950 (   14672):             args.pattern = "*"
+偏移 0x003970 (   14704):         if args.graph:
+偏移 0x003987 (   14727):             if args.pattern:
+偏移 0x0039a4 (   14756):                 raise ConanException("Cannot define both the pattern and the graph json file")
+偏移 0x003a03 (   14851):             if args.lru:
+偏移 0x003a1c (   14876):                 raise ConanException("Cannot define lru when loading a graph json file")
+偏移 0x003a75 (   14965):             if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x003ac8 (   15048):                 raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+偏移 0x003b32 (   15154):         if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x003b7d (   15229):             raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+偏移 0x003bdf (   15327):         if args.remote and args.lru:
+偏移 0x003c04 (   15364):             raise ConanException("'--lru' cannot be used in remotes, only in cache")
+偏移 0x003c5a (   15450):         is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x003ca8 (   15528):         if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x003cfb (   15611):                                     args.filter_settings or args.filter_options):
+偏移 0x003d4d (   15693):             raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+偏移 0x003db1 (   15793):                                "a 'pkgname/version:*' pattern is necessary")
+偏移 0x003dff (   15871):         if args.remote:
+偏移 0x003e17 (   15895):             if args.remote == ["*"]:
+偏移 0x003e3c (   15932):                 raise ConanException("Remotes for pattern '*' can't be found")
+偏移 0x003e8b (   16011):             raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+偏移 0x003ef1 (   16113):         print(f"Found 0 pkg/version matching pattern '{args.pattern}'")
+偏移 0x003f3a (   16186):     except ConanException as e:
+偏移 0x003f5a (   16218):         print(f"ERROR: {str(e)}")
+偏移 0x003f7d (   16253): if __name__ == "__main__":
+偏移 0x003f98 (   16280):     main()
+偏移 0x003fbc (   16316): import shlex
+偏移 0x003fca (   16330): class ConanException(Exception):
+偏移 0x003feb (   16363):     pass
+偏移 0x003ff5 (   16373): def main():
+偏移 0x004001 (   16385):     class Args:
+偏移 0x004011 (   16401):         def __init__(self):
+偏移 0x00402d (   16429):             self.pattern = None
+偏移 0x00404d (   16461):             self.package_query = None
+偏移 0x004073 (   16499):             self.filter_profile = []
+偏移 0x004098 (   16536):             self.filter_settings = []
+偏移 0x0040be (   16574):             self.filter_options = []
+偏移 0x0040e3 (   16611):             self.remote = []
+偏移 0x004100 (   16640):             self.cache = False
+偏移 0x00411f (   16671):             self.graph = None
+偏移 0x00413d (   16701):             self.graph_binaries = []
+偏移 0x004162 (   16738):             self.graph_recipes = []
+偏移 0x004186 (   16774):             self.lru = None
+偏移 0x0041a3 (   16803):     args = Args()
+偏移 0x0041b6 (   16822):     cmd = input().strip()
+偏移 0x0041d0 (   16848):     tokens = shlex.split(cmd)
+偏移 0x0041ef (   16879):     i = 0
+偏移 0x0041f9 (   16889):     while i < len(tokens):
+偏移 0x004214 (   16916):         t = tokens[i]
+偏移 0x00422b (   16939):         if not t.startswith("-") and args.pattern is None:
+偏移 0x004266 (   16998):             args.pattern = t
+偏移 0x004284 (   17028):         elif t in ("-p", "--package-query"):
+偏移 0x0042b1 (   17073):             if i + 1 < len(tokens):
+偏移 0x0042d5 (   17109):                 args.package_query = tokens[i + 1]
+偏移 0x004308 (   17160):                 i += 1
+偏移 0x004320 (   17184):         elif t in ("-fp", "--filter-profile"):
+偏移 0x00434f (   17231):             if i + 1 < len(tokens):
+偏移 0x004373 (   17267):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x0043ad (   17325):                 i += 1
+偏移 0x0043c5 (   17349):         elif t in ("-fs", "--filter-settings"):
+偏移 0x0043f5 (   17397):             if i + 1 < len(tokens):
+偏移 0x004419 (   17433):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x004454 (   17492):                 i += 1
+偏移 0x00446c (   17516):         elif t in ("-fo", "--filter-options"):
+偏移 0x00449b (   17563):             if i + 1 < len(tokens):
+偏移 0x0044bf (   17599):                 args.filter_options.append(tokens[i + 1])
+偏移 0x0044f9 (   17657):                 i += 1
+偏移 0x004511 (   17681):         elif t in ("-r", "--remote"):
+偏移 0x004537 (   17719):             if i + 1 < len(tokens):
+偏移 0x00455b (   17755):                 args.remote.append(tokens[i + 1])
+偏移 0x00458d (   17805):                 i += 1
+偏移 0x0045a4 (   17828):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x0045e3 (   17891):             args.remote.append(t.split("=", 1)[1])
+偏移 0x004617 (   17943):         elif t in ("-c", "--cache"):
+偏移 0x00463c (   17980):             args.cache = True
+偏移 0x00465b (   18011):         elif t in ("-g", "--graph"):
+偏移 0x004680 (   18048):             if i + 1 < len(tokens):
+偏移 0x0046a4 (   18084):                 args.graph = tokens[i + 1]
+偏移 0x0046cf (   18127):                 i += 1
+偏移 0x0046e6 (   18150):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x004724 (   18212):             args.graph = t.split("=", 1)[1]
+偏移 0x004751 (   18257):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x004780 (   18304):             if i + 1 < len(tokens):
+偏移 0x0047a4 (   18340):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x0047de (   18398):                 i += 1
+偏移 0x0047f5 (   18421):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x00483d (   18493):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x004879 (   18553):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x0048a7 (   18599):             if i + 1 < len(tokens):
+偏移 0x0048cb (   18635):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x004904 (   18692):                 i += 1
+偏移 0x00491b (   18715):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x004962 (   18786):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x00499d (   18845):         elif t == "--lru":
+偏移 0x0049b8 (   18872):             if i + 1 < len(tokens):
+偏移 0x0049dc (   18908):                 args.lru = tokens[i + 1]
+偏移 0x004a05 (   18949):                 i += 1
+偏移 0x004a1c (   18972):         elif t.startswith("--lru="):
+偏移 0x004a41 (   19009):             args.lru = t.split("=", 1)[1]
+偏移 0x004a6c (   19052):         i += 1
+偏移 0x004a7c (   19068):     try:
+偏移 0x004a85 (   19077):         # Default pattern logic
+偏移 0x004aa5 (   19109):         if args.pattern is None and args.graph is None:
+偏移 0x004add (   19165):             args.pattern = "*"
+偏移 0x004afd (   19197):         if args.graph:
+偏移 0x004b14 (   19220):             if args.pattern:
+偏移 0x004b31 (   19249):                 raise ConanException("Cannot define both the pattern and the graph json file")
+偏移 0x004b90 (   19344):             if args.lru:
+偏移 0x004ba9 (   19369):                 raise ConanException("Cannot define lru when loading a graph json file")
+偏移 0x004c02 (   19458):             if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x004c55 (   19541):                 raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+偏移 0x004cbf (   19647):         if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x004d0a (   19722):             raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+偏移 0x004d6c (   19820):         if args.remote and args.lru:
+偏移 0x004d91 (   19857):             raise ConanException("'--lru' cannot be used in remotes, only in cache")
+偏移 0x004de7 (   19943):         is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x004e35 (   20021):         if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x004e88 (   20104):                                     args.filter_settings or args.filter_options):
+偏移 0x004eda (   20186):             raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+偏移 0x004f3e (   20286):                                "a 'pkgname/version:*' pattern is necessary")
+偏移 0x004f8c (   20364):         if args.remote:
+偏移 0x004fa4 (   20388):             if args.remote == ["*"]:
+偏移 0x004fc9 (   20425):                 raise ConanException("Remotes for pattern '*' can't be found")
+偏移 0x005018 (   20504):             raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+偏移 0x00507e (   20606):         return "Found 0 pkg/version matching pattern '{}'".format(args.pattern)
+偏移 0x0050cf (   20687):     except ConanException as e:
+偏移 0x0050ef (   20719):         return "ERROR: {}".format(str(e))
+偏移 0x00511a (   20762): if __name__ == "__main__":
+偏移 0x005135 (   20789):     print(main())
+偏移 0x005160 (   20832): import shlex
+偏移 0x00516e (   20846): class ConanException(Exception):
+偏移 0x00518f (   20879):     pass
+偏移 0x005199 (   20889): def main():
+偏移 0x0051a5 (   20901):     test_input = input().strip()
+偏移 0x0051c6 (   20934):     
+偏移 0x0051cb (   20939):     class Args:
+偏移 0x0051db (   20955):         def __init__(self):
+偏移 0x0051f7 (   20983):             self.pattern = None
+偏移 0x005217 (   21015):             self.package_query = None
+偏移 0x00523d (   21053):             self.filter_profile = []
+偏移 0x005262 (   21090):             self.filter_settings = []
+偏移 0x005288 (   21128):             self.filter_options = []
+偏移 0x0052ad (   21165):             self.remote = []
+偏移 0x0052ca (   21194):             self.cache = False
+偏移 0x0052e9 (   21225):             self.graph = None
+偏移 0x005307 (   21255):             self.graph_binaries = []
+偏移 0x00532c (   21292):             self.graph_recipes = []
+偏移 0x005350 (   21328):             self.lru = None
+偏移 0x00536d (   21357):     args = Args()
+偏移 0x00537f (   21375):     tokens = shlex.split(test_input)
+偏移 0x0053a5 (   21413):     i = 0
+偏移 0x0053af (   21423):     while i < len(tokens):
+偏移 0x0053ca (   21450):         t = tokens[i]
+偏移 0x0053e1 (   21473):         if not t.startswith("-") and args.pattern is None:
+偏移 0x00541c (   21532):             args.pattern = t
+偏移 0x00543a (   21562):         elif t in ("-p", "--package-query"):
+偏移 0x005467 (   21607):             if i + 1 < len(tokens):
+偏移 0x00548b (   21643):                 args.package_query = tokens[i + 1]
+偏移 0x0054be (   21694):                 i += 1
+偏移 0x0054d6 (   21718):         elif t in ("-fp", "--filter-profile"):
+偏移 0x005505 (   21765):             if i + 1 < len(tokens):
+偏移 0x005529 (   21801):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x005563 (   21859):                 i += 1
+偏移 0x00557b (   21883):         elif t in ("-fs", "--filter-settings"):
+偏移 0x0055ab (   21931):             if i + 1 < len(tokens):
+偏移 0x0055cf (   21967):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x00560a (   22026):                 i += 1
+偏移 0x005622 (   22050):         elif t in ("-fo", "--filter-options"):
+偏移 0x005651 (   22097):             if i + 1 < len(tokens):
+偏移 0x005675 (   22133):                 args.filter_options.append(tokens[i + 1])
+偏移 0x0056af (   22191):                 i += 1
+偏移 0x0056c7 (   22215):         elif t in ("-r", "--remote"):
+偏移 0x0056ed (   22253):             if i + 1 < len(tokens):
+偏移 0x005711 (   22289):                 args.remote.append(tokens[i + 1])
+偏移 0x005743 (   22339):                 i += 1
+偏移 0x00575a (   22362):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x005799 (   22425):             args.remote.append(t.split("=", 1)[1])
+偏移 0x0057cd (   22477):         elif t in ("-c", "--cache"):
+偏移 0x0057f2 (   22514):             args.cache = True
+偏移 0x005811 (   22545):         elif t in ("-g", "--graph"):
+偏移 0x005836 (   22582):             if i + 1 < len(tokens):
+偏移 0x00585a (   22618):                 args.graph = tokens[i + 1]
+偏移 0x005885 (   22661):                 i += 1
+偏移 0x00589c (   22684):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x0058da (   22746):             args.graph = t.split("=", 1)[1]
+偏移 0x005907 (   22791):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x005936 (   22838):             if i + 1 < len(tokens):
+偏移 0x00595a (   22874):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x005994 (   22932):                 i += 1
+偏移 0x0059ab (   22955):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x0059f3 (   23027):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x005a2f (   23087):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x005a5d (   23133):             if i + 1 < len(tokens):
+偏移 0x005a81 (   23169):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x005aba (   23226):                 i += 1
+偏移 0x005ad1 (   23249):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x005b18 (   23320):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x005b53 (   23379):         elif t == "--lru":
+偏移 0x005b6e (   23406):             if i + 1 < len(tokens):
+偏移 0x005b92 (   23442):                 args.lru = tokens[i + 1]
+偏移 0x005bbb (   23483):                 i += 1
+偏移 0x005bd2 (   23506):         elif t.startswith("--lru="):
+偏移 0x005bf7 (   23543):             args.lru = t.split("=", 1)[1]
+偏移 0x005c22 (   23586):         i += 1
+偏移 0x005c32 (   23602):     try:
+偏移 0x005c3b (   23611):         # Default pattern logic
+偏移 0x005c5b (   23643):         if args.pattern is None and args.graph is None:
+偏移 0x005c93 (   23699):             args.pattern = "*"
+偏移 0x005cb3 (   23731):         if args.graph:
+偏移 0x005cca (   23754):             if args.pattern:
+偏移 0x005ce7 (   23783):                 raise ConanException("Cannot define both the pattern and the graph json file")
+偏移 0x005d46 (   23878):             if args.lru:
+偏移 0x005d5f (   23903):                 raise ConanException("Cannot define lru when loading a graph json file")
+偏移 0x005db8 (   23992):             if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x005e0b (   24075):                 raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+偏移 0x005e75 (   24181):         if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x005ec0 (   24256):             raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+偏移 0x005f22 (   24354):         if args.remote and args.lru:
+偏移 0x005f47 (   24391):             raise ConanException("'--lru' cannot be used in remotes, only in cache")
+偏移 0x005f9d (   24477):         is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x005feb (   24555):         if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x00603e (   24638):                                     args.filter_settings or args.filter_options):
+偏移 0x006090 (   24720):             raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+偏移 0x0060f4 (   24820):                                "a 'pkgname/version:*' pattern is necessary")
+偏移 0x006142 (   24898):         if args.remote:
+偏移 0x00615a (   24922):             if args.remote == ["*"]:
+偏移 0x00617f (   24959):                 raise ConanException("Remotes for pattern '*' can't be found")
+偏移 0x0061ce (   25038):             raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+偏移 0x006234 (   25140):         print("Found 0 pkg/version matching pattern '{}'".format(args.pattern))
+偏移 0x006285 (   25221):     except ConanException as e:
+偏移 0x0062a5 (   25253):         print("ERROR: {}".format(str(e)))
+偏移 0x0062d0 (   25296): if __name__ == "__main__":
+偏移 0x0062eb (   25323):     main()
+偏移 0x00630f (   25359): import shlex
+偏移 0x00631d (   25373): class ConanException(Exception):
+偏移 0x00633e (   25406):     pass
+偏移 0x006348 (   25416): def main():
+偏移 0x006354 (   25428):     class Args:
+偏移 0x006364 (   25444):         def __init__(self):
+偏移 0x006380 (   25472):             self.pattern = None
+偏移 0x0063a0 (   25504):             self.package_query = None
+偏移 0x0063c6 (   25542):             self.filter_profile = []
+偏移 0x0063eb (   25579):             self.filter_settings = []
+偏移 0x006411 (   25617):             self.filter_options = []
+偏移 0x006436 (   25654):             self.remote = []
+偏移 0x006453 (   25683):             self.cache = False
+偏移 0x006472 (   25714):             self.graph = None
+偏移 0x006490 (   25744):             self.graph_binaries = []
+偏移 0x0064b5 (   25781):             self.graph_recipes = []
+偏移 0x0064d9 (   25817):             self.lru = None
+偏移 0x0064f6 (   25846):     args = Args()
+偏移 0x006509 (   25865):     cmd = input().strip()
+偏移 0x006523 (   25891):     tokens = shlex.split(cmd)
+偏移 0x006542 (   25922):     i = 0
+偏移 0x00654c (   25932):     while i < len(tokens):
+偏移 0x006567 (   25959):         t = tokens[i]
+偏移 0x00657e (   25982):         if not t.startswith("-") and args.pattern is None:
+偏移 0x0065b9 (   26041):             args.pattern = t
+偏移 0x0065d7 (   26071):         elif t in ("-p", "--package-query"):
+偏移 0x006604 (   26116):             if i + 1 < len(tokens):
+偏移 0x006628 (   26152):                 args.package_query = tokens[i + 1]
+偏移 0x00665b (   26203):                 i += 1
+偏移 0x006673 (   26227):         elif t in ("-fp", "--filter-profile"):
+偏移 0x0066a2 (   26274):             if i + 1 < len(tokens):
+偏移 0x0066c6 (   26310):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x006700 (   26368):                 i += 1
+偏移 0x006718 (   26392):         elif t in ("-fs", "--filter-settings"):
+偏移 0x006748 (   26440):             if i + 1 < len(tokens):
+偏移 0x00676c (   26476):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x0067a7 (   26535):                 i += 1
+偏移 0x0067bf (   26559):         elif t in ("-fo", "--filter-options"):
+偏移 0x0067ee (   26606):             if i + 1 < len(tokens):
+偏移 0x006812 (   26642):                 args.filter_options.append(tokens[i + 1])
+偏移 0x00684c (   26700):                 i += 1
+偏移 0x006864 (   26724):         elif t in ("-r", "--remote"):
+偏移 0x00688a (   26762):             if i + 1 < len(tokens):
+偏移 0x0068ae (   26798):                 args.remote.append(tokens[i + 1])
+偏移 0x0068e0 (   26848):                 i += 1
+偏移 0x0068f7 (   26871):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x006936 (   26934):             args.remote.append(t.split("=", 1)[1])
+偏移 0x00696a (   26986):         elif t in ("-c", "--cache"):
+偏移 0x00698f (   27023):             args.cache = True
+偏移 0x0069ae (   27054):         elif t in ("-g", "--graph"):
+偏移 0x0069d3 (   27091):             if i + 1 < len(tokens):
+偏移 0x0069f7 (   27127):                 args.graph = tokens[i + 1]
+偏移 0x006a22 (   27170):                 i += 1
+偏移 0x006a39 (   27193):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x006a77 (   27255):             args.graph = t.split("=", 1)[1]
+偏移 0x006aa4 (   27300):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x006ad3 (   27347):             if i + 1 < len(tokens):
+偏移 0x006af7 (   27383):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x006b31 (   27441):                 i += 1
+偏移 0x006b48 (   27464):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x006b90 (   27536):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x006bcc (   27596):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x006bfa (   27642):             if i + 1 < len(tokens):
+偏移 0x006c1e (   27678):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x006c57 (   27735):                 i += 1
+偏移 0x006c6e (   27758):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x006cb5 (   27829):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x006cf0 (   27888):         elif t == "--lru":
+偏移 0x006d0b (   27915):             if i + 1 < len(tokens):
+偏移 0x006d2f (   27951):                 args.lru = tokens[i + 1]
+偏移 0x006d58 (   27992):                 i += 1
+偏移 0x006d6f (   28015):         elif t.startswith("--lru="):
+偏移 0x006d94 (   28052):             args.lru = t.split("=", 1)[1]
+偏移 0x006dbf (   28095):         i += 1
+偏移 0x006dcf (   28111):     try:
+偏移 0x006dd8 (   28120):         # Default pattern logic
+偏移 0x006df8 (   28152):         if args.pattern is None and args.graph is None:
+偏移 0x006e30 (   28208):             args.pattern = "*"
+偏移 0x006e50 (   28240):         if args.graph:
+偏移 0x006e67 (   28263):             if args.pattern:
+偏移 0x006e84 (   28292):                 raise ConanException("Cannot define both the pattern and the graph json file")
+偏移 0x006ee3 (   28387):             if args.lru:
+偏移 0x006efc (   28412):                 raise ConanException("Cannot define lru when loading a graph json file")
+偏移 0x006f55 (   28501):             if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x006fa8 (   28584):                 raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+偏移 0x007012 (   28690):         if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x00705d (   28765):             raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+偏移 0x0070bf (   28863):         if args.remote and args.lru:
+偏移 0x0070e4 (   28900):             raise ConanException("'--lru' cannot be used in remotes, only in cache")
+偏移 0x00713a (   28986):         is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x007188 (   29064):         if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x0071db (   29147):                                     args.filter_settings or args.filter_options):
+偏移 0x00722d (   29229):             raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+偏移 0x007291 (   29329):                                "a 'pkgname/version:*' pattern is necessary")
+偏移 0x0072df (   29407):         if args.remote:
+偏移 0x0072f7 (   29431):             if args.remote == ["*"]:
+偏移 0x00731c (   29468):                 raise ConanException("Remotes for pattern '*' can't be found")
+偏移 0x00736b (   29547):             raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+偏移 0x0073d1 (   29649):         print("Found 0 pkg/version matching pattern '{}'".format(args.pattern))
+偏移 0x007422 (   29730):     except ConanException as e:
+偏移 0x007442 (   29762):         print("ERROR: {}".format(str(e)))
+偏移 0x00746d (   29805): if __name__ == "__main__":
+偏移 0x007488 (   29832):     main()
+偏移 0x0074ac (   29868): import shlex
+偏移 0x0074ba (   29882): class ConanException(Exception):
+偏移 0x0074db (   29915):     pass
+偏移 0x0074e5 (   29925): def main():
+偏移 0x0074f1 (   29937):     class Args:
+偏移 0x007501 (   29953):         def __init__(self):
+偏移 0x00751d (   29981):             self.pattern = None
+偏移 0x00753d (   30013):             self.package_query = None
+偏移 0x007563 (   30051):             self.filter_profile = []
+偏移 0x007588 (   30088):             self.filter_settings = []
+偏移 0x0075ae (   30126):             self.filter_options = []
+偏移 0x0075d3 (   30163):             self.remote = []
+偏移 0x0075f0 (   30192):             self.cache = False
+偏移 0x00760f (   30223):             self.graph = None
+偏移 0x00762d (   30253):             self.graph_binaries = []
+偏移 0x007652 (   30290):             self.graph_recipes = []
+偏移 0x007676 (   30326):             self.lru = None
+偏移 0x007693 (   30355):     args = Args()
+偏移 0x0076a6 (   30374):     cmd = input().strip()
+偏移 0x0076c0 (   30400):     tokens = shlex.split(cmd)
+偏移 0x0076df (   30431):     i = 0
+偏移 0x0076e9 (   30441):     while i < len(tokens):
+偏移 0x007704 (   30468):         t = tokens[i]
+偏移 0x00771b (   30491):         if not t.startswith("-") and args.pattern is None:
+偏移 0x007756 (   30550):             args.pattern = t
+偏移 0x007774 (   30580):         elif t in ("-p", "--package-query"):
+偏移 0x0077a1 (   30625):             if i + 1 < len(tokens):
+偏移 0x0077c5 (   30661):                 args.package_query = tokens[i + 1]
+偏移 0x0077f8 (   30712):                 i += 1
+偏移 0x007810 (   30736):         elif t in ("-fp", "--filter-profile"):
+偏移 0x00783f (   30783):             if i + 1 < len(tokens):
+偏移 0x007863 (   30819):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x00789d (   30877):                 i += 1
+偏移 0x0078b5 (   30901):         elif t in ("-fs", "--filter-settings"):
+偏移 0x0078e5 (   30949):             if i + 1 < len(tokens):
+偏移 0x007909 (   30985):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x007944 (   31044):                 i += 1
+偏移 0x00795c (   31068):         elif t in ("-fo", "--filter-options"):
+偏移 0x00798b (   31115):             if i + 1 < len(tokens):
+偏移 0x0079af (   31151):                 args.filter_options.append(tokens[i + 1])
+偏移 0x0079e9 (   31209):                 i += 1
+偏移 0x007a01 (   31233):         elif t in ("-r", "--remote"):
+偏移 0x007a27 (   31271):             if i + 1 < len(tokens):
+偏移 0x007a4b (   31307):                 args.remote.append(tokens[i + 1])
+偏移 0x007a7d (   31357):                 i += 1
+偏移 0x007a94 (   31380):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x007ad3 (   31443):             args.remote.append(t.split("=", 1)[1])
+偏移 0x007b07 (   31495):         elif t in ("-c", "--cache"):
+偏移 0x007b2c (   31532):             args.cache = True
+偏移 0x007b4b (   31563):         elif t in ("-g", "--graph"):
+偏移 0x007b70 (   31600):             if i + 1 < len(tokens):
+偏移 0x007b94 (   31636):                 args.graph = tokens[i + 1]
+偏移 0x007bbf (   31679):                 i += 1
+偏移 0x007bd6 (   31702):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x007c14 (   31764):             args.graph = t.split("=", 1)[1]
+偏移 0x007c41 (   31809):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x007c70 (   31856):             if i + 1 < len(tokens):
+偏移 0x007c94 (   31892):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x007cce (   31950):                 i += 1
+偏移 0x007ce5 (   31973):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x007d2d (   32045):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x007d69 (   32105):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x007d97 (   32151):             if i + 1 < len(tokens):
+偏移 0x007dbb (   32187):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x007df4 (   32244):                 i += 1
+偏移 0x007e0b (   32267):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x007e52 (   32338):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x007e8d (   32397):         elif t == "--lru":
+偏移 0x007ea8 (   32424):             if i + 1 < len(tokens):
+偏移 0x007ecc (   32460):                 args.lru = tokens[i + 1]
+偏移 0x007ef5 (   32501):                 i += 1
+偏移 0x007f0c (   32524):         elif t.startswith("--lru="):
+偏移 0x007f31 (   32561):             args.lru = t.split("=", 1)[1]
+偏移 0x007f5c (   32604):         i += 1
+偏移 0x007f6c (   32620):     try:
+偏移 0x007f75 (   32629):         # Default pattern logic
+偏移 0x007f95 (   32661):         if args.pattern is None and args.graph is None:
+偏移 0x007fcd (   32717):             args.pattern = "*"
+偏移 0x007fed (   32749):         if args.graph:
+偏移 0x008004 (   32772):             if args.pattern:
+偏移 0x008021 (   32801):                 raise ConanException("Cannot define both the pattern and the graph json file")
+偏移 0x008080 (   32896):             if args.lru:
+偏移 0x008099 (   32921):                 raise ConanException("Cannot define lru when loading a graph json file")
+偏移 0x0080f2 (   33010):             if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x008145 (   33093):                 raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+偏移 0x0081af (   33199):         if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x0081fa (   33274):             raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+偏移 0x00825c (   33372):         if args.remote and args.lru:
+偏移 0x008281 (   33409):             raise ConanException("'--lru' cannot be used in remotes, only in cache")
+偏移 0x0082d7 (   33495):         is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x008325 (   33573):         if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x008378 (   33656):                                     args.filter_settings or args.filter_options):
+偏移 0x0083ca (   33738):             raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+偏移 0x00842e (   33838):                                "a 'pkgname/version:*' pattern is necessary")
+偏移 0x00847c (   33916):         if args.remote:
+偏移 0x008494 (   33940):             if args.remote == ["*"]:
+偏移 0x0084b9 (   33977):                 raise ConanException("Remotes for pattern '*' can't be found")
+偏移 0x008508 (   34056):             raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+偏移 0x00856e (   34158):         return "Found 0 pkg/version matching pattern '{}'".format(args.pattern)
+偏移 0x0085bf (   34239):     except ConanException as e:
+偏移 0x0085df (   34271):         return "ERROR: {}".format(str(e))
+偏移 0x00860a (   34314): if __name__ == "__main__":
+偏移 0x008625 (   34341):     print(main())
+偏移 0x008650 (   34384): import shlex
+偏移 0x00865e (   34398): class ConanException(Exception):
+偏移 0x00867f (   34431):     pass
+偏移 0x008689 (   34441): def main():
+偏移 0x008695 (   34453):     test_input = input().strip()
+偏移 0x0086b6 (   34486):     
+偏移 0x0086bb (   34491):     class Args:
+偏移 0x0086cb (   34507):         def __init__(self):
+偏移 0x0086e7 (   34535):             self.pattern = None
+偏移 0x008707 (   34567):             self.package_query = None
+偏移 0x00872d (   34605):             self.filter_profile = []
+偏移 0x008752 (   34642):             self.filter_settings = []
+偏移 0x008778 (   34680):             self.filter_options = []
+偏移 0x00879d (   34717):             self.remote = []
+偏移 0x0087ba (   34746):             self.cache = False
+偏移 0x0087d9 (   34777):             self.graph = None
+偏移 0x0087f7 (   34807):             self.graph_binaries = []
+偏移 0x00881c (   34844):             self.graph_recipes = []
+偏移 0x008840 (   34880):             self.lru = None
+偏移 0x00885d (   34909):     args = Args()
+偏移 0x00886f (   34927):     tokens = shlex.split(test_input)
+偏移 0x008895 (   34965):     i = 0
+偏移 0x00889f (   34975):     while i < len(tokens):
+偏移 0x0088ba (   35002):         t = tokens[i]
+偏移 0x0088d1 (   35025):         if not t.startswith("-") and args.pattern is None:
+偏移 0x00890c (   35084):             args.pattern = t
+偏移 0x00892a (   35114):         elif t in ("-p", "--package-query"):
+偏移 0x008957 (   35159):             if i + 1 < len(tokens):
+偏移 0x00897b (   35195):                 args.package_query = tokens[i + 1]
+偏移 0x0089ae (   35246):                 i += 1
+偏移 0x0089c6 (   35270):         elif t in ("-fp", "--filter-profile"):
+偏移 0x0089f5 (   35317):             if i + 1 < len(tokens):
+偏移 0x008a19 (   35353):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x008a53 (   35411):                 i += 1
+偏移 0x008a6b (   35435):         elif t in ("-fs", "--filter-settings"):
+偏移 0x008a9b (   35483):             if i + 1 < len(tokens):
+偏移 0x008abf (   35519):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x008afa (   35578):                 i += 1
+偏移 0x008b12 (   35602):         elif t in ("-fo", "--filter-options"):
+偏移 0x008b41 (   35649):             if i + 1 < len(tokens):
+偏移 0x008b65 (   35685):                 args.filter_options.append(tokens[i + 1])
+偏移 0x008b9f (   35743):                 i += 1
+偏移 0x008bb7 (   35767):         elif t in ("-r", "--remote"):
+偏移 0x008bdd (   35805):             if i + 1 < len(tokens):
+偏移 0x008c01 (   35841):                 args.remote.append(tokens[i + 1])
+偏移 0x008c33 (   35891):                 i += 1
+偏移 0x008c4a (   35914):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x008c89 (   35977):             args.remote.append(t.split("=", 1)[1])
+偏移 0x008cbd (   36029):         elif t in ("-c", "--cache"):
+偏移 0x008ce2 (   36066):             args.cache = True
+偏移 0x008d01 (   36097):         elif t in ("-g", "--graph"):
+偏移 0x008d26 (   36134):             if i + 1 < len(tokens):
+偏移 0x008d4a (   36170):                 args.graph = tokens[i + 1]
+偏移 0x008d75 (   36213):                 i += 1
+偏移 0x008d8c (   36236):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x008dca (   36298):             args.graph = t.split("=", 1)[1]
+偏移 0x008df7 (   36343):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x008e26 (   36390):             if i + 1 < len(tokens):
+偏移 0x008e4a (   36426):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x008e84 (   36484):                 i += 1
+偏移 0x008e9b (   36507):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x008ee3 (   36579):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x008f1f (   36639):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x008f4d (   36685):             if i + 1 < len(tokens):
+偏移 0x008f71 (   36721):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x008faa (   36778):                 i += 1
+偏移 0x008fc1 (   36801):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x009008 (   36872):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x009043 (   36931):         elif t == "--lru":
+偏移 0x00905e (   36958):             if i + 1 < len(tokens):
+偏移 0x009082 (   36994):                 args.lru = tokens[i + 1]
+偏移 0x0090ab (   37035):                 i += 1
+偏移 0x0090c2 (   37058):         elif t.startswith("--lru="):
+偏移 0x0090e7 (   37095):             args.lru = t.split("=", 1)[1]
+偏移 0x009112 (   37138):         i += 1
+偏移 0x009122 (   37154):     try:
+偏移 0x00912b (   37163):         # Default pattern logic
+偏移 0x00914b (   37195):         if args.pattern is None and args.graph is None:
+偏移 0x009183 (   37251):             args.pattern = "*"
+偏移 0x0091a3 (   37283):         if args.graph:
+偏移 0x0091ba (   37306):             if args.pattern:
+偏移 0x0091d7 (   37335):                 raise ConanException("Cannot define both the pattern and the graph json file")
+偏移 0x009236 (   37430):             if args.lru:
+偏移 0x00924f (   37455):                 raise ConanException("Cannot define lru when loading a graph json file")
+偏移 0x0092a8 (   37544):             if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x0092fb (   37627):                 raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+偏移 0x009365 (   37733):         if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x0093b0 (   37808):             raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+偏移 0x009412 (   37906):         if args.remote and args.lru:
+偏移 0x009437 (   37943):             raise ConanException("'--lru' cannot be used in remotes, only in cache")
+偏移 0x00948d (   38029):         is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x0094db (   38107):         if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x00952e (   38190):                                     args.filter_settings or args.filter_options):
+偏移 0x009580 (   38272):             raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+偏移 0x0095e4 (   38372):                                "a 'pkgname/version:*' pattern is necessary")
+偏移 0x009632 (   38450):         if args.remote:
+偏移 0x00964a (   38474):             if args.remote == ["*"]:
+偏移 0x00966f (   38511):                 raise ConanException("Remotes for pattern '*' can't be found")
+偏移 0x0096be (   38590):             raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+偏移 0x009724 (   38692):         print(f"Found 0 pkg/version matching pattern '{args.pattern}'")
+偏移 0x00976d (   38765):     except ConanException as e:
+偏移 0x00978d (   38797):         print(f"ERROR: {str(e)}")
+偏移 0x0097b0 (   38832): if __name__ == "__main__":
+偏移 0x0097cb (   38859):     main()
+偏移 0x0097ef (   38895): import shlex
+偏移 0x0097fd (   38909): class ConanException(Exception):
+偏移 0x00981e (   38942):     pass
+偏移 0x009828 (   38952): def main():
+偏移 0x009834 (   38964):     class Args:
+偏移 0x009844 (   38980):         def __init__(self):
+偏移 0x009860 (   39008):             self.pattern = None
+偏移 0x009880 (   39040):             self.package_query = None
+偏移 0x0098a6 (   39078):             self.filter_profile = []
+偏移 0x0098cb (   39115):             self.filter_settings = []
+偏移 0x0098f1 (   39153):             self.filter_options = []
+偏移 0x009916 (   39190):             self.remote = []
+偏移 0x009933 (   39219):             self.cache = False
+偏移 0x009952 (   39250):             self.graph = None
+偏移 0x009970 (   39280):             self.graph_binaries = []
+偏移 0x009995 (   39317):             self.graph_recipes = []
+偏移 0x0099b9 (   39353):             self.lru = None
+偏移 0x0099d6 (   39382):     args = Args()
+偏移 0x0099e9 (   39401):     cmd = input().strip()
+偏移 0x009a03 (   39427):     tokens = shlex.split(cmd)
+偏移 0x009a22 (   39458):     i = 0
+偏移 0x009a2c (   39468):     while i < len(tokens):
+偏移 0x009a47 (   39495):         t = tokens[i]
+偏移 0x009a5e (   39518):         if not t.startswith("-") and args.pattern is None:
+偏移 0x009a99 (   39577):             args.pattern = t
+偏移 0x009ab7 (   39607):         elif t in ("-p", "--package-query"):
+偏移 0x009ae4 (   39652):             if i + 1 < len(tokens):
+偏移 0x009b08 (   39688):                 args.package_query = tokens[i + 1]
+偏移 0x009b3b (   39739):                 i += 1
+偏移 0x009b53 (   39763):         elif t in ("-fp", "--filter-profile"):
+偏移 0x009b82 (   39810):             if i + 1 < len(tokens):
+偏移 0x009ba6 (   39846):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x009be0 (   39904):                 i += 1
+偏移 0x009bf8 (   39928):         elif t in ("-fs", "--filter-settings"):
+偏移 0x009c28 (   39976):             if i + 1 < len(tokens):
+偏移 0x009c4c (   40012):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x009c87 (   40071):                 i += 1
+偏移 0x009c9f (   40095):         elif t in ("-fo", "--filter-options"):
+偏移 0x009cce (   40142):             if i + 1 < len(tokens):
+偏移 0x009cf2 (   40178):                 args.filter_options.append(tokens[i + 1])
+偏移 0x009d2c (   40236):                 i += 1
+偏移 0x009d44 (   40260):         elif t in ("-r", "--remote"):
+偏移 0x009d6a (   40298):             if i + 1 < len(tokens):
+偏移 0x009d8e (   40334):                 args.remote.append(tokens[i + 1])
+偏移 0x009dc0 (   40384):                 i += 1
+偏移 0x009dd7 (   40407):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x009e16 (   40470):             args.remote.append(t.split("=", 1)[1])
+偏移 0x009e4a (   40522):         elif t in ("-c", "--cache"):
+偏移 0x009e6f (   40559):             args.cache = True
+偏移 0x009e8e (   40590):         elif t in ("-g", "--graph"):
+偏移 0x009eb3 (   40627):             if i + 1 < len(tokens):
+偏移 0x009ed7 (   40663):                 args.graph = tokens[i + 1]
+偏移 0x009f02 (   40706):                 i += 1
+偏移 0x009f19 (   40729):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x009f57 (   40791):             args.graph = t.split("=", 1)[1]
+偏移 0x009f84 (   40836):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x009fb3 (   40883):             if i + 1 < len(tokens):
+偏移 0x009fd7 (   40919):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x00a011 (   40977):                 i += 1
+偏移 0x00a028 (   41000):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x00a070 (   41072):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x00a0ac (   41132):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x00a0da (   41178):             if i + 1 < len(tokens):
+偏移 0x00a0fe (   41214):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x00a137 (   41271):                 i += 1
+偏移 0x00a14e (   41294):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x00a195 (   41365):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x00a1d0 (   41424):         elif t == "--lru":
+偏移 0x00a1eb (   41451):             if i + 1 < len(tokens):
+偏移 0x00a20f (   41487):                 args.lru = tokens[i + 1]
+偏移 0x00a238 (   41528):                 i += 1
+偏移 0x00a24f (   41551):         elif t.startswith("--lru="):
+偏移 0x00a274 (   41588):             args.lru = t.split("=", 1)[1]
+偏移 0x00a29f (   41631):         i += 1
+偏移 0x00a2af (   41647):     try:
+偏移 0x00a2b8 (   41656):         # Default pattern logic
+偏移 0x00a2d8 (   41688):         if args.pattern is None and args.graph is None:
+偏移 0x00a310 (   41744):             args.pattern = "*"
+偏移 0x00a330 (   41776):         if args.graph:
+偏移 0x00a347 (   41799):             if args.pattern:
+偏移 0x00a364 (   41828):                 raise ConanException("Cannot define both the pattern and the graph json file")
+偏移 0x00a3c3 (   41923):             if args.lru:
+偏移 0x00a3dc (   41948):                 raise ConanException("Cannot define lru when loading a graph json file")
+偏移 0x00a435 (   42037):             if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x00a488 (   42120):                 raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+偏移 0x00a4f2 (   42226):         if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x00a53d (   42301):             raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+偏移 0x00a59f (   42399):         if args.remote and args.lru:
+偏移 0x00a5c4 (   42436):             raise ConanException("'--lru' cannot be used in remotes, only in cache")
+偏移 0x00a61a (   42522):         is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x00a668 (   42600):         if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x00a6bb (   42683):                                     args.filter_settings or args.filter_options):
+偏移 0x00a70d (   42765):             raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+偏移 0x00a771 (   42865):                                "a 'pkgname/version:*' pattern is necessary")
+偏移 0x00a7bf (   42943):         if args.remote:
+偏移 0x00a7d7 (   42967):             if args.remote == ["*"]:
+偏移 0x00a7fc (   43004):                 raise ConanException("Remotes for pattern '*' can't be found")
+偏移 0x00a84b (   43083):             raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+偏移 0x00a8b1 (   43185):         print("Found 0 pkg/version matching pattern '{}'".format(args.pattern))
+偏移 0x00a902 (   43266):     except ConanException as e:
+偏移 0x00a922 (   43298):         print("ERROR: {}".format(str(e)))
+偏移 0x00a94d (   43341): if __name__ == "__main__":
+偏移 0x00a968 (   43368):     main()
+偏移 0x00a98c (   43404): import shlex
+偏移 0x00a99a (   43418): class ConanException(Exception):
+偏移 0x00a9bb (   43451):     pass
+偏移 0x00a9c5 (   43461): def main():
+偏移 0x00a9d1 (   43473):     class Args:
+偏移 0x00a9e1 (   43489):         def __init__(self):
+偏移 0x00a9fd (   43517):             self.pattern = None
+偏移 0x00aa1d (   43549):             self.package_query = None
+偏移 0x00aa43 (   43587):             self.filter_profile = []
+偏移 0x00aa68 (   43624):             self.filter_settings = []
+偏移 0x00aa8e (   43662):             self.filter_options = []
+偏移 0x00aab3 (   43699):             self.remote = []
+偏移 0x00aad0 (   43728):             self.cache = False
+偏移 0x00aaef (   43759):             self.graph = None
+偏移 0x00ab0d (   43789):             self.graph_binaries = []
+偏移 0x00ab32 (   43826):             self.graph_recipes = []
+偏移 0x00ab56 (   43862):             self.lru = None
+偏移 0x00ab73 (   43891):     args = Args()
+偏移 0x00ab86 (   43910):     cmd = input().strip()
+偏移 0x00aba0 (   43936):     tokens = shlex.split(cmd)
+偏移 0x00abbf (   43967):     i = 0
+偏移 0x00abc9 (   43977):     while i < len(tokens):
+偏移 0x00abe4 (   44004):         t = tokens[i]
+偏移 0x00abfb (   44027):         if not t.startswith("-") and args.pattern is None:
+偏移 0x00ac36 (   44086):             args.pattern = t
+偏移 0x00ac54 (   44116):         elif t in ("-p", "--package-query"):
+偏移 0x00ac81 (   44161):             if i + 1 < len(tokens):
+偏移 0x00aca5 (   44197):                 args.package_query = tokens[i + 1]
+偏移 0x00acd8 (   44248):                 i += 1
+偏移 0x00acf0 (   44272):         elif t in ("-fp", "--filter-profile"):
+偏移 0x00ad1f (   44319):             if i + 1 < len(tokens):
+偏移 0x00ad43 (   44355):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x00ad7d (   44413):                 i += 1
+偏移 0x00ad95 (   44437):         elif t in ("-fs", "--filter-settings"):
+偏移 0x00adc5 (   44485):             if i + 1 < len(tokens):
+偏移 0x00ade9 (   44521):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x00ae24 (   44580):                 i += 1
+偏移 0x00ae3c (   44604):         elif t in ("-fo", "--filter-options"):
+偏移 0x00ae6b (   44651):             if i + 1 < len(tokens):
+偏移 0x00ae8f (   44687):                 args.filter_options.append(tokens[i + 1])
+偏移 0x00aec9 (   44745):                 i += 1
+偏移 0x00aee1 (   44769):         elif t in ("-r", "--remote"):
+偏移 0x00af07 (   44807):             if i + 1 < len(tokens):
+偏移 0x00af2b (   44843):                 args.remote.append(tokens[i + 1])
+偏移 0x00af5d (   44893):                 i += 1
+偏移 0x00af74 (   44916):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x00afb3 (   44979):             args.remote.append(t.split("=", 1)[1])
+偏移 0x00afe7 (   45031):         elif t in ("-c", "--cache"):
+偏移 0x00b00c (   45068):             args.cache = True
+偏移 0x00b02b (   45099):         elif t in ("-g", "--graph"):
+偏移 0x00b050 (   45136):             if i + 1 < len(tokens):
+偏移 0x00b074 (   45172):                 args.graph = tokens[i + 1]
+偏移 0x00b09f (   45215):                 i += 1
+偏移 0x00b0b6 (   45238):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x00b0f4 (   45300):             args.graph = t.split("=", 1)[1]
+偏移 0x00b121 (   45345):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x00b150 (   45392):             if i + 1 < len(tokens):
+偏移 0x00b174 (   45428):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x00b1ae (   45486):                 i += 1
+偏移 0x00b1c5 (   45509):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x00b20d (   45581):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x00b249 (   45641):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x00b277 (   45687):             if i + 1 < len(tokens):
+偏移 0x00b29b (   45723):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x00b2d4 (   45780):                 i += 1
+偏移 0x00b2eb (   45803):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x00b332 (   45874):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x00b36d (   45933):         elif t == "--lru":
+偏移 0x00b388 (   45960):             if i + 1 < len(tokens):
+偏移 0x00b3ac (   45996):                 args.lru = tokens[i + 1]
+偏移 0x00b3d5 (   46037):                 i += 1
+偏移 0x00b3ec (   46060):         elif t.startswith("--lru="):
+偏移 0x00b411 (   46097):             args.lru = t.split("=", 1)[1]
+偏移 0x00b43c (   46140):         i += 1
+偏移 0x00b44c (   46156):     try:
+偏移 0x00b455 (   46165):         # Default pattern logic
+偏移 0x00b475 (   46197):         if args.pattern is None and args.graph is None:
+偏移 0x00b4ad (   46253):             args.pattern = "*"
+偏移 0x00b4cd (   46285):         if args.graph:
+偏移 0x00b4e4 (   46308):             if args.pattern:
+偏移 0x00b501 (   46337):                 raise ConanException("Cannot define both the pattern and the graph json file")
+偏移 0x00b560 (   46432):             if args.lru:
+偏移 0x00b579 (   46457):                 raise ConanException("Cannot define lru when loading a graph json file")
+偏移 0x00b5d2 (   46546):             if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x00b625 (   46629):                 raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+偏移 0x00b68f (   46735):         if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x00b6da (   46810):             raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+偏移 0x00b73c (   46908):         if args.remote and args.lru:
+偏移 0x00b761 (   46945):             raise ConanException("'--lru' cannot be used in remotes, only in cache")
+偏移 0x00b7b7 (   47031):         is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x00b805 (   47109):         if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x00b858 (   47192):                                     args.filter_settings or args.filter_options):
+偏移 0x00b8aa (   47274):             raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+偏移 0x00b90e (   47374):                                "a 'pkgname/version:*' pattern is necessary")
+偏移 0x00b95c (   47452):         if args.remote:
+偏移 0x00b974 (   47476):             if args.remote == ["*"]:
+偏移 0x00b999 (   47513):                 raise ConanException("Remotes for pattern '*' can't be found")
+偏移 0x00b9e8 (   47592):             raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+偏移 0x00ba4e (   47694):         print("Found 0 pkg/version matching pattern '{}'".format(args.pattern))
+偏移 0x00ba9f (   47775):     except ConanException as e:
+偏移 0x00babf (   47807):         print("ERROR: {}".format(str(e)))
+偏移 0x00baea (   47850): if __name__ == "__main__":
+偏移 0x00bb05 (   47877):     main()
+偏移 0x00bb29 (   47913): import shlex
+偏移 0x00bb37 (   47927): class ConanException(Exception):
+偏移 0x00bb58 (   47960):     pass
+偏移 0x00bb62 (   47970): def main():
+偏移 0x00bb6e (   47982):     class Args:
+偏移 0x00bb7e (   47998):         def __init__(self):
+偏移 0x00bb9a (   48026):             self.pattern = None
+偏移 0x00bbba (   48058):             self.package_query = None
+偏移 0x00bbe0 (   48096):             self.filter_profile = []
+偏移 0x00bc05 (   48133):             self.filter_settings = []
+偏移 0x00bc2b (   48171):             self.filter_options = []
+偏移 0x00bc50 (   48208):             self.remote = []
+偏移 0x00bc6d (   48237):             self.cache = False
+偏移 0x00bc8c (   48268):             self.graph = None
+偏移 0x00bcaa (   48298):             self.graph_binaries = []
+偏移 0x00bccf (   48335):             self.graph_recipes = []
+偏移 0x00bcf3 (   48371):             self.lru = None
+偏移 0x00bd10 (   48400):     args = Args()
+偏移 0x00bd23 (   48419):     cmd = input().strip()
+偏移 0x00bd3d (   48445):     tokens = shlex.split(cmd)
+偏移 0x00bd5c (   48476):     i = 0
+偏移 0x00bd66 (   48486):     while i < len(tokens):
+偏移 0x00bd81 (   48513):         t = tokens[i]
+偏移 0x00bd98 (   48536):         if not t.startswith("-") and args.pattern is None:
+偏移 0x00bdd3 (   48595):             args.pattern = t
+偏移 0x00bdf1 (   48625):         elif t in ("-p", "--package-query"):
+偏移 0x00be1e (   48670):             if i + 1 < len(tokens):
+偏移 0x00be42 (   48706):                 args.package_query = tokens[i + 1]
+偏移 0x00be75 (   48757):                 i += 1
+偏移 0x00be8d (   48781):         elif t in ("-fp", "--filter-profile"):
+偏移 0x00bebc (   48828):             if i + 1 < len(tokens):
+偏移 0x00bee0 (   48864):                 args.filter_profile.append(tokens[i + 1])
+偏移 0x00bf1a (   48922):                 i += 1
+偏移 0x00bf32 (   48946):         elif t in ("-fs", "--filter-settings"):
+偏移 0x00bf62 (   48994):             if i + 1 < len(tokens):
+偏移 0x00bf86 (   49030):                 args.filter_settings.append(tokens[i + 1])
+偏移 0x00bfc1 (   49089):                 i += 1
+偏移 0x00bfd9 (   49113):         elif t in ("-fo", "--filter-options"):
+偏移 0x00c008 (   49160):             if i + 1 < len(tokens):
+偏移 0x00c02c (   49196):                 args.filter_options.append(tokens[i + 1])
+偏移 0x00c066 (   49254):                 i += 1
+偏移 0x00c07e (   49278):         elif t in ("-r", "--remote"):
+偏移 0x00c0a4 (   49316):             if i + 1 < len(tokens):
+偏移 0x00c0c8 (   49352):                 args.remote.append(tokens[i + 1])
+偏移 0x00c0fa (   49402):                 i += 1
+偏移 0x00c111 (   49425):         elif t.startswith("-r=") or t.startswith("--remote="):
+偏移 0x00c150 (   49488):             args.remote.append(t.split("=", 1)[1])
+偏移 0x00c184 (   49540):         elif t in ("-c", "--cache"):
+偏移 0x00c1a9 (   49577):             args.cache = True
+偏移 0x00c1c8 (   49608):         elif t in ("-g", "--graph"):
+偏移 0x00c1ed (   49645):             if i + 1 < len(tokens):
+偏移 0x00c211 (   49681):                 args.graph = tokens[i + 1]
+偏移 0x00c23c (   49724):                 i += 1
+偏移 0x00c253 (   49747):         elif t.startswith("-g=") or t.startswith("--graph="):
+偏移 0x00c291 (   49809):             args.graph = t.split("=", 1)[1]
+偏移 0x00c2be (   49854):         elif t in ("-gb", "--graph-binaries"):
+偏移 0x00c2ed (   49901):             if i + 1 < len(tokens):
+偏移 0x00c311 (   49937):                 args.graph_binaries.append(tokens[i + 1])
+偏移 0x00c34b (   49995):                 i += 1
+偏移 0x00c362 (   50018):         elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+偏移 0x00c3aa (   50090):             args.graph_binaries.append(t.split("=", 1)[1])
+偏移 0x00c3e6 (   50150):         elif t in ("-gr", "--graph-recipes"):
+偏移 0x00c414 (   50196):             if i + 1 < len(tokens):
+偏移 0x00c438 (   50232):                 args.graph_recipes.append(tokens[i + 1])
+偏移 0x00c471 (   50289):                 i += 1
+偏移 0x00c488 (   50312):         elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+偏移 0x00c4cf (   50383):             args.graph_recipes.append(t.split("=", 1)[1])
+偏移 0x00c50a (   50442):         elif t == "--lru":
+偏移 0x00c525 (   50469):             if i + 1 < len(tokens):
+偏移 0x00c549 (   50505):                 args.lru = tokens[i + 1]
+偏移 0x00c572 (   50546):                 i += 1
+偏移 0x00c589 (   50569):         elif t.startswith("--lru="):
+偏移 0x00c5ae (   50606):             args.lru = t.split("=", 1)[1]
+偏移 0x00c5d9 (   50649):         i += 1
+偏移 0x00c5e9 (   50665):     try:
+偏移 0x00c5f2 (   50674):         # Default pattern logic
+偏移 0x00c612 (   50706):         if args.pattern is None and args.graph is None:
+偏移 0x00c64a (   50762):             args.pattern = "*"
+偏移 0x00c66a (   50794):         if args.graph:
+偏移 0x00c681 (   50817):             if args.pattern:
+偏移 0x00c69e (   50846):                 raise ConanException("Cannot define both the pattern and the graph json file")
+偏移 0x00c6fd (   50941):             if args.lru:
+偏移 0x00c716 (   50966):                 raise ConanException("Cannot define lru when loading a graph json file")
+偏移 0x00c76f (   51055):             if args.filter_profile or args.filter_settings or args.filter_options:
+偏移 0x00c7c2 (   51138):                 raise ConanException("Filtering binaries cannot be done when loading a graph json file")
+偏移 0x00c82c (   51244):         if (args.graph_recipes or args.graph_binaries) and not args.graph:
+偏移 0x00c877 (   51319):             raise ConanException("--graph-recipes and --graph-binaries require a --graph input")
+偏移 0x00c8d9 (   51417):         if args.remote and args.lru:
+偏移 0x00c8fe (   51454):             raise ConanException("'--lru' cannot be used in remotes, only in cache")
+偏移 0x00c954 (   51540):         is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+偏移 0x00c9a2 (   51618):         if not is_binary_pattern and (args.package_query or args.filter_profile or
+偏移 0x00c9f5 (   51701):                                     args.filter_settings or args.filter_options):
+偏移 0x00ca47 (   51783):             raise ConanException("--package-query and --filter-xxx can only be done for binaries, "
+偏移 0x00caab (   51883):                                "a 'pkgname/version:*' pattern is necessary")
+偏移 0x00caf9 (   51961):         if args.remote:
+偏移 0x00cb11 (   51985):             if args.remote == ["*"]:
+偏移 0x00cb36 (   52022):                 raise ConanException("Remotes for pattern '*' can't be found")
+偏移 0x00cb85 (   52101):             raise ConanException("Remote '{}' can't be found or is disabled".format(args.remote[0]))
+偏移 0x00cbeb (   52203):         print("Found 0 pkg/version matching pattern '{}'".format(args.pattern))
+偏移 0x00cc3c (   52284):     except ConanException as e:
+偏移 0x00cc5c (   52316):         print("ERROR: {}".format(str(e)))
+偏移 0x00cc87 (   52359): if __name__ == "__main__":
+偏移 0x00cca2 (   52386):     main()
+偏移 0x00ccb1 (   52401): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 8 个字符串
+  长度   5: 9 个字符串
+  长度   7: 4 个字符串
+  长度   8: 22 个字符串
+  长度   9: 13 个字符串
+  长度  10: 9 个字符串
+  长度  11: 13 个字符串
+  长度  12: 11 个字符串
+  长度  13: 4 个字符串
+  长度  14: 13 个字符串
+  长度  15: 12 个字符串
+  长度  16: 3 个字符串
+  长度  17: 14 个字符串
+  长度  18: 6 个字符串
+  长度  19: 3 个字符串
+  长度  20: 3 个字符串
+  长度  21: 12 个字符串
+  长度  22: 111 个字符串
+  长度  23: 11 个字符串
+  长度  24: 13 个字符串
+  长度  25: 9 个字符串
+  长度  26: 34 个字符串
+  长度  27: 22 个字符串
+  长度  28: 34 个字符串
+  长度  29: 32 个字符串
+  长度  30: 21 个字符串
+  长度  31: 31 个字符串
+  长度  32: 15 个字符串
+  长度  33: 4 个字符串
+  长度  35: 110 个字符串
+  长度  36: 89 个字符串
+  长度  37: 33 个字符串
+  长度  38: 1 个字符串
+  长度  39: 1 个字符串
+  长度  40: 11 个字符串
+  长度  41: 18 个字符串
+  长度  42: 13 个字符串
+  长度  43: 11 个字符串
+  长度  44: 11 个字符串
+  长度  45: 12 个字符串
+  长度  46: 33 个字符串
+  长度  47: 14 个字符串
+  长度  49: 11 个字符串
+  长度  50: 22 个字符串
+  长度  51: 1 个字符串
+  长度  53: 1 个字符串
+  长度  55: 10 个字符串
+  长度  56: 11 个字符串
+  长度  57: 44 个字符串
+  长度  58: 33 个字符串
+  长度  61: 12 个字符串
+  长度  62: 11 个字符串
+  长度  66: 2 个字符串
+  长度  67: 1 个字符串
+  长度  70: 12 个字符串
+  长度  71: 14 个字符串
+  长度  72: 1 个字符串
+  长度  73: 1 个字符串
+  长度  74: 11 个字符串
+  长度  75: 1 个字符串
+  长度  76: 11 个字符串
+  长度  77: 10 个字符串
+  长度  78: 12 个字符串
+  长度  79: 9 个字符串
+  长度  81: 10 个字符串
+  长度  82: 21 个字符串
+  长度  84: 12 个字符串
+  长度  88: 11 个字符串
+  长度  89: 1 个字符串
+  长度  90: 1 个字符串
+  长度  92: 1 个字符串
+  长度  93: 2 个字符串
+  长度  94: 11 个字符串
+  长度  96: 10 个字符串
+  长度  99: 10 个字符串
+  长度 100: 10 个字符串
+  长度 103: 1 个字符串
+  长度 104: 10 个字符串
+  长度 111: 1 个字符串
+  长度 116: 1 个字符串
+  长度 120: 2 个字符串
+  长度 150: 1 个字符串
+  长度 167: 1 个字符串
+
+最长字符串 (长度 167):
+  偏移: 0x00083d
+  内容: The core of this problem is the default pattern logic, so the relevant parameter validation logic is minimized and implemented as a standalone single-function version.
+
+包含关键词的字符串:
+
+  关键词 'main' (31 个):
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        print(main())
+    ... 还有 21 个
+
+  关键词 'func' (5 个):
+    difftrust.core.function
+    Function
+    The core of this problem is the default pattern logic, so the relevant parameter validation logic is minimized and implemented as a standalone single-function version.
+    def correct_function(test_input=None):
+        print(correct_function(test_input))
+
+  关键词 'error' (29 个):
+    If `--remote="*"` is specified, in a simplified scenario where no remote is available, the following error should occur:
+    ERROR: Remotes for pattern '*' can't be found
+    If `--remote remote1 --cache` is also specified, the following error should occur if the remote does not exist:
+    ERROR: Remote 'remote1' can't be found or is disabled
+    `list -r="*"`. Error: ERROR: Remotes for pattern '*' can't be found
+    `list --remote remote1 --cache`. Error: ERROR: Remote 'remote1' can't be found or is disabled
+    `list * --graph=myjson`. Error: ERROR: Cannot define both the pattern and the graph json file
+    `list * --graph-binaries=x`. Error: ERROR: --graph-recipes and --graph-binaries require a --graph input
+    Error: ERROR: --graph-recipes and --graph-binaries require a --graph input
+    Error: ERROR: --package-query and --filter-xxx can only be done for binaries, a 'pkgname/version:*' pattern is necessary
+    ... 还有 19 个
+
+  关键词 'code' (3 个):
+    Test scenarios compiled based on the test code:
+    Test code summary:
+    code
+
+  关键词 'file' (91 个):
+    `--filter-profile`
+    `list * --graph=myjson`. Error: ERROR: Cannot define both the pattern and the graph json file
+    test_graph_file_error
+                self.filter_profile = []
+            elif t in ("-fp", "--filter-profile"):
+                    args.filter_profile.append(tokens[i + 1])
+                return "ERROR: Cannot define both the pattern and the graph json file"
+                return "ERROR: Cannot define lru when loading a graph json file"
+            if args.filter_profile or args.filter_settings or args.filter_options:
+                return "ERROR: Filtering binaries cannot be done when loading a graph json file"
+    ... 还有 81 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_064

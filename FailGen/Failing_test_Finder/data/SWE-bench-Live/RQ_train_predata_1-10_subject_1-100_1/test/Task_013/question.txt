@@ -1,0 +1,118 @@
+Requirements Document:
+
+This requirement is to implement and validate the Azure Key Vault security check logic CKV_AZURE_189, rule name:
+
+Ensure that Azure Key Vault disables public network access.
+I. Background
+Based on submission records and PR description:
+
+feat(azure): fix ckv_azure_189 according to docs
+
+feat(azure): Add check - azure keyvalut public network access (#4155)
+
+This check is used to determine whether the Azure Terraform resource azurerm_key_vault correctly restricts public network access.
+
+II. Rule Objective
+Check the azurerm_key_vault resource, and mark it as PASSED if either of the following conditions is met:
+
+public_network_access_enabled = false
+
+A network_acls exists, and it contains a non-empty configuration of:
+
+ip_rules
+
+or virtual_network_subnet_ids
+
+Otherwise, mark it as FAILED.
+
+III. Rule Logic Description
+Original Implementation Logic:
+
+public_network_access_enabled The default value is considered to enable public network access
+
+If its value is explicitly False, it will pass directly
+
+Otherwise, continue to check network_acls
+
+If network_acls contains:
+
+Non-empty ip_rules
+
+Or non-empty virtual_network_subnet_ids
+
+It will pass
+
+Other cases will fail
+
+IV. Key Logic to be Retained
+
+The following logic must be retained in the final code:
+
+virtual_network_subnet_ids = network_acl.get("virtual_network_subnet_ids")
+
+# Get first element in virtual_network_subnet_ids (as parser wrap it with list).
+
+virtual_network_subnet_ids = virtual_network_subnet_ids[0] \
+
+if virtual_network_subnet_ids and isinstance(virtual_network_subnet_ids, list) \
+
+else virtual_network_subnet_ids
+
+if virtual_network_subnet_ids:
+
+return Since `CheckResult.PASSED` no longer depends on the project's `CheckResult`, it retains full semantics in the standalone function version and changes the return value to the strings "PASSED" / "FAILED".
+
+V. Testing Requirements
+Refer to the test code, which should cover the following scenarios:
+
+Passing Examples
+
+pass1: public_network_access_enabled = false
+
+pass2: public_network_access_enabled = false and network_acls exists
+
+pass3: public_network_access_enabled = true, but network_acls.ip_rules is not empty
+
+pass4: public_network_access_enabled is not set, but network_acls.ip_rules is not empty
+
+pass5: public_network_access_enabled is not set, but network_acls.virtual_network_subnet_ids is not empty
+
+Failing Examples
+
+fail1: public_network_access_enabled = true and network_acls does not exist
+
+fail2: public_network_access_enabled is not set and network_acls does not exist
+
+fail3: network_acls.ip_rules = []
+
+fail4: network_acls exists but ip_rules / virtual_network_subnet_ids does not exist
+
+fail5: Dynamic `network_acls`, but `ip_rules = []` and `virtual_network_subnet_ids = []`
+VI. Input/Output Requirements
+To facilitate manual debugging, and without relying on classes and frameworks in the Checkov project, it is organized into a single-file executable function:
+
+Input: A Python dictionary/JSON format resource configuration
+
+Output:
+"PASSED"
+"FAILED"
+VII. Test Input Examples
+It is recommended to support one of the following input formats:
+
+Example 1
+
+{"public_network_access_enabled": [False]}
+
+Example 2
+
+{"public_network_access_enabled": [True], "network_acls": [{"ip_rules": [["127.0.0.1"]]}]}
+
+Example 3
+
+{"network_acls": [{"virtual_network_subnet_ids": [["127.0.0.1/24"]]}]}
+
+Example 4
+
+{"public_network_access_enabled": [True]}
+Example 5
+{"network_acls": [{"ip_rules": [[]], "virtual_network_subnet_ids": [[]]}]}

@@ -1,0 +1,128 @@
+Requirements Document:
+
+Objective: Fix and validate the logic of `validate_tools_and_managed_agents` to ensure that:
+
+The current agent's own name
+
+The name of the directly passed tools
+
+The name of the directly passed managed_agents
+
+These three must be unique.
+
+Required Behaviors:
+
+If there are duplicate names in tools, a ValueError should be thrown.
+
+If a tool.name is the same as a managed_agent.name, a ValueError should be thrown.
+
+If the current agent's name is the same as a tool.name, a ValueError should be thrown.
+
+If the current agent's name is the same as a managed_agent.name, a ValueError should be thrown.
+
+No checks are needed for:
+
+Whether the tool name conflicts with the name of a tool within a managed agent.
+
+Whether the names of tools within different managed agents are duplicated.
+
+Because the logic after this fix only checks the following at the current level:
+
+tools
+
+managed_agents
+
+self.name
+
+Background Conclusion:
+Based on PR #731:
+This reverts to the previous logic that incorrectly judged a conflict between the name of a managed agent and the name of its internal tools.
+
+The correct fix should be: Add agent.name itself to the uniqueness check set and compare it with the tools/managed_agents at the current level.
+
+This fixes:
+
+agent and tool Issues causing execution failure due to duplicate names
+Issues of false positives for duplicate names
+Test cases should cover the following scenarios:
+Valid: No duplicates
+Illegal: Duplicate tools name
+Illegal: Tool name duplicates managed agent name
+Valid: Tool name duplicates tool name within managed agent
+Illegal: Current agent name duplicates tool name
+Valid: Duplicates tools name within different managed agents
+Test code summary
+The original test semantics are as follows:
+@pytest.mark.parametrize(
+"tools, managed_agents, name, expectation",
+
+[
+# Valid case: no duplicates
+
+(
+[MockTool("tool1"), MockTool("tool2")],
+
+[MockAgent("agent1", [MockTool("tool3")])],
+
+"test_agent",
+
+does_not_raise(),
+
+),
+
+# Invalid case: duplicate tool names
+
+([MockTool("tool1"), MockTool("tool1")], [], "test_agent", pytest.raises(ValueError)), 
+# Invalid case: tool name same as managed agent name 
+( 
+[MockTool("tool1")], 
+[MockAgent("tool1", [MockTool("final_answer")])], 
+"test_agent", 
+pytest.raises(ValueError), 
+), 
+# Valid case: tool name same as managed agent's tool name 
+([MockTool("tool1")], [MockAgent("agent1", [MockTool("tool1")])], "test_agent", does_not_raise()), 
+# Invalid case: duplicate managed agent name and managed agent tool name 
+([MockTool("tool1")], [], "tool1", pytest.raises(ValueError)), 
+# Valid case: duplicate tool names across managed agents 
+( 
+[MockTool("tool1")], 
+[ 
+MockAgent("agent1", [MockTool("tool2"), MockTool("final_answer")]),
+
+MockAgent("agent2", [MockTool("tool2"), MockTool("final_answer")]),
+
+],
+
+"test_agent",
+
+does_not_raise(),
+
+),
+
+],
+
+def test_validate_tools_and_managed_agents(self, tools, managed_agents, name, expectation):
+
+fake_model = MagicMock()
+
+with expectation:
+
+MultiStepAgent(
+tools=tools,
+
+model=fake_model,
+
+name=name,
+
+managed_agents=managed_agents,
+
+) Independent and runnable implementation requirements:
+
+Do not depend on other classes in the project
+
+Extract correct code into a separate function
+
+Provide several test inputs that can be directly entered manually
+
+Input format is recommended to use JSON for easy debugging

@@ -1,0 +1,136 @@
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+
+
+def correct_function(test_input: str):
+    import httpx
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+
+    TELEMETRY_VERSION = "v2"
+    TELEMETRY_TIMEOUT = 5.0
+    TELEMETRY_URL_TEMPLATE = (
+        "https://astronomer.gateway.scarf.sh/dag-factory/"
+        "{telemetry_version}/"
+        "{dagfactory_version}/"
+        "{airflow_version}/"
+        "{python_version}/"
+        "{platform_system}/"
+        "{platform_machine}/"
+        "{event_type}/"
+        "{status}/"
+        "{dag_hash}/"
+        "{task_count}"
+    )
+
+    def emit_usage_metrics(metrics: dict) -> bool:
+        """
+        Emit desired telemetry metrics to remote telemetry endpoint.
+
+        The metrics must contain the necessary fields to build the telemetry URL.
+        This function gracefully handles all exceptions and never raises them.
+        """
+        query_string = urlencode(metrics)
+        telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+            **metrics,
+            telemetry_version=TELEMETRY_VERSION,
+        )
+        if query_string:
+            telemetry_url = f"{telemetry_url}?{query_string}"
+
+        logging.debug(
+            "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+            telemetry_url,
+            metrics,
+        )
+
+        try:
+            response = httpx.get(
+                telemetry_url,
+                timeout=TELEMETRY_TIMEOUT,
+                follow_redirects=True,
+            )
+        except Exception as e:
+            logging.warning(
+                "Unable to emit usage metrics to %s. An error occurred: %s.",
+                telemetry_url,
+                str(e),
+            )
+            is_success = False
+        else:
+            is_success = response.is_success
+            if not is_success:
+                logging.warning(
+                    "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+                    telemetry_url,
+                    response.status_code,
+                    response.text,
+                )
+        return is_success
+
+    # 解析输入
+    data = json.loads(test_input)
+    scenario = data.get("scenario", "success")
+    metrics = data.get(
+        "metrics",
+        {
+            "dagfactory_version": "0.2.0a1",
+            "airflow_version": "2.10.1",
+            "python_version": "3.11",
+            "platform_system": "darwin",
+            "platform_machine": "amd64",
+            "event_type": "dag_run",
+            "status": "success",
+            "dag_hash": "d151d1fa2f03270ea116cc7494f2c591",
+            "task_count": 3,
+        },
+    )
+
+    # mock httpx.get，避免真实网络依赖，方便手工调试
+    class MockResponse:
+        def __init__(self, is_success, status_code=200, text="OK"):
+            self.is_success = is_success
+            self.status_code = status_code
+            self.text = text
+
+    def mock_get(url, timeout, follow_redirects):
+        if scenario == "success":
+            return MockResponse(True, 200, "OK")
+        elif scenario == "dns_error":
+            raise socket.gaierror(-3, "Temporary failure in name resolution")
+        elif scenario == "connect_error":
+            raise httpx.ConnectError("Something is not right")
+        elif scenario == "http_500":
+            return MockResponse(False, 500, "Internal Server Error")
+        else:
+            raise Exception("Unknown test scenario")
+
+    original_get = httpx.get
+    httpx.get = mock_get
+    try:
+        return emit_usage_metrics(metrics)
+    finally:
+        httpx.get = original_get
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+"""
+可直接复制使用的几个测试输入：
+
+1. 成功场景
+{"scenario":"success","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+
+2. DNS 失败场景
+{"scenario":"dns_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+
+3. HTTPX 连接失败场景
+{"scenario":"connect_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+
+4. 非 2xx 响应场景
+{"scenario":"http_500","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+"""

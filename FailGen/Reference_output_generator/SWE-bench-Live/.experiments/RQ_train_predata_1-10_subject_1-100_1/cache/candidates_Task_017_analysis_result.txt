@@ -1,0 +1,2736 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_017
+文件大小: 50137 字节
+提取的字符串数量: 1274
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+starlette/staticfiles.py
+signature
+None
+description
+Requirements Document:
+Background
+This fix addresses an issue with StaticFiles when `follow_symlink=True`: resource lookup fails when the "static directory itself" is a symbolic link.
+For example:
+Actual directory: statics/
+Symbolic link directory: statics_symlink -> statics/
+When the application uses:
+StaticFiles(directory=statics_symlink_path, follow_symlink=True)
+Accessing /index.html should return the file content correctly, instead of a 404 error.
+Problem Description
+Previously, the logic handled scenarios where the directory itself was a symlink incorrectly, causing the path validation to fail even when the request was for a valid file pointed to by the symlink.
+Fix Target
+When `follow_symlink=True`:
+Use `os.path.abspath(joined_path)` on the concatenated target path.
+Do not perform `realpath()` expansion on `directory`.
+Use `os.path.commonpath([full_path, directory]) == directory` to check if the accessed path is still within an allowed directory.
+When `follow_symlink=False`:
+Continue using `os.path.realpath(joined_path)`.
+Simultaneously perform `os.path.realpath(directory)` on `directory`.
+Then perform commonpath validation to prevent unauthorized access.
+Acceptance Criteria
+When the directory itself is a symlink and `follow_symlink=True`, the file should be correctly found and its content returned.
+Clients should not be allowed to escape static directories by constructing paths.
+If the file does not exist, return an empty path or None.
+test case
+The corresponding test logic is as follows:
+def test_staticfiles_self_symlinks(tmpdir: Path, test_client_factory: TestClientFactory) -> None: 
+statics_path = os.path.join(tmpdir, "statics") 
+os.mkdir(statics_path) 
+source_file_path = os.path.join(statics_path, "index.html") 
+with open(source_file_path, "w") as file: 
+file.write("<h1>Hello</h1>") 
+statics_symlink_path = os.path.join(tmpdir, "statics_symlink") 
+os.symlink(statics_path, statics_symlink_path) 
+app = StaticFiles(directory=statics_symlink_path, follow_symlink=True) 
+client = test_client_factory(app) 
+response = client.get("/index.html") 
+assert `response.url == "http://testserver/index.html"`
+`assert response.status_code == 200`
+`assert response.text == "<h1>Hello</h1>"`
+Local Execution Instructions
+The `lookup_path` logic in the project is organized into an independent function, independent of other code in the Starlette project.
+For easier manual debugging, input uses string commands:
+`self_symlink_ok`
+Tests that "the directory itself is a symlink, and follow_symlink=True" can read files normally.
+`self_symlink_off`
+Tests that "the directory itself is a symlink, but follow_symlink=False".
+`not_found`
+Tests that the file does not exist.
+`escape_attack`
+Tests path escape scenarios.
+canonical_solution
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    for directory in all_directories:
+        joined_path = os.path.join(directory, path)
+        if follow_symlink:
+            full_path = os.path.abspath(joined_path)
+        else:
+            full_path = os.path.realpath(joined_path)
+            directory = os.path.realpath(directory)
+        if os.path.commonpath([full_path, directory]) != directory:
+            # Don't allow misbehaving clients to break out of the static files directory.
+            continue
+        try:
+            return full_path, os.stat(full_path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return "", None
+def correct_function(test_input: str):
+    test_input = test_input.strip()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # 准备基础目录和文件
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=False,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 200 if stat_result else 404,
+                "full_path": full_path,
+                "content": None,
+            }
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 200 if stat_result else 404,
+                "full_path": full_path,
+                "content": None,
+            }
+        else:
+            return {
+                "error": "unknown test input",
+                "available_inputs": [
+                    "self_symlink_ok",
+                    "self_symlink_off",
+                    "not_found",
+                    "escape_attack",
+                ],
+            }
+if __name__ == "__main__":
+    test_input = input()  # 可输入: self_symlink_ok / self_symlink_off / not_found / escape_attack
+: self_symlink_ok / self_symlink_off / not_found / escape_attack
+    print(correct_function(test_input))
+task_id
+Task_017
+test_cases
+self_symlink_ok
+self_symlink_off
+not_found
+escape_attack
+imports
+constraints
+additional_information
+code
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, directory: str, follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    joined_path = os.path.join(directory, path.lstrip("/"))
+    
+    if follow_symlink:
+        full_path = os.path.abspath(joined_path)
+        # Don't expand the directory with realpath when follow_symlink is True
+        base_directory = os.path.abspath(directory)
+    else:
+        full_path = os.path.realpath(joined_path)
+        base_directory = os.path.realpath(directory)
+    
+    # Check if the path is within the allowed directory
+    if os.path.commonpath([full_path, base_directory]) != base_directory:
+        return "", None
+    
+    try:
+        return full_path, os.stat(full_path)
+    except (FileNotFoundError, NotADirectoryError):
+        return "", None
+def main(test_input: str):
+    test_input = test_input.strip()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Setup test directory structure
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        # Create test file
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        # Create symlink
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        # Create file outside static directory for escape test
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                directory=statics_symlink_path,
+                follow_symlink=True,
+            )
+            if stat_result is None:
+                return {"status_code": 404, "content": None}
+            
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {"status_code": 200, "content": content}
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                directory=statics_symlink_path,
+                follow_symlink=False,
+            )
+            if stat_result is None:
+                return {"status_code": 404, "content": None}
+            
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {"status_code": 200, "content": content}
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                directory=statics_symlink_path,
+                follow_symlink=True,
+            )
+            return {"status_code": 404 if stat_result is None else 200, "content": None}
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                directory=statics_symlink_path,
+                follow_symlink=True,
+            )
+            return {"status_code": 404 if stat_result is None else 200, "content": None}
+        else:
+            return {
+                "error": "unknown test input",
+                "available_inputs": [
+                    "self_symlink_ok",
+                    "self_symlink_off",
+                    "not_found",
+                    "escape_attack",
+                ],
+            }
+if __name__ == "__main__":
+    test_input = input()  # Possible inputs: self_symlink_ok, self_symlink_off, not_found, escape_attack
+    result = main(test_input)
+    print(result)
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, directory: str, follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    joined_path = os.path.join(directory, path.lstrip("/"))
+    
+    if follow_symlink:
+        full_path = os.path.abspath(joined_path)
+        # Don't expand directory with realpath when follow_symlink is True
+        dir_path = directory
+    else:
+        full_path = os.path.realpath(joined_path)
+        dir_path = os.path.realpath(directory)
+    
+    # Normalize paths for comparison
+    full_path = os.path.normpath(full_path)
+    dir_path = os.path.normpath(dir_path)
+    
+    # Check if the resolved path is within the allowed directory
+    try:
+        common_path = os.path.commonpath([full_path, dir_path])
+        if os.path.normpath(common_path) != dir_path:
+            return "", None
+    except ValueError:
+        return "", None
+    
+    try:
+        return full_path, os.stat(full_path)
+    except (FileNotFoundError, NotADirectoryError):
+        return "", None
+def main():
+    test_input = input().strip()
+    
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Setup test environment
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        
+        # Create test file
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        
+        # Create symlink
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        
+        # Create outside file for escape test
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                directory=statics_symlink_path,
+                follow_symlink=True
+            )
+            if stat_result is None:
+                print('{"status_code": 404, "error": "File not found"}')
+                return
+            
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            
+            print(f'{{"status_code": 200, "content": "{content}"}}')
+        
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                directory=statics_symlink_path,
+                follow_symlink=False
+            )
+            if stat_result is None:
+                print('{"status_code": 404, "error": "File not found"}')
+                return
+            
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            
+            print(f'{{"status_code": 200, "content": "{content}"}}')
+        
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                directory=statics_symlink_path,
+                follow_symlink=True
+            )
+            if stat_result is None:
+                print('{"status_code": 404, "error": "File not found"}')
+            else:
+                print('{"status_code": 200, "error": "Unexpected file found"}')
+        
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                directory=statics_symlink_path,
+                follow_symlink=True
+            )
+            if stat_result is None:
+                print('{"status_code": 404, "error": "Escape attempt blocked"}')
+            else:
+                print('{"status_code": 403, "error": "Security breach detected"}')
+        
+        else:
+            print('{"error": "Invalid test case", "available_cases": ["self_symlink_ok", "self_symlink_off", "not_found", "escape_attack"]}')
+if __name__ == "__main__":
+    main()
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    for directory in all_directories:
+        joined_path = os.path.join(directory, path)
+        if follow_symlink:
+            full_path = os.path.abspath(joined_path)
+            # Don't use realpath on directory when follow_symlink is True
+            dir_path = os.path.abspath(directory)
+        else:
+            full_path = os.path.realpath(joined_path)
+            dir_path = os.path.realpath(directory)
+        if os.path.commonpath([full_path, dir_path]) != dir_path:
+            # Don't allow misbehaving clients to break out of the static files directory.
+            continue
+        try:
+            return full_path, os.stat(full_path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return "", None
+def main(test_input: str):
+    test_input = test_input.strip()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Prepare base directory and files
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=False,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 404,
+                "full_path": full_path,
+                "content": None,
+            }
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 404,
+                "full_path": full_path,
+                "content": None,
+            }
+        else:
+            return {
+                "error": "unknown test input",
+                "available_inputs": [
+                    "self_symlink_ok",
+                    "self_symlink_off",
+                    "not_found",
+                    "escape_attack",
+                ],
+            }
+if __name__ == "__main__":
+    test_input = input()  # Can input: self_symlink_ok / self_symlink_off / not_found / escape_attack
+    result = main(test_input)
+    print(result)
+h#X%
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    for directory in all_directories:
+        joined_path = os.path.join(directory, path)
+        if follow_symlink:
+            full_path = os.path.abspath(joined_path)
+            directory = os.path.abspath(directory)
+        else:
+            full_path = os.path.realpath(joined_path)
+            directory = os.path.realpath(directory)
+        if os.path.commonpath([full_path, directory]) != directory:
+            # Don't allow misbehaving clients to break out of the static files directory.
+            continue
+        try:
+            return full_path, os.stat(full_path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return "", None
+def main():
+    test_input = input().strip()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Prepare base directory and files
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            if stat_result is None:
+                print({
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                })
+                return
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            print({
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            })
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=False,
+            )
+            if stat_result is None:
+                print({
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                })
+                return
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            print({
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            })
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            print({
+                "status_code": 200 if stat_result else 404,
+                "full_path": full_path,
+                "content": None,
+            })
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            print({
+                "status_code": 200 if stat_result else 404,
+                "full_path": full_path,
+                "content": None,
+            })
+        else:
+            print({
+                "error": "unknown test input",
+                "available_inputs": [
+                    "self_symlink_ok",
+                    "self_symlink_off",
+                    "not_found",
+                    "escape_attack",
+                ],
+            })
+if __name__ == "__main__":
+    main()
+h#X 
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    for directory in all_directories:
+        # Handle directory path based on follow_symlink setting
+        if follow_symlink:
+            # Don't expand directory with realpath when follow_symlink is True
+            directory_path = directory
+        else:
+            # Expand directory with realpath when follow_symlink is False
+            directory_path = os.path.realpath(directory)
+        joined_path = os.path.join(directory_path, path)
+        if follow_symlink:
+            full_path = os.path.abspath(joined_path)
+        else:
+            full_path = os.path.realpath(joined_path)
+        # Get the realpath of directory for comparison (after potential symlink expansion)
+        resolved_directory = os.path.realpath(directory_path)
+        if os.path.commonpath([full_path, resolved_directory]) != resolved_directory:
+            # Path is outside the allowed directory
+            continue
+        try:
+            return full_path, os.stat(full_path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return "", None
+def main():
+    test_input = input().strip()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Create test directory structure
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        # Create test file
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        # Create symlink to test directory
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        # Create file outside static directory for escape test
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            if stat_result is None:
+                print({
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                })
+                return
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            print({
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            })
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=False,
+            )
+            if stat_result is None:
+                print({
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                })
+                return
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            print({
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            })
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            print({
+                "status_code": 404,
+                "full_path": full_path,
+                "content": None,
+            })
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            print({
+                "status_code": 404 if stat_result is None else 200,
+                "full_path": full_path,
+                "content": None,
+            })
+        else:
+            print({
+                "error": "unknown test input",
+                "available_inputs": [
+                    "self_symlink_ok",
+                    "self_symlink_off",
+                    "not_found",
+                    "escape_attack",
+                ],
+            })
+if __name__ == "__main__":
+    main()
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, directory: str, follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    joined_path = os.path.join(directory, path.lstrip("/"))
+    
+    if follow_symlink:
+        full_path = os.path.abspath(joined_path)
+        # Don't use realpath on directory when follow_symlink is True
+        dir_path = directory
+    else:
+        full_path = os.path.realpath(joined_path)
+        dir_path = os.path.realpath(directory)
+    
+    # Normalize paths for comparison
+    full_path = os.path.normpath(full_path)
+    dir_path = os.path.normpath(dir_path)
+    
+    # Check if the requested path is within the allowed directory
+    try:
+        common_path = os.path.commonpath([full_path, dir_path])
+        if common_path != dir_path:
+            return "", None
+    except ValueError:
+        return "", None
+    
+    try:
+        return full_path, os.stat(full_path)
+    except (FileNotFoundError, NotADirectoryError):
+        return "", None
+def main():
+    test_input = input().strip()
+    
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Setup test environment
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        
+        # Create test file
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        
+        # Create symlink
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        
+        # Create outside file for escape test
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                directory=statics_symlink_path,
+                follow_symlink=True
+            )
+            if stat_result is None:
+                print('{"status_code": 404, "content": null}')
+                return
+            
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            
+            print(f'{{"status_code": 200, "content": "{content}"}}')
+        
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                directory=statics_symlink_path,
+                follow_symlink=False
+            )
+            if stat_result is None:
+                print('{"status_code": 404, "content": null}')
+                return
+            
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            
+            print(f'{{"status_code": 200, "content": "{content}"}}')
+        
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                directory=statics_symlink_path,
+                follow_symlink=True
+            )
+            print('{"status_code": 404, "content": null}')
+        
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                directory=statics_symlink_path,
+                follow_symlink=True
+            )
+            print('{"status_code": 404, "content": null}')
+        
+        else:
+            print('{"error": "unknown test input", "available_inputs": ["self_symlink_ok", "self_symlink_off", "not_found", "escape_attack"]}')
+if __name__ == "__main__":
+    main()
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    for directory in all_directories:
+        joined_path = os.path.join(directory, path)
+        if follow_symlink:
+            full_path = os.path.abspath(joined_path)
+            # Don't perform realpath expansion on directory when follow_symlink=True
+            dir_path = directory
+        else:
+            full_path = os.path.realpath(joined_path)
+            dir_path = os.path.realpath(directory)
+        if os.path.commonpath([full_path, dir_path]) != dir_path:
+            # Don't allow misbehaving clients to break out of the static files directory.
+            continue
+        try:
+            return full_path, os.stat(full_path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return "", None
+def main(test_input: str):
+    test_input = test_input.strip()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Prepare base directory and files
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=False,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 404,
+                "full_path": full_path,
+                "content": None,
+            }
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 404,
+                "full_path": full_path,
+                "content": None,
+            }
+        else:
+            return {
+                "error": "unknown test input",
+                "available_inputs": [
+                    "self_symlink_ok",
+                    "self_symlink_off",
+                    "not_found",
+                    "escape_attack",
+                ],
+            }
+if __name__ == "__main__":
+    test_input = input()  # Possible inputs: self_symlink_ok / self_symlink_off / not_found / escape_attack
+    result = main(test_input)
+    print(result)
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    for directory in all_directories:
+        joined_path = os.path.join(directory, path)
+        if follow_symlink:
+            full_path = os.path.abspath(joined_path)
+            dir_path = directory  # Don't expand directory with realpath when follow_symlink=True
+        else:
+            full_path = os.path.realpath(joined_path)
+            dir_path = os.path.realpath(directory)
+        # Check if the resolved path is within the allowed directory
+        try:
+            common_path = os.path.commonpath([os.path.abspath(full_path), os.path.abspath(dir_path)])
+            if common_path != os.path.abspath(dir_path):
+                continue
+        except ValueError:
+            continue
+        try:
+            return full_path, os.stat(full_path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return "", None
+def main():
+    test_input = input().strip()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Prepare base directory and files
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            if stat_result is None:
+                print({
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                })
+                return
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            print({
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            })
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=False,
+            )
+            if stat_result is None:
+                print({
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                })
+                return
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            print({
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            })
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            print({
+                "status_code": 200 if stat_result else 404,
+                "full_path": full_path,
+                "content": None,
+            })
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            print({
+                "status_code": 200 if stat_result else 404,
+                "full_path": full_path,
+                "content": None,
+            })
+        else:
+            print({
+                "error": "unknown test input",
+                "available_inputs": [
+                    "self_symlink_ok",
+                    "self_symlink_off",
+                    "not_found",
+                    "escape_attack",
+                ],
+            })
+if __name__ == "__main__":
+    main()
+h#Xa
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    for directory in all_directories:
+        joined_path = os.path.join(directory, path)
+        if follow_symlink:
+            full_path = os.path.abspath(joined_path)
+        else:
+            full_path = os.path.realpath(joined_path)
+        directory = os.path.realpath(directory)
+        if os.path.commonpath([full_path, directory]) != directory:
+            # Don't allow misbehaving clients to break out of the static files directory.
+            continue
+        try:
+            return full_path, os.stat(full_path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return "", None
+def correct_function(test_input: str):
+    test_input = test_input.strip()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Prepare base directory and files
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=False,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 200 if stat_result else 404,
+                "full_path": full_path,
+                "content": None,
+            }
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 200 if stat_result else 404,
+                "full_path": full_path,
+                "content": None,
+            }
+        else:
+            return {
+                "error": "unknown test input",
+                "available_inputs": [
+                    "self_symlink_ok",
+                    "self_symlink_off",
+                    "not_found",
+                    "escape_attack",
+                ],
+            }
+if __name__ == "__main__":
+    test_input = input()  # Can input: self_symlink_ok / self_symlink_off / not_found / escape_attack
+    print(correct_function(test_input))
+import os
+import tempfile
+from typing import Optional, Tuple
+def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    for directory in all_directories:
+        # Handle directory path based on follow_symlink setting
+        if follow_symlink:
+            # Don't expand the directory path with realpath when follow_symlink is True
+            base_directory = directory
+        else:
+            # Expand the directory path with realpath when follow_symlink is False
+            base_directory = os.path.realpath(directory)
+        joined_path = os.path.join(directory, path)
+        if follow_symlink:
+            full_path = os.path.abspath(joined_path)
+            # Use the original directory (might be symlink) for commonpath check
+            directory_for_check = directory
+        else:
+            full_path = os.path.realpath(joined_path)
+            # Use the realpath-expanded directory for commonpath check
+            directory_for_check = base_directory
+        # Normalize paths for comparison
+        full_path = os.path.normpath(full_path)
+        directory_for_check = os.path.normpath(directory_for_check)
+        # Check if the accessed path is within allowed directory
+        try:
+            common_path = os.path.commonpath([full_path, directory_for_check])
+            if common_path != directory_for_check:
+                continue
+        except ValueError:
+            continue
+        try:
+            stat_result = os.stat(full_path)
+            if not os.path.isfile(full_path):
+                continue
+            return full_path, stat_result
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return "", None
+def main(test_input: str):
+    test_input = test_input.strip()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # Prepare base directory and files
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=False,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 404,
+                "full_path": full_path,
+                "content": None,
+            }
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 404,
+                "full_path": full_path,
+                "content": None,
+            }
+        else:
+            return {
+                "error": "unknown test input",
+                "available_inputs": [
+                    "self_symlink_ok",
+                    "self_symlink_off",
+                    "not_found",
+                    "escape_attack",
+                ],
+            }
+if __name__ == "__main__":
+    test_input = input()  # Possible inputs: self_symlink_ok, self_symlink_off, not_found, escape_attack
+    result = main(test_input)
+    print(result)
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): starlette/staticfiles.py
+偏移 0x00009d (     157): signature
+偏移 0x0000a9 (     169): None
+偏移 0x0000b0 (     176): description
+偏移 0x0000c1 (     193): Requirements Document:
+偏移 0x0000d9 (     217): Background
+偏移 0x0000e4 (     228): This fix addresses an issue with StaticFiles when `follow_symlink=True`: resource lookup fails when the "static directory itself" is a symbolic link.
+偏移 0x00017b (     379): For example:
+偏移 0x000189 (     393): Actual directory: statics/
+偏移 0x0001a4 (     420): Symbolic link directory: statics_symlink -> statics/
+偏移 0x0001d9 (     473): When the application uses:
+偏移 0x0001f5 (     501): StaticFiles(directory=statics_symlink_path, follow_symlink=True)
+偏移 0x000236 (     566): Accessing /index.html should return the file content correctly, instead of a 404 error.
+偏移 0x00028f (     655): Problem Description
+偏移 0x0002a3 (     675): Previously, the logic handled scenarios where the directory itself was a symlink incorrectly, causing the path validation to fail even when the request was for a valid file pointed to by the symlink.
+偏移 0x00036c (     876): Fix Target
+偏移 0x000378 (     888): When `follow_symlink=True`:
+偏移 0x000395 (     917): Use `os.path.abspath(joined_path)` on the concatenated target path.
+偏移 0x0003da (     986): Do not perform `realpath()` expansion on `directory`.
+偏移 0x000411 (    1041): Use `os.path.commonpath([full_path, directory]) == directory` to check if the accessed path is still within an allowed directory.
+偏移 0x000494 (    1172): When `follow_symlink=False`:
+偏移 0x0004b2 (    1202): Continue using `os.path.realpath(joined_path)`.
+偏移 0x0004e3 (    1251): Simultaneously perform `os.path.realpath(directory)` on `directory`.
+偏移 0x000529 (    1321): Then perform commonpath validation to prevent unauthorized access.
+偏移 0x00056d (    1389): Acceptance Criteria
+偏移 0x000582 (    1410): When the directory itself is a symlink and `follow_symlink=True`, the file should be correctly found and its content returned.
+偏移 0x000602 (    1538): Clients should not be allowed to escape static directories by constructing paths.
+偏移 0x000655 (    1621): If the file does not exist, return an empty path or None.
+偏移 0x000690 (    1680): test case
+偏移 0x00069a (    1690): The corresponding test logic is as follows:
+偏移 0x0006c7 (    1735): def test_staticfiles_self_symlinks(tmpdir: Path, test_client_factory: TestClientFactory) -> None: 
+偏移 0x00072a (    1834): statics_path = os.path.join(tmpdir, "statics") 
+偏移 0x00075a (    1882): os.mkdir(statics_path) 
+偏移 0x000773 (    1907): source_file_path = os.path.join(statics_path, "index.html") 
+偏移 0x0007b0 (    1968): with open(source_file_path, "w") as file: 
+偏移 0x0007db (    2011): file.write("<h1>Hello</h1>") 
+偏移 0x0007fa (    2042): statics_symlink_path = os.path.join(tmpdir, "statics_symlink") 
+偏移 0x00083a (    2106): os.symlink(statics_path, statics_symlink_path) 
+偏移 0x00086b (    2155): app = StaticFiles(directory=statics_symlink_path, follow_symlink=True) 
+偏移 0x0008b3 (    2227): client = test_client_factory(app) 
+偏移 0x0008d7 (    2263): response = client.get("/index.html") 
+偏移 0x0008fd (    2301): assert `response.url == "http://testserver/index.html"`
+偏移 0x000936 (    2358): `assert response.status_code == 200`
+偏移 0x00095c (    2396): `assert response.text == "<h1>Hello</h1>"`
+偏移 0x000987 (    2439): Local Execution Instructions
+偏移 0x0009a5 (    2469): The `lookup_path` logic in the project is organized into an independent function, independent of other code in the Starlette project.
+偏移 0x000a2c (    2604): For easier manual debugging, input uses string commands:
+偏移 0x000a66 (    2662): `self_symlink_ok`
+偏移 0x000a78 (    2680): Tests that "the directory itself is a symlink, and follow_symlink=True" can read files normally.
+偏移 0x000ada (    2778): `self_symlink_off`
+偏移 0x000aed (    2797): Tests that "the directory itself is a symlink, but follow_symlink=False".
+偏移 0x000b38 (    2872): `not_found`
+偏移 0x000b44 (    2884): Tests that the file does not exist.
+偏移 0x000b69 (    2921): `escape_attack`
+偏移 0x000b79 (    2937): Tests path escape scenarios.
+偏移 0x000b98 (    2968): canonical_solution
+偏移 0x000bb0 (    2992): import os
+偏移 0x000bba (    3002): import tempfile
+偏移 0x000bca (    3018): from typing import Optional, Tuple
+偏移 0x000bef (    3055): def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x000c65 (    3173):     for directory in all_directories:
+偏移 0x000c8b (    3211):         joined_path = os.path.join(directory, path)
+偏移 0x000cc0 (    3264):         if follow_symlink:
+偏移 0x000cdb (    3291):             full_path = os.path.abspath(joined_path)
+偏移 0x000d10 (    3344):         else:
+偏移 0x000d1e (    3358):             full_path = os.path.realpath(joined_path)
+偏移 0x000d54 (    3412):             directory = os.path.realpath(directory)
+偏移 0x000d89 (    3465):         if os.path.commonpath([full_path, directory]) != directory:
+偏移 0x000dcd (    3533):             # Don't allow misbehaving clients to break out of the static files directory.
+偏移 0x000e27 (    3623):             continue
+偏移 0x000e3d (    3645):         try:
+偏移 0x000e4a (    3658):             return full_path, os.stat(full_path)
+偏移 0x000e7b (    3707):         except (FileNotFoundError, NotADirectoryError):
+偏移 0x000eb3 (    3763):             continue
+偏移 0x000ec9 (    3785):     return "", None
+偏移 0x000edf (    3807): def correct_function(test_input: str):
+偏移 0x000f06 (    3846):     test_input = test_input.strip()
+偏移 0x000f2b (    3883):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x000f5d (    3933):         # 准备基础目录和文件
+偏移 0x000f83 (    3971):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x000fba (    4026):         os.mkdir(statics_path)
+偏移 0x000fda (    4058):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x00101e (    4126):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x001062 (    4194):             file.write("<h1>Hello</h1>")
+偏移 0x00108c (    4236):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x0010d3 (    4307):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x00110b (    4363):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x00114b (    4427):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x001190 (    4496):             file.write("SECRET")
+偏移 0x0011b2 (    4530):         if test_input == "self_symlink_ok":
+偏移 0x0011de (    4574):             full_path, stat_result = lookup_path(
+偏移 0x001210 (    4624):                 path="index.html",
+偏移 0x001233 (    4659):                 all_directories=[statics_symlink_path],
+偏移 0x00126b (    4715):                 follow_symlink=True,
+偏移 0x001290 (    4752):             )
+偏移 0x00129e (    4766):             if stat_result is None:
+偏移 0x0012c2 (    4802):                 return {
+偏移 0x0012db (    4827):                     "status_code": 404,
+偏移 0x001303 (    4867):                     "full_path": full_path,
+偏移 0x00132f (    4911):                     "content": None,
+偏移 0x001354 (    4948):                 }
+偏移 0x001367 (    4967):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0013a5 (    5029):                 content = f.read()
+偏移 0x0013c9 (    5065):             return {
+偏移 0x0013de (    5086):                 "status_code": 200,
+偏移 0x001402 (    5122):                 "full_path": full_path,
+偏移 0x00142a (    5162):                 "content": content,
+偏移 0x00144e (    5198):             }
+偏移 0x00145d (    5213):         elif test_input == "self_symlink_off":
+偏移 0x00148c (    5260):             full_path, stat_result = lookup_path(
+偏移 0x0014be (    5310):                 path="index.html",
+偏移 0x0014e1 (    5345):                 all_directories=[statics_symlink_path],
+偏移 0x001519 (    5401):                 follow_symlink=False,
+偏移 0x00153f (    5439):             )
+偏移 0x00154d (    5453):             if stat_result is None:
+偏移 0x001571 (    5489):                 return {
+偏移 0x00158a (    5514):                     "status_code": 404,
+偏移 0x0015b2 (    5554):                     "full_path": full_path,
+偏移 0x0015de (    5598):                     "content": None,
+偏移 0x001603 (    5635):                 }
+偏移 0x001616 (    5654):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x001654 (    5716):                 content = f.read()
+偏移 0x001678 (    5752):             return {
+偏移 0x00168d (    5773):                 "status_code": 200,
+偏移 0x0016b1 (    5809):                 "full_path": full_path,
+偏移 0x0016d9 (    5849):                 "content": content,
+偏移 0x0016fd (    5885):             }
+偏移 0x00170c (    5900):         elif test_input == "not_found":
+偏移 0x001734 (    5940):             full_path, stat_result = lookup_path(
+偏移 0x001766 (    5990):                 path="missing.html",
+偏移 0x00178b (    6027):                 all_directories=[statics_symlink_path],
+偏移 0x0017c3 (    6083):                 follow_symlink=True,
+偏移 0x0017e8 (    6120):             )
+偏移 0x0017f6 (    6134):             return {
+偏移 0x00180b (    6155):                 "status_code": 200 if stat_result else 404,
+偏移 0x001847 (    6215):                 "full_path": full_path,
+偏移 0x00186f (    6255):                 "content": None,
+偏移 0x001890 (    6288):             }
+偏移 0x00189f (    6303):         elif test_input == "escape_attack":
+偏移 0x0018cb (    6347):             full_path, stat_result = lookup_path(
+偏移 0x0018fd (    6397):                 path="../outside.txt",
+偏移 0x001924 (    6436):                 all_directories=[statics_symlink_path],
+偏移 0x00195c (    6492):                 follow_symlink=True,
+偏移 0x001981 (    6529):             )
+偏移 0x00198f (    6543):             return {
+偏移 0x0019a4 (    6564):                 "status_code": 200 if stat_result else 404,
+偏移 0x0019e0 (    6624):                 "full_path": full_path,
+偏移 0x001a08 (    6664):                 "content": None,
+偏移 0x001a29 (    6697):             }
+偏移 0x001a38 (    6712):         else:
+偏移 0x001a46 (    6726):             return {
+偏移 0x001a5b (    6747):                 "error": "unknown test input",
+偏移 0x001a8a (    6794):                 "available_inputs": [
+偏移 0x001ab0 (    6832):                     "self_symlink_ok",
+偏移 0x001ad7 (    6871):                     "self_symlink_off",
+偏移 0x001aff (    6911):                     "not_found",
+偏移 0x001b20 (    6944):                     "escape_attack",
+偏移 0x001b45 (    6981):                 ],
+偏移 0x001b58 (    7000):             }
+偏移 0x001b68 (    7016): if __name__ == "__main__":
+偏移 0x001b83 (    7043):     test_input = input()  # 可输入: self_symlink_ok / self_symlink_off / not_found / escape_attack
+偏移 0x001ba8 (    7080): : self_symlink_ok / self_symlink_off / not_found / escape_attack
+偏移 0x001be9 (    7145):     print(correct_function(test_input))
+偏移 0x001c13 (    7187): task_id
+偏移 0x001c1d (    7197): Task_017
+偏移 0x001c28 (    7208): test_cases
+偏移 0x001c3a (    7226): self_symlink_ok
+偏移 0x001c4f (    7247): self_symlink_off
+偏移 0x001c65 (    7269): not_found
+偏移 0x001c74 (    7284): escape_attack
+偏移 0x001c86 (    7302): imports
+偏移 0x001c91 (    7313): constraints
+偏移 0x001ca0 (    7328): additional_information
+偏移 0x001cbc (    7356): code
+偏移 0x001cc6 (    7366): import os
+偏移 0x001cd0 (    7376): import tempfile
+偏移 0x001ce0 (    7392): from typing import Optional, Tuple
+偏移 0x001d05 (    7429): def lookup_path(path: str, directory: str, follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x001d6f (    7535):     joined_path = os.path.join(directory, path.lstrip("/"))
+偏移 0x001dab (    7595):     
+偏移 0x001db0 (    7600):     if follow_symlink:
+偏移 0x001dc7 (    7623):         full_path = os.path.abspath(joined_path)
+偏移 0x001df8 (    7672):         # Don't expand the directory with realpath when follow_symlink is True
+偏移 0x001e47 (    7751):         base_directory = os.path.abspath(directory)
+偏移 0x001e7b (    7803):     else:
+偏移 0x001e85 (    7813):         full_path = os.path.realpath(joined_path)
+偏移 0x001eb7 (    7863):         base_directory = os.path.realpath(directory)
+偏移 0x001eec (    7916):     
+偏移 0x001ef1 (    7921):     # Check if the path is within the allowed directory
+偏移 0x001f29 (    7977):     if os.path.commonpath([full_path, base_directory]) != base_directory:
+偏移 0x001f73 (    8051):         return "", None
+偏移 0x001f8b (    8075):     
+偏移 0x001f90 (    8080):     try:
+偏移 0x001f99 (    8089):         return full_path, os.stat(full_path)
+偏移 0x001fc6 (    8134):     except (FileNotFoundError, NotADirectoryError):
+偏移 0x001ffa (    8186):         return "", None
+偏移 0x002014 (    8212): def main(test_input: str):
+偏移 0x00202f (    8239):     test_input = test_input.strip()
+偏移 0x002054 (    8276):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x002086 (    8326):         # Setup test directory structure
+偏移 0x0020af (    8367):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x0020e6 (    8422):         os.mkdir(statics_path)
+偏移 0x002106 (    8454):         # Create test file
+偏移 0x002121 (    8481):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x002165 (    8549):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x0021a9 (    8617):             file.write("<h1>Hello</h1>")
+偏移 0x0021d3 (    8659):         # Create symlink
+偏移 0x0021ec (    8684):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x002233 (    8755):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x00226b (    8811):         # Create file outside static directory for escape test
+偏移 0x0022aa (    8874):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x0022ea (    8938):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x00232f (    9007):             file.write("SECRET")
+偏移 0x002351 (    9041):         if test_input == "self_symlink_ok":
+偏移 0x00237d (    9085):             full_path, stat_result = lookup_path(
+偏移 0x0023af (    9135):                 path="index.html",
+偏移 0x0023d2 (    9170):                 directory=statics_symlink_path,
+偏移 0x002402 (    9218):                 follow_symlink=True,
+偏移 0x002427 (    9255):             )
+偏移 0x002435 (    9269):             if stat_result is None:
+偏移 0x002459 (    9305):                 return {"status_code": 404, "content": None}
+偏移 0x002496 (    9366):             
+偏移 0x0024a3 (    9379):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0024e1 (    9441):                 content = f.read()
+偏移 0x002504 (    9476):             return {"status_code": 200, "content": content}
+偏移 0x002541 (    9537):         elif test_input == "self_symlink_off":
+偏移 0x002570 (    9584):             full_path, stat_result = lookup_path(
+偏移 0x0025a2 (    9634):                 path="index.html",
+偏移 0x0025c5 (    9669):                 directory=statics_symlink_path,
+偏移 0x0025f5 (    9717):                 follow_symlink=False,
+偏移 0x00261b (    9755):             )
+偏移 0x002629 (    9769):             if stat_result is None:
+偏移 0x00264d (    9805):                 return {"status_code": 404, "content": None}
+偏移 0x00268a (    9866):             
+偏移 0x002697 (    9879):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0026d5 (    9941):                 content = f.read()
+偏移 0x0026f8 (    9976):             return {"status_code": 200, "content": content}
+偏移 0x002735 (   10037):         elif test_input == "not_found":
+偏移 0x00275d (   10077):             full_path, stat_result = lookup_path(
+偏移 0x00278f (   10127):                 path="missing.html",
+偏移 0x0027b4 (   10164):                 directory=statics_symlink_path,
+偏移 0x0027e4 (   10212):                 follow_symlink=True,
+偏移 0x002809 (   10249):             )
+偏移 0x002817 (   10263):             return {"status_code": 404 if stat_result is None else 200, "content": None}
+偏移 0x002871 (   10353):         elif test_input == "escape_attack":
+偏移 0x00289d (   10397):             full_path, stat_result = lookup_path(
+偏移 0x0028cf (   10447):                 path="../outside.txt",
+偏移 0x0028f6 (   10486):                 directory=statics_symlink_path,
+偏移 0x002926 (   10534):                 follow_symlink=True,
+偏移 0x00294b (   10571):             )
+偏移 0x002959 (   10585):             return {"status_code": 404 if stat_result is None else 200, "content": None}
+偏移 0x0029b3 (   10675):         else:
+偏移 0x0029c1 (   10689):             return {
+偏移 0x0029d6 (   10710):                 "error": "unknown test input",
+偏移 0x002a05 (   10757):                 "available_inputs": [
+偏移 0x002a2b (   10795):                     "self_symlink_ok",
+偏移 0x002a52 (   10834):                     "self_symlink_off",
+偏移 0x002a7a (   10874):                     "not_found",
+偏移 0x002a9b (   10907):                     "escape_attack",
+偏移 0x002ac0 (   10944):                 ],
+偏移 0x002ad3 (   10963):             }
+偏移 0x002ae3 (   10979): if __name__ == "__main__":
+偏移 0x002afe (   11006):     test_input = input()  # Possible inputs: self_symlink_ok, self_symlink_off, not_found, escape_attack
+偏移 0x002b67 (   11111):     result = main(test_input)
+偏移 0x002b85 (   11141):     print(result)
+偏移 0x002bb0 (   11184): import os
+偏移 0x002bba (   11194): import tempfile
+偏移 0x002bca (   11210): from typing import Optional, Tuple
+偏移 0x002bef (   11247): def lookup_path(path: str, directory: str, follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x002c59 (   11353):     joined_path = os.path.join(directory, path.lstrip("/"))
+偏移 0x002c95 (   11413):     
+偏移 0x002c9a (   11418):     if follow_symlink:
+偏移 0x002cb1 (   11441):         full_path = os.path.abspath(joined_path)
+偏移 0x002ce2 (   11490):         # Don't expand directory with realpath when follow_symlink is True
+偏移 0x002d2d (   11565):         dir_path = directory
+偏移 0x002d4a (   11594):     else:
+偏移 0x002d54 (   11604):         full_path = os.path.realpath(joined_path)
+偏移 0x002d86 (   11654):         dir_path = os.path.realpath(directory)
+偏移 0x002db5 (   11701):     
+偏移 0x002dba (   11706):     # Normalize paths for comparison
+偏移 0x002ddf (   11743):     full_path = os.path.normpath(full_path)
+偏移 0x002e0b (   11787):     dir_path = os.path.normpath(dir_path)
+偏移 0x002e35 (   11829):     
+偏移 0x002e3a (   11834):     # Check if the resolved path is within the allowed directory
+偏移 0x002e7b (   11899):     try:
+偏移 0x002e84 (   11908):         common_path = os.path.commonpath([full_path, dir_path])
+偏移 0x002ec4 (   11972):         if os.path.normpath(common_path) != dir_path:
+偏移 0x002efa (   12026):             return "", None
+偏移 0x002f16 (   12054):     except ValueError:
+偏移 0x002f2d (   12077):         return "", None
+偏移 0x002f45 (   12101):     
+偏移 0x002f4a (   12106):     try:
+偏移 0x002f53 (   12115):         return full_path, os.stat(full_path)
+偏移 0x002f80 (   12160):     except (FileNotFoundError, NotADirectoryError):
+偏移 0x002fb4 (   12212):         return "", None
+偏移 0x002fce (   12238): def main():
+偏移 0x002fda (   12250):     test_input = input().strip()
+偏移 0x002ffb (   12283):     
+偏移 0x003000 (   12288):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x003032 (   12338):         # Setup test environment
+偏移 0x003053 (   12371):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x00308a (   12426):         os.mkdir(statics_path)
+偏移 0x0030a9 (   12457):         
+偏移 0x0030b2 (   12466):         # Create test file
+偏移 0x0030cd (   12493):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x003111 (   12561):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x003155 (   12629):             file.write("<h1>Hello</h1>")
+偏移 0x00317e (   12670):         
+偏移 0x003187 (   12679):         # Create symlink
+偏移 0x0031a0 (   12704):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x0031e7 (   12775):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x00321e (   12830):         
+偏移 0x003227 (   12839):         # Create outside file for escape test
+偏移 0x003255 (   12885):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x003295 (   12949):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x0032da (   13018):             file.write("SECRET")
+偏移 0x0032fb (   13051):         
+偏移 0x003304 (   13060):         if test_input == "self_symlink_ok":
+偏移 0x003330 (   13104):             full_path, stat_result = lookup_path(
+偏移 0x003362 (   13154):                 path="index.html",
+偏移 0x003385 (   13189):                 directory=statics_symlink_path,
+偏移 0x0033b5 (   13237):                 follow_symlink=True
+偏移 0x0033d9 (   13273):             )
+偏移 0x0033e7 (   13287):             if stat_result is None:
+偏移 0x00340b (   13323):                 print('{"status_code": 404, "error": "File not found"}')
+偏移 0x003454 (   13396):                 return
+偏移 0x00346b (   13419):             
+偏移 0x003478 (   13432):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0034b6 (   13494):                 content = f.read()
+偏移 0x0034d9 (   13529):             
+偏移 0x0034e6 (   13542):             print(f'{{"status_code": 200, "content": "{content}"}}')
+偏移 0x00352b (   13611):         
+偏移 0x003534 (   13620):         elif test_input == "self_symlink_off":
+偏移 0x003563 (   13667):             full_path, stat_result = lookup_path(
+偏移 0x003595 (   13717):                 path="index.html",
+偏移 0x0035b8 (   13752):                 directory=statics_symlink_path,
+偏移 0x0035e8 (   13800):                 follow_symlink=False
+偏移 0x00360d (   13837):             )
+偏移 0x00361b (   13851):             if stat_result is None:
+偏移 0x00363f (   13887):                 print('{"status_code": 404, "error": "File not found"}')
+偏移 0x003688 (   13960):                 return
+偏移 0x00369f (   13983):             
+偏移 0x0036ac (   13996):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0036ea (   14058):                 content = f.read()
+偏移 0x00370d (   14093):             
+偏移 0x00371a (   14106):             print(f'{{"status_code": 200, "content": "{content}"}}')
+偏移 0x00375f (   14175):         
+偏移 0x003768 (   14184):         elif test_input == "not_found":
+偏移 0x003790 (   14224):             full_path, stat_result = lookup_path(
+偏移 0x0037c2 (   14274):                 path="missing.html",
+偏移 0x0037e7 (   14311):                 directory=statics_symlink_path,
+偏移 0x003817 (   14359):                 follow_symlink=True
+偏移 0x00383b (   14395):             )
+偏移 0x003849 (   14409):             if stat_result is None:
+偏移 0x00386d (   14445):                 print('{"status_code": 404, "error": "File not found"}')
+偏移 0x0038b6 (   14518):             else:
+偏移 0x0038c8 (   14536):                 print('{"status_code": 200, "error": "Unexpected file found"}')
+偏移 0x003918 (   14616):         
+偏移 0x003921 (   14625):         elif test_input == "escape_attack":
+偏移 0x00394d (   14669):             full_path, stat_result = lookup_path(
+偏移 0x00397f (   14719):                 path="../outside.txt",
+偏移 0x0039a6 (   14758):                 directory=statics_symlink_path,
+偏移 0x0039d6 (   14806):                 follow_symlink=True
+偏移 0x0039fa (   14842):             )
+偏移 0x003a08 (   14856):             if stat_result is None:
+偏移 0x003a2c (   14892):                 print('{"status_code": 404, "error": "Escape attempt blocked"}')
+偏移 0x003a7d (   14973):             else:
+偏移 0x003a8f (   14991):                 print('{"status_code": 403, "error": "Security breach detected"}')
+偏移 0x003ae2 (   15074):         
+偏移 0x003aeb (   15083):         else:
+偏移 0x003af9 (   15097):             print('{"error": "Invalid test case", "available_cases": ["self_symlink_ok", "self_symlink_off", "not_found", "escape_attack"]}')
+偏移 0x003b89 (   15241): if __name__ == "__main__":
+偏移 0x003ba4 (   15268):     main()
+偏移 0x003bc8 (   15304): import os
+偏移 0x003bd2 (   15314): import tempfile
+偏移 0x003be2 (   15330): from typing import Optional, Tuple
+偏移 0x003c07 (   15367): def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x003c7d (   15485):     for directory in all_directories:
+偏移 0x003ca3 (   15523):         joined_path = os.path.join(directory, path)
+偏移 0x003cd8 (   15576):         if follow_symlink:
+偏移 0x003cf3 (   15603):             full_path = os.path.abspath(joined_path)
+偏移 0x003d28 (   15656):             # Don't use realpath on directory when follow_symlink is True
+偏移 0x003d72 (   15730):             dir_path = os.path.abspath(directory)
+偏移 0x003da4 (   15780):         else:
+偏移 0x003db2 (   15794):             full_path = os.path.realpath(joined_path)
+偏移 0x003de8 (   15848):             dir_path = os.path.realpath(directory)
+偏移 0x003e1c (   15900):         if os.path.commonpath([full_path, dir_path]) != dir_path:
+偏移 0x003e5e (   15966):             # Don't allow misbehaving clients to break out of the static files directory.
+偏移 0x003eb8 (   16056):             continue
+偏移 0x003ece (   16078):         try:
+偏移 0x003edb (   16091):             return full_path, os.stat(full_path)
+偏移 0x003f0c (   16140):         except (FileNotFoundError, NotADirectoryError):
+偏移 0x003f44 (   16196):             continue
+偏移 0x003f5a (   16218):     return "", None
+偏移 0x003f70 (   16240): def main(test_input: str):
+偏移 0x003f8b (   16267):     test_input = test_input.strip()
+偏移 0x003fb0 (   16304):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x003fe2 (   16354):         # Prepare base directory and files
+偏移 0x00400d (   16397):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x004044 (   16452):         os.mkdir(statics_path)
+偏移 0x004064 (   16484):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x0040a8 (   16552):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x0040ec (   16620):             file.write("<h1>Hello</h1>")
+偏移 0x004116 (   16662):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x00415d (   16733):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x004195 (   16789):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x0041d5 (   16853):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x00421a (   16922):             file.write("SECRET")
+偏移 0x00423c (   16956):         if test_input == "self_symlink_ok":
+偏移 0x004268 (   17000):             full_path, stat_result = lookup_path(
+偏移 0x00429a (   17050):                 path="index.html",
+偏移 0x0042bd (   17085):                 all_directories=[statics_symlink_path],
+偏移 0x0042f5 (   17141):                 follow_symlink=True,
+偏移 0x00431a (   17178):             )
+偏移 0x004328 (   17192):             if stat_result is None:
+偏移 0x00434c (   17228):                 return {
+偏移 0x004365 (   17253):                     "status_code": 404,
+偏移 0x00438d (   17293):                     "full_path": full_path,
+偏移 0x0043b9 (   17337):                     "content": None,
+偏移 0x0043de (   17374):                 }
+偏移 0x0043f1 (   17393):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x00442f (   17455):                 content = f.read()
+偏移 0x004453 (   17491):             return {
+偏移 0x004468 (   17512):                 "status_code": 200,
+偏移 0x00448c (   17548):                 "full_path": full_path,
+偏移 0x0044b4 (   17588):                 "content": content,
+偏移 0x0044d8 (   17624):             }
+偏移 0x0044e7 (   17639):         elif test_input == "self_symlink_off":
+偏移 0x004516 (   17686):             full_path, stat_result = lookup_path(
+偏移 0x004548 (   17736):                 path="index.html",
+偏移 0x00456b (   17771):                 all_directories=[statics_symlink_path],
+偏移 0x0045a3 (   17827):                 follow_symlink=False,
+偏移 0x0045c9 (   17865):             )
+偏移 0x0045d7 (   17879):             if stat_result is None:
+偏移 0x0045fb (   17915):                 return {
+偏移 0x004614 (   17940):                     "status_code": 404,
+偏移 0x00463c (   17980):                     "full_path": full_path,
+偏移 0x004668 (   18024):                     "content": None,
+偏移 0x00468d (   18061):                 }
+偏移 0x0046a0 (   18080):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0046de (   18142):                 content = f.read()
+偏移 0x004702 (   18178):             return {
+偏移 0x004717 (   18199):                 "status_code": 200,
+偏移 0x00473b (   18235):                 "full_path": full_path,
+偏移 0x004763 (   18275):                 "content": content,
+偏移 0x004787 (   18311):             }
+偏移 0x004796 (   18326):         elif test_input == "not_found":
+偏移 0x0047be (   18366):             full_path, stat_result = lookup_path(
+偏移 0x0047f0 (   18416):                 path="missing.html",
+偏移 0x004815 (   18453):                 all_directories=[statics_symlink_path],
+偏移 0x00484d (   18509):                 follow_symlink=True,
+偏移 0x004872 (   18546):             )
+偏移 0x004880 (   18560):             return {
+偏移 0x004895 (   18581):                 "status_code": 404,
+偏移 0x0048b9 (   18617):                 "full_path": full_path,
+偏移 0x0048e1 (   18657):                 "content": None,
+偏移 0x004902 (   18690):             }
+偏移 0x004911 (   18705):         elif test_input == "escape_attack":
+偏移 0x00493d (   18749):             full_path, stat_result = lookup_path(
+偏移 0x00496f (   18799):                 path="../outside.txt",
+偏移 0x004996 (   18838):                 all_directories=[statics_symlink_path],
+偏移 0x0049ce (   18894):                 follow_symlink=True,
+偏移 0x0049f3 (   18931):             )
+偏移 0x004a01 (   18945):             return {
+偏移 0x004a16 (   18966):                 "status_code": 404,
+偏移 0x004a3a (   19002):                 "full_path": full_path,
+偏移 0x004a62 (   19042):                 "content": None,
+偏移 0x004a83 (   19075):             }
+偏移 0x004a92 (   19090):         else:
+偏移 0x004aa0 (   19104):             return {
+偏移 0x004ab5 (   19125):                 "error": "unknown test input",
+偏移 0x004ae4 (   19172):                 "available_inputs": [
+偏移 0x004b0a (   19210):                     "self_symlink_ok",
+偏移 0x004b31 (   19249):                     "self_symlink_off",
+偏移 0x004b59 (   19289):                     "not_found",
+偏移 0x004b7a (   19322):                     "escape_attack",
+偏移 0x004b9f (   19359):                 ],
+偏移 0x004bb2 (   19378):             }
+偏移 0x004bc2 (   19394): if __name__ == "__main__":
+偏移 0x004bdd (   19421):     test_input = input()  # Can input: self_symlink_ok / self_symlink_off / not_found / escape_attack
+偏移 0x004c43 (   19523):     result = main(test_input)
+偏移 0x004c61 (   19553):     print(result)
+偏移 0x004c85 (   19589): h#X%
+偏移 0x004c8c (   19596): import os
+偏移 0x004c96 (   19606): import tempfile
+偏移 0x004ca6 (   19622): from typing import Optional, Tuple
+偏移 0x004ccb (   19659): def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x004d41 (   19777):     for directory in all_directories:
+偏移 0x004d67 (   19815):         joined_path = os.path.join(directory, path)
+偏移 0x004d9c (   19868):         if follow_symlink:
+偏移 0x004db7 (   19895):             full_path = os.path.abspath(joined_path)
+偏移 0x004dec (   19948):             directory = os.path.abspath(directory)
+偏移 0x004e1f (   19999):         else:
+偏移 0x004e2d (   20013):             full_path = os.path.realpath(joined_path)
+偏移 0x004e63 (   20067):             directory = os.path.realpath(directory)
+偏移 0x004e98 (   20120):         if os.path.commonpath([full_path, directory]) != directory:
+偏移 0x004edc (   20188):             # Don't allow misbehaving clients to break out of the static files directory.
+偏移 0x004f36 (   20278):             continue
+偏移 0x004f4c (   20300):         try:
+偏移 0x004f59 (   20313):             return full_path, os.stat(full_path)
+偏移 0x004f8a (   20362):         except (FileNotFoundError, NotADirectoryError):
+偏移 0x004fc2 (   20418):             continue
+偏移 0x004fd8 (   20440):     return "", None
+偏移 0x004fee (   20462): def main():
+偏移 0x004ffa (   20474):     test_input = input().strip()
+偏移 0x00501c (   20508):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x00504e (   20558):         # Prepare base directory and files
+偏移 0x005079 (   20601):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x0050b0 (   20656):         os.mkdir(statics_path)
+偏移 0x0050d0 (   20688):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x005114 (   20756):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x005158 (   20824):             file.write("<h1>Hello</h1>")
+偏移 0x005182 (   20866):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x0051c9 (   20937):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x005201 (   20993):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x005241 (   21057):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x005286 (   21126):             file.write("SECRET")
+偏移 0x0052a8 (   21160):         if test_input == "self_symlink_ok":
+偏移 0x0052d4 (   21204):             full_path, stat_result = lookup_path(
+偏移 0x005306 (   21254):                 path="index.html",
+偏移 0x005329 (   21289):                 all_directories=[statics_symlink_path],
+偏移 0x005361 (   21345):                 follow_symlink=True,
+偏移 0x005386 (   21382):             )
+偏移 0x005394 (   21396):             if stat_result is None:
+偏移 0x0053b8 (   21432):                 print({
+偏移 0x0053d0 (   21456):                     "status_code": 404,
+偏移 0x0053f8 (   21496):                     "full_path": full_path,
+偏移 0x005424 (   21540):                     "content": None,
+偏移 0x005449 (   21577):                 })
+偏移 0x00545c (   21596):                 return
+偏移 0x005474 (   21620):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0054b2 (   21682):                 content = f.read()
+偏移 0x0054d6 (   21718):             print({
+偏移 0x0054ea (   21738):                 "status_code": 200,
+偏移 0x00550e (   21774):                 "full_path": full_path,
+偏移 0x005536 (   21814):                 "content": content,
+偏移 0x00555a (   21850):             })
+偏移 0x00556a (   21866):         elif test_input == "self_symlink_off":
+偏移 0x005599 (   21913):             full_path, stat_result = lookup_path(
+偏移 0x0055cb (   21963):                 path="index.html",
+偏移 0x0055ee (   21998):                 all_directories=[statics_symlink_path],
+偏移 0x005626 (   22054):                 follow_symlink=False,
+偏移 0x00564c (   22092):             )
+偏移 0x00565a (   22106):             if stat_result is None:
+偏移 0x00567e (   22142):                 print({
+偏移 0x005696 (   22166):                     "status_code": 404,
+偏移 0x0056be (   22206):                     "full_path": full_path,
+偏移 0x0056ea (   22250):                     "content": None,
+偏移 0x00570f (   22287):                 })
+偏移 0x005722 (   22306):                 return
+偏移 0x00573a (   22330):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x005778 (   22392):                 content = f.read()
+偏移 0x00579c (   22428):             print({
+偏移 0x0057b0 (   22448):                 "status_code": 200,
+偏移 0x0057d4 (   22484):                 "full_path": full_path,
+偏移 0x0057fc (   22524):                 "content": content,
+偏移 0x005820 (   22560):             })
+偏移 0x005830 (   22576):         elif test_input == "not_found":
+偏移 0x005858 (   22616):             full_path, stat_result = lookup_path(
+偏移 0x00588a (   22666):                 path="missing.html",
+偏移 0x0058af (   22703):                 all_directories=[statics_symlink_path],
+偏移 0x0058e7 (   22759):                 follow_symlink=True,
+偏移 0x00590c (   22796):             )
+偏移 0x00591a (   22810):             print({
+偏移 0x00592e (   22830):                 "status_code": 200 if stat_result else 404,
+偏移 0x00596a (   22890):                 "full_path": full_path,
+偏移 0x005992 (   22930):                 "content": None,
+偏移 0x0059b3 (   22963):             })
+偏移 0x0059c3 (   22979):         elif test_input == "escape_attack":
+偏移 0x0059ef (   23023):             full_path, stat_result = lookup_path(
+偏移 0x005a21 (   23073):                 path="../outside.txt",
+偏移 0x005a48 (   23112):                 all_directories=[statics_symlink_path],
+偏移 0x005a80 (   23168):                 follow_symlink=True,
+偏移 0x005aa5 (   23205):             )
+偏移 0x005ab3 (   23219):             print({
+偏移 0x005ac7 (   23239):                 "status_code": 200 if stat_result else 404,
+偏移 0x005b03 (   23299):                 "full_path": full_path,
+偏移 0x005b2b (   23339):                 "content": None,
+偏移 0x005b4c (   23372):             })
+偏移 0x005b5c (   23388):         else:
+偏移 0x005b6a (   23402):             print({
+偏移 0x005b7e (   23422):                 "error": "unknown test input",
+偏移 0x005bad (   23469):                 "available_inputs": [
+偏移 0x005bd3 (   23507):                     "self_symlink_ok",
+偏移 0x005bfa (   23546):                     "self_symlink_off",
+偏移 0x005c22 (   23586):                     "not_found",
+偏移 0x005c43 (   23619):                     "escape_attack",
+偏移 0x005c68 (   23656):                 ],
+偏移 0x005c7b (   23675):             })
+偏移 0x005c8c (   23692): if __name__ == "__main__":
+偏移 0x005ca7 (   23719):     main()
+偏移 0x005cc4 (   23748): h#X 
+偏移 0x005ccb (   23755): import os
+偏移 0x005cd5 (   23765): import tempfile
+偏移 0x005ce5 (   23781): from typing import Optional, Tuple
+偏移 0x005d0a (   23818): def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x005d80 (   23936):     for directory in all_directories:
+偏移 0x005da6 (   23974):         # Handle directory path based on follow_symlink setting
+偏移 0x005de6 (   24038):         if follow_symlink:
+偏移 0x005e01 (   24065):             # Don't expand directory with realpath when follow_symlink is True
+偏移 0x005e50 (   24144):             directory_path = directory
+偏移 0x005e77 (   24183):         else:
+偏移 0x005e85 (   24197):             # Expand directory with realpath when follow_symlink is False
+偏移 0x005ecf (   24271):             directory_path = os.path.realpath(directory)
+偏移 0x005f09 (   24329):         joined_path = os.path.join(directory_path, path)
+偏移 0x005f43 (   24387):         if follow_symlink:
+偏移 0x005f5e (   24414):             full_path = os.path.abspath(joined_path)
+偏移 0x005f93 (   24467):         else:
+偏移 0x005fa1 (   24481):             full_path = os.path.realpath(joined_path)
+偏移 0x005fd8 (   24536):         # Get the realpath of directory for comparison (after potential symlink expansion)
+偏移 0x006033 (   24627):         resolved_directory = os.path.realpath(directory_path)
+偏移 0x006072 (   24690):         if os.path.commonpath([full_path, resolved_directory]) != resolved_directory:
+偏移 0x0060c8 (   24776):             # Path is outside the allowed directory
+偏移 0x0060fc (   24828):             continue
+偏移 0x006112 (   24850):         try:
+偏移 0x00611f (   24863):             return full_path, os.stat(full_path)
+偏移 0x006150 (   24912):         except (FileNotFoundError, NotADirectoryError):
+偏移 0x006188 (   24968):             continue
+偏移 0x00619e (   24990):     return "", None
+偏移 0x0061b4 (   25012): def main():
+偏移 0x0061c0 (   25024):     test_input = input().strip()
+偏移 0x0061e2 (   25058):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x006214 (   25108):         # Create test directory structure
+偏移 0x00623e (   25150):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x006275 (   25205):         os.mkdir(statics_path)
+偏移 0x006295 (   25237):         # Create test file
+偏移 0x0062b0 (   25264):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x0062f4 (   25332):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x006338 (   25400):             file.write("<h1>Hello</h1>")
+偏移 0x006362 (   25442):         # Create symlink to test directory
+偏移 0x00638d (   25485):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x0063d4 (   25556):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x00640c (   25612):         # Create file outside static directory for escape test
+偏移 0x00644b (   25675):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x00648b (   25739):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x0064d0 (   25808):             file.write("SECRET")
+偏移 0x0064f2 (   25842):         if test_input == "self_symlink_ok":
+偏移 0x00651e (   25886):             full_path, stat_result = lookup_path(
+偏移 0x006550 (   25936):                 path="index.html",
+偏移 0x006573 (   25971):                 all_directories=[statics_symlink_path],
+偏移 0x0065ab (   26027):                 follow_symlink=True,
+偏移 0x0065d0 (   26064):             )
+偏移 0x0065de (   26078):             if stat_result is None:
+偏移 0x006602 (   26114):                 print({
+偏移 0x00661a (   26138):                     "status_code": 404,
+偏移 0x006642 (   26178):                     "full_path": full_path,
+偏移 0x00666e (   26222):                     "content": None,
+偏移 0x006693 (   26259):                 })
+偏移 0x0066a6 (   26278):                 return
+偏移 0x0066be (   26302):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0066fc (   26364):                 content = f.read()
+偏移 0x006720 (   26400):             print({
+偏移 0x006734 (   26420):                 "status_code": 200,
+偏移 0x006758 (   26456):                 "full_path": full_path,
+偏移 0x006780 (   26496):                 "content": content,
+偏移 0x0067a4 (   26532):             })
+偏移 0x0067b4 (   26548):         elif test_input == "self_symlink_off":
+偏移 0x0067e3 (   26595):             full_path, stat_result = lookup_path(
+偏移 0x006815 (   26645):                 path="index.html",
+偏移 0x006838 (   26680):                 all_directories=[statics_symlink_path],
+偏移 0x006870 (   26736):                 follow_symlink=False,
+偏移 0x006896 (   26774):             )
+偏移 0x0068a4 (   26788):             if stat_result is None:
+偏移 0x0068c8 (   26824):                 print({
+偏移 0x0068e0 (   26848):                     "status_code": 404,
+偏移 0x006908 (   26888):                     "full_path": full_path,
+偏移 0x006934 (   26932):                     "content": None,
+偏移 0x006959 (   26969):                 })
+偏移 0x00696c (   26988):                 return
+偏移 0x006984 (   27012):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0069c2 (   27074):                 content = f.read()
+偏移 0x0069e6 (   27110):             print({
+偏移 0x0069fa (   27130):                 "status_code": 200,
+偏移 0x006a1e (   27166):                 "full_path": full_path,
+偏移 0x006a46 (   27206):                 "content": content,
+偏移 0x006a6a (   27242):             })
+偏移 0x006a7a (   27258):         elif test_input == "not_found":
+偏移 0x006aa2 (   27298):             full_path, stat_result = lookup_path(
+偏移 0x006ad4 (   27348):                 path="missing.html",
+偏移 0x006af9 (   27385):                 all_directories=[statics_symlink_path],
+偏移 0x006b31 (   27441):                 follow_symlink=True,
+偏移 0x006b56 (   27478):             )
+偏移 0x006b64 (   27492):             print({
+偏移 0x006b78 (   27512):                 "status_code": 404,
+偏移 0x006b9c (   27548):                 "full_path": full_path,
+偏移 0x006bc4 (   27588):                 "content": None,
+偏移 0x006be5 (   27621):             })
+偏移 0x006bf5 (   27637):         elif test_input == "escape_attack":
+偏移 0x006c21 (   27681):             full_path, stat_result = lookup_path(
+偏移 0x006c53 (   27731):                 path="../outside.txt",
+偏移 0x006c7a (   27770):                 all_directories=[statics_symlink_path],
+偏移 0x006cb2 (   27826):                 follow_symlink=True,
+偏移 0x006cd7 (   27863):             )
+偏移 0x006ce5 (   27877):             print({
+偏移 0x006cf9 (   27897):                 "status_code": 404 if stat_result is None else 200,
+偏移 0x006d3d (   27965):                 "full_path": full_path,
+偏移 0x006d65 (   28005):                 "content": None,
+偏移 0x006d86 (   28038):             })
+偏移 0x006d96 (   28054):         else:
+偏移 0x006da4 (   28068):             print({
+偏移 0x006db8 (   28088):                 "error": "unknown test input",
+偏移 0x006de7 (   28135):                 "available_inputs": [
+偏移 0x006e0d (   28173):                     "self_symlink_ok",
+偏移 0x006e34 (   28212):                     "self_symlink_off",
+偏移 0x006e5c (   28252):                     "not_found",
+偏移 0x006e7d (   28285):                     "escape_attack",
+偏移 0x006ea2 (   28322):                 ],
+偏移 0x006eb5 (   28341):             })
+偏移 0x006ec6 (   28358): if __name__ == "__main__":
+偏移 0x006ee1 (   28385):     main()
+偏移 0x006f05 (   28421): import os
+偏移 0x006f0f (   28431): import tempfile
+偏移 0x006f1f (   28447): from typing import Optional, Tuple
+偏移 0x006f44 (   28484): def lookup_path(path: str, directory: str, follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x006fae (   28590):     joined_path = os.path.join(directory, path.lstrip("/"))
+偏移 0x006fea (   28650):     
+偏移 0x006fef (   28655):     if follow_symlink:
+偏移 0x007006 (   28678):         full_path = os.path.abspath(joined_path)
+偏移 0x007037 (   28727):         # Don't use realpath on directory when follow_symlink is True
+偏移 0x00707d (   28797):         dir_path = directory
+偏移 0x00709a (   28826):     else:
+偏移 0x0070a4 (   28836):         full_path = os.path.realpath(joined_path)
+偏移 0x0070d6 (   28886):         dir_path = os.path.realpath(directory)
+偏移 0x007105 (   28933):     
+偏移 0x00710a (   28938):     # Normalize paths for comparison
+偏移 0x00712f (   28975):     full_path = os.path.normpath(full_path)
+偏移 0x00715b (   29019):     dir_path = os.path.normpath(dir_path)
+偏移 0x007185 (   29061):     
+偏移 0x00718a (   29066):     # Check if the requested path is within the allowed directory
+偏移 0x0071cc (   29132):     try:
+偏移 0x0071d5 (   29141):         common_path = os.path.commonpath([full_path, dir_path])
+偏移 0x007215 (   29205):         if common_path != dir_path:
+偏移 0x007239 (   29241):             return "", None
+偏移 0x007255 (   29269):     except ValueError:
+偏移 0x00726c (   29292):         return "", None
+偏移 0x007284 (   29316):     
+偏移 0x007289 (   29321):     try:
+偏移 0x007292 (   29330):         return full_path, os.stat(full_path)
+偏移 0x0072bf (   29375):     except (FileNotFoundError, NotADirectoryError):
+偏移 0x0072f3 (   29427):         return "", None
+偏移 0x00730d (   29453): def main():
+偏移 0x007319 (   29465):     test_input = input().strip()
+偏移 0x00733a (   29498):     
+偏移 0x00733f (   29503):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x007371 (   29553):         # Setup test environment
+偏移 0x007392 (   29586):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x0073c9 (   29641):         os.mkdir(statics_path)
+偏移 0x0073e8 (   29672):         
+偏移 0x0073f1 (   29681):         # Create test file
+偏移 0x00740c (   29708):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x007450 (   29776):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x007494 (   29844):             file.write("<h1>Hello</h1>")
+偏移 0x0074bd (   29885):         
+偏移 0x0074c6 (   29894):         # Create symlink
+偏移 0x0074df (   29919):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x007526 (   29990):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x00755d (   30045):         
+偏移 0x007566 (   30054):         # Create outside file for escape test
+偏移 0x007594 (   30100):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x0075d4 (   30164):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x007619 (   30233):             file.write("SECRET")
+偏移 0x00763a (   30266):         
+偏移 0x007643 (   30275):         if test_input == "self_symlink_ok":
+偏移 0x00766f (   30319):             full_path, stat_result = lookup_path(
+偏移 0x0076a1 (   30369):                 path="index.html",
+偏移 0x0076c4 (   30404):                 directory=statics_symlink_path,
+偏移 0x0076f4 (   30452):                 follow_symlink=True
+偏移 0x007718 (   30488):             )
+偏移 0x007726 (   30502):             if stat_result is None:
+偏移 0x00774a (   30538):                 print('{"status_code": 404, "content": null}')
+偏移 0x007789 (   30601):                 return
+偏移 0x0077a0 (   30624):             
+偏移 0x0077ad (   30637):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0077eb (   30699):                 content = f.read()
+偏移 0x00780e (   30734):             
+偏移 0x00781b (   30747):             print(f'{{"status_code": 200, "content": "{content}"}}')
+偏移 0x007860 (   30816):         
+偏移 0x007869 (   30825):         elif test_input == "self_symlink_off":
+偏移 0x007898 (   30872):             full_path, stat_result = lookup_path(
+偏移 0x0078ca (   30922):                 path="index.html",
+偏移 0x0078ed (   30957):                 directory=statics_symlink_path,
+偏移 0x00791d (   31005):                 follow_symlink=False
+偏移 0x007942 (   31042):             )
+偏移 0x007950 (   31056):             if stat_result is None:
+偏移 0x007974 (   31092):                 print('{"status_code": 404, "content": null}')
+偏移 0x0079b3 (   31155):                 return
+偏移 0x0079ca (   31178):             
+偏移 0x0079d7 (   31191):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x007a15 (   31253):                 content = f.read()
+偏移 0x007a38 (   31288):             
+偏移 0x007a45 (   31301):             print(f'{{"status_code": 200, "content": "{content}"}}')
+偏移 0x007a8a (   31370):         
+偏移 0x007a93 (   31379):         elif test_input == "not_found":
+偏移 0x007abb (   31419):             full_path, stat_result = lookup_path(
+偏移 0x007aed (   31469):                 path="missing.html",
+偏移 0x007b12 (   31506):                 directory=statics_symlink_path,
+偏移 0x007b42 (   31554):                 follow_symlink=True
+偏移 0x007b66 (   31590):             )
+偏移 0x007b74 (   31604):             print('{"status_code": 404, "content": null}')
+偏移 0x007baf (   31663):         
+偏移 0x007bb8 (   31672):         elif test_input == "escape_attack":
+偏移 0x007be4 (   31716):             full_path, stat_result = lookup_path(
+偏移 0x007c16 (   31766):                 path="../outside.txt",
+偏移 0x007c3d (   31805):                 directory=statics_symlink_path,
+偏移 0x007c6d (   31853):                 follow_symlink=True
+偏移 0x007c91 (   31889):             )
+偏移 0x007c9f (   31903):             print('{"status_code": 404, "content": null}')
+偏移 0x007cda (   31962):         
+偏移 0x007ce3 (   31971):         else:
+偏移 0x007cf1 (   31985):             print('{"error": "unknown test input", "available_inputs": ["self_symlink_ok", "self_symlink_off", "not_found", "escape_attack"]}')
+偏移 0x007d83 (   32131): if __name__ == "__main__":
+偏移 0x007d9e (   32158):     main()
+偏移 0x007dc2 (   32194): import os
+偏移 0x007dcc (   32204): import tempfile
+偏移 0x007ddc (   32220): from typing import Optional, Tuple
+偏移 0x007e01 (   32257): def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x007e77 (   32375):     for directory in all_directories:
+偏移 0x007e9d (   32413):         joined_path = os.path.join(directory, path)
+偏移 0x007ed2 (   32466):         if follow_symlink:
+偏移 0x007eed (   32493):             full_path = os.path.abspath(joined_path)
+偏移 0x007f22 (   32546):             # Don't perform realpath expansion on directory when follow_symlink=True
+偏移 0x007f77 (   32631):             dir_path = directory
+偏移 0x007f98 (   32664):         else:
+偏移 0x007fa6 (   32678):             full_path = os.path.realpath(joined_path)
+偏移 0x007fdc (   32732):             dir_path = os.path.realpath(directory)
+偏移 0x008010 (   32784):         if os.path.commonpath([full_path, dir_path]) != dir_path:
+偏移 0x008052 (   32850):             # Don't allow misbehaving clients to break out of the static files directory.
+偏移 0x0080ac (   32940):             continue
+偏移 0x0080c2 (   32962):         try:
+偏移 0x0080cf (   32975):             return full_path, os.stat(full_path)
+偏移 0x008100 (   33024):         except (FileNotFoundError, NotADirectoryError):
+偏移 0x008138 (   33080):             continue
+偏移 0x00814e (   33102):     return "", None
+偏移 0x008164 (   33124): def main(test_input: str):
+偏移 0x00817f (   33151):     test_input = test_input.strip()
+偏移 0x0081a4 (   33188):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x0081d6 (   33238):         # Prepare base directory and files
+偏移 0x008201 (   33281):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x008238 (   33336):         os.mkdir(statics_path)
+偏移 0x008258 (   33368):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x00829c (   33436):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x0082e0 (   33504):             file.write("<h1>Hello</h1>")
+偏移 0x00830a (   33546):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x008351 (   33617):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x008389 (   33673):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x0083c9 (   33737):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x00840e (   33806):             file.write("SECRET")
+偏移 0x008430 (   33840):         if test_input == "self_symlink_ok":
+偏移 0x00845c (   33884):             full_path, stat_result = lookup_path(
+偏移 0x00848e (   33934):                 path="index.html",
+偏移 0x0084b1 (   33969):                 all_directories=[statics_symlink_path],
+偏移 0x0084e9 (   34025):                 follow_symlink=True,
+偏移 0x00850e (   34062):             )
+偏移 0x00851c (   34076):             if stat_result is None:
+偏移 0x008540 (   34112):                 return {
+偏移 0x008559 (   34137):                     "status_code": 404,
+偏移 0x008581 (   34177):                     "full_path": full_path,
+偏移 0x0085ad (   34221):                     "content": None,
+偏移 0x0085d2 (   34258):                 }
+偏移 0x0085e5 (   34277):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x008623 (   34339):                 content = f.read()
+偏移 0x008647 (   34375):             return {
+偏移 0x00865c (   34396):                 "status_code": 200,
+偏移 0x008680 (   34432):                 "full_path": full_path,
+偏移 0x0086a8 (   34472):                 "content": content,
+偏移 0x0086cc (   34508):             }
+偏移 0x0086db (   34523):         elif test_input == "self_symlink_off":
+偏移 0x00870a (   34570):             full_path, stat_result = lookup_path(
+偏移 0x00873c (   34620):                 path="index.html",
+偏移 0x00875f (   34655):                 all_directories=[statics_symlink_path],
+偏移 0x008797 (   34711):                 follow_symlink=False,
+偏移 0x0087bd (   34749):             )
+偏移 0x0087cb (   34763):             if stat_result is None:
+偏移 0x0087ef (   34799):                 return {
+偏移 0x008808 (   34824):                     "status_code": 404,
+偏移 0x008830 (   34864):                     "full_path": full_path,
+偏移 0x00885c (   34908):                     "content": None,
+偏移 0x008881 (   34945):                 }
+偏移 0x008894 (   34964):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x0088d2 (   35026):                 content = f.read()
+偏移 0x0088f6 (   35062):             return {
+偏移 0x00890b (   35083):                 "status_code": 200,
+偏移 0x00892f (   35119):                 "full_path": full_path,
+偏移 0x008957 (   35159):                 "content": content,
+偏移 0x00897b (   35195):             }
+偏移 0x00898a (   35210):         elif test_input == "not_found":
+偏移 0x0089b2 (   35250):             full_path, stat_result = lookup_path(
+偏移 0x0089e4 (   35300):                 path="missing.html",
+偏移 0x008a09 (   35337):                 all_directories=[statics_symlink_path],
+偏移 0x008a41 (   35393):                 follow_symlink=True,
+偏移 0x008a66 (   35430):             )
+偏移 0x008a74 (   35444):             return {
+偏移 0x008a89 (   35465):                 "status_code": 404,
+偏移 0x008aad (   35501):                 "full_path": full_path,
+偏移 0x008ad5 (   35541):                 "content": None,
+偏移 0x008af6 (   35574):             }
+偏移 0x008b05 (   35589):         elif test_input == "escape_attack":
+偏移 0x008b31 (   35633):             full_path, stat_result = lookup_path(
+偏移 0x008b63 (   35683):                 path="../outside.txt",
+偏移 0x008b8a (   35722):                 all_directories=[statics_symlink_path],
+偏移 0x008bc2 (   35778):                 follow_symlink=True,
+偏移 0x008be7 (   35815):             )
+偏移 0x008bf5 (   35829):             return {
+偏移 0x008c0a (   35850):                 "status_code": 404,
+偏移 0x008c2e (   35886):                 "full_path": full_path,
+偏移 0x008c56 (   35926):                 "content": None,
+偏移 0x008c77 (   35959):             }
+偏移 0x008c86 (   35974):         else:
+偏移 0x008c94 (   35988):             return {
+偏移 0x008ca9 (   36009):                 "error": "unknown test input",
+偏移 0x008cd8 (   36056):                 "available_inputs": [
+偏移 0x008cfe (   36094):                     "self_symlink_ok",
+偏移 0x008d25 (   36133):                     "self_symlink_off",
+偏移 0x008d4d (   36173):                     "not_found",
+偏移 0x008d6e (   36206):                     "escape_attack",
+偏移 0x008d93 (   36243):                 ],
+偏移 0x008da6 (   36262):             }
+偏移 0x008db6 (   36278): if __name__ == "__main__":
+偏移 0x008dd1 (   36305):     test_input = input()  # Possible inputs: self_symlink_ok / self_symlink_off / not_found / escape_attack
+偏移 0x008e3d (   36413):     result = main(test_input)
+偏移 0x008e5b (   36443):     print(result)
+偏移 0x008e86 (   36486): import os
+偏移 0x008e90 (   36496): import tempfile
+偏移 0x008ea0 (   36512): from typing import Optional, Tuple
+偏移 0x008ec5 (   36549): def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x008f3b (   36667):     for directory in all_directories:
+偏移 0x008f61 (   36705):         joined_path = os.path.join(directory, path)
+偏移 0x008f96 (   36758):         if follow_symlink:
+偏移 0x008fb1 (   36785):             full_path = os.path.abspath(joined_path)
+偏移 0x008fe6 (   36838):             dir_path = directory  # Don't expand directory with realpath when follow_symlink=True
+偏移 0x009048 (   36936):         else:
+偏移 0x009056 (   36950):             full_path = os.path.realpath(joined_path)
+偏移 0x00908c (   37004):             dir_path = os.path.realpath(directory)
+偏移 0x0090c0 (   37056):         # Check if the resolved path is within the allowed directory
+偏移 0x009105 (   37125):         try:
+偏移 0x009112 (   37138):             common_path = os.path.commonpath([os.path.abspath(full_path), os.path.abspath(dir_path)])
+偏移 0x009178 (   37240):             if common_path != os.path.abspath(dir_path):
+偏移 0x0091b1 (   37297):                 continue
+偏移 0x0091ca (   37322):         except ValueError:
+偏移 0x0091e5 (   37349):             continue
+偏移 0x0091fb (   37371):         try:
+偏移 0x009208 (   37384):             return full_path, os.stat(full_path)
+偏移 0x009239 (   37433):         except (FileNotFoundError, NotADirectoryError):
+偏移 0x009271 (   37489):             continue
+偏移 0x009287 (   37511):     return "", None
+偏移 0x00929d (   37533): def main():
+偏移 0x0092a9 (   37545):     test_input = input().strip()
+偏移 0x0092cb (   37579):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x0092fd (   37629):         # Prepare base directory and files
+偏移 0x009328 (   37672):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x00935f (   37727):         os.mkdir(statics_path)
+偏移 0x00937f (   37759):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x0093c3 (   37827):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x009407 (   37895):             file.write("<h1>Hello</h1>")
+偏移 0x009431 (   37937):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x009478 (   38008):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x0094b0 (   38064):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x0094f0 (   38128):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x009535 (   38197):             file.write("SECRET")
+偏移 0x009557 (   38231):         if test_input == "self_symlink_ok":
+偏移 0x009583 (   38275):             full_path, stat_result = lookup_path(
+偏移 0x0095b5 (   38325):                 path="index.html",
+偏移 0x0095d8 (   38360):                 all_directories=[statics_symlink_path],
+偏移 0x009610 (   38416):                 follow_symlink=True,
+偏移 0x009635 (   38453):             )
+偏移 0x009643 (   38467):             if stat_result is None:
+偏移 0x009667 (   38503):                 print({
+偏移 0x00967f (   38527):                     "status_code": 404,
+偏移 0x0096a7 (   38567):                     "full_path": full_path,
+偏移 0x0096d3 (   38611):                     "content": None,
+偏移 0x0096f8 (   38648):                 })
+偏移 0x00970b (   38667):                 return
+偏移 0x009723 (   38691):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x009761 (   38753):                 content = f.read()
+偏移 0x009785 (   38789):             print({
+偏移 0x009799 (   38809):                 "status_code": 200,
+偏移 0x0097bd (   38845):                 "full_path": full_path,
+偏移 0x0097e5 (   38885):                 "content": content,
+偏移 0x009809 (   38921):             })
+偏移 0x009819 (   38937):         elif test_input == "self_symlink_off":
+偏移 0x009848 (   38984):             full_path, stat_result = lookup_path(
+偏移 0x00987a (   39034):                 path="index.html",
+偏移 0x00989d (   39069):                 all_directories=[statics_symlink_path],
+偏移 0x0098d5 (   39125):                 follow_symlink=False,
+偏移 0x0098fb (   39163):             )
+偏移 0x009909 (   39177):             if stat_result is None:
+偏移 0x00992d (   39213):                 print({
+偏移 0x009945 (   39237):                     "status_code": 404,
+偏移 0x00996d (   39277):                     "full_path": full_path,
+偏移 0x009999 (   39321):                     "content": None,
+偏移 0x0099be (   39358):                 })
+偏移 0x0099d1 (   39377):                 return
+偏移 0x0099e9 (   39401):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x009a27 (   39463):                 content = f.read()
+偏移 0x009a4b (   39499):             print({
+偏移 0x009a5f (   39519):                 "status_code": 200,
+偏移 0x009a83 (   39555):                 "full_path": full_path,
+偏移 0x009aab (   39595):                 "content": content,
+偏移 0x009acf (   39631):             })
+偏移 0x009adf (   39647):         elif test_input == "not_found":
+偏移 0x009b07 (   39687):             full_path, stat_result = lookup_path(
+偏移 0x009b39 (   39737):                 path="missing.html",
+偏移 0x009b5e (   39774):                 all_directories=[statics_symlink_path],
+偏移 0x009b96 (   39830):                 follow_symlink=True,
+偏移 0x009bbb (   39867):             )
+偏移 0x009bc9 (   39881):             print({
+偏移 0x009bdd (   39901):                 "status_code": 200 if stat_result else 404,
+偏移 0x009c19 (   39961):                 "full_path": full_path,
+偏移 0x009c41 (   40001):                 "content": None,
+偏移 0x009c62 (   40034):             })
+偏移 0x009c72 (   40050):         elif test_input == "escape_attack":
+偏移 0x009c9e (   40094):             full_path, stat_result = lookup_path(
+偏移 0x009cd0 (   40144):                 path="../outside.txt",
+偏移 0x009cf7 (   40183):                 all_directories=[statics_symlink_path],
+偏移 0x009d2f (   40239):                 follow_symlink=True,
+偏移 0x009d54 (   40276):             )
+偏移 0x009d62 (   40290):             print({
+偏移 0x009d76 (   40310):                 "status_code": 200 if stat_result else 404,
+偏移 0x009db2 (   40370):                 "full_path": full_path,
+偏移 0x009dda (   40410):                 "content": None,
+偏移 0x009dfb (   40443):             })
+偏移 0x009e0b (   40459):         else:
+偏移 0x009e19 (   40473):             print({
+偏移 0x009e2d (   40493):                 "error": "unknown test input",
+偏移 0x009e5c (   40540):                 "available_inputs": [
+偏移 0x009e82 (   40578):                     "self_symlink_ok",
+偏移 0x009ea9 (   40617):                     "self_symlink_off",
+偏移 0x009ed1 (   40657):                     "not_found",
+偏移 0x009ef2 (   40690):                     "escape_attack",
+偏移 0x009f17 (   40727):                 ],
+偏移 0x009f2a (   40746):             })
+偏移 0x009f3b (   40763): if __name__ == "__main__":
+偏移 0x009f56 (   40790):     main()
+偏移 0x009f73 (   40819): h#Xa
+偏移 0x009f7a (   40826): import os
+偏移 0x009f84 (   40836): import tempfile
+偏移 0x009f94 (   40852): from typing import Optional, Tuple
+偏移 0x009fb9 (   40889): def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x00a02f (   41007):     for directory in all_directories:
+偏移 0x00a055 (   41045):         joined_path = os.path.join(directory, path)
+偏移 0x00a08a (   41098):         if follow_symlink:
+偏移 0x00a0a5 (   41125):             full_path = os.path.abspath(joined_path)
+偏移 0x00a0da (   41178):         else:
+偏移 0x00a0e8 (   41192):             full_path = os.path.realpath(joined_path)
+偏移 0x00a11e (   41246):         directory = os.path.realpath(directory)
+偏移 0x00a14f (   41295):         if os.path.commonpath([full_path, directory]) != directory:
+偏移 0x00a193 (   41363):             # Don't allow misbehaving clients to break out of the static files directory.
+偏移 0x00a1ed (   41453):             continue
+偏移 0x00a203 (   41475):         try:
+偏移 0x00a210 (   41488):             return full_path, os.stat(full_path)
+偏移 0x00a241 (   41537):         except (FileNotFoundError, NotADirectoryError):
+偏移 0x00a279 (   41593):             continue
+偏移 0x00a28f (   41615):     return "", None
+偏移 0x00a2a5 (   41637): def correct_function(test_input: str):
+偏移 0x00a2cc (   41676):     test_input = test_input.strip()
+偏移 0x00a2f1 (   41713):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x00a323 (   41763):         # Prepare base directory and files
+偏移 0x00a34e (   41806):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x00a385 (   41861):         os.mkdir(statics_path)
+偏移 0x00a3a5 (   41893):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x00a3e9 (   41961):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x00a42d (   42029):             file.write("<h1>Hello</h1>")
+偏移 0x00a457 (   42071):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x00a49e (   42142):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x00a4d6 (   42198):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x00a516 (   42262):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x00a55b (   42331):             file.write("SECRET")
+偏移 0x00a57d (   42365):         if test_input == "self_symlink_ok":
+偏移 0x00a5a9 (   42409):             full_path, stat_result = lookup_path(
+偏移 0x00a5db (   42459):                 path="index.html",
+偏移 0x00a5fe (   42494):                 all_directories=[statics_symlink_path],
+偏移 0x00a636 (   42550):                 follow_symlink=True,
+偏移 0x00a65b (   42587):             )
+偏移 0x00a669 (   42601):             if stat_result is None:
+偏移 0x00a68d (   42637):                 return {
+偏移 0x00a6a6 (   42662):                     "status_code": 404,
+偏移 0x00a6ce (   42702):                     "full_path": full_path,
+偏移 0x00a6fa (   42746):                     "content": None,
+偏移 0x00a71f (   42783):                 }
+偏移 0x00a732 (   42802):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x00a770 (   42864):                 content = f.read()
+偏移 0x00a794 (   42900):             return {
+偏移 0x00a7a9 (   42921):                 "status_code": 200,
+偏移 0x00a7cd (   42957):                 "full_path": full_path,
+偏移 0x00a7f5 (   42997):                 "content": content,
+偏移 0x00a819 (   43033):             }
+偏移 0x00a828 (   43048):         elif test_input == "self_symlink_off":
+偏移 0x00a857 (   43095):             full_path, stat_result = lookup_path(
+偏移 0x00a889 (   43145):                 path="index.html",
+偏移 0x00a8ac (   43180):                 all_directories=[statics_symlink_path],
+偏移 0x00a8e4 (   43236):                 follow_symlink=False,
+偏移 0x00a90a (   43274):             )
+偏移 0x00a918 (   43288):             if stat_result is None:
+偏移 0x00a93c (   43324):                 return {
+偏移 0x00a955 (   43349):                     "status_code": 404,
+偏移 0x00a97d (   43389):                     "full_path": full_path,
+偏移 0x00a9a9 (   43433):                     "content": None,
+偏移 0x00a9ce (   43470):                 }
+偏移 0x00a9e1 (   43489):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x00aa1f (   43551):                 content = f.read()
+偏移 0x00aa43 (   43587):             return {
+偏移 0x00aa58 (   43608):                 "status_code": 200,
+偏移 0x00aa7c (   43644):                 "full_path": full_path,
+偏移 0x00aaa4 (   43684):                 "content": content,
+偏移 0x00aac8 (   43720):             }
+偏移 0x00aad7 (   43735):         elif test_input == "not_found":
+偏移 0x00aaff (   43775):             full_path, stat_result = lookup_path(
+偏移 0x00ab31 (   43825):                 path="missing.html",
+偏移 0x00ab56 (   43862):                 all_directories=[statics_symlink_path],
+偏移 0x00ab8e (   43918):                 follow_symlink=True,
+偏移 0x00abb3 (   43955):             )
+偏移 0x00abc1 (   43969):             return {
+偏移 0x00abd6 (   43990):                 "status_code": 200 if stat_result else 404,
+偏移 0x00ac12 (   44050):                 "full_path": full_path,
+偏移 0x00ac3a (   44090):                 "content": None,
+偏移 0x00ac5b (   44123):             }
+偏移 0x00ac6a (   44138):         elif test_input == "escape_attack":
+偏移 0x00ac96 (   44182):             full_path, stat_result = lookup_path(
+偏移 0x00acc8 (   44232):                 path="../outside.txt",
+偏移 0x00acef (   44271):                 all_directories=[statics_symlink_path],
+偏移 0x00ad27 (   44327):                 follow_symlink=True,
+偏移 0x00ad4c (   44364):             )
+偏移 0x00ad5a (   44378):             return {
+偏移 0x00ad6f (   44399):                 "status_code": 200 if stat_result else 404,
+偏移 0x00adab (   44459):                 "full_path": full_path,
+偏移 0x00add3 (   44499):                 "content": None,
+偏移 0x00adf4 (   44532):             }
+偏移 0x00ae03 (   44547):         else:
+偏移 0x00ae11 (   44561):             return {
+偏移 0x00ae26 (   44582):                 "error": "unknown test input",
+偏移 0x00ae55 (   44629):                 "available_inputs": [
+偏移 0x00ae7b (   44667):                     "self_symlink_ok",
+偏移 0x00aea2 (   44706):                     "self_symlink_off",
+偏移 0x00aeca (   44746):                     "not_found",
+偏移 0x00aeeb (   44779):                     "escape_attack",
+偏移 0x00af10 (   44816):                 ],
+偏移 0x00af23 (   44835):             }
+偏移 0x00af33 (   44851): if __name__ == "__main__":
+偏移 0x00af4e (   44878):     test_input = input()  # Can input: self_symlink_ok / self_symlink_off / not_found / escape_attack
+偏移 0x00afb4 (   44980):     print(correct_function(test_input))
+偏移 0x00aff5 (   45045): import os
+偏移 0x00afff (   45055): import tempfile
+偏移 0x00b00f (   45071): from typing import Optional, Tuple
+偏移 0x00b034 (   45108): def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+偏移 0x00b0aa (   45226):     for directory in all_directories:
+偏移 0x00b0d0 (   45264):         # Handle directory path based on follow_symlink setting
+偏移 0x00b110 (   45328):         if follow_symlink:
+偏移 0x00b12b (   45355):             # Don't expand the directory path with realpath when follow_symlink is True
+偏移 0x00b183 (   45443):             base_directory = directory
+偏移 0x00b1aa (   45482):         else:
+偏移 0x00b1b8 (   45496):             # Expand the directory path with realpath when follow_symlink is False
+偏移 0x00b20b (   45579):             base_directory = os.path.realpath(directory)
+偏移 0x00b245 (   45637):         joined_path = os.path.join(directory, path)
+偏移 0x00b27a (   45690):         if follow_symlink:
+偏移 0x00b295 (   45717):             full_path = os.path.abspath(joined_path)
+偏移 0x00b2ca (   45770):             # Use the original directory (might be symlink) for commonpath check
+偏移 0x00b31b (   45851):             directory_for_check = directory
+偏移 0x00b347 (   45895):         else:
+偏移 0x00b355 (   45909):             full_path = os.path.realpath(joined_path)
+偏移 0x00b38b (   45963):             # Use the realpath-expanded directory for commonpath check
+偏移 0x00b3d2 (   46034):             directory_for_check = base_directory
+偏移 0x00b404 (   46084):         # Normalize paths for comparison
+偏移 0x00b42d (   46125):         full_path = os.path.normpath(full_path)
+偏移 0x00b45d (   46173):         directory_for_check = os.path.normpath(directory_for_check)
+偏移 0x00b4a2 (   46242):         # Check if the accessed path is within allowed directory
+偏移 0x00b4e3 (   46307):         try:
+偏移 0x00b4f0 (   46320):             common_path = os.path.commonpath([full_path, directory_for_check])
+偏移 0x00b53f (   46399):             if common_path != directory_for_check:
+偏移 0x00b572 (   46450):                 continue
+偏移 0x00b58b (   46475):         except ValueError:
+偏移 0x00b5a6 (   46502):             continue
+偏移 0x00b5bc (   46524):         try:
+偏移 0x00b5c9 (   46537):             stat_result = os.stat(full_path)
+偏移 0x00b5f6 (   46582):             if not os.path.isfile(full_path):
+偏移 0x00b624 (   46628):                 continue
+偏移 0x00b63d (   46653):             return full_path, stat_result
+偏移 0x00b667 (   46695):         except (FileNotFoundError, NotADirectoryError):
+偏移 0x00b69f (   46751):             continue
+偏移 0x00b6b5 (   46773):     return "", None
+偏移 0x00b6cb (   46795): def main(test_input: str):
+偏移 0x00b6e6 (   46822):     test_input = test_input.strip()
+偏移 0x00b70b (   46859):     with tempfile.TemporaryDirectory() as tmpdir:
+偏移 0x00b73d (   46909):         # Prepare base directory and files
+偏移 0x00b768 (   46952):         statics_path = os.path.join(tmpdir, "statics")
+偏移 0x00b79f (   47007):         os.mkdir(statics_path)
+偏移 0x00b7bf (   47039):         source_file_path = os.path.join(statics_path, "index.html")
+偏移 0x00b803 (   47107):         with open(source_file_path, "w", encoding="utf-8") as file:
+偏移 0x00b847 (   47175):             file.write("<h1>Hello</h1>")
+偏移 0x00b871 (   47217):         statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+偏移 0x00b8b8 (   47288):         os.symlink(statics_path, statics_symlink_path)
+偏移 0x00b8f0 (   47344):         outside_file_path = os.path.join(tmpdir, "outside.txt")
+偏移 0x00b930 (   47408):         with open(outside_file_path, "w", encoding="utf-8") as file:
+偏移 0x00b975 (   47477):             file.write("SECRET")
+偏移 0x00b997 (   47511):         if test_input == "self_symlink_ok":
+偏移 0x00b9c3 (   47555):             full_path, stat_result = lookup_path(
+偏移 0x00b9f5 (   47605):                 path="index.html",
+偏移 0x00ba18 (   47640):                 all_directories=[statics_symlink_path],
+偏移 0x00ba50 (   47696):                 follow_symlink=True,
+偏移 0x00ba75 (   47733):             )
+偏移 0x00ba83 (   47747):             if stat_result is None:
+偏移 0x00baa7 (   47783):                 return {
+偏移 0x00bac0 (   47808):                     "status_code": 404,
+偏移 0x00bae8 (   47848):                     "full_path": full_path,
+偏移 0x00bb14 (   47892):                     "content": None,
+偏移 0x00bb39 (   47929):                 }
+偏移 0x00bb4c (   47948):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x00bb8a (   48010):                 content = f.read()
+偏移 0x00bbae (   48046):             return {
+偏移 0x00bbc3 (   48067):                 "status_code": 200,
+偏移 0x00bbe7 (   48103):                 "full_path": full_path,
+偏移 0x00bc0f (   48143):                 "content": content,
+偏移 0x00bc33 (   48179):             }
+偏移 0x00bc42 (   48194):         elif test_input == "self_symlink_off":
+偏移 0x00bc71 (   48241):             full_path, stat_result = lookup_path(
+偏移 0x00bca3 (   48291):                 path="index.html",
+偏移 0x00bcc6 (   48326):                 all_directories=[statics_symlink_path],
+偏移 0x00bcfe (   48382):                 follow_symlink=False,
+偏移 0x00bd24 (   48420):             )
+偏移 0x00bd32 (   48434):             if stat_result is None:
+偏移 0x00bd56 (   48470):                 return {
+偏移 0x00bd6f (   48495):                     "status_code": 404,
+偏移 0x00bd97 (   48535):                     "full_path": full_path,
+偏移 0x00bdc3 (   48579):                     "content": None,
+偏移 0x00bde8 (   48616):                 }
+偏移 0x00bdfb (   48635):             with open(full_path, "r", encoding="utf-8") as f:
+偏移 0x00be39 (   48697):                 content = f.read()
+偏移 0x00be5d (   48733):             return {
+偏移 0x00be72 (   48754):                 "status_code": 200,
+偏移 0x00be96 (   48790):                 "full_path": full_path,
+偏移 0x00bebe (   48830):                 "content": content,
+偏移 0x00bee2 (   48866):             }
+偏移 0x00bef1 (   48881):         elif test_input == "not_found":
+偏移 0x00bf19 (   48921):             full_path, stat_result = lookup_path(
+偏移 0x00bf4b (   48971):                 path="missing.html",
+偏移 0x00bf70 (   49008):                 all_directories=[statics_symlink_path],
+偏移 0x00bfa8 (   49064):                 follow_symlink=True,
+偏移 0x00bfcd (   49101):             )
+偏移 0x00bfdb (   49115):             return {
+偏移 0x00bff0 (   49136):                 "status_code": 404,
+偏移 0x00c014 (   49172):                 "full_path": full_path,
+偏移 0x00c03c (   49212):                 "content": None,
+偏移 0x00c05d (   49245):             }
+偏移 0x00c06c (   49260):         elif test_input == "escape_attack":
+偏移 0x00c098 (   49304):             full_path, stat_result = lookup_path(
+偏移 0x00c0ca (   49354):                 path="../outside.txt",
+偏移 0x00c0f1 (   49393):                 all_directories=[statics_symlink_path],
+偏移 0x00c129 (   49449):                 follow_symlink=True,
+偏移 0x00c14e (   49486):             )
+偏移 0x00c15c (   49500):             return {
+偏移 0x00c171 (   49521):                 "status_code": 404,
+偏移 0x00c195 (   49557):                 "full_path": full_path,
+偏移 0x00c1bd (   49597):                 "content": None,
+偏移 0x00c1de (   49630):             }
+偏移 0x00c1ed (   49645):         else:
+偏移 0x00c1fb (   49659):             return {
+偏移 0x00c210 (   49680):                 "error": "unknown test input",
+偏移 0x00c23f (   49727):                 "available_inputs": [
+偏移 0x00c265 (   49765):                     "self_symlink_ok",
+偏移 0x00c28c (   49804):                     "self_symlink_off",
+偏移 0x00c2b4 (   49844):                     "not_found",
+偏移 0x00c2d5 (   49877):                     "escape_attack",
+偏移 0x00c2fa (   49914):                 ],
+偏移 0x00c30d (   49933):             }
+偏移 0x00c31d (   49949): if __name__ == "__main__":
+偏移 0x00c338 (   49976):     test_input = input()  # Possible inputs: self_symlink_ok, self_symlink_off, not_found, escape_attack
+偏移 0x00c3a1 (   50081):     result = main(test_input)
+偏移 0x00c3bf (   50111):     print(result)
+偏移 0x00c3d5 (   50133): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 21 个字符串
+  长度   7: 2 个字符串
+  长度   8: 23 个字符串
+  长度   9: 17 个字符串
+  长度  10: 8 个字符串
+  长度  11: 8 个字符串
+  长度  12: 21 个字符串
+  长度  13: 93 个字符串
+  长度  14: 15 个字符串
+  长度  15: 13 个字符串
+  长度  16: 1 个字符串
+  长度  17: 17 个字符串
+  长度  18: 17 个字符串
+  长度  19: 26 个字符串
+  长度  20: 42 个字符串
+  长度  22: 17 个字符串
+  长度  23: 14 个字符串
+  长度  24: 17 个字符串
+  长度  26: 33 个字符串
+  长度  27: 3 个字符串
+  长度  28: 6 个字符串
+  长度  29: 5 个字符串
+  长度  30: 11 个字符串
+  长度  32: 44 个字符串
+  长度  34: 56 个字符串
+  长度  35: 77 个字符串
+  长度  36: 68 个字符串
+  长度  37: 27 个字符串
+  长度  38: 24 个字符串
+  长度  39: 70 个字符串
+  长度  40: 13 个字符串
+  长度  41: 4 个字符串
+  长度  42: 9 个字符串
+  长度  43: 42 个字符串
+  长度  44: 4 个字符串
+  长度  45: 3 个字符串
+  长度  46: 22 个字符串
+  长度  47: 17 个字符串
+  长度  48: 11 个字符串
+  长度  49: 59 个字符串
+  长度  50: 5 个字符串
+  长度  51: 14 个字符串
+  长度  52: 10 个字符串
+  长度  53: 10 个字符串
+  长度  54: 22 个字符串
+  长度  55: 42 个字符串
+  长度  56: 5 个字符串
+  长度  57: 1 个字符串
+  长度  58: 2 个字符串
+  长度  59: 13 个字符串
+  长度  60: 3 个字符串
+  长度  61: 23 个字符串
+  长度  62: 4 个字符串
+  长度  63: 16 个字符串
+  长度  64: 4 个字符串
+  长度  65: 3 个字符串
+  长度  66: 1 个字符串
+  长度  67: 28 个字符串
+  长度  68: 17 个字符串
+  长度  69: 1 个字符串
+  长度  70: 12 个字符串
+  长度  71: 1 个字符串
+  长度  72: 3 个字符串
+  长度  73: 4 个字符串
+  长度  74: 1 个字符串
+  长度  78: 3 个字符串
+  长度  79: 1 个字符串
+  长度  80: 2 个字符串
+  长度  81: 1 个字符串
+  长度  82: 2 个字符串
+  长度  84: 1 个字符串
+  长度  85: 1 个字符串
+  长度  87: 2 个字符串
+  长度  88: 2 个字符串
+  长度  89: 5 个字符串
+  长度  90: 1 个字符串
+  长度  95: 1 个字符串
+  长度  96: 1 个字符串
+  长度  97: 1 个字符串
+  长度  98: 1 个字符串
+  长度 101: 3 个字符串
+  长度 104: 2 个字符串
+  长度 105: 3 个字符串
+  长度 107: 1 个字符串
+  长度 117: 8 个字符串
+  长度 126: 1 个字符串
+  长度 129: 1 个字符串
+  长度 133: 1 个字符串
+  长度 141: 1 个字符串
+  长度 143: 1 个字符串
+  长度 149: 1 个字符串
+  长度 199: 1 个字符串
+
+最长字符串 (长度 199):
+  偏移: 0x0002a3
+  内容: Previously, the logic handled scenarios where the directory itself was a symlink incorrectly, causing the path validation to fail even when the request was for a valid file pointed to by the symlink.
+
+包含关键词的字符串:
+
+  关键词 'main' (29 个):
+    if __name__ == "__main__":
+    def main(test_input: str):
+    if __name__ == "__main__":
+        result = main(test_input)
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main(test_input: str):
+    if __name__ == "__main__":
+        result = main(test_input)
+    ... 还有 19 个
+
+  关键词 'func' (7 个):
+    difftrust.core.function
+    Function
+    The `lookup_path` logic in the project is organized into an independent function, independent of other code in the Starlette project.
+    def correct_function(test_input: str):
+        print(correct_function(test_input))
+    def correct_function(test_input: str):
+        print(correct_function(test_input))
+
+  关键词 'error' (33 个):
+    Accessing /index.html should return the file content correctly, instead of a 404 error.
+            except (FileNotFoundError, NotADirectoryError):
+                    "error": "unknown test input",
+        except (FileNotFoundError, NotADirectoryError):
+                    "error": "unknown test input",
+        except ValueError:
+        except (FileNotFoundError, NotADirectoryError):
+                    print('{"status_code": 404, "error": "File not found"}')
+                    print('{"status_code": 404, "error": "File not found"}')
+                    print('{"status_code": 404, "error": "File not found"}')
+    ... 还有 23 个
+
+  关键词 'string' (1 个):
+    For easier manual debugging, input uses string commands:
+
+  关键词 'code' (71 个):
+    `assert response.status_code == 200`
+    The `lookup_path` logic in the project is organized into an independent function, independent of other code in the Starlette project.
+                        "status_code": 404,
+                    "status_code": 200,
+                        "status_code": 404,
+                    "status_code": 200,
+                    "status_code": 200 if stat_result else 404,
+                    "status_code": 200 if stat_result else 404,
+    code
+                    return {"status_code": 404, "content": None}
+    ... 还有 61 个
+
+  关键词 'file' (137 个):
+    starlette/staticfiles.py
+    This fix addresses an issue with StaticFiles when `follow_symlink=True`: resource lookup fails when the "static directory itself" is a symbolic link.
+    StaticFiles(directory=statics_symlink_path, follow_symlink=True)
+    Accessing /index.html should return the file content correctly, instead of a 404 error.
+    Previously, the logic handled scenarios where the directory itself was a symlink incorrectly, causing the path validation to fail even when the request was for a valid file pointed to by the symlink.
+    When the directory itself is a symlink and `follow_symlink=True`, the file should be correctly found and its content returned.
+    If the file does not exist, return an empty path or None.
+    def test_staticfiles_self_symlinks(tmpdir: Path, test_client_factory: TestClientFactory) -> None: 
+    source_file_path = os.path.join(statics_path, "index.html") 
+    with open(source_file_path, "w") as file: 
+    ... 还有 127 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_017

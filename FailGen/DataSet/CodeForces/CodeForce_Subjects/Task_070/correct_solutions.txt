@@ -1,0 +1,253 @@
+import sys
+from bisect import bisect_left
+
+input = sys.stdin.readline
+
+MAXN = 200005
+
+
+class Op:
+    __slots__ = ("type", "k", "x", "r", "id", "t")
+
+    def __init__(self):
+        self.type = 0
+        self.k = 0
+        self.x = 0
+        self.r = 0
+        self.id = 0
+        self.t = 0
+
+
+def main():
+    data = sys.stdin.buffer.read().split()
+    if not data:
+        return
+    it = iter(data)
+
+    n = int(next(it))
+    m = int(next(it))
+
+    a = [0] * (n + 1)
+    b = [0] * (n + 1)
+    c = [0] * (n + 1)
+
+    for i in range(1, n + 1):
+        a[i] = int(next(it))
+    for i in range(1, n + 1):
+        b[i] = int(next(it))
+    for i in range(1, n + 1):
+        c[i] = int(next(it))
+
+    all_ops = []
+    for i in range(m):
+        op = Op()
+        op.type = int(next(it))
+        if op.type == 1:
+            op.k = int(next(it))
+            op.x = int(next(it))
+        else:
+            op.r = int(next(it))
+        op.id = i
+        all_ops.append(op)
+
+    cntB = [0] * (n + 1)
+    cntA = [0] * (n + 1)
+    cntC = [0] * (n + 1)
+    pairsAB = [0] * (n + 1)
+    pairsBC = [0] * (n + 1)
+
+    sum_static_cntB = [0] * (n + 1)
+    active_cntB = [0] * (n + 1)
+    active_cntB_2 = [0] * (n + 1)
+    sum_static_cntA_B = [0] * (n + 1)
+    active_pairsAB = [0] * (n + 1)
+    active_cntB_3 = [0] * (n + 1)
+
+    final_ans = [0] * m
+
+    B = 500
+
+    for l in range(0, m, B):
+        r_idx = min(m, l + B)
+        ops = []
+        for i in range(l, r_idx):
+            op0 = all_ops[i]
+            op = Op()
+            op.type = op0.type
+            op.k = op0.k
+            op.x = op0.x
+            op.r = op0.r
+            op.id = op0.id
+            op.t = i - l
+            ops.append(op)
+
+        S = []
+        for op in ops:
+            if op.type == 1:
+                S.append(op.k)
+        S = sorted(set(S))
+
+        in_S = [False] * (n + 1)
+        pos_to_idx = {}
+        for idx, pos in enumerate(S):
+            in_S[pos] = True
+            pos_to_idx[pos] = idx
+
+        val_at_time = [None] * len(ops)
+        cur_val = [a[pos] for pos in S]
+
+        for t, op in enumerate(ops):
+            if op.type == 1:
+                idx = pos_to_idx[op.k]
+                cur_val[idx] = op.x
+            if op.type == 2:
+                val_at_time[t] = cur_val[:]
+
+        req_v = [[] for _ in range(len(S))]
+        for i, pos in enumerate(S):
+            vals = []
+
+            def add_req(val):
+                vals.append(val)
+                vals.append(b[val])
+                vals.append(c[val])
+
+            add_req(a[pos])
+            for op in ops:
+                if op.type == 1 and op.k == pos:
+                    add_req(op.x)
+
+            vals = sorted(set(vals))
+            req_v[i] = vals
+
+        static_cntB_before = []
+        static_cntA_before = []
+        static_cntC_before = []
+        static_pairsAB_before = []
+        static_pairsBC_before = []
+
+        for i in range(len(S)):
+            sz = len(req_v[i])
+            static_cntB_before.append([0] * sz)
+            static_cntA_before.append([0] * sz)
+            static_cntC_before.append([0] * sz)
+            static_pairsAB_before.append([0] * sz)
+            static_pairsBC_before.append([0] * sz)
+
+        queries = [op for op in ops if op.type == 2]
+        queries.sort(key=lambda x: x.r)
+
+        for i in range(n + 1):
+            cntB[i] = 0
+            cntA[i] = 0
+            cntC[i] = 0
+            pairsAB[i] = 0
+            pairsBC[i] = 0
+
+        ans_static = 0
+        cur_r = 0
+
+        for q in queries:
+            while cur_r < q.r:
+                cur_r += 1
+                if in_S[cur_r]:
+                    idx = pos_to_idx[cur_r]
+                    rv = req_v[idx]
+                    scb = static_cntB_before[idx]
+                    sca = static_cntA_before[idx]
+                    scc = static_cntC_before[idx]
+                    spab = static_pairsAB_before[idx]
+                    spbc = static_pairsBC_before[idx]
+                    for j, v in enumerate(rv):
+                        scb[j] = cntB[v]
+                        sca[j] = cntA[v]
+                        scc[j] = cntC[v]
+                        spab[j] = pairsAB[v]
+                        spbc[j] = pairsBC[v]
+                else:
+                    x = a[cur_r]
+                    ans_static += pairsAB[c[x]]
+                    pairsAB[x] += cntB[x]
+                    pairsBC[c[x]] += cntA[c[x]]
+                    cntA[x] += 1
+                    cntB[b[x]] += 1
+                    cntC[c[x]] += 1
+
+            ans = ans_static
+
+            mod_sum_static_cntB = []
+            mod_active_cntB = []
+            mod_active_cntB_2 = []
+            mod_sum_static_cntA_B = []
+            mod_active_pairsAB = []
+            mod_active_cntB_3 = []
+
+            vals_now = val_at_time[q.t]
+
+            limit = bisect_left(S, q.r + 1)
+            for i in range(limit):
+                val_x = vals_now[i]
+                v_k = c[val_x]
+                v_j = val_x
+                v_i = b[val_x]
+
+                rv = req_v[i]
+
+                idx_k = bisect_left(rv, v_k)
+                idx_j = bisect_left(rv, v_j)
+                idx_i = bisect_left(rv, v_i)
+
+                ans += static_pairsAB_before[i][idx_k]
+                ans += static_cntB_before[i][idx_j] * (cntC[v_j] - static_cntC_before[i][idx_j])
+                ans += pairsBC[v_i] - static_pairsBC_before[i][idx_i] - static_cntA_before[i][idx_i] * (
+                    cntC[v_i] - static_cntC_before[i][idx_i]
+                )
+
+                ans += sum_static_cntB[v_k]
+                mod_sum_static_cntB.append(v_j)
+                sum_static_cntB[v_j] += static_cntB_before[i][idx_j]
+
+                ans += active_cntB[v_j] * (cntC[v_j] - static_cntC_before[i][idx_j])
+                mod_active_cntB.append(v_i)
+                active_cntB[v_i] += 1
+
+                ans += active_cntB_2[v_k] * static_cntA_before[i][idx_k] - sum_static_cntA_B[v_k]
+                mod_active_cntB_2.append(v_i)
+                active_cntB_2[v_i] += 1
+                mod_sum_static_cntA_B.append(v_i)
+                sum_static_cntA_B[v_i] += static_cntA_before[i][idx_i]
+
+                ans += active_pairsAB[v_k]
+                mod_active_pairsAB.append(v_j)
+                active_pairsAB[v_j] += active_cntB_3[v_j]
+                mod_active_cntB_3.append(v_i)
+                active_cntB_3[v_i] += 1
+
+            for v in mod_sum_static_cntB:
+                sum_static_cntB[v] = 0
+            for v in mod_active_cntB:
+                active_cntB[v] = 0
+            for v in mod_active_cntB_2:
+                active_cntB_2[v] = 0
+            for v in mod_sum_static_cntA_B:
+                sum_static_cntA_B[v] = 0
+            for v in mod_active_pairsAB:
+                active_pairsAB[v] = 0
+            for v in mod_active_cntB_3:
+                active_cntB_3[v] = 0
+
+            final_ans[q.id] = ans
+
+        for op in ops:
+            if op.type == 1:
+                a[op.k] = op.x
+
+    out = []
+    for i in range(m):
+        if all_ops[i].type == 2:
+            out.append(str(final_ans[i]))
+    sys.stdout.write("\n".join(out))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,146 @@
+import json
+import ast
+import re
+
+
+def correct_function(test_input):
+    """
+    输入格式支持 JSON 或 Python 字面量
+
+    输入示例：
+    {
+      "template": {
+        "Resources": {
+          "MyResource": {
+            "Properties": {
+              "Value": {
+                "Fn::Sub": "arn:aws:cloudfront::cloudfront:distribution/ABC123"
+              }
+            }
+          }
+        },
+        "Globals": {},
+        "Transform": []
+      },
+      "config": {
+        "partition": false,
+        "region": false,
+        "accountId": true
+      }
+    }
+    """
+
+    def parse_input(raw):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return ast.literal_eval(raw)
+
+    def get_transforms(template):
+        transforms = template.get("Transform", [])
+        if isinstance(transforms, list):
+            return transforms
+        if transforms:
+            return [transforms]
+        return []
+
+    arn_regex = re.compile(
+        r"arn:(\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*):[^:\s]+:(\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*):(\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*)"
+    )
+
+    def walk(node, path, in_fn_sub, results):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                next_in_fn_sub = in_fn_sub or (k == "Fn::Sub")
+                walk(v, path + [k], next_in_fn_sub, results)
+        elif isinstance(node, list):
+            for i, item in enumerate(node):
+                walk(item, path + [i], in_fn_sub, results)
+        else:
+            if isinstance(node, str) and in_fn_sub:
+                for match in arn_regex.findall(node):
+                    results.append((path, match))
+
+    try:
+        data = parse_input(test_input)
+        template = data.get("template", {})
+        config = data.get(
+            "config",
+            {
+                "partition": True,
+                "region": False,
+                "accountId": False,
+            },
+        )
+
+        transforms = get_transforms(template)
+        if "AWS::Serverless-2016-10-31" in transforms:
+            return []
+
+        found = []
+        walk(template.get("Resources", {}), ["Resources"], False, found)
+        walk(template.get("Globals", {}), ["Globals"], False, found)
+
+        matches = []
+
+        for path, candidate in found:
+            resource_name = path[1] if len(path) > 1 else "Unknown"
+
+            if config.get("partition", True) and not re.match(
+                r"^\$\{\w+}|\$\{AWS::Partition}|$", candidate[0]
+            ):
+                matches.append(
+                    {
+                        "path": path,
+                        "message": f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters",
+                    }
+                )
+
+            if config.get("region", False) and not re.match(
+                r"^(\$\{\w+}|\$\{AWS::Region}|)$", candidate[1]
+            ):
+                matches.append(
+                    {
+                        "path": path,
+                        "message": f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters",
+                    }
+                )
+
+            # 这里保留原始处理逻辑语义：
+            # 先判断 accountId 是否不匹配 regex，
+            # 再单独判断 candidate[2] not in ["cloudfront"] 时才报错
+            if config.get("accountId", False) and not re.match(
+                r"^\$\{\w+}|\$\{AWS::AccountId}|aws|lambda|$", candidate[2]
+            ):
+                if candidate[2] not in ["cloudfront"]:
+                    matches.append(
+                        {
+                            "path": path,
+                            "message": f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters",
+                        }
+                    )
+
+        return matches
+
+    except Exception as e:
+        return [{"path": [], "message": f"Invalid input: {str(e)}"}]
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+    # 测试输入1：cloudfront 作为 accountId，合法，不报错
+    # {"template": {"Resources": {"MyDistribution": {"Properties": {"TargetArn": {"Fn::Sub": "arn:aws:cloudfront::cloudfront:distribution/ABC123"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+
+    # 测试输入2：硬编码 accountId，非法，报错
+    # {"template": {"Resources": {"MyBucket": {"Properties": {"TargetArn": {"Fn::Sub": "arn:aws:s3:us-east-1:123456789012:bucket/my-bucket"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+
+    # 测试输入3：使用 AWS::AccountId，合法
+    # {"template": {"Resources": {"MyRole": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/demo"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+
+    # 测试输入4：检查 partition 非法
+    # {"template": {"Resources": {"MyRole": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws-cn:iam::${AWS::AccountId}:role/demo"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": true, "region": false, "accountId": false}}
+
+    # 测试输入5：包含 SAM Transform，直接跳过
+    # {"template": {"Resources": {"MyFunc": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:lambda:us-east-1:123456789012:function:demo"}}}}, "Globals": {}, "Transform": "AWS::Serverless-2016-10-31"}, "config": {"partition": true, "region": true, "accountId": true}}

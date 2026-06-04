@@ -1,0 +1,192 @@
+import sys
+from typing import List, Tuple
+
+MOD = 998244353
+
+def Doras_Paint(test_cases: List[Tuple[int, int, List[Tuple[int, int]]]]) -> List[int]:
+    """
+    计算Dora绘画问题的期望美丽值
+    
+    参数:
+        test_cases: 测试用例列表，每个元素为(n, m, ones_list)
+                   n: 矩阵大小
+                   m: 1的个数
+                   ones_list: 1的位置列表
+    
+    返回:
+        每个测试用例的期望美丽值列表
+    """
+    
+    # 找到所有测试用例中的最大n，用于预计算
+    max_n = 0
+    for n, _, _ in test_cases:
+        max_n = max(max_n, n)
+    
+    # ---------- 预计算 ----------
+    MAXN = max_n
+    
+    fact = [1] * (MAXN + 1)
+    for i in range(1, MAXN + 1):
+        fact[i] = fact[i-1] * i % MOD
+    
+    inv_fact = [1] * (MAXN + 1)
+    inv_fact[MAXN] = pow(fact[MAXN], MOD-2, MOD)
+    for i in range(MAXN, 0, -1):
+        inv_fact[i-1] = inv_fact[i] * i % MOD
+    
+    inv = [0] * (MAXN + 1)
+    inv[1] = 1
+    for i in range(2, MAXN + 1):
+        inv[i] = MOD - MOD // i * inv[MOD % i] % MOD
+    # ----------------------------
+    
+    result = []
+    
+    for n, m, ones_list in test_cases:
+        row_one_cnt = [0] * (n + 1)
+        col_one_cnt = [0] * (n + 1)
+        
+        for x, y in ones_list:
+            row_one_cnt[x] += 1
+            col_one_cnt[y] += 1
+
+        # ----- 计算p和q的频率 -----
+        cnt_rows_by_p = [0] * (n + 1)  # 按照p值分组
+        cnt_cols_by_q = [0] * (n + 1)  # 按照q值分组
+        freq_row = [0] * (n + 1)   # 按照行中2的个数分组
+        freq_col = [0] * (n + 1)   # 按照列中1的个数分组
+
+        for i in range(1, n + 1):
+            a = row_one_cnt[i]
+            cnt_rows_by_p[a] += 1
+            r = n - a  # 2的个数
+            freq_row[r] += 1
+
+        for j in range(1, n + 1):
+            b = col_one_cnt[j]
+            cnt_cols_by_q[b] += 1
+            freq_col[b] += 1
+
+        # ----- 基础美丽值 -----
+        base_prod_row = 1
+        for v in range(1, n + 1):
+            if freq_row[v]:
+                base_prod_row = base_prod_row * fact[freq_row[v]] % MOD
+        base_prod_col = 1
+        for u in range(1, n + 1):
+            if freq_col[u]:
+                base_prod_col = base_prod_col * fact[freq_col[u]] % MOD
+        base_beauty = base_prod_row * base_prod_col % MOD
+
+        # ----- Fp(k) = p_i >= k 的行数 -----
+        Fp = [0] * (n + 2)   # Fp[n+1]=0
+        for k in range(n, 0, -1):
+            Fp[k] = Fp[k+1] + cnt_rows_by_p[k]
+
+        # ----- p的共轭的频率 -----
+        freq_Cp = [0] * (n + 1)
+        for k in range(1, n + 1):
+            v = Fp[k]
+            freq_Cp[v] += 1
+
+        # ----- 列频率与共轭频率的差异 -----
+        diff = [0] * (n + 1)
+        non_zero_diff = []
+        for v in range(n + 1):
+            diff[v] = cnt_cols_by_q[v] - freq_Cp[v]
+            if diff[v] != 0:
+                non_zero_diff.append(v)
+
+        # ----- 计算每个块的1的个数 -----
+        ones_cnt = {}
+        for (x, y) in ones_list:
+            a = row_one_cnt[x]
+            b = col_one_cnt[y]
+            key = (a, b)
+            ones_cnt[key] = ones_cnt.get(key, 0) + 1
+
+        ans_sum = 0
+
+        # ----- 遍历行类别a -----
+        for a in range(0, n + 1):
+            if cnt_rows_by_p[a] == 0:
+                continue
+            
+            # 两种可能的翻转方向
+            for delta in (-1, 1):
+                if delta == -1:
+                    if a < 1: continue
+                    x = Fp[a]          # k = a
+                    y = x - 1
+                    if y < 0: continue
+                else:   # delta == +1
+                    if a > n-1: continue
+                    x = Fp[a+1]        # k = a+1
+                    y = x + 1
+                    if y > n: continue
+
+                # 构建 R = Δ_Cp - diff
+                R = {}
+                for v in non_zero_diff:
+                    val = -diff[v]
+                    if val != 0:
+                        R[v] = val
+                R[x] = R.get(x, 0) - 1
+                R[y] = R.get(y, 0) + 1
+                # 移除零值
+                R = {k: v for k, v in R.items() if v != 0}
+
+                if len(R) != 2:
+                    continue
+                (v1, val1), (v2, val2) = list(R.items())
+                if not ((val1 == -1 and val2 == 1) or (val1 == 1 and val2 == -1)):
+                    continue
+                if val1 == -1:
+                    b_val = v1
+                    b_plus = v2
+                else:
+                    b_val = v2
+                    b_plus = v1
+                if b_plus - b_val != delta:
+                    continue
+                if b_val < 0 or b_val > n:
+                    continue
+                if cnt_cols_by_q[b_val] == 0:
+                    continue
+
+                total_cells = cnt_rows_by_p[a] * cnt_cols_by_q[b_val]
+                ones_in_block = ones_cnt.get((a, b_val), 0)
+                if delta == -1:
+                    cnt = ones_in_block
+                else:
+                    cnt = total_cells - ones_in_block
+                if cnt == 0:
+                    continue
+
+                # ----- 计算阶乘变化因子 -----
+                r_old = n - a
+                r_new = r_old - delta
+                factor_row = 1
+                if r_old > 0:
+                    factor_row = factor_row * inv[freq_row[r_old]] % MOD
+                if r_new > 0:
+                    factor_row = factor_row * (freq_row[r_new] + 1) % MOD
+
+                c_old = b_val
+                c_new = b_val + delta
+                factor_col = 1
+                if c_old > 0:
+                    factor_col = factor_col * inv[freq_col[c_old]] % MOD
+                if c_new > 0:
+                    factor_col = factor_col * (freq_col[c_new] + 1) % MOD
+
+                factor_total = factor_row * factor_col % MOD
+                contrib = cnt * base_beauty % MOD * factor_total % MOD
+                ans_sum = (ans_sum + contrib) % MOD
+
+        # ----- 计算期望值 -----
+        inv_n2 = pow(n * n % MOD, MOD-2, MOD)
+        expected = ans_sum * inv_n2 % MOD
+        result.append(expected)
+    
+    return result

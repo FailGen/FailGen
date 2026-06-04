@@ -1,0 +1,74 @@
+Requirements Document:
+
+Background
+In the implementation of `cached filesystem`, `protocol` is a class attribute, not in the instance's `__dict__`. Previously, when forwarding attributes via `__getattribute__`, if class attributes weren't processed first, the underlying target filesystem's protocol would be incorrectly returned, causing the cached filesystem's own protocol to be lost.
+
+Requirement
+It is necessary to ensure that the `cached filesystem`'s protocol is correctly preserved.
+
+In other words:
+
+When accessing the `protocol` attribute of a wrapped `cached filesystem` instance;
+
+The protocol from the `cached filesystem`'s own class should be returned first;
+
+The underlying target filesystem's protocol should not be incorrectly returned.
+
+Key Fixes
+
+In `__getattribute__`, treat `protocol` as a class attribute, prioritizing it like `_cache` and `transaction_type`:
+
+`if item in {"_cache", "transaction_type", "protocol"}: return getattr(type(self), item)`
+Related Testing Requirements
+
+The following scenarios need to be covered:
+
+(1) Protocol Preservation Test
+
+`def test_cache_protocol_is_preserved():
+
+fs = fsspec.filesystem("filecache", target_protocol="file")
+
+assert fs.protocol == "filecache"`
+
+Expected:
+
+`fs.protocol` must return "filecache", not the underlying "file".
+
+(2) Write transaction tests (background related tests)
+
+def test_write_transaction(tmpdir, m, monkeypatch): 
+called = [0] 
+orig = m.put 
+
+def patched_put(*args, **kwargs): 
+called[0] += 1 
+orig(*args, **kwargs) 
+
+monkeypatch.setattr(m, "put", patched_put) 
+tmpdir = str(tmpdir) 
+fs, _ = fsspec.core.url_to_fs("simplecache::memory://", cache_storage=tmpdir) 
+with fs.transaction: 
+fs.pipe("myfile", b"1") 
+fs.pipe("otherfile", b"2") 
+with fs.open("blarh", "wb") as f: 
+f.write(b"ff") 
+assert not m.find("") 
+
+assert `m.cat("myfile") == b"1"`
+`assert m.cat("otherfile") == b"2"`
+`assert called[0] == 1` # copy was done in one go
+
+This test mainly illustrates the transaction behavior background of the cached filesystem, but the core fix is ​​the preservation of the `protocol` attribute.
+
+Simplified Target for Local Execution
+
+To facilitate independent execution, the correct code needs to be organized into a separate function, independent of other modules in the project.
+
+This function should:
+
+Construct a simplified underlying filesystem object with `protocol = "file"`;
+Construct a simplified cached filesystem object with the class attribute `protocol = "filecache"`;
+Use the given `__getattribute__` logic;
+Return the result when several test items (e.g., "protocol", "fs_protocol", "class_name") are input for easy manual debugging;
+The default test input should be able to verify that the `protocol` is correctly preserved.

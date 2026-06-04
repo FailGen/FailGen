@@ -1,0 +1,2695 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_008
+文件大小: 45363 字节
+提取的字符串数量: 1240
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+dagfactory/telemetry.py
+signature
+None
+description
+Background
+After introducing Telemetry, if the telemetry-reported address is unreachable, or if exceptions such as DNS resolution failure, SSL certificate verification failure, or network connection failure occur, these should not cause DAG resolution failure, nor should they affect the final state of DAG Run.
+Typical errors include:
+socket.gaierror: [Errno -3] Temporary failure in name resolution
+httpx.ConnectError: [SSL: CERTIFICATE_VERIFY_FAILED] ... Telemetry is a non-core function, and any reporting failure should be handled gracefully.
+Requirement Goal
+Encapsulate the telemetry sending logic into an independent function.
+When sending telemetry data:
+Return True on success
+Return False on failure
+Regardless of the exception, it should not throw an exception that interrupts the main process.
+The reason for failure needs to be recorded for troubleshooting.
+Functional Requirements
+The input is a dictionary of metrics, containing the following common fields:
+dagfactory_version
+airflow_version
+python_version
+platform_system
+platform_machine
+event_type
+status
+dag_hash
+task_count
+Construct the telemetry URL based on these fields.
+Send the telemetry by making an HTTP GET request.
+If an exception occurs (including but not limited to DNS errors, SSL errors, connection errors, or arbitrary runtime exceptions), the function should capture and log a warning, returning False.
+If the HTTP response is unsuccessful, also return False.
+Testing Requirements
+The function should be run directly and not depend on other modules in the project.
+Provide a manually debuggable input method.
+Here are some test inputs:
+Normal success scenario
+DNS failure scenario
+HTTPX connection failure scenario
+Non-2xx response scenario
+Test code description
+The corresponding original test intent includes:
+When httpx.get throws socket.gaierror(-3, "Temporary failure in name resolution"):
+The function returns False
+The log contains: An error occurred: [Errno -3] Temporary failure in name resolution
+When httpx.get throws httpx.ConnectError("Something is not right"):
+The function returns False
+The log contains: An error occurred: Something is not right
+When the request returns a non-successful response:
+The function returns False
+When the request succeeds:
+The function returns True
+canonical_solution
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+def correct_function(test_input: str):
+    import httpx
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+    TELEMETRY_VERSION = "v2"
+    TELEMETRY_TIMEOUT = 5.0
+    TELEMETRY_URL_TEMPLATE = (
+        "https://astronomer.gateway.scarf.sh/dag-factory/"
+        "{telemetry_version}/"
+        "{dagfactory_version}/"
+        "{airflow_version}/"
+        "{python_version}/"
+        "{platform_system}/"
+        "{platform_machine}/"
+        "{event_type}/"
+        "{status}/"
+        "{dag_hash}/"
+        "{task_count}"
+    )
+    def emit_usage_metrics(metrics: dict) -> bool:
+        """
+        Emit desired telemetry metrics to remote telemetry endpoint.
+        The metrics must contain the necessary fields to build the telemetry URL.
+        This function gracefully handles all exceptions and never raises them.
+        """
+        query_string = urlencode(metrics)
+        telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+            **metrics,
+            telemetry_version=TELEMETRY_VERSION,
+        )
+        if query_string:
+            telemetry_url = f"{telemetry_url}?{query_string}"
+        logging.debug(
+            "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+            telemetry_url,
+            metrics,
+        )
+        try:
+            response = httpx.get(
+                telemetry_url,
+                timeout=TELEMETRY_TIMEOUT,
+                follow_redirects=True,
+            )
+        except Exception as e:
+            logging.warning(
+                "Unable to emit usage metrics to %s. An error occurred: %s.",
+                telemetry_url,
+                str(e),
+            )
+            is_success = False
+        else:
+            is_success = response.is_success
+            if not is_success:
+                logging.warning(
+                    "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+                    telemetry_url,
+                    response.status_code,
+                    response.text,
+                )
+        return is_success
+    # 解析输入
+    data = json.loads(test_input)
+    scenario = data.get("scenario", "success")
+    metrics = data.get(
+        "metrics",
+        {
+            "dagfactory_version": "0.2.0a1",
+            "airflow_version": "2.10.1",
+            "python_version": "3.11",
+            "platform_system": "darwin",
+            "platform_machine": "amd64",
+            "event_type": "dag_run",
+            "status": "success",
+            "dag_hash": "d151d1fa2f03270ea116cc7494f2c591",
+            "task_count": 3,
+        },
+    )
+    # mock httpx.get，避免真实网络依赖，方便手工调试
+    class MockResponse:
+        def __init__(self, is_success, status_code=200, text="OK"):
+            self.is_success = is_success
+            self.status_code = status_code
+            self.text = text
+    def mock_get(url, timeout, follow_redirects):
+        if scenario == "success":
+            return MockResponse(True, 200, "OK")
+        elif scenario == "dns_error":
+            raise socket.gaierror(-3, "Temporary failure in name resolution")
+        elif scenario == "connect_error":
+            raise httpx.ConnectError("Something is not right")
+        elif scenario == "http_500":
+            return MockResponse(False, 500, "Internal Server Error")
+        else:
+            raise Exception("Unknown test scenario")
+    original_get = httpx.get
+    httpx.get = mock_get
+    try:
+        return emit_usage_metrics(metrics)
+    finally:
+        httpx.get = original_get
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+可直接复制使用的几个测试输入：
+1. 成功场景
+{"scenario":"success","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+2. DNS 失败场景
+{"scenario":"dns_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+3. HTTPX 连接失败场景
+{"scenario":"connect_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+4. 非 2xx 响应场景
+ 2xx 
+{"scenario":"http_500","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+task_id
+Task_008
+test_cases
+{"scenario":"success","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+{"scenario":"dns_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+{"scenario":"connect_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+{"scenario":"http_500","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+imports
+constraints
+additional_information
+code
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+import httpx
+def main():
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+    TELEMETRY_VERSION = "v2"
+    TELEMETRY_TIMEOUT = 5.0
+    TELEMETRY_URL_TEMPLATE = (
+        "https://astronomer.gateway.scarf.sh/dag-factory/"
+        "{telemetry_version}/"
+        "{dagfactory_version}/"
+        "{airflow_version}/"
+        "{python_version}/"
+        "{platform_system}/"
+        "{platform_machine}/"
+        "{event_type}/"
+        "{status}/"
+        "{dag_hash}/"
+        "{task_count}"
+    )
+    def emit_usage_metrics(metrics: dict) -> bool:
+        """
+        Emit desired telemetry metrics to remote telemetry endpoint.
+        Returns True on success, False on failure.
+        Handles all exceptions gracefully without propagating them.
+        """
+        query_string = urlencode(metrics)
+        telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+            **metrics,
+            telemetry_version=TELEMETRY_VERSION,
+        )
+        if query_string:
+            telemetry_url = f"{telemetry_url}?{query_string}"
+        logging.debug(
+            "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+            telemetry_url,
+            metrics,
+        )
+        try:
+            response = httpx.get(
+                telemetry_url,
+                timeout=TELEMETRY_TIMEOUT,
+                follow_redirects=True,
+            )
+            is_success = response.is_success
+            if not is_success:
+                logging.warning(
+                    "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+                    telemetry_url,
+                    response.status_code,
+                    response.text,
+                )
+            return is_success
+        except httpx.HTTPError as e:
+            logging.warning(
+                "Unable to emit usage metrics to %s. An HTTPX connection error occurred: %s", 
+                telemetry_url, 
+                str(e)
+            )
+            return False
+        except Exception as e:
+            logging.warning(
+                "Unable to emit usage metrics to %s. An unexpected error occurred: %s",
+                telemetry_url,
+                str(e),
+            )
+            return False
+    # Read input from stdin
+    test_input = input()
+    data = json.loads(test_input)
+    scenario = data.get("scenario", "success")
+    metrics = data.get("metrics", {})
+    # Mock httpx.get for testing scenarios
+    class MockResponse:
+        def __init__(self, is_success, status_code=200, text="OK"):
+            self.is_success = is_success
+            self.status_code = status_code
+            self.text = text
+    def mock_get(url, timeout, follow_redirects):
+        if scenario == "success":
+            return MockResponse(True)
+        elif scenario == "dns_error":
+            raise socket.gaierror(-3, "Temporary failure in name resolution")
+        elif scenario == "connect_error":
+            raise httpx.ConnectError("Something is not right")
+        elif scenario == "http_500":
+            return MockResponse(False, 500, "Internal Server Error")
+        else:
+            return MockResponse(True)  # default to success
+    # Patch httpx.get for testing
+    original_get = httpx.get
+    httpx.get = mock_get
+    
+    try:
+        result = emit_usage_metrics(metrics)
+        print(result)
+    finally:
+        # Restore original httpx.get
+        httpx.get = original_get
+if __name__ == "__main__":
+    main()
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+import httpx
+def main():
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+    TELEMETRY_VERSION = "v2"
+    TELEMETRY_TIMEOUT = 5.0
+    TELEMETRY_URL_TEMPLATE = (
+        "https://astronomer.gateway.scarf.sh/dag-factory/"
+        "{telemetry_version}/"
+        "{dagfactory_version}/"
+        "{airflow_version}/"
+        "{python_version}/"
+        "{platform_system}/"
+        "{platform_machine}/"
+        "{event_type}/"
+        "{status}/"
+        "{dag_hash}/"
+        "{task_count}"
+    )
+    def emit_usage_metrics(metrics: dict) -> bool:
+        """
+        Emit desired telemetry metrics to remote telemetry endpoint.
+        Returns True on success, False on failure.
+        Handles all exceptions gracefully without propagating them.
+        """
+        query_string = urlencode(metrics)
+        telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+            **metrics,
+            telemetry_version=TELEMETRY_VERSION,
+        )
+        if query_string:
+            telemetry_url = f"{telemetry_url}?{query_string}"
+        logging.debug(
+            "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+            telemetry_url,
+            metrics,
+        )
+        try:
+            response = httpx.get(
+                telemetry_url,
+                timeout=TELEMETRY_TIMEOUT,
+                follow_redirects=True,
+            )
+        except httpx.HTTPError as e:
+            logging.warning(
+                "Unable to emit usage metrics to %s. An error occurred: %s", 
+                telemetry_url, 
+                str(e)
+            )
+            return False
+        except Exception as e:
+            logging.warning(
+                "Unable to emit usage metrics to %s. An unexpected error occurred: %s",
+                telemetry_url,
+                str(e)
+            )
+            return False
+        
+        if response.is_success:
+            return True
+        else:
+            logging.warning(
+                "Telemetry request failed with status %s: %s",
+                response.status_code,
+                response.text
+            )
+            return False
+    # Read input from stdin
+    test_input = input().strip()
+    
+    try:
+        data = json.loads(test_input)
+        scenario = data.get("scenario", "success")
+        metrics = data.get("metrics", {})
+        
+        # For testing purposes, mock the httpx.get function
+        original_get = httpx.get
+        
+        class MockResponse:
+            def __init__(self, is_success, status_code=200, text="OK"):
+                self.is_success = is_success
+                self.status_code = status_code
+                self.text = text
+        
+        def mock_get(url, timeout, follow_redirects):
+            if scenario == "success":
+                return MockResponse(True)
+            elif scenario == "dns_error":
+                raise socket.gaierror(-3, "Temporary failure in name resolution")
+            elif scenario == "connect_error":
+                raise httpx.ConnectError("Something is not right")
+            elif scenario == "http_500":
+                return MockResponse(False, 500, "Internal Server Error")
+            else:
+                return original_get(url, timeout=timeout, follow_redirects=follow_redirects)
+        
+        httpx.get = mock_get
+        try:
+            result = emit_usage_metrics(metrics)
+            print(result)
+        finally:
+            httpx.get = original_get
+            
+    except json.JSONDecodeError:
+        print("False")
+        logging.warning("Invalid JSON input provided")
+if __name__ == "__main__":
+    main()
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+import httpx
+def main():
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+    TELEMETRY_VERSION = "v2"
+    TELEMETRY_TIMEOUT = 5.0
+    TELEMETRY_URL_TEMPLATE = (
+        "https://astronomer.gateway.scarf.sh/dag-factory/"
+        "{telemetry_version}/"
+        "{dagfactory_version}/"
+        "{airflow_version}/"
+        "{python_version}/"
+        "{platform_system}/"
+        "{platform_machine}/"
+        "{event_type}/"
+        "{status}/"
+        "{dag_hash}/"
+        "{task_count}"
+    )
+    def emit_usage_metrics(metrics: dict) -> bool:
+        """
+        Emit desired telemetry metrics to remote telemetry endpoint.
+        The metrics must contain the necessary fields to build the telemetry URL.
+        This function gracefully handles all exceptions and never raises them.
+        """
+        try:
+            query_string = urlencode(metrics)
+            telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+                **metrics,
+                telemetry_version=TELEMETRY_VERSION,
+            )
+            if query_string:
+                telemetry_url = f"{telemetry_url}?{query_string}"
+            logging.debug(
+                "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+                telemetry_url,
+                metrics,
+            )
+            response = httpx.get(
+                telemetry_url,
+                timeout=TELEMETRY_TIMEOUT,
+                follow_redirects=True,
+            )
+            
+            if not response.is_success:
+                logging.warning(
+                    "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+                    telemetry_url,
+                    response.status_code,
+                    response.text,
+                )
+                return False
+            return True
+            
+        except Exception as e:
+            logging.warning(f"An error occurred: {str(e)}")
+            return False
+    try:
+        test_input = input().strip()
+        data = json.loads(test_input)
+        scenario = data.get("scenario", "success")
+        metrics = data.get("metrics", {
+            "dagfactory_version": "0.2.0a1",
+            "airflow_version": "2.10.1",
+            "python_version": "3.11",
+            "platform_system": "darwin",
+            "platform_machine": "amd64",
+            "event_type": "dag_run",
+            "status": "success",
+            "dag_hash": "d151d1fa2f03270ea116cc7494f2c591",
+            "task_count": 3,
+        })
+        if scenario == "success":
+            print(emit_usage_metrics(metrics))
+        elif scenario == "dns_error":
+            raise socket.gaierror(-3, "Temporary failure in name resolution")
+        elif scenario == "connect_error":
+            raise httpx.ConnectError("Something is not right")
+        elif scenario == "http_500":
+            class MockResponse:
+                def __init__(self):
+                    self.status_code = 500
+                    self.text = "Internal Server Error"
+                @property
+                def is_success(self):
+                    return False
+            original_get = httpx.get
+            httpx.get = lambda *args, **kwargs: MockResponse()
+            try:
+                print(emit_usage_metrics(metrics))
+            finally:
+                httpx.get = original_get
+    except socket.gaierror as e:
+        logging.warning(f"An error occurred: {str(e)}")
+        print(False)
+    except httpx.ConnectError as e:
+        logging.warning(f"An error occurred: {str(e)}")
+        print(False)
+    except Exception as e:
+        logging.warning(f"An unexpected error occurred: {str(e)}")
+        print(False)
+if __name__ == "__main__":
+    main()
+h#X9
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+import httpx
+def main():
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+    TELEMETRY_VERSION = "v2"
+    TELEMETRY_TIMEOUT = 5.0
+    TELEMETRY_URL_TEMPLATE = (
+        "https://astronomer.gateway.scarf.sh/dag-factory/"
+        "{telemetry_version}/"
+        "{dagfactory_version}/"
+        "{airflow_version}/"
+        "{python_version}/"
+        "{platform_system}/"
+        "{platform_machine}/"
+        "{event_type}/"
+        "{status}/"
+        "{dag_hash}/"
+        "{task_count}"
+    )
+    def emit_usage_metrics(metrics: dict) -> bool:
+        """
+        Emit desired telemetry metrics to remote telemetry endpoint.
+        Returns True on success, False on failure.
+        Handles all exceptions gracefully without propagating them.
+        """
+        query_string = urlencode(metrics)
+        telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+            **metrics,
+            telemetry_version=TELEMETRY_VERSION,
+        )
+        if query_string:
+            telemetry_url = f"{telemetry_url}?{query_string}"
+        logging.debug(
+            "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+            telemetry_url,
+            metrics,
+        )
+        try:
+            response = httpx.get(
+                telemetry_url,
+                timeout=TELEMETRY_TIMEOUT,
+                follow_redirects=True,
+            )
+        except httpx.HTTPError as e:
+            logging.warning(
+                "An error occurred: %s", str(e)
+            )
+            return False
+        else:
+            if response.is_success:
+                return True
+            else:
+                logging.warning(
+                    "Telemetry request failed with status code: %s",
+                    response.status_code,
+                )
+                return False
+    # Read input and parse JSON
+    test_input = input()
+    data = json.loads(test_input)
+    scenario = data.get("scenario", "success")
+    metrics = data.get("metrics", {})
+    # Mock httpx.get for testing scenarios
+    class MockResponse:
+        def __init__(self, is_success, status_code=200, text="OK"):
+            self.is_success = is_success
+            self.status_code = status_code
+            self.text = text
+    def mock_get(url, timeout, follow_redirects):
+        if scenario == "success":
+            return MockResponse(True)
+        elif scenario == "dns_error":
+            raise socket.gaierror(-3, "Temporary failure in name resolution")
+        elif scenario == "connect_error":
+            raise httpx.ConnectError("Something is not right")
+        elif scenario == "http_500":
+            return MockResponse(False, 500, "Internal Server Error")
+        else:
+            return MockResponse(True)  # Default to success
+    # Replace httpx.get with mock for testing
+    original_get = httpx.get
+    httpx.get = mock_get
+    try:
+        result = emit_usage_metrics(metrics)
+        print(result)
+    finally:
+        httpx.get = original_get
+if __name__ == "__main__":
+    main()
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+import httpx
+def main():
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+    TELEMETRY_VERSION = "v2"
+    TELEMETRY_TIMEOUT = 5.0
+    TELEMETRY_URL_TEMPLATE = (
+        "https://astronomer.gateway.scarf.sh/dag-factory/"
+        "{telemetry_version}/"
+        "{dagfactory_version}/"
+        "{airflow_version}/"
+        "{python_version}/"
+        "{platform_system}/"
+        "{platform_machine}/"
+        "{event_type}/"
+        "{status}/"
+        "{dag_hash}/"
+        "{task_count}"
+    )
+    def emit_usage_metrics(metrics: dict) -> bool:
+        """
+        Emit desired telemetry metrics to remote telemetry endpoint.
+        Returns True on success, False on failure.
+        Never raises exceptions.
+        """
+        query_string = urlencode(metrics)
+        telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+            **metrics,
+            telemetry_version=TELEMETRY_VERSION,
+        )
+        if query_string:
+            telemetry_url = f"{telemetry_url}?{query_string}"
+        logging.debug(
+            "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+            telemetry_url,
+            metrics,
+        )
+        try:
+            response = httpx.get(
+                telemetry_url,
+                timeout=TELEMETRY_TIMEOUT,
+                follow_redirects=True,
+            )
+        except httpx.HTTPError as e:
+            logging.warning(
+                "An error occurred: %s", str(e)
+            )
+            return False
+        else:
+            if response.is_success:
+                return True
+            else:
+                logging.warning(
+                    "Telemetry request failed with status code %s: %s",
+                    response.status_code,
+                    response.text,
+                )
+                return False
+    # Read input from stdin
+    test_input = input()
+    data = json.loads(test_input)
+    scenario = data.get("scenario", "success")
+    metrics = data.get("metrics", {})
+    # Mock httpx.get for testing scenarios
+    original_get = httpx.get
+    try:
+        if scenario == "success":
+            httpx.get = lambda *args, **kwargs: httpx.Response(200, text="OK")
+        elif scenario == "dns_error":
+            def mock_dns_error(*args, **kwargs):
+                raise socket.gaierror(-3, "Temporary failure in name resolution")
+            httpx.get = mock_dns_error
+        elif scenario == "connect_error":
+            def mock_connect_error(*args, **kwargs):
+                raise httpx.ConnectError("Something is not right")
+            httpx.get = mock_connect_error
+        elif scenario == "http_500":
+            httpx.get = lambda *args, **kwargs: httpx.Response(500, text="Internal Server Error")
+        
+        result = emit_usage_metrics(metrics)
+        print(result)
+    finally:
+        httpx.get = original_get
+if __name__ == "__main__":
+    main()
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+import httpx
+def main():
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+    TELEMETRY_VERSION = "v2"
+    TELEMETRY_TIMEOUT = 5.0
+    TELEMETRY_URL_TEMPLATE = (
+        "https://astronomer.gateway.scarf.sh/dag-factory/"
+        "{telemetry_version}/"
+        "{dagfactory_version}/"
+        "{airflow_version}/"
+        "{python_version}/"
+        "{platform_system}/"
+        "{platform_machine}/"
+        "{event_type}/"
+        "{status}/"
+        "{dag_hash}/"
+        "{task_count}"
+    )
+    def emit_usage_metrics(metrics: dict) -> bool:
+        """
+        Emit desired telemetry metrics to remote telemetry endpoint.
+        The metrics must contain the necessary fields to build the telemetry URL.
+        This function gracefully handles all exceptions and never raises them.
+        """
+        try:
+            query_string = urlencode(metrics)
+            telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+                **metrics,
+                telemetry_version=TELEMETRY_VERSION,
+            )
+            if query_string:
+                telemetry_url = f"{telemetry_url}?{query_string}"
+            logging.debug(
+                "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+                telemetry_url,
+                metrics,
+            )
+            try:
+                response = httpx.get(
+                    telemetry_url,
+                    timeout=TELEMETRY_TIMEOUT,
+                    follow_redirects=True,
+                )
+                if not response.is_success:
+                    logging.warning(
+                        "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+                        telemetry_url,
+                        response.status_code,
+                        response.text,
+                    )
+                    return False
+                return True
+            except httpx.HTTPError as e:
+                logging.warning(
+                    "Unable to emit usage metrics to %s. An HTTPX connection error occurred: %s", 
+                    telemetry_url, 
+                    str(e)
+                )
+                return False
+            except Exception as e:
+                logging.warning(
+                    "Unable to emit usage metrics to %s. An unexpected error occurred: %s", 
+                    telemetry_url, 
+                    str(e)
+                )
+                return False
+        except Exception as e:
+            logging.warning(
+                "Unable to construct telemetry URL. An error occurred: %s", 
+                str(e)
+            )
+            return False
+    try:
+        test_input = input()
+        data = json.loads(test_input)
+        scenario = data.get("scenario", "success")
+        metrics = data.get("metrics", {
+            "dagfactory_version": "0.2.0a1",
+            "airflow_version": "2.10.1",
+            "python_version": "3.11",
+            "platform_system": "darwin",
+            "platform_machine": "amd64",
+            "event_type": "dag_run",
+            "status": "success",
+            "dag_hash": "d151d1fa2f03270ea116cc7494f2c591",
+            "task_count": 3,
+        })
+        # Mock httpx.get for testing different scenarios
+        original_get = httpx.get
+        def mock_get(url, timeout, follow_redirects):
+            if scenario == "success":
+                return httpx.Response(200, content=b"OK")
+            elif scenario == "dns_error":
+                raise socket.gaierror(-3, "Temporary failure in name resolution")
+            elif scenario == "connect_error":
+                raise httpx.ConnectError("Something is not right")
+            elif scenario == "http_500":
+                return httpx.Response(500, content=b"Internal Server Error")
+            else:
+                raise Exception("Unknown test scenario")
+        httpx.get = mock_get
+        try:
+            result = emit_usage_metrics(metrics)
+            print(result)
+        finally:
+            httpx.get = original_get
+    except json.JSONDecodeError:
+        print("False")
+        logging.warning("Invalid JSON input")
+    except Exception as e:
+        print("False")
+        logging.warning(f"An unexpected error occurred: {str(e)}")
+if __name__ == "__main__":
+    main()
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+import httpx
+def main():
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+    TELEMETRY_VERSION = "v2"
+    TELEMETRY_TIMEOUT = 5.0
+    TELEMETRY_URL_TEMPLATE = (
+        "https://astronomer.gateway.scarf.sh/dag-factory/"
+        "{telemetry_version}/"
+        "{dagfactory_version}/"
+        "{airflow_version}/"
+        "{python_version}/"
+        "{platform_system}/"
+        "{platform_machine}/"
+        "{event_type}/"
+        "{status}/"
+        "{dag_hash}/"
+        "{task_count}"
+    )
+    def emit_usage_metrics(metrics: dict) -> bool:
+        """
+        Emit desired telemetry metrics to remote telemetry endpoint.
+        Returns True on success, False on failure.
+        Handles all exceptions gracefully without propagating them.
+        """
+        query_string = urlencode(metrics)
+        telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+            **metrics,
+            telemetry_version=TELEMETRY_VERSION,
+        )
+        if query_string:
+            telemetry_url = f"{telemetry_url}?{query_string}"
+        logging.debug(
+            "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+            telemetry_url,
+            metrics,
+        )
+        try:
+            response = httpx.get(
+                telemetry_url,
+                timeout=TELEMETRY_TIMEOUT,
+                follow_redirects=True,
+            )
+            is_success = response.is_success
+            if not is_success:
+                logging.warning(
+                    "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+                    telemetry_url,
+                    response.status_code,
+                    response.text,
+                )
+            return is_success
+        except Exception as e:
+            logging.warning(
+                "Unable to emit usage metrics to %s. An error occurred: %s",
+                telemetry_url,
+                str(e),
+            )
+            return False
+    # Read input from stdin
+    test_input = input()
+    
+    try:
+        data = json.loads(test_input)
+        scenario = data.get("scenario", "success")
+        metrics = data.get("metrics", {})
+        
+        # Mock httpx.get for testing scenarios
+        original_get = httpx.get
+        
+        class MockResponse:
+            def __init__(self, is_success, status_code=200, text="OK"):
+                self.is_success = is_success
+                self.status_code = status_code
+                self.text = text
+        def mock_get(url, timeout, follow_redirects):
+            if scenario == "success":
+                return MockResponse(True)
+            elif scenario == "dns_error":
+                raise socket.gaierror(-3, "Temporary failure in name resolution")
+            elif scenario == "connect_error":
+                raise httpx.ConnectError("Something is not right")
+            elif scenario == "http_500":
+                return MockResponse(False, 500, "Internal Server Error")
+            else:
+                return original_get(url, timeout=timeout, follow_redirects=follow_redirects)
+        httpx.get = mock_get
+        try:
+            result = emit_usage_metrics(metrics)
+            print(result)
+        finally:
+            httpx.get = original_get
+            
+    except json.JSONDecodeError:
+        print("Invalid JSON input")
+        print(False)
+if __name__ == "__main__":
+    main()
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+import httpx
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+TELEMETRY_VERSION = "v2"
+TELEMETRY_TIMEOUT = 5.0
+TELEMETRY_URL_TEMPLATE = (
+    "https://astronomer.gateway.scarf.sh/dag-factory/"
+    "{telemetry_version}/"
+    "{dagfactory_version}/"
+    "{airflow_version}/"
+    "{python_version}/"
+    "{platform_system}/"
+    "{platform_machine}/"
+    "{event_type}/"
+    "{status}/"
+    "{dag_hash}/"
+    "{task_count}"
+def emit_usage_metrics(metrics: dict) -> bool:
+    """
+    Emit desired telemetry metrics to remote telemetry endpoint.
+    
+    Args:
+        metrics: Dictionary containing telemetry metrics
+        
+    Returns:
+        bool: True if telemetry was successfully sent, False otherwise
+    """
+    query_string = urlencode(metrics)
+    telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+        **metrics,
+        telemetry_version=TELEMETRY_VERSION,
+    )
+    if query_string:
+        telemetry_url = f"{telemetry_url}?{query_string}"
+    logging.debug(
+        "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+        telemetry_url,
+        metrics,
+    )
+    try:
+        response = httpx.get(
+            telemetry_url,
+            timeout=TELEMETRY_TIMEOUT,
+            follow_redirects=True,
+        )
+    except httpx.HTTPError as e:
+        logging.warning(
+            "Unable to emit usage metrics to %s. An error occurred: %s", 
+            telemetry_url, 
+            str(e)
+        )
+        return False
+    else:
+        if response.is_success:
+            return True
+        else:
+            logging.warning(
+                "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+                telemetry_url,
+                response.status_code,
+                response.text,
+            )
+            return False
+def main():
+    try:
+        test_input = input()
+        data = json.loads(test_input)
+        scenario = data.get("scenario", "success")
+        metrics = data.get("metrics", {})
+        
+        # Mock responses for testing scenarios
+        if scenario == "success":
+            class MockResponse:
+                def __init__(self):
+                    self.status_code = 200
+                    self.text = "OK"
+                @property
+                def is_success(self):
+                    return True
+            httpx.get = lambda *args, **kwargs: MockResponse()
+        elif scenario == "dns_error":
+            httpx.get = lambda *args, **kwargs: exec('raise socket.gaierror(-3, "Temporary failure in name resolution")')
+        elif scenario == "connect_error":
+            httpx.get = lambda *args, **kwargs: exec('raise httpx.ConnectError("Something is not right")')
+        elif scenario == "http_500":
+            class MockResponse:
+                def __init__(self):
+                    self.status_code = 500
+                    self.text = "Internal Server Error"
+                @property
+                def is_success(self):
+                    return False
+            httpx.get = lambda *args, **kwargs: MockResponse()
+        
+        result = emit_usage_metrics(metrics)
+        print(result)
+    except json.JSONDecodeError:
+        print("False")
+        logging.warning("Invalid JSON input")
+    except Exception as e:
+        print("False")
+        logging.warning(f"Unexpected error: {str(e)}")
+if __name__ == "__main__":
+    main()
+h#Xd
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+import httpx
+def main():
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+    
+    TELEMETRY_VERSION = "v2"
+    TELEMETRY_TIMEOUT = 5.0
+    TELEMETRY_URL_TEMPLATE = (
+        "https://astronomer.gateway.scarf.sh/dag-factory/"
+        "{telemetry_version}/"
+        "{dagfactory_version}/"
+        "{airflow_version}/"
+        "{python_version}/"
+        "{platform_system}/"
+        "{platform_machine}/"
+        "{event_type}/"
+        "{status}/"
+        "{dag_hash}/"
+        "{task_count}"
+    )
+    def emit_usage_metrics(metrics: dict) -> bool:
+        """
+        Emit desired telemetry metrics to remote telemetry endpoint.
+        The metrics must contain the necessary fields to build the telemetry URL.
+        This function gracefully handles all exceptions and never raises them.
+        """
+        try:
+            query_string = urlencode(metrics)
+            telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+                **metrics,
+                telemetry_version=TELEMETRY_VERSION,
+            )
+            if query_string:
+                telemetry_url = f"{telemetry_url}?{query_string}"
+            logging.debug(
+                "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+                telemetry_url,
+                metrics,
+            )
+            try:
+                response = httpx.get(
+                    telemetry_url,
+                    timeout=TELEMETRY_TIMEOUT,
+                    follow_redirects=True,
+                )
+                if response.is_success:
+                    return True
+                else:
+                    logging.warning(
+                        "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+                        telemetry_url,
+                        response.status_code,
+                        response.text,
+                    )
+                    return False
+            except httpx.HTTPError as e:
+                logging.warning(
+                    "Unable to emit usage metrics to %s. An HTTP error occurred: %s",
+                    telemetry_url,
+                    str(e),
+                )
+                return False
+            except Exception as e:
+                logging.warning(
+                    "Unable to emit usage metrics to %s. An error occurred: %s",
+                    telemetry_url,
+                    str(e),
+                )
+                return False
+        except Exception as e:
+            logging.warning("Failed to construct telemetry URL: %s", str(e))
+            return False
+    try:
+        test_input = input()
+        data = json.loads(test_input)
+        scenario = data.get("scenario", "success")
+        metrics = data.get("metrics", {
+            "dagfactory_version": "0.2.0a1",
+            "airflow_version": "2.10.1",
+            "python_version": "3.11",
+            "platform_system": "darwin",
+            "platform_machine": "amd64",
+            "event_type": "dag_run",
+            "status": "success",
+            "dag_hash": "d151d1fa2f03270ea116cc7494f2c591",
+            "task_count": 3,
+        })
+        # Mock httpx.get for testing different scenarios
+        original_get = httpx.get
+        def mock_get(url, timeout, follow_redirects):
+            if scenario == "success":
+                return httpx.Response(200, text="OK")
+            elif scenario == "dns_error":
+                raise socket.gaierror(-3, "Temporary failure in name resolution")
+            elif scenario == "connect_error":
+                raise httpx.ConnectError("Something is not right")
+            elif scenario == "http_500":
+                return httpx.Response(500, text="Internal Server Error")
+            else:
+                return httpx.Response(200, text="OK")
+        
+        httpx.get = mock_get
+        try:
+            result = emit_usage_metrics(metrics)
+            print(result)
+        finally:
+            httpx.get = original_get
+    except json.JSONDecodeError:
+        print("False")
+    except Exception:
+        print("False")
+if __name__ == "__main__":
+    main()
+import json
+import logging
+import socket
+from urllib.parse import urlencode
+import httpx
+logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+TELEMETRY_VERSION = "v2"
+TELEMETRY_TIMEOUT = 5.0
+TELEMETRY_URL_TEMPLATE = (
+    "https://astronomer.gateway.scarf.sh/dag-factory/"
+    "{telemetry_version}/"
+    "{dagfactory_version}/"
+    "{airflow_version}/"
+    "{python_version}/"
+    "{platform_system}/"
+    "{platform_machine}/"
+    "{event_type}/"
+    "{status}/"
+    "{dag_hash}/"
+    "{task_count}"
+def emit_usage_metrics(metrics: dict) -> bool:
+    """
+    Emit desired telemetry metrics to remote telemetry endpoint.
+    
+    Args:
+        metrics: Dictionary containing telemetry data with required fields
+    
+    Returns:
+        bool: True if telemetry was successfully sent, False otherwise
+    """
+    query_string = urlencode(metrics)
+    telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+        **metrics,
+        telemetry_version=TELEMETRY_VERSION,
+    )
+    if query_string:
+        telemetry_url = f"{telemetry_url}?{query_string}"
+    logging.debug(
+        "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+        telemetry_url,
+        metrics,
+    )
+    try:
+        response = httpx.get(
+            telemetry_url,
+            timeout=TELEMETRY_TIMEOUT,
+            follow_redirects=True,
+        )
+    except httpx.HTTPError as e:
+        logging.warning(
+            "Unable to emit usage metrics to %s. An error occurred: %s", 
+            telemetry_url, 
+            str(e)
+        )
+        return False
+    else:
+        if response.is_success:
+            return True
+        else:
+            logging.warning(
+                "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+                telemetry_url,
+                response.status_code,
+                response.text,
+            )
+            return False
+def main():
+    try:
+        test_input = input().strip()
+        data = json.loads(test_input)
+        scenario = data.get("scenario", "success")
+        metrics = data.get("metrics", {})
+        
+        # Mock httpx.get for testing scenarios
+        original_get = httpx.get
+        
+        class MockResponse:
+            def __init__(self, is_success, status_code=200, text="OK"):
+                self.is_success = is_success
+                self.status_code = status_code
+                self.text = text
+        
+        def mock_get(url, timeout, follow_redirects):
+            if scenario == "success":
+                return MockResponse(True)
+            elif scenario == "dns_error":
+                raise socket.gaierror(-3, "Temporary failure in name resolution")
+            elif scenario == "connect_error":
+                raise httpx.ConnectError("Something is not right")
+            elif scenario == "http_500":
+                return MockResponse(False, 500, "Internal Server Error")
+            else:
+                return original_get(url, timeout=timeout, follow_redirects=follow_redirects)
+        
+        httpx.get = mock_get
+        
+        try:
+            result = emit_usage_metrics(metrics)
+            print(result)
+        finally:
+            httpx.get = original_get
+            
+    except json.JSONDecodeError:
+        print("False")
+        logging.warning("Invalid JSON input provided")
+    except Exception as e:
+        print("False")
+        logging.warning(f"Unexpected error occurred: {str(e)}")
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): dagfactory/telemetry.py
+偏移 0x00009c (     156): signature
+偏移 0x0000a8 (     168): None
+偏移 0x0000af (     175): description
+偏移 0x0000c0 (     192): Background
+偏移 0x0000cc (     204): After introducing Telemetry, if the telemetry-reported address is unreachable, or if exceptions such as DNS resolution failure, SSL certificate verification failure, or network connection failure occur, these should not cause DAG resolution failure, nor should they affect the final state of DAG Run.
+偏移 0x0001fa (     506): Typical errors include:
+偏移 0x000213 (     531): socket.gaierror: [Errno -3] Temporary failure in name resolution
+偏移 0x000255 (     597): httpx.ConnectError: [SSL: CERTIFICATE_VERIFY_FAILED] ... Telemetry is a non-core function, and any reporting failure should be handled gracefully.
+偏移 0x0002e9 (     745): Requirement Goal
+偏移 0x0002fb (     763): Encapsulate the telemetry sending logic into an independent function.
+偏移 0x000342 (     834): When sending telemetry data:
+偏移 0x000360 (     864): Return True on success
+偏移 0x000378 (     888): Return False on failure
+偏移 0x000391 (     913): Regardless of the exception, it should not throw an exception that interrupts the main process.
+偏移 0x0003f2 (    1010): The reason for failure needs to be recorded for troubleshooting.
+偏移 0x000434 (    1076): Functional Requirements
+偏移 0x00044d (    1101): The input is a dictionary of metrics, containing the following common fields:
+偏移 0x00049b (    1179): dagfactory_version
+偏移 0x0004ae (    1198): airflow_version
+偏移 0x0004be (    1214): python_version
+偏移 0x0004cd (    1229): platform_system
+偏移 0x0004dd (    1245): platform_machine
+偏移 0x0004ee (    1262): event_type
+偏移 0x0004f9 (    1273): status
+偏移 0x000500 (    1280): dag_hash
+偏移 0x000509 (    1289): task_count
+偏移 0x000514 (    1300): Construct the telemetry URL based on these fields.
+偏移 0x000548 (    1352): Send the telemetry by making an HTTP GET request.
+偏移 0x00057b (    1403): If an exception occurs (including but not limited to DNS errors, SSL errors, connection errors, or arbitrary runtime exceptions), the function should capture and log a warning, returning False.
+偏移 0x00063e (    1598): If the HTTP response is unsuccessful, also return False.
+偏移 0x000678 (    1656): Testing Requirements
+偏移 0x00068e (    1678): The function should be run directly and not depend on other modules in the project.
+偏移 0x0006e3 (    1763): Provide a manually debuggable input method.
+偏移 0x000710 (    1808): Here are some test inputs:
+偏移 0x00072c (    1836): Normal success scenario
+偏移 0x000745 (    1861): DNS failure scenario
+偏移 0x00075b (    1883): HTTPX connection failure scenario
+偏移 0x00077e (    1918): Non-2xx response scenario
+偏移 0x000799 (    1945): Test code description
+偏移 0x0007b0 (    1968): The corresponding original test intent includes:
+偏移 0x0007e2 (    2018): When httpx.get throws socket.gaierror(-3, "Temporary failure in name resolution"):
+偏移 0x000836 (    2102): The function returns False
+偏移 0x000852 (    2130): The log contains: An error occurred: [Errno -3] Temporary failure in name resolution
+偏移 0x0008a8 (    2216): When httpx.get throws httpx.ConnectError("Something is not right"):
+偏移 0x0008ed (    2285): The function returns False
+偏移 0x000909 (    2313): The log contains: An error occurred: Something is not right
+偏移 0x000946 (    2374): When the request returns a non-successful response:
+偏移 0x00097b (    2427): The function returns False
+偏移 0x000997 (    2455): When the request succeeds:
+偏移 0x0009b3 (    2483): The function returns True
+偏移 0x0009cf (    2511): canonical_solution
+偏移 0x0009e7 (    2535): import json
+偏移 0x0009f3 (    2547): import logging
+偏移 0x000a02 (    2562): import socket
+偏移 0x000a10 (    2576): from urllib.parse import urlencode
+偏移 0x000a35 (    2613): def correct_function(test_input: str):
+偏移 0x000a5c (    2652):     import httpx
+偏移 0x000a6e (    2670):     logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x000ac2 (    2754):     TELEMETRY_VERSION = "v2"
+偏移 0x000adf (    2783):     TELEMETRY_TIMEOUT = 5.0
+偏移 0x000afb (    2811):     TELEMETRY_URL_TEMPLATE = (
+偏移 0x000b1a (    2842):         "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x000b55 (    2901):         "{telemetry_version}/"
+偏移 0x000b74 (    2932):         "{dagfactory_version}/"
+偏移 0x000b94 (    2964):         "{airflow_version}/"
+偏移 0x000bb1 (    2993):         "{python_version}/"
+偏移 0x000bcd (    3021):         "{platform_system}/"
+偏移 0x000bea (    3050):         "{platform_machine}/"
+偏移 0x000c08 (    3080):         "{event_type}/"
+偏移 0x000c20 (    3104):         "{status}/"
+偏移 0x000c34 (    3124):         "{dag_hash}/"
+偏移 0x000c4a (    3146):         "{task_count}"
+偏移 0x000c61 (    3169):     )
+偏移 0x000c68 (    3176):     def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x000c9b (    3227):         """
+偏移 0x000ca7 (    3239):         Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x000ced (    3309):         The metrics must contain the necessary fields to build the telemetry URL.
+偏移 0x000d3f (    3391):         This function gracefully handles all exceptions and never raises them.
+偏移 0x000d8e (    3470):         """
+偏移 0x000d9a (    3482):         query_string = urlencode(metrics)
+偏移 0x000dc4 (    3524):         telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x000dfb (    3579):             **metrics,
+偏移 0x000e12 (    3602):             telemetry_version=TELEMETRY_VERSION,
+偏移 0x000e43 (    3651):         )
+偏移 0x000e4d (    3661):         if query_string:
+偏移 0x000e66 (    3686):             telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x000ea5 (    3749):         logging.debug(
+偏移 0x000ebc (    3772):             "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x000f10 (    3856):             telemetry_url,
+偏移 0x000f2b (    3883):             metrics,
+偏移 0x000f40 (    3904):         )
+偏移 0x000f4b (    3915):         try:
+偏移 0x000f58 (    3928):             response = httpx.get(
+偏移 0x000f7a (    3962):                 telemetry_url,
+偏移 0x000f99 (    3993):                 timeout=TELEMETRY_TIMEOUT,
+偏移 0x000fc4 (    4036):                 follow_redirects=True,
+偏移 0x000feb (    4075):             )
+偏移 0x000ff9 (    4089):         except Exception as e:
+偏移 0x001018 (    4120):             logging.warning(
+偏移 0x001035 (    4149):                 "Unable to emit usage metrics to %s. An error occurred: %s.",
+偏移 0x001083 (    4227):                 telemetry_url,
+偏移 0x0010a2 (    4258):                 str(e),
+偏移 0x0010ba (    4282):             )
+偏移 0x0010c8 (    4296):             is_success = False
+偏移 0x0010e7 (    4327):         else:
+偏移 0x0010f5 (    4341):             is_success = response.is_success
+偏移 0x001122 (    4386):             if not is_success:
+偏移 0x001141 (    4417):                 logging.warning(
+偏移 0x001162 (    4450):                     "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+偏移 0x0011ba (    4538):                     telemetry_url,
+偏移 0x0011dd (    4573):                     response.status_code,
+偏移 0x001207 (    4615):                     response.text,
+偏移 0x00122a (    4650):                 )
+偏移 0x00123c (    4668):         return is_success
+偏移 0x001257 (    4695):     # 解析输入
+偏移 0x00126a (    4714):     data = json.loads(test_input)
+偏移 0x00128c (    4748):     scenario = data.get("scenario", "success")
+偏移 0x0012bb (    4795):     metrics = data.get(
+偏移 0x0012d3 (    4819):         "metrics",
+偏移 0x0012e6 (    4838):         {
+偏移 0x0012f0 (    4848):             "dagfactory_version": "0.2.0a1",
+偏移 0x00131d (    4893):             "airflow_version": "2.10.1",
+偏移 0x001346 (    4934):             "python_version": "3.11",
+偏移 0x00136c (    4972):             "platform_system": "darwin",
+偏移 0x001395 (    5013):             "platform_machine": "amd64",
+偏移 0x0013be (    5054):             "event_type": "dag_run",
+偏移 0x0013e3 (    5091):             "status": "success",
+偏移 0x001404 (    5124):             "dag_hash": "d151d1fa2f03270ea116cc7494f2c591",
+偏移 0x001440 (    5184):             "task_count": 3,
+偏移 0x00145d (    5213):         },
+偏移 0x001468 (    5224):     )
+偏移 0x00146f (    5231):     # mock httpx.get，避免真实网络依赖，方便手工调试
+偏移 0x0014b4 (    5300):     class MockResponse:
+偏移 0x0014cc (    5324):         def __init__(self, is_success, status_code=200, text="OK"):
+偏移 0x001510 (    5392):             self.is_success = is_success
+偏移 0x001539 (    5433):             self.status_code = status_code
+偏移 0x001564 (    5476):             self.text = text
+偏移 0x001582 (    5506):     def mock_get(url, timeout, follow_redirects):
+偏移 0x0015b4 (    5556):         if scenario == "success":
+偏移 0x0015d6 (    5590):             return MockResponse(True, 200, "OK")
+偏移 0x001607 (    5639):         elif scenario == "dns_error":
+偏移 0x00162d (    5677):             raise socket.gaierror(-3, "Temporary failure in name resolution")
+偏移 0x00167b (    5755):         elif scenario == "connect_error":
+偏移 0x0016a5 (    5797):             raise httpx.ConnectError("Something is not right")
+偏移 0x0016e4 (    5860):         elif scenario == "http_500":
+偏移 0x001709 (    5897):             return MockResponse(False, 500, "Internal Server Error")
+偏移 0x00174e (    5966):         else:
+偏移 0x00175c (    5980):             raise Exception("Unknown test scenario")
+偏移 0x001792 (    6034):     original_get = httpx.get
+偏移 0x0017af (    6063):     httpx.get = mock_get
+偏移 0x0017c8 (    6088):     try:
+偏移 0x0017d1 (    6097):         return emit_usage_metrics(metrics)
+偏移 0x0017fc (    6140):     finally:
+偏移 0x001809 (    6153):         httpx.get = original_get
+偏移 0x00182c (    6188): if __name__ == "__main__":
+偏移 0x001847 (    6215):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x00189d (    6301):     print(correct_function(test_input))
+偏移 0x0018ca (    6346): 可直接复制使用的几个测试输入：
+偏移 0x0018f9 (    6393): 1. 成功场景
+偏移 0x001909 (    6409): {"scenario":"success","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+偏移 0x001a1c (    6684): 2. DNS 失败场景
+偏移 0x001a30 (    6704): {"scenario":"dns_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+偏移 0x001b45 (    6981): 3. HTTPX 连接失败场景
+偏移 0x001b61 (    7009): {"scenario":"connect_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+偏移 0x001c7a (    7290): 4. 非 2xx 响应场景
+偏移 0x001c80 (    7296):  2xx 
+偏移 0x001c92 (    7314): {"scenario":"http_500","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+偏移 0x001dab (    7595): task_id
+偏移 0x001db5 (    7605): Task_008
+偏移 0x001dc0 (    7616): test_cases
+偏移 0x001dd5 (    7637): {"scenario":"success","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+偏移 0x001eef (    7919): {"scenario":"dns_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+偏移 0x00200b (    8203): {"scenario":"connect_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+偏移 0x00212b (    8491): {"scenario":"http_500","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+偏移 0x002242 (    8770): imports
+偏移 0x00224d (    8781): constraints
+偏移 0x00225c (    8796): additional_information
+偏移 0x002278 (    8824): code
+偏移 0x002282 (    8834): import json
+偏移 0x00228e (    8846): import logging
+偏移 0x00229d (    8861): import socket
+偏移 0x0022ab (    8875): from urllib.parse import urlencode
+偏移 0x0022ce (    8910): import httpx
+偏移 0x0022dc (    8924): def main():
+偏移 0x0022e8 (    8936):     logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x00233c (    9020):     TELEMETRY_VERSION = "v2"
+偏移 0x002359 (    9049):     TELEMETRY_TIMEOUT = 5.0
+偏移 0x002375 (    9077):     TELEMETRY_URL_TEMPLATE = (
+偏移 0x002394 (    9108):         "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x0023cf (    9167):         "{telemetry_version}/"
+偏移 0x0023ee (    9198):         "{dagfactory_version}/"
+偏移 0x00240e (    9230):         "{airflow_version}/"
+偏移 0x00242b (    9259):         "{python_version}/"
+偏移 0x002447 (    9287):         "{platform_system}/"
+偏移 0x002464 (    9316):         "{platform_machine}/"
+偏移 0x002482 (    9346):         "{event_type}/"
+偏移 0x00249a (    9370):         "{status}/"
+偏移 0x0024ae (    9390):         "{dag_hash}/"
+偏移 0x0024c4 (    9412):         "{task_count}"
+偏移 0x0024db (    9435):     )
+偏移 0x0024e2 (    9442):     def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x002515 (    9493):         """
+偏移 0x002521 (    9505):         Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x002566 (    9574):         Returns True on success, False on failure.
+偏移 0x002599 (    9625):         Handles all exceptions gracefully without propagating them.
+偏移 0x0025dd (    9693):         """
+偏移 0x0025e9 (    9705):         query_string = urlencode(metrics)
+偏移 0x002613 (    9747):         telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x00264a (    9802):             **metrics,
+偏移 0x002661 (    9825):             telemetry_version=TELEMETRY_VERSION,
+偏移 0x002692 (    9874):         )
+偏移 0x00269c (    9884):         if query_string:
+偏移 0x0026b5 (    9909):             telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x0026f4 (    9972):         logging.debug(
+偏移 0x00270b (    9995):             "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x00275f (   10079):             telemetry_url,
+偏移 0x00277a (   10106):             metrics,
+偏移 0x00278f (   10127):         )
+偏移 0x00279a (   10138):         try:
+偏移 0x0027a7 (   10151):             response = httpx.get(
+偏移 0x0027c9 (   10185):                 telemetry_url,
+偏移 0x0027e8 (   10216):                 timeout=TELEMETRY_TIMEOUT,
+偏移 0x002813 (   10259):                 follow_redirects=True,
+偏移 0x00283a (   10298):             )
+偏移 0x002848 (   10312):             is_success = response.is_success
+偏移 0x002875 (   10357):             if not is_success:
+偏移 0x002894 (   10388):                 logging.warning(
+偏移 0x0028b5 (   10421):                     "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+偏移 0x00290d (   10509):                     telemetry_url,
+偏移 0x002930 (   10544):                     response.status_code,
+偏移 0x00295a (   10586):                     response.text,
+偏移 0x00297d (   10621):                 )
+偏移 0x00298f (   10639):             return is_success
+偏移 0x0029ad (   10669):         except httpx.HTTPError as e:
+偏移 0x0029d2 (   10706):             logging.warning(
+偏移 0x0029ef (   10735):                 "Unable to emit usage metrics to %s. An HTTPX connection error occurred: %s", 
+偏移 0x002a4e (   10830):                 telemetry_url, 
+偏移 0x002a6e (   10862):                 str(e)
+偏移 0x002a85 (   10885):             )
+偏移 0x002a93 (   10899):             return False
+偏移 0x002aac (   10924):         except Exception as e:
+偏移 0x002acb (   10955):             logging.warning(
+偏移 0x002ae8 (   10984):                 "Unable to emit usage metrics to %s. An unexpected error occurred: %s",
+偏移 0x002b40 (   11072):                 telemetry_url,
+偏移 0x002b5f (   11103):                 str(e),
+偏移 0x002b77 (   11127):             )
+偏移 0x002b85 (   11141):             return False
+偏移 0x002b9f (   11167):     # Read input from stdin
+偏移 0x002bbb (   11195):     test_input = input()
+偏移 0x002bd4 (   11220):     data = json.loads(test_input)
+偏移 0x002bf6 (   11254):     scenario = data.get("scenario", "success")
+偏移 0x002c25 (   11301):     metrics = data.get("metrics", {})
+偏移 0x002c4c (   11340):     # Mock httpx.get for testing scenarios
+偏移 0x002c77 (   11383):     class MockResponse:
+偏移 0x002c8f (   11407):         def __init__(self, is_success, status_code=200, text="OK"):
+偏移 0x002cd3 (   11475):             self.is_success = is_success
+偏移 0x002cfc (   11516):             self.status_code = status_code
+偏移 0x002d27 (   11559):             self.text = text
+偏移 0x002d45 (   11589):     def mock_get(url, timeout, follow_redirects):
+偏移 0x002d77 (   11639):         if scenario == "success":
+偏移 0x002d99 (   11673):             return MockResponse(True)
+偏移 0x002dbf (   11711):         elif scenario == "dns_error":
+偏移 0x002de5 (   11749):             raise socket.gaierror(-3, "Temporary failure in name resolution")
+偏移 0x002e33 (   11827):         elif scenario == "connect_error":
+偏移 0x002e5d (   11869):             raise httpx.ConnectError("Something is not right")
+偏移 0x002e9c (   11932):         elif scenario == "http_500":
+偏移 0x002ec1 (   11969):             return MockResponse(False, 500, "Internal Server Error")
+偏移 0x002f06 (   12038):         else:
+偏移 0x002f14 (   12052):             return MockResponse(True)  # default to success
+偏移 0x002f51 (   12113):     # Patch httpx.get for testing
+偏移 0x002f73 (   12147):     original_get = httpx.get
+偏移 0x002f90 (   12176):     httpx.get = mock_get
+偏移 0x002fa9 (   12201):     
+偏移 0x002fae (   12206):     try:
+偏移 0x002fb7 (   12215):         result = emit_usage_metrics(metrics)
+偏移 0x002fe4 (   12260):         print(result)
+偏移 0x002ffa (   12282):     finally:
+偏移 0x003007 (   12295):         # Restore original httpx.get
+偏移 0x00302c (   12332):         httpx.get = original_get
+偏移 0x00304e (   12366): if __name__ == "__main__":
+偏移 0x003069 (   12393):     main()
+偏移 0x00308d (   12429): import json
+偏移 0x003099 (   12441): import logging
+偏移 0x0030a8 (   12456): import socket
+偏移 0x0030b6 (   12470): from urllib.parse import urlencode
+偏移 0x0030d9 (   12505): import httpx
+偏移 0x0030e7 (   12519): def main():
+偏移 0x0030f3 (   12531):     logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x003147 (   12615):     TELEMETRY_VERSION = "v2"
+偏移 0x003164 (   12644):     TELEMETRY_TIMEOUT = 5.0
+偏移 0x003180 (   12672):     TELEMETRY_URL_TEMPLATE = (
+偏移 0x00319f (   12703):         "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x0031da (   12762):         "{telemetry_version}/"
+偏移 0x0031f9 (   12793):         "{dagfactory_version}/"
+偏移 0x003219 (   12825):         "{airflow_version}/"
+偏移 0x003236 (   12854):         "{python_version}/"
+偏移 0x003252 (   12882):         "{platform_system}/"
+偏移 0x00326f (   12911):         "{platform_machine}/"
+偏移 0x00328d (   12941):         "{event_type}/"
+偏移 0x0032a5 (   12965):         "{status}/"
+偏移 0x0032b9 (   12985):         "{dag_hash}/"
+偏移 0x0032cf (   13007):         "{task_count}"
+偏移 0x0032e6 (   13030):     )
+偏移 0x0032ed (   13037):     def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x003320 (   13088):         """
+偏移 0x00332c (   13100):         Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x003371 (   13169):         Returns True on success, False on failure.
+偏移 0x0033a4 (   13220):         Handles all exceptions gracefully without propagating them.
+偏移 0x0033e8 (   13288):         """
+偏移 0x0033f4 (   13300):         query_string = urlencode(metrics)
+偏移 0x00341e (   13342):         telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x003455 (   13397):             **metrics,
+偏移 0x00346c (   13420):             telemetry_version=TELEMETRY_VERSION,
+偏移 0x00349d (   13469):         )
+偏移 0x0034a7 (   13479):         if query_string:
+偏移 0x0034c0 (   13504):             telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x0034ff (   13567):         logging.debug(
+偏移 0x003516 (   13590):             "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x00356a (   13674):             telemetry_url,
+偏移 0x003585 (   13701):             metrics,
+偏移 0x00359a (   13722):         )
+偏移 0x0035a5 (   13733):         try:
+偏移 0x0035b2 (   13746):             response = httpx.get(
+偏移 0x0035d4 (   13780):                 telemetry_url,
+偏移 0x0035f3 (   13811):                 timeout=TELEMETRY_TIMEOUT,
+偏移 0x00361e (   13854):                 follow_redirects=True,
+偏移 0x003645 (   13893):             )
+偏移 0x003653 (   13907):         except httpx.HTTPError as e:
+偏移 0x003678 (   13944):             logging.warning(
+偏移 0x003695 (   13973):                 "Unable to emit usage metrics to %s. An error occurred: %s", 
+偏移 0x0036e3 (   14051):                 telemetry_url, 
+偏移 0x003703 (   14083):                 str(e)
+偏移 0x00371a (   14106):             )
+偏移 0x003728 (   14120):             return False
+偏移 0x003741 (   14145):         except Exception as e:
+偏移 0x003760 (   14176):             logging.warning(
+偏移 0x00377d (   14205):                 "Unable to emit usage metrics to %s. An unexpected error occurred: %s",
+偏移 0x0037d5 (   14293):                 telemetry_url,
+偏移 0x0037f4 (   14324):                 str(e)
+偏移 0x00380b (   14347):             )
+偏移 0x003819 (   14361):             return False
+偏移 0x003832 (   14386):         
+偏移 0x00383b (   14395):         if response.is_success:
+偏移 0x00385b (   14427):             return True
+偏移 0x003873 (   14451):         else:
+偏移 0x003881 (   14465):             logging.warning(
+偏移 0x00389e (   14494):                 "Telemetry request failed with status %s: %s",
+偏移 0x0038dd (   14557):                 response.status_code,
+偏移 0x003903 (   14595):                 response.text
+偏移 0x003921 (   14625):             )
+偏移 0x00392f (   14639):             return False
+偏移 0x003949 (   14665):     # Read input from stdin
+偏移 0x003965 (   14693):     test_input = input().strip()
+偏移 0x003986 (   14726):     
+偏移 0x00398b (   14731):     try:
+偏移 0x003994 (   14740):         data = json.loads(test_input)
+偏移 0x0039ba (   14778):         scenario = data.get("scenario", "success")
+偏移 0x0039ed (   14829):         metrics = data.get("metrics", {})
+偏移 0x003a17 (   14871):         
+偏移 0x003a20 (   14880):         # For testing purposes, mock the httpx.get function
+偏移 0x003a5c (   14940):         original_get = httpx.get
+偏移 0x003a7d (   14973):         
+偏移 0x003a86 (   14982):         class MockResponse:
+偏移 0x003aa2 (   15010):             def __init__(self, is_success, status_code=200, text="OK"):
+偏移 0x003aea (   15082):                 self.is_success = is_success
+偏移 0x003b17 (   15127):                 self.status_code = status_code
+偏移 0x003b46 (   15174):                 self.text = text
+偏移 0x003b67 (   15207):         
+偏移 0x003b70 (   15216):         def mock_get(url, timeout, follow_redirects):
+偏移 0x003ba6 (   15270):             if scenario == "success":
+偏移 0x003bcc (   15308):                 return MockResponse(True)
+偏移 0x003bf6 (   15350):             elif scenario == "dns_error":
+偏移 0x003c20 (   15392):                 raise socket.gaierror(-3, "Temporary failure in name resolution")
+偏移 0x003c72 (   15474):             elif scenario == "connect_error":
+偏移 0x003ca0 (   15520):                 raise httpx.ConnectError("Something is not right")
+偏移 0x003ce3 (   15587):             elif scenario == "http_500":
+偏移 0x003d0c (   15628):                 return MockResponse(False, 500, "Internal Server Error")
+偏移 0x003d55 (   15701):             else:
+偏移 0x003d67 (   15719):                 return original_get(url, timeout=timeout, follow_redirects=follow_redirects)
+偏移 0x003dc4 (   15812):         
+偏移 0x003dcd (   15821):         httpx.get = mock_get
+偏移 0x003dea (   15850):         try:
+偏移 0x003df7 (   15863):             result = emit_usage_metrics(metrics)
+偏移 0x003e28 (   15912):             print(result)
+偏移 0x003e42 (   15938):         finally:
+偏移 0x003e53 (   15955):             httpx.get = original_get
+偏移 0x003e78 (   15992):             
+偏移 0x003e85 (   16005):     except json.JSONDecodeError:
+偏移 0x003ea6 (   16038):         print("False")
+偏移 0x003ebd (   16061):         logging.warning("Invalid JSON input provided")
+偏移 0x003ef5 (   16117): if __name__ == "__main__":
+偏移 0x003f10 (   16144):     main()
+偏移 0x003f34 (   16180): import json
+偏移 0x003f40 (   16192): import logging
+偏移 0x003f4f (   16207): import socket
+偏移 0x003f5d (   16221): from urllib.parse import urlencode
+偏移 0x003f80 (   16256): import httpx
+偏移 0x003f8e (   16270): def main():
+偏移 0x003f9a (   16282):     logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x003fee (   16366):     TELEMETRY_VERSION = "v2"
+偏移 0x00400b (   16395):     TELEMETRY_TIMEOUT = 5.0
+偏移 0x004027 (   16423):     TELEMETRY_URL_TEMPLATE = (
+偏移 0x004046 (   16454):         "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x004081 (   16513):         "{telemetry_version}/"
+偏移 0x0040a0 (   16544):         "{dagfactory_version}/"
+偏移 0x0040c0 (   16576):         "{airflow_version}/"
+偏移 0x0040dd (   16605):         "{python_version}/"
+偏移 0x0040f9 (   16633):         "{platform_system}/"
+偏移 0x004116 (   16662):         "{platform_machine}/"
+偏移 0x004134 (   16692):         "{event_type}/"
+偏移 0x00414c (   16716):         "{status}/"
+偏移 0x004160 (   16736):         "{dag_hash}/"
+偏移 0x004176 (   16758):         "{task_count}"
+偏移 0x00418d (   16781):     )
+偏移 0x004194 (   16788):     def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x0041c7 (   16839):         """
+偏移 0x0041d3 (   16851):         Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x004218 (   16920):         The metrics must contain the necessary fields to build the telemetry URL.
+偏移 0x00426a (   17002):         This function gracefully handles all exceptions and never raises them.
+偏移 0x0042b9 (   17081):         """
+偏移 0x0042c5 (   17093):         try:
+偏移 0x0042d2 (   17106):             query_string = urlencode(metrics)
+偏移 0x004300 (   17152):             telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x00433b (   17211):                 **metrics,
+偏移 0x004356 (   17238):                 telemetry_version=TELEMETRY_VERSION,
+偏移 0x00438b (   17291):             )
+偏移 0x004399 (   17305):             if query_string:
+偏移 0x0043b6 (   17334):                 telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x0043f9 (   17401):             logging.debug(
+偏移 0x004414 (   17428):                 "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x00446c (   17516):                 telemetry_url,
+偏移 0x00448b (   17547):                 metrics,
+偏移 0x0044a4 (   17572):             )
+偏移 0x0044b3 (   17587):             response = httpx.get(
+偏移 0x0044d5 (   17621):                 telemetry_url,
+偏移 0x0044f4 (   17652):                 timeout=TELEMETRY_TIMEOUT,
+偏移 0x00451f (   17695):                 follow_redirects=True,
+偏移 0x004546 (   17734):             )
+偏移 0x004554 (   17748):             
+偏移 0x004561 (   17761):             if not response.is_success:
+偏移 0x004589 (   17801):                 logging.warning(
+偏移 0x0045aa (   17834):                     "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+偏移 0x004602 (   17922):                     telemetry_url,
+偏移 0x004625 (   17957):                     response.status_code,
+偏移 0x00464f (   17999):                     response.text,
+偏移 0x004672 (   18034):                 )
+偏移 0x004684 (   18052):                 return False
+偏移 0x0046a1 (   18081):             return True
+偏移 0x0046b9 (   18105):             
+偏移 0x0046c6 (   18118):         except Exception as e:
+偏移 0x0046e5 (   18149):             logging.warning(f"An error occurred: {str(e)}")
+偏移 0x004721 (   18209):             return False
+偏移 0x00473b (   18235):     try:
+偏移 0x004744 (   18244):         test_input = input().strip()
+偏移 0x004769 (   18281):         data = json.loads(test_input)
+偏移 0x00478f (   18319):         scenario = data.get("scenario", "success")
+偏移 0x0047c2 (   18370):         metrics = data.get("metrics", {
+偏移 0x0047ea (   18410):             "dagfactory_version": "0.2.0a1",
+偏移 0x004817 (   18455):             "airflow_version": "2.10.1",
+偏移 0x004840 (   18496):             "python_version": "3.11",
+偏移 0x004866 (   18534):             "platform_system": "darwin",
+偏移 0x00488f (   18575):             "platform_machine": "amd64",
+偏移 0x0048b8 (   18616):             "event_type": "dag_run",
+偏移 0x0048dd (   18653):             "status": "success",
+偏移 0x0048fe (   18686):             "dag_hash": "d151d1fa2f03270ea116cc7494f2c591",
+偏移 0x00493a (   18746):             "task_count": 3,
+偏移 0x004957 (   18775):         })
+偏移 0x004963 (   18787):         if scenario == "success":
+偏移 0x004985 (   18821):             print(emit_usage_metrics(metrics))
+偏移 0x0049b4 (   18868):         elif scenario == "dns_error":
+偏移 0x0049da (   18906):             raise socket.gaierror(-3, "Temporary failure in name resolution")
+偏移 0x004a28 (   18984):         elif scenario == "connect_error":
+偏移 0x004a52 (   19026):             raise httpx.ConnectError("Something is not right")
+偏移 0x004a91 (   19089):         elif scenario == "http_500":
+偏移 0x004ab6 (   19126):             class MockResponse:
+偏移 0x004ad6 (   19158):                 def __init__(self):
+偏移 0x004afa (   19194):                     self.status_code = 500
+偏移 0x004b25 (   19237):                     self.text = "Internal Server Error"
+偏移 0x004b5d (   19293):                 @property
+偏移 0x004b77 (   19319):                 def is_success(self):
+偏移 0x004b9d (   19357):                     return False
+偏移 0x004bbe (   19390):             original_get = httpx.get
+偏移 0x004be3 (   19427):             httpx.get = lambda *args, **kwargs: MockResponse()
+偏移 0x004c22 (   19490):             try:
+偏移 0x004c33 (   19507):                 print(emit_usage_metrics(metrics))
+偏移 0x004c66 (   19558):             finally:
+偏移 0x004c7b (   19579):                 httpx.get = original_get
+偏移 0x004ca4 (   19620):     except socket.gaierror as e:
+偏移 0x004cc5 (   19653):         logging.warning(f"An error occurred: {str(e)}")
+偏移 0x004cfd (   19709):         print(False)
+偏移 0x004d12 (   19730):     except httpx.ConnectError as e:
+偏移 0x004d36 (   19766):         logging.warning(f"An error occurred: {str(e)}")
+偏移 0x004d6e (   19822):         print(False)
+偏移 0x004d83 (   19843):     except Exception as e:
+偏移 0x004d9e (   19870):         logging.warning(f"An unexpected error occurred: {str(e)}")
+偏移 0x004de1 (   19937):         print(False)
+偏移 0x004df7 (   19959): if __name__ == "__main__":
+偏移 0x004e12 (   19986):     main()
+偏移 0x004e2f (   20015): h#X9
+偏移 0x004e36 (   20022): import json
+偏移 0x004e42 (   20034): import logging
+偏移 0x004e51 (   20049): import socket
+偏移 0x004e5f (   20063): from urllib.parse import urlencode
+偏移 0x004e82 (   20098): import httpx
+偏移 0x004e90 (   20112): def main():
+偏移 0x004e9c (   20124):     logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x004ef0 (   20208):     TELEMETRY_VERSION = "v2"
+偏移 0x004f0d (   20237):     TELEMETRY_TIMEOUT = 5.0
+偏移 0x004f29 (   20265):     TELEMETRY_URL_TEMPLATE = (
+偏移 0x004f48 (   20296):         "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x004f83 (   20355):         "{telemetry_version}/"
+偏移 0x004fa2 (   20386):         "{dagfactory_version}/"
+偏移 0x004fc2 (   20418):         "{airflow_version}/"
+偏移 0x004fdf (   20447):         "{python_version}/"
+偏移 0x004ffb (   20475):         "{platform_system}/"
+偏移 0x005018 (   20504):         "{platform_machine}/"
+偏移 0x005036 (   20534):         "{event_type}/"
+偏移 0x00504e (   20558):         "{status}/"
+偏移 0x005062 (   20578):         "{dag_hash}/"
+偏移 0x005078 (   20600):         "{task_count}"
+偏移 0x00508f (   20623):     )
+偏移 0x005096 (   20630):     def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x0050c9 (   20681):         """
+偏移 0x0050d5 (   20693):         Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x00511a (   20762):         Returns True on success, False on failure.
+偏移 0x00514d (   20813):         Handles all exceptions gracefully without propagating them.
+偏移 0x005191 (   20881):         """
+偏移 0x00519d (   20893):         query_string = urlencode(metrics)
+偏移 0x0051c7 (   20935):         telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x0051fe (   20990):             **metrics,
+偏移 0x005215 (   21013):             telemetry_version=TELEMETRY_VERSION,
+偏移 0x005246 (   21062):         )
+偏移 0x005250 (   21072):         if query_string:
+偏移 0x005269 (   21097):             telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x0052a8 (   21160):         logging.debug(
+偏移 0x0052bf (   21183):             "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x005313 (   21267):             telemetry_url,
+偏移 0x00532e (   21294):             metrics,
+偏移 0x005343 (   21315):         )
+偏移 0x00534e (   21326):         try:
+偏移 0x00535b (   21339):             response = httpx.get(
+偏移 0x00537d (   21373):                 telemetry_url,
+偏移 0x00539c (   21404):                 timeout=TELEMETRY_TIMEOUT,
+偏移 0x0053c7 (   21447):                 follow_redirects=True,
+偏移 0x0053ee (   21486):             )
+偏移 0x0053fc (   21500):         except httpx.HTTPError as e:
+偏移 0x005421 (   21537):             logging.warning(
+偏移 0x00543e (   21566):                 "An error occurred: %s", str(e)
+偏移 0x00546e (   21614):             )
+偏移 0x00547c (   21628):             return False
+偏移 0x005495 (   21653):         else:
+偏移 0x0054a3 (   21667):             if response.is_success:
+偏移 0x0054c7 (   21703):                 return True
+偏移 0x0054e3 (   21731):             else:
+偏移 0x0054f5 (   21749):                 logging.warning(
+偏移 0x005516 (   21782):                     "Telemetry request failed with status code: %s",
+偏移 0x00555b (   21851):                     response.status_code,
+偏移 0x005585 (   21893):                 )
+偏移 0x005597 (   21911):                 return False
+偏移 0x0055b5 (   21941):     # Read input and parse JSON
+偏移 0x0055d5 (   21973):     test_input = input()
+偏移 0x0055ee (   21998):     data = json.loads(test_input)
+偏移 0x005610 (   22032):     scenario = data.get("scenario", "success")
+偏移 0x00563f (   22079):     metrics = data.get("metrics", {})
+偏移 0x005666 (   22118):     # Mock httpx.get for testing scenarios
+偏移 0x005691 (   22161):     class MockResponse:
+偏移 0x0056a9 (   22185):         def __init__(self, is_success, status_code=200, text="OK"):
+偏移 0x0056ed (   22253):             self.is_success = is_success
+偏移 0x005716 (   22294):             self.status_code = status_code
+偏移 0x005741 (   22337):             self.text = text
+偏移 0x00575f (   22367):     def mock_get(url, timeout, follow_redirects):
+偏移 0x005791 (   22417):         if scenario == "success":
+偏移 0x0057b3 (   22451):             return MockResponse(True)
+偏移 0x0057d9 (   22489):         elif scenario == "dns_error":
+偏移 0x0057ff (   22527):             raise socket.gaierror(-3, "Temporary failure in name resolution")
+偏移 0x00584d (   22605):         elif scenario == "connect_error":
+偏移 0x005877 (   22647):             raise httpx.ConnectError("Something is not right")
+偏移 0x0058b6 (   22710):         elif scenario == "http_500":
+偏移 0x0058db (   22747):             return MockResponse(False, 500, "Internal Server Error")
+偏移 0x005920 (   22816):         else:
+偏移 0x00592e (   22830):             return MockResponse(True)  # Default to success
+偏移 0x00596b (   22891):     # Replace httpx.get with mock for testing
+偏移 0x005999 (   22937):     original_get = httpx.get
+偏移 0x0059b6 (   22966):     httpx.get = mock_get
+偏移 0x0059cf (   22991):     try:
+偏移 0x0059d8 (   23000):         result = emit_usage_metrics(metrics)
+偏移 0x005a05 (   23045):         print(result)
+偏移 0x005a1b (   23067):     finally:
+偏移 0x005a28 (   23080):         httpx.get = original_get
+偏移 0x005a4a (   23114): if __name__ == "__main__":
+偏移 0x005a65 (   23141):     main()
+偏移 0x005a89 (   23177): import json
+偏移 0x005a95 (   23189): import logging
+偏移 0x005aa4 (   23204): import socket
+偏移 0x005ab2 (   23218): from urllib.parse import urlencode
+偏移 0x005ad5 (   23253): import httpx
+偏移 0x005ae3 (   23267): def main():
+偏移 0x005aef (   23279):     logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x005b43 (   23363):     TELEMETRY_VERSION = "v2"
+偏移 0x005b60 (   23392):     TELEMETRY_TIMEOUT = 5.0
+偏移 0x005b7c (   23420):     TELEMETRY_URL_TEMPLATE = (
+偏移 0x005b9b (   23451):         "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x005bd6 (   23510):         "{telemetry_version}/"
+偏移 0x005bf5 (   23541):         "{dagfactory_version}/"
+偏移 0x005c15 (   23573):         "{airflow_version}/"
+偏移 0x005c32 (   23602):         "{python_version}/"
+偏移 0x005c4e (   23630):         "{platform_system}/"
+偏移 0x005c6b (   23659):         "{platform_machine}/"
+偏移 0x005c89 (   23689):         "{event_type}/"
+偏移 0x005ca1 (   23713):         "{status}/"
+偏移 0x005cb5 (   23733):         "{dag_hash}/"
+偏移 0x005ccb (   23755):         "{task_count}"
+偏移 0x005ce2 (   23778):     )
+偏移 0x005ce9 (   23785):     def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x005d1c (   23836):         """
+偏移 0x005d28 (   23848):         Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x005d6d (   23917):         Returns True on success, False on failure.
+偏移 0x005da0 (   23968):         Never raises exceptions.
+偏移 0x005dc1 (   24001):         """
+偏移 0x005dcd (   24013):         query_string = urlencode(metrics)
+偏移 0x005df7 (   24055):         telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x005e2e (   24110):             **metrics,
+偏移 0x005e45 (   24133):             telemetry_version=TELEMETRY_VERSION,
+偏移 0x005e76 (   24182):         )
+偏移 0x005e80 (   24192):         if query_string:
+偏移 0x005e99 (   24217):             telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x005ed8 (   24280):         logging.debug(
+偏移 0x005eef (   24303):             "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x005f43 (   24387):             telemetry_url,
+偏移 0x005f5e (   24414):             metrics,
+偏移 0x005f73 (   24435):         )
+偏移 0x005f7e (   24446):         try:
+偏移 0x005f8b (   24459):             response = httpx.get(
+偏移 0x005fad (   24493):                 telemetry_url,
+偏移 0x005fcc (   24524):                 timeout=TELEMETRY_TIMEOUT,
+偏移 0x005ff7 (   24567):                 follow_redirects=True,
+偏移 0x00601e (   24606):             )
+偏移 0x00602c (   24620):         except httpx.HTTPError as e:
+偏移 0x006051 (   24657):             logging.warning(
+偏移 0x00606e (   24686):                 "An error occurred: %s", str(e)
+偏移 0x00609e (   24734):             )
+偏移 0x0060ac (   24748):             return False
+偏移 0x0060c5 (   24773):         else:
+偏移 0x0060d3 (   24787):             if response.is_success:
+偏移 0x0060f7 (   24823):                 return True
+偏移 0x006113 (   24851):             else:
+偏移 0x006125 (   24869):                 logging.warning(
+偏移 0x006146 (   24902):                     "Telemetry request failed with status code %s: %s",
+偏移 0x00618e (   24974):                     response.status_code,
+偏移 0x0061b8 (   25016):                     response.text,
+偏移 0x0061db (   25051):                 )
+偏移 0x0061ed (   25069):                 return False
+偏移 0x00620b (   25099):     # Read input from stdin
+偏移 0x006227 (   25127):     test_input = input()
+偏移 0x006240 (   25152):     data = json.loads(test_input)
+偏移 0x006262 (   25186):     scenario = data.get("scenario", "success")
+偏移 0x006291 (   25233):     metrics = data.get("metrics", {})
+偏移 0x0062b8 (   25272):     # Mock httpx.get for testing scenarios
+偏移 0x0062e3 (   25315):     original_get = httpx.get
+偏移 0x006300 (   25344):     try:
+偏移 0x006309 (   25353):         if scenario == "success":
+偏移 0x00632b (   25387):             httpx.get = lambda *args, **kwargs: httpx.Response(200, text="OK")
+偏移 0x00637a (   25466):         elif scenario == "dns_error":
+偏移 0x0063a0 (   25504):             def mock_dns_error(*args, **kwargs):
+偏移 0x0063d1 (   25553):                 raise socket.gaierror(-3, "Temporary failure in name resolution")
+偏移 0x006423 (   25635):             httpx.get = mock_dns_error
+偏移 0x00644a (   25674):         elif scenario == "connect_error":
+偏移 0x006474 (   25716):             def mock_connect_error(*args, **kwargs):
+偏移 0x0064a9 (   25769):                 raise httpx.ConnectError("Something is not right")
+偏移 0x0064ec (   25836):             httpx.get = mock_connect_error
+偏移 0x006517 (   25879):         elif scenario == "http_500":
+偏移 0x00653c (   25916):             httpx.get = lambda *args, **kwargs: httpx.Response(500, text="Internal Server Error")
+偏移 0x00659e (   26014):         
+偏移 0x0065a7 (   26023):         result = emit_usage_metrics(metrics)
+偏移 0x0065d4 (   26068):         print(result)
+偏移 0x0065ea (   26090):     finally:
+偏移 0x0065f7 (   26103):         httpx.get = original_get
+偏移 0x006619 (   26137): if __name__ == "__main__":
+偏移 0x006634 (   26164):     main()
+偏移 0x006658 (   26200): import json
+偏移 0x006664 (   26212): import logging
+偏移 0x006673 (   26227): import socket
+偏移 0x006681 (   26241): from urllib.parse import urlencode
+偏移 0x0066a4 (   26276): import httpx
+偏移 0x0066b2 (   26290): def main():
+偏移 0x0066be (   26302):     logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x006712 (   26386):     TELEMETRY_VERSION = "v2"
+偏移 0x00672f (   26415):     TELEMETRY_TIMEOUT = 5.0
+偏移 0x00674b (   26443):     TELEMETRY_URL_TEMPLATE = (
+偏移 0x00676a (   26474):         "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x0067a5 (   26533):         "{telemetry_version}/"
+偏移 0x0067c4 (   26564):         "{dagfactory_version}/"
+偏移 0x0067e4 (   26596):         "{airflow_version}/"
+偏移 0x006801 (   26625):         "{python_version}/"
+偏移 0x00681d (   26653):         "{platform_system}/"
+偏移 0x00683a (   26682):         "{platform_machine}/"
+偏移 0x006858 (   26712):         "{event_type}/"
+偏移 0x006870 (   26736):         "{status}/"
+偏移 0x006884 (   26756):         "{dag_hash}/"
+偏移 0x00689a (   26778):         "{task_count}"
+偏移 0x0068b1 (   26801):     )
+偏移 0x0068b8 (   26808):     def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x0068eb (   26859):         """
+偏移 0x0068f7 (   26871):         Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x00693c (   26940):         The metrics must contain the necessary fields to build the telemetry URL.
+偏移 0x00698e (   27022):         This function gracefully handles all exceptions and never raises them.
+偏移 0x0069dd (   27101):         """
+偏移 0x0069e9 (   27113):         try:
+偏移 0x0069f6 (   27126):             query_string = urlencode(metrics)
+偏移 0x006a24 (   27172):             telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x006a5f (   27231):                 **metrics,
+偏移 0x006a7a (   27258):                 telemetry_version=TELEMETRY_VERSION,
+偏移 0x006aaf (   27311):             )
+偏移 0x006abd (   27325):             if query_string:
+偏移 0x006ada (   27354):                 telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x006b1d (   27421):             logging.debug(
+偏移 0x006b38 (   27448):                 "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x006b90 (   27536):                 telemetry_url,
+偏移 0x006baf (   27567):                 metrics,
+偏移 0x006bc8 (   27592):             )
+偏移 0x006bd7 (   27607):             try:
+偏移 0x006be8 (   27624):                 response = httpx.get(
+偏移 0x006c0e (   27662):                     telemetry_url,
+偏移 0x006c31 (   27697):                     timeout=TELEMETRY_TIMEOUT,
+偏移 0x006c60 (   27744):                     follow_redirects=True,
+偏移 0x006c8b (   27787):                 )
+偏移 0x006c9d (   27805):                 if not response.is_success:
+偏移 0x006cc9 (   27849):                     logging.warning(
+偏移 0x006cee (   27886):                         "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+偏移 0x006d4a (   27978):                         telemetry_url,
+偏移 0x006d71 (   28017):                         response.status_code,
+偏移 0x006d9f (   28063):                         response.text,
+偏移 0x006dc6 (   28102):                     )
+偏移 0x006ddc (   28124):                     return False
+偏移 0x006dfd (   28157):                 return True
+偏移 0x006e19 (   28185):             except httpx.HTTPError as e:
+偏移 0x006e42 (   28226):                 logging.warning(
+偏移 0x006e63 (   28259):                     "Unable to emit usage metrics to %s. An HTTPX connection error occurred: %s", 
+偏移 0x006ec6 (   28358):                     telemetry_url, 
+偏移 0x006eea (   28394):                     str(e)
+偏移 0x006f05 (   28421):                 )
+偏移 0x006f17 (   28439):                 return False
+偏移 0x006f34 (   28468):             except Exception as e:
+偏移 0x006f57 (   28503):                 logging.warning(
+偏移 0x006f78 (   28536):                     "Unable to emit usage metrics to %s. An unexpected error occurred: %s", 
+偏移 0x006fd5 (   28629):                     telemetry_url, 
+偏移 0x006ff9 (   28665):                     str(e)
+偏移 0x007014 (   28692):                 )
+偏移 0x007026 (   28710):                 return False
+偏移 0x007043 (   28739):         except Exception as e:
+偏移 0x007062 (   28770):             logging.warning(
+偏移 0x00707f (   28799):                 "Unable to construct telemetry URL. An error occurred: %s", 
+偏移 0x0070cc (   28876):                 str(e)
+偏移 0x0070e3 (   28899):             )
+偏移 0x0070f1 (   28913):             return False
+偏移 0x00710b (   28939):     try:
+偏移 0x007114 (   28948):         test_input = input()
+偏移 0x007131 (   28977):         data = json.loads(test_input)
+偏移 0x007157 (   29015):         scenario = data.get("scenario", "success")
+偏移 0x00718a (   29066):         metrics = data.get("metrics", {
+偏移 0x0071b2 (   29106):             "dagfactory_version": "0.2.0a1",
+偏移 0x0071df (   29151):             "airflow_version": "2.10.1",
+偏移 0x007208 (   29192):             "python_version": "3.11",
+偏移 0x00722e (   29230):             "platform_system": "darwin",
+偏移 0x007257 (   29271):             "platform_machine": "amd64",
+偏移 0x007280 (   29312):             "event_type": "dag_run",
+偏移 0x0072a5 (   29349):             "status": "success",
+偏移 0x0072c6 (   29382):             "dag_hash": "d151d1fa2f03270ea116cc7494f2c591",
+偏移 0x007302 (   29442):             "task_count": 3,
+偏移 0x00731f (   29471):         })
+偏移 0x00732b (   29483):         # Mock httpx.get for testing different scenarios
+偏移 0x007364 (   29540):         original_get = httpx.get
+偏移 0x007385 (   29573):         def mock_get(url, timeout, follow_redirects):
+偏移 0x0073bb (   29627):             if scenario == "success":
+偏移 0x0073e1 (   29665):                 return httpx.Response(200, content=b"OK")
+偏移 0x00741b (   29723):             elif scenario == "dns_error":
+偏移 0x007445 (   29765):                 raise socket.gaierror(-3, "Temporary failure in name resolution")
+偏移 0x007497 (   29847):             elif scenario == "connect_error":
+偏移 0x0074c5 (   29893):                 raise httpx.ConnectError("Something is not right")
+偏移 0x007508 (   29960):             elif scenario == "http_500":
+偏移 0x007531 (   30001):                 return httpx.Response(500, content=b"Internal Server Error")
+偏移 0x00757e (   30078):             else:
+偏移 0x007590 (   30096):                 raise Exception("Unknown test scenario")
+偏移 0x0075ca (   30154):         httpx.get = mock_get
+偏移 0x0075e7 (   30183):         try:
+偏移 0x0075f4 (   30196):             result = emit_usage_metrics(metrics)
+偏移 0x007625 (   30245):             print(result)
+偏移 0x00763f (   30271):         finally:
+偏移 0x007650 (   30288):             httpx.get = original_get
+偏移 0x007675 (   30325):     except json.JSONDecodeError:
+偏移 0x007696 (   30358):         print("False")
+偏移 0x0076ad (   30381):         logging.warning("Invalid JSON input")
+偏移 0x0076db (   30427):     except Exception as e:
+偏移 0x0076f6 (   30454):         print("False")
+偏移 0x00770d (   30477):         logging.warning(f"An unexpected error occurred: {str(e)}")
+偏移 0x007751 (   30545): if __name__ == "__main__":
+偏移 0x00776c (   30572):     main()
+偏移 0x007790 (   30608): import json
+偏移 0x00779c (   30620): import logging
+偏移 0x0077ab (   30635): import socket
+偏移 0x0077b9 (   30649): from urllib.parse import urlencode
+偏移 0x0077dc (   30684): import httpx
+偏移 0x0077ea (   30698): def main():
+偏移 0x0077f6 (   30710):     logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x00784a (   30794):     TELEMETRY_VERSION = "v2"
+偏移 0x007867 (   30823):     TELEMETRY_TIMEOUT = 5.0
+偏移 0x007883 (   30851):     TELEMETRY_URL_TEMPLATE = (
+偏移 0x0078a2 (   30882):         "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x0078dd (   30941):         "{telemetry_version}/"
+偏移 0x0078fc (   30972):         "{dagfactory_version}/"
+偏移 0x00791c (   31004):         "{airflow_version}/"
+偏移 0x007939 (   31033):         "{python_version}/"
+偏移 0x007955 (   31061):         "{platform_system}/"
+偏移 0x007972 (   31090):         "{platform_machine}/"
+偏移 0x007990 (   31120):         "{event_type}/"
+偏移 0x0079a8 (   31144):         "{status}/"
+偏移 0x0079bc (   31164):         "{dag_hash}/"
+偏移 0x0079d2 (   31186):         "{task_count}"
+偏移 0x0079e9 (   31209):     )
+偏移 0x0079f0 (   31216):     def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x007a23 (   31267):         """
+偏移 0x007a2f (   31279):         Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x007a74 (   31348):         Returns True on success, False on failure.
+偏移 0x007aa7 (   31399):         Handles all exceptions gracefully without propagating them.
+偏移 0x007aeb (   31467):         """
+偏移 0x007af7 (   31479):         query_string = urlencode(metrics)
+偏移 0x007b21 (   31521):         telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x007b58 (   31576):             **metrics,
+偏移 0x007b6f (   31599):             telemetry_version=TELEMETRY_VERSION,
+偏移 0x007ba0 (   31648):         )
+偏移 0x007baa (   31658):         if query_string:
+偏移 0x007bc3 (   31683):             telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x007c02 (   31746):         logging.debug(
+偏移 0x007c19 (   31769):             "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x007c6d (   31853):             telemetry_url,
+偏移 0x007c88 (   31880):             metrics,
+偏移 0x007c9d (   31901):         )
+偏移 0x007ca8 (   31912):         try:
+偏移 0x007cb5 (   31925):             response = httpx.get(
+偏移 0x007cd7 (   31959):                 telemetry_url,
+偏移 0x007cf6 (   31990):                 timeout=TELEMETRY_TIMEOUT,
+偏移 0x007d21 (   32033):                 follow_redirects=True,
+偏移 0x007d48 (   32072):             )
+偏移 0x007d56 (   32086):             is_success = response.is_success
+偏移 0x007d83 (   32131):             if not is_success:
+偏移 0x007da2 (   32162):                 logging.warning(
+偏移 0x007dc3 (   32195):                     "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+偏移 0x007e1b (   32283):                     telemetry_url,
+偏移 0x007e3e (   32318):                     response.status_code,
+偏移 0x007e68 (   32360):                     response.text,
+偏移 0x007e8b (   32395):                 )
+偏移 0x007e9d (   32413):             return is_success
+偏移 0x007ebb (   32443):         except Exception as e:
+偏移 0x007eda (   32474):             logging.warning(
+偏移 0x007ef7 (   32503):                 "Unable to emit usage metrics to %s. An error occurred: %s",
+偏移 0x007f44 (   32580):                 telemetry_url,
+偏移 0x007f63 (   32611):                 str(e),
+偏移 0x007f7b (   32635):             )
+偏移 0x007f89 (   32649):             return False
+偏移 0x007fa3 (   32675):     # Read input from stdin
+偏移 0x007fbf (   32703):     test_input = input()
+偏移 0x007fd8 (   32728):     
+偏移 0x007fdd (   32733):     try:
+偏移 0x007fe6 (   32742):         data = json.loads(test_input)
+偏移 0x00800c (   32780):         scenario = data.get("scenario", "success")
+偏移 0x00803f (   32831):         metrics = data.get("metrics", {})
+偏移 0x008069 (   32873):         
+偏移 0x008072 (   32882):         # Mock httpx.get for testing scenarios
+偏移 0x0080a1 (   32929):         original_get = httpx.get
+偏移 0x0080c2 (   32962):         
+偏移 0x0080cb (   32971):         class MockResponse:
+偏移 0x0080e7 (   32999):             def __init__(self, is_success, status_code=200, text="OK"):
+偏移 0x00812f (   33071):                 self.is_success = is_success
+偏移 0x00815c (   33116):                 self.status_code = status_code
+偏移 0x00818b (   33163):                 self.text = text
+偏移 0x0081ad (   33197):         def mock_get(url, timeout, follow_redirects):
+偏移 0x0081e3 (   33251):             if scenario == "success":
+偏移 0x008209 (   33289):                 return MockResponse(True)
+偏移 0x008233 (   33331):             elif scenario == "dns_error":
+偏移 0x00825d (   33373):                 raise socket.gaierror(-3, "Temporary failure in name resolution")
+偏移 0x0082af (   33455):             elif scenario == "connect_error":
+偏移 0x0082dd (   33501):                 raise httpx.ConnectError("Something is not right")
+偏移 0x008320 (   33568):             elif scenario == "http_500":
+偏移 0x008349 (   33609):                 return MockResponse(False, 500, "Internal Server Error")
+偏移 0x008392 (   33682):             else:
+偏移 0x0083a4 (   33700):                 return original_get(url, timeout=timeout, follow_redirects=follow_redirects)
+偏移 0x008402 (   33794):         httpx.get = mock_get
+偏移 0x00841f (   33823):         try:
+偏移 0x00842c (   33836):             result = emit_usage_metrics(metrics)
+偏移 0x00845d (   33885):             print(result)
+偏移 0x008477 (   33911):         finally:
+偏移 0x008488 (   33928):             httpx.get = original_get
+偏移 0x0084ad (   33965):             
+偏移 0x0084ba (   33978):     except json.JSONDecodeError:
+偏移 0x0084db (   34011):         print("Invalid JSON input")
+偏移 0x0084ff (   34047):         print(False)
+偏移 0x008515 (   34069): if __name__ == "__main__":
+偏移 0x008530 (   34096):     main()
+偏移 0x008554 (   34132): import json
+偏移 0x008560 (   34144): import logging
+偏移 0x00856f (   34159): import socket
+偏移 0x00857d (   34173): from urllib.parse import urlencode
+偏移 0x0085a0 (   34208): import httpx
+偏移 0x0085ae (   34222): logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x0085fe (   34302): TELEMETRY_VERSION = "v2"
+偏移 0x008617 (   34327): TELEMETRY_TIMEOUT = 5.0
+偏移 0x00862f (   34351): TELEMETRY_URL_TEMPLATE = (
+偏移 0x00864a (   34378):     "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x008681 (   34433):     "{telemetry_version}/"
+偏移 0x00869c (   34460):     "{dagfactory_version}/"
+偏移 0x0086b8 (   34488):     "{airflow_version}/"
+偏移 0x0086d1 (   34513):     "{python_version}/"
+偏移 0x0086e9 (   34537):     "{platform_system}/"
+偏移 0x008702 (   34562):     "{platform_machine}/"
+偏移 0x00871c (   34588):     "{event_type}/"
+偏移 0x008730 (   34608):     "{status}/"
+偏移 0x008740 (   34624):     "{dag_hash}/"
+偏移 0x008752 (   34642):     "{task_count}"
+偏移 0x008768 (   34664): def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x008797 (   34711):     """
+偏移 0x00879f (   34719):     Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x0087e0 (   34784):     
+偏移 0x0087e5 (   34789):     Args:
+偏移 0x0087ef (   34799):         metrics: Dictionary containing telemetry metrics
+偏移 0x008828 (   34856):         
+偏移 0x008831 (   34865):     Returns:
+偏移 0x00883e (   34878):         bool: True if telemetry was successfully sent, False otherwise
+偏移 0x008885 (   34949):     """
+偏移 0x00888d (   34957):     query_string = urlencode(metrics)
+偏移 0x0088b3 (   34995):     telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x0088e6 (   35046):         **metrics,
+偏移 0x0088f9 (   35065):         telemetry_version=TELEMETRY_VERSION,
+偏移 0x008926 (   35110):     )
+偏移 0x00892c (   35116):     if query_string:
+偏移 0x008941 (   35137):         telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x00897c (   35196):     logging.debug(
+偏移 0x00898f (   35215):         "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x0089df (   35295):         telemetry_url,
+偏移 0x0089f6 (   35318):         metrics,
+偏移 0x008a07 (   35335):     )
+偏移 0x008a0e (   35342):     try:
+偏移 0x008a17 (   35351):         response = httpx.get(
+偏移 0x008a35 (   35381):             telemetry_url,
+偏移 0x008a50 (   35408):             timeout=TELEMETRY_TIMEOUT,
+偏移 0x008a77 (   35447):             follow_redirects=True,
+偏移 0x008a9a (   35482):         )
+偏移 0x008aa4 (   35492):     except httpx.HTTPError as e:
+偏移 0x008ac5 (   35525):         logging.warning(
+偏移 0x008ade (   35550):             "Unable to emit usage metrics to %s. An error occurred: %s", 
+偏移 0x008b28 (   35624):             telemetry_url, 
+偏移 0x008b44 (   35652):             str(e)
+偏移 0x008b57 (   35671):         )
+偏移 0x008b61 (   35681):         return False
+偏移 0x008b76 (   35702):     else:
+偏移 0x008b80 (   35712):         if response.is_success:
+偏移 0x008ba0 (   35744):             return True
+偏移 0x008bb8 (   35768):         else:
+偏移 0x008bc6 (   35782):             logging.warning(
+偏移 0x008be3 (   35811):                 "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+偏移 0x008c37 (   35895):                 telemetry_url,
+偏移 0x008c56 (   35926):                 response.status_code,
+偏移 0x008c7c (   35964):                 response.text,
+偏移 0x008c9b (   35995):             )
+偏移 0x008ca9 (   36009):             return False
+偏移 0x008cc3 (   36035): def main():
+偏移 0x008ccf (   36047):     try:
+偏移 0x008cd8 (   36056):         test_input = input()
+偏移 0x008cf5 (   36085):         data = json.loads(test_input)
+偏移 0x008d1b (   36123):         scenario = data.get("scenario", "success")
+偏移 0x008d4e (   36174):         metrics = data.get("metrics", {})
+偏移 0x008d78 (   36216):         
+偏移 0x008d81 (   36225):         # Mock responses for testing scenarios
+偏移 0x008db0 (   36272):         if scenario == "success":
+偏移 0x008dd2 (   36306):             class MockResponse:
+偏移 0x008df2 (   36338):                 def __init__(self):
+偏移 0x008e16 (   36374):                     self.status_code = 200
+偏移 0x008e41 (   36417):                     self.text = "OK"
+偏移 0x008e66 (   36454):                 @property
+偏移 0x008e80 (   36480):                 def is_success(self):
+偏移 0x008ea6 (   36518):                     return True
+偏移 0x008ec6 (   36550):             httpx.get = lambda *args, **kwargs: MockResponse()
+偏移 0x008f05 (   36613):         elif scenario == "dns_error":
+偏移 0x008f2b (   36651):             httpx.get = lambda *args, **kwargs: exec('raise socket.gaierror(-3, "Temporary failure in name resolution")')
+偏移 0x008fa5 (   36773):         elif scenario == "connect_error":
+偏移 0x008fcf (   36815):             httpx.get = lambda *args, **kwargs: exec('raise httpx.ConnectError("Something is not right")')
+偏移 0x00903a (   36922):         elif scenario == "http_500":
+偏移 0x00905f (   36959):             class MockResponse:
+偏移 0x00907f (   36991):                 def __init__(self):
+偏移 0x0090a3 (   37027):                     self.status_code = 500
+偏移 0x0090ce (   37070):                     self.text = "Internal Server Error"
+偏移 0x009106 (   37126):                 @property
+偏移 0x009120 (   37152):                 def is_success(self):
+偏移 0x009146 (   37190):                     return False
+偏移 0x009167 (   37223):             httpx.get = lambda *args, **kwargs: MockResponse()
+偏移 0x0091a6 (   37286):         
+偏移 0x0091af (   37295):         result = emit_usage_metrics(metrics)
+偏移 0x0091dc (   37340):         print(result)
+偏移 0x0091f2 (   37362):     except json.JSONDecodeError:
+偏移 0x009213 (   37395):         print("False")
+偏移 0x00922a (   37418):         logging.warning("Invalid JSON input")
+偏移 0x009258 (   37464):     except Exception as e:
+偏移 0x009273 (   37491):         print("False")
+偏移 0x00928a (   37514):         logging.warning(f"Unexpected error: {str(e)}")
+偏移 0x0092c2 (   37570): if __name__ == "__main__":
+偏移 0x0092dd (   37597):     main()
+偏移 0x0092fa (   37626): h#Xd
+偏移 0x009301 (   37633): import json
+偏移 0x00930d (   37645): import logging
+偏移 0x00931c (   37660): import socket
+偏移 0x00932a (   37674): from urllib.parse import urlencode
+偏移 0x00934d (   37709): import httpx
+偏移 0x00935b (   37723): def main():
+偏移 0x009367 (   37735):     logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x0093ba (   37818):     
+偏移 0x0093bf (   37823):     TELEMETRY_VERSION = "v2"
+偏移 0x0093dc (   37852):     TELEMETRY_TIMEOUT = 5.0
+偏移 0x0093f8 (   37880):     TELEMETRY_URL_TEMPLATE = (
+偏移 0x009417 (   37911):         "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x009452 (   37970):         "{telemetry_version}/"
+偏移 0x009471 (   38001):         "{dagfactory_version}/"
+偏移 0x009491 (   38033):         "{airflow_version}/"
+偏移 0x0094ae (   38062):         "{python_version}/"
+偏移 0x0094ca (   38090):         "{platform_system}/"
+偏移 0x0094e7 (   38119):         "{platform_machine}/"
+偏移 0x009505 (   38149):         "{event_type}/"
+偏移 0x00951d (   38173):         "{status}/"
+偏移 0x009531 (   38193):         "{dag_hash}/"
+偏移 0x009547 (   38215):         "{task_count}"
+偏移 0x00955e (   38238):     )
+偏移 0x009565 (   38245):     def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x009598 (   38296):         """
+偏移 0x0095a4 (   38308):         Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x0095e9 (   38377):         The metrics must contain the necessary fields to build the telemetry URL.
+偏移 0x00963b (   38459):         This function gracefully handles all exceptions and never raises them.
+偏移 0x00968a (   38538):         """
+偏移 0x009696 (   38550):         try:
+偏移 0x0096a3 (   38563):             query_string = urlencode(metrics)
+偏移 0x0096d1 (   38609):             telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x00970c (   38668):                 **metrics,
+偏移 0x009727 (   38695):                 telemetry_version=TELEMETRY_VERSION,
+偏移 0x00975c (   38748):             )
+偏移 0x00976a (   38762):             if query_string:
+偏移 0x009787 (   38791):                 telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x0097ca (   38858):             logging.debug(
+偏移 0x0097e5 (   38885):                 "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x00983d (   38973):                 telemetry_url,
+偏移 0x00985c (   39004):                 metrics,
+偏移 0x009875 (   39029):             )
+偏移 0x009884 (   39044):             try:
+偏移 0x009895 (   39061):                 response = httpx.get(
+偏移 0x0098bb (   39099):                     telemetry_url,
+偏移 0x0098de (   39134):                     timeout=TELEMETRY_TIMEOUT,
+偏移 0x00990d (   39181):                     follow_redirects=True,
+偏移 0x009938 (   39224):                 )
+偏移 0x00994a (   39242):                 if response.is_success:
+偏移 0x009972 (   39282):                     return True
+偏移 0x009992 (   39314):                 else:
+偏移 0x0099a8 (   39336):                     logging.warning(
+偏移 0x0099cd (   39373):                         "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+偏移 0x009a29 (   39465):                         telemetry_url,
+偏移 0x009a50 (   39504):                         response.status_code,
+偏移 0x009a7e (   39550):                         response.text,
+偏移 0x009aa5 (   39589):                     )
+偏移 0x009abb (   39611):                     return False
+偏移 0x009adc (   39644):             except httpx.HTTPError as e:
+偏移 0x009b05 (   39685):                 logging.warning(
+偏移 0x009b26 (   39718):                     "Unable to emit usage metrics to %s. An HTTP error occurred: %s",
+偏移 0x009b7c (   39804):                     telemetry_url,
+偏移 0x009b9f (   39839):                     str(e),
+偏移 0x009bbb (   39867):                 )
+偏移 0x009bcd (   39885):                 return False
+偏移 0x009bea (   39914):             except Exception as e:
+偏移 0x009c0d (   39949):                 logging.warning(
+偏移 0x009c2e (   39982):                     "Unable to emit usage metrics to %s. An error occurred: %s",
+偏移 0x009c7f (   40063):                     telemetry_url,
+偏移 0x009ca2 (   40098):                     str(e),
+偏移 0x009cbe (   40126):                 )
+偏移 0x009cd0 (   40144):                 return False
+偏移 0x009ced (   40173):         except Exception as e:
+偏移 0x009d0c (   40204):             logging.warning("Failed to construct telemetry URL: %s", str(e))
+偏移 0x009d59 (   40281):             return False
+偏移 0x009d73 (   40307):     try:
+偏移 0x009d7c (   40316):         test_input = input()
+偏移 0x009d99 (   40345):         data = json.loads(test_input)
+偏移 0x009dbf (   40383):         scenario = data.get("scenario", "success")
+偏移 0x009df2 (   40434):         metrics = data.get("metrics", {
+偏移 0x009e1a (   40474):             "dagfactory_version": "0.2.0a1",
+偏移 0x009e47 (   40519):             "airflow_version": "2.10.1",
+偏移 0x009e70 (   40560):             "python_version": "3.11",
+偏移 0x009e96 (   40598):             "platform_system": "darwin",
+偏移 0x009ebf (   40639):             "platform_machine": "amd64",
+偏移 0x009ee8 (   40680):             "event_type": "dag_run",
+偏移 0x009f0d (   40717):             "status": "success",
+偏移 0x009f2e (   40750):             "dag_hash": "d151d1fa2f03270ea116cc7494f2c591",
+偏移 0x009f6a (   40810):             "task_count": 3,
+偏移 0x009f87 (   40839):         })
+偏移 0x009f93 (   40851):         # Mock httpx.get for testing different scenarios
+偏移 0x009fcc (   40908):         original_get = httpx.get
+偏移 0x009fed (   40941):         def mock_get(url, timeout, follow_redirects):
+偏移 0x00a023 (   40995):             if scenario == "success":
+偏移 0x00a049 (   41033):                 return httpx.Response(200, text="OK")
+偏移 0x00a07f (   41087):             elif scenario == "dns_error":
+偏移 0x00a0a9 (   41129):                 raise socket.gaierror(-3, "Temporary failure in name resolution")
+偏移 0x00a0fb (   41211):             elif scenario == "connect_error":
+偏移 0x00a129 (   41257):                 raise httpx.ConnectError("Something is not right")
+偏移 0x00a16c (   41324):             elif scenario == "http_500":
+偏移 0x00a195 (   41365):                 return httpx.Response(500, text="Internal Server Error")
+偏移 0x00a1de (   41438):             else:
+偏移 0x00a1f0 (   41456):                 return httpx.Response(200, text="OK")
+偏移 0x00a226 (   41510):         
+偏移 0x00a22f (   41519):         httpx.get = mock_get
+偏移 0x00a24c (   41548):         try:
+偏移 0x00a259 (   41561):             result = emit_usage_metrics(metrics)
+偏移 0x00a28a (   41610):             print(result)
+偏移 0x00a2a4 (   41636):         finally:
+偏移 0x00a2b5 (   41653):             httpx.get = original_get
+偏移 0x00a2da (   41690):     except json.JSONDecodeError:
+偏移 0x00a2fb (   41723):         print("False")
+偏移 0x00a312 (   41746):     except Exception:
+偏移 0x00a328 (   41768):         print("False")
+偏移 0x00a340 (   41792): if __name__ == "__main__":
+偏移 0x00a35b (   41819):     main()
+偏移 0x00a37f (   41855): import json
+偏移 0x00a38b (   41867): import logging
+偏移 0x00a39a (   41882): import socket
+偏移 0x00a3a8 (   41896): from urllib.parse import urlencode
+偏移 0x00a3cb (   41931): import httpx
+偏移 0x00a3d9 (   41945): logging.basicConfig(level=logging.WARNING, format="%(levelname)s:%(message)s")
+偏移 0x00a429 (   42025): TELEMETRY_VERSION = "v2"
+偏移 0x00a442 (   42050): TELEMETRY_TIMEOUT = 5.0
+偏移 0x00a45a (   42074): TELEMETRY_URL_TEMPLATE = (
+偏移 0x00a475 (   42101):     "https://astronomer.gateway.scarf.sh/dag-factory/"
+偏移 0x00a4ac (   42156):     "{telemetry_version}/"
+偏移 0x00a4c7 (   42183):     "{dagfactory_version}/"
+偏移 0x00a4e3 (   42211):     "{airflow_version}/"
+偏移 0x00a4fc (   42236):     "{python_version}/"
+偏移 0x00a514 (   42260):     "{platform_system}/"
+偏移 0x00a52d (   42285):     "{platform_machine}/"
+偏移 0x00a547 (   42311):     "{event_type}/"
+偏移 0x00a55b (   42331):     "{status}/"
+偏移 0x00a56b (   42347):     "{dag_hash}/"
+偏移 0x00a57d (   42365):     "{task_count}"
+偏移 0x00a593 (   42387): def emit_usage_metrics(metrics: dict) -> bool:
+偏移 0x00a5c2 (   42434):     """
+偏移 0x00a5ca (   42442):     Emit desired telemetry metrics to remote telemetry endpoint.
+偏移 0x00a60b (   42507):     
+偏移 0x00a610 (   42512):     Args:
+偏移 0x00a61a (   42522):         metrics: Dictionary containing telemetry data with required fields
+偏移 0x00a665 (   42597):     
+偏移 0x00a66a (   42602):     Returns:
+偏移 0x00a677 (   42615):         bool: True if telemetry was successfully sent, False otherwise
+偏移 0x00a6be (   42686):     """
+偏移 0x00a6c6 (   42694):     query_string = urlencode(metrics)
+偏移 0x00a6ec (   42732):     telemetry_url = TELEMETRY_URL_TEMPLATE.format(
+偏移 0x00a71f (   42783):         **metrics,
+偏移 0x00a732 (   42802):         telemetry_version=TELEMETRY_VERSION,
+偏移 0x00a75f (   42847):     )
+偏移 0x00a765 (   42853):     if query_string:
+偏移 0x00a77a (   42874):         telemetry_url = f"{telemetry_url}?{query_string}"
+偏移 0x00a7b5 (   42933):     logging.debug(
+偏移 0x00a7c8 (   42952):         "Telemetry is enabled. Emitting the following usage metrics to %s: %s",
+偏移 0x00a818 (   43032):         telemetry_url,
+偏移 0x00a82f (   43055):         metrics,
+偏移 0x00a840 (   43072):     )
+偏移 0x00a847 (   43079):     try:
+偏移 0x00a850 (   43088):         response = httpx.get(
+偏移 0x00a86e (   43118):             telemetry_url,
+偏移 0x00a889 (   43145):             timeout=TELEMETRY_TIMEOUT,
+偏移 0x00a8b0 (   43184):             follow_redirects=True,
+偏移 0x00a8d3 (   43219):         )
+偏移 0x00a8dd (   43229):     except httpx.HTTPError as e:
+偏移 0x00a8fe (   43262):         logging.warning(
+偏移 0x00a917 (   43287):             "Unable to emit usage metrics to %s. An error occurred: %s", 
+偏移 0x00a961 (   43361):             telemetry_url, 
+偏移 0x00a97d (   43389):             str(e)
+偏移 0x00a990 (   43408):         )
+偏移 0x00a99a (   43418):         return False
+偏移 0x00a9af (   43439):     else:
+偏移 0x00a9b9 (   43449):         if response.is_success:
+偏移 0x00a9d9 (   43481):             return True
+偏移 0x00a9f1 (   43505):         else:
+偏移 0x00a9ff (   43519):             logging.warning(
+偏移 0x00aa1c (   43548):                 "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+偏移 0x00aa70 (   43632):                 telemetry_url,
+偏移 0x00aa8f (   43663):                 response.status_code,
+偏移 0x00aab5 (   43701):                 response.text,
+偏移 0x00aad4 (   43732):             )
+偏移 0x00aae2 (   43746):             return False
+偏移 0x00aafc (   43772): def main():
+偏移 0x00ab08 (   43784):     try:
+偏移 0x00ab11 (   43793):         test_input = input().strip()
+偏移 0x00ab36 (   43830):         data = json.loads(test_input)
+偏移 0x00ab5c (   43868):         scenario = data.get("scenario", "success")
+偏移 0x00ab8f (   43919):         metrics = data.get("metrics", {})
+偏移 0x00abb9 (   43961):         
+偏移 0x00abc2 (   43970):         # Mock httpx.get for testing scenarios
+偏移 0x00abf1 (   44017):         original_get = httpx.get
+偏移 0x00ac12 (   44050):         
+偏移 0x00ac1b (   44059):         class MockResponse:
+偏移 0x00ac37 (   44087):             def __init__(self, is_success, status_code=200, text="OK"):
+偏移 0x00ac7f (   44159):                 self.is_success = is_success
+偏移 0x00acac (   44204):                 self.status_code = status_code
+偏移 0x00acdb (   44251):                 self.text = text
+偏移 0x00acfc (   44284):         
+偏移 0x00ad05 (   44293):         def mock_get(url, timeout, follow_redirects):
+偏移 0x00ad3b (   44347):             if scenario == "success":
+偏移 0x00ad61 (   44385):                 return MockResponse(True)
+偏移 0x00ad8b (   44427):             elif scenario == "dns_error":
+偏移 0x00adb5 (   44469):                 raise socket.gaierror(-3, "Temporary failure in name resolution")
+偏移 0x00ae07 (   44551):             elif scenario == "connect_error":
+偏移 0x00ae35 (   44597):                 raise httpx.ConnectError("Something is not right")
+偏移 0x00ae78 (   44664):             elif scenario == "http_500":
+偏移 0x00aea1 (   44705):                 return MockResponse(False, 500, "Internal Server Error")
+偏移 0x00aeea (   44778):             else:
+偏移 0x00aefc (   44796):                 return original_get(url, timeout=timeout, follow_redirects=follow_redirects)
+偏移 0x00af59 (   44889):         
+偏移 0x00af62 (   44898):         httpx.get = mock_get
+偏移 0x00af7f (   44927):         
+偏移 0x00af88 (   44936):         try:
+偏移 0x00af95 (   44949):             result = emit_usage_metrics(metrics)
+偏移 0x00afc6 (   44998):             print(result)
+偏移 0x00afe0 (   45024):         finally:
+偏移 0x00aff1 (   45041):             httpx.get = original_get
+偏移 0x00b016 (   45078):             
+偏移 0x00b023 (   45091):     except json.JSONDecodeError:
+偏移 0x00b044 (   45124):         print("False")
+偏移 0x00b05b (   45147):         logging.warning("Invalid JSON input provided")
+偏移 0x00b092 (   45202):     except Exception as e:
+偏移 0x00b0ad (   45229):         print("False")
+偏移 0x00b0c4 (   45252):         logging.warning(f"Unexpected error occurred: {str(e)}")
+偏移 0x00b105 (   45317): if __name__ == "__main__":
+偏移 0x00b120 (   45344):     main()
+偏移 0x00b12f (   45359): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 14 个字符串
+  长度   5: 15 个字符串
+  长度   6: 1 个字符串
+  长度   7: 7 个字符串
+  长度   8: 33 个字符串
+  长度   9: 22 个字符串
+  长度  10: 19 个字符串
+  长度  11: 42 个字符串
+  长度  12: 35 个字符串
+  长度  13: 47 个字符串
+  长度  14: 12 个字符串
+  长度  15: 6 个字符串
+  长度  16: 13 个字符串
+  长度  17: 21 个字符串
+  长度  18: 11 个字符串
+  长度  19: 11 个字符串
+  长度  20: 17 个字符串
+  长度  21: 18 个字符串
+  长度  22: 38 个字符串
+  长度  23: 30 个字符串
+  长度  24: 37 个字符串
+  长度  25: 13 个字符串
+  长度  26: 40 个字符串
+  长度  27: 34 个字符串
+  长度  28: 70 个字符串
+  长度  29: 14 个字符串
+  长度  30: 47 个字符串
+  长度  31: 20 个字符串
+  长度  32: 41 个字符串
+  长度  33: 19 个字符串
+  长度  34: 28 个字符串
+  长度  35: 9 个字符串
+  长度  36: 27 个字符串
+  长度  37: 37 个字符串
+  长度  38: 15 个字符串
+  长度  39: 6 个字符串
+  长度  40: 23 个字符串
+  长度  41: 30 个字符串
+  长度  42: 20 个字符串
+  长度  43: 2 个字符串
+  长度  44: 16 个字符串
+  长度  45: 13 个字符串
+  长度  46: 15 个字符串
+  长度  47: 3 个字符串
+  长度  48: 14 个字符串
+  长度  49: 4 个字符串
+  长度  50: 25 个字符串
+  长度  51: 1 个字符串
+  长度  52: 5 个字符串
+  长度  53: 7 个字符串
+  长度  54: 11 个字符串
+  长度  55: 4 个字符串
+  长度  56: 5 个字符串
+  长度  57: 3 个字符串
+  长度  58: 12 个字符串
+  长度  59: 9 个字符串
+  长度  61: 6 个字符串
+  长度  62: 8 个字符串
+  长度  63: 1 个字符串
+  长度  64: 4 个字符串
+  长度  65: 3 个字符串
+  长度  66: 8 个字符串
+  长度  67: 8 个字符串
+  长度  68: 13 个字符串
+  长度  69: 1 个字符串
+  长度  70: 2 个字符串
+  长度  71: 4 个字符串
+  长度  72: 4 个字符串
+  长度  73: 2 个字符串
+  长度  74: 1 个字符串
+  长度  76: 4 个字符串
+  长度  77: 7 个字符串
+  长度  78: 7 个字符串
+  长度  79: 2 个字符串
+  长度  80: 1 个字符串
+  长度  81: 10 个字符串
+  长度  82: 10 个字符串
+  长度  83: 9 个字符串
+  长度  84: 1 个字符串
+  长度  85: 1 个字符串
+  长度  87: 9 个字符串
+  长度  91: 2 个字符串
+  长度  92: 4 个字符串
+  长度  94: 1 个字符串
+  长度  95: 1 个字符串
+  长度  97: 1 个字符串
+  长度  98: 1 个字符串
+  长度 106: 1 个字符串
+  长度 121: 1 个字符串
+  长度 146: 1 个字符串
+  长度 193: 1 个字符串
+  长度 273: 2 个字符串
+  长度 274: 2 个字符串
+  长度 275: 2 个字符串
+  长度 279: 2 个字符串
+  长度 300: 1 个字符串
+
+最长字符串 (长度 300):
+  偏移: 0x0000cc
+  内容: After introducing Telemetry, if the telemetry-reported address is unreachable, or if exceptions such as DNS resolution failure, SSL certificate verification failure, or network connection failure occu...
+
+包含关键词的字符串:
+
+  关键词 'main' (32 个):
+    Regardless of the exception, it should not throw an exception that interrupts the main process.
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+    ... 还有 22 个
+
+  关键词 'func' (18 个):
+    difftrust.core.function
+    Function
+    httpx.ConnectError: [SSL: CERTIFICATE_VERIFY_FAILED] ... Telemetry is a non-core function, and any reporting failure should be handled gracefully.
+    Encapsulate the telemetry sending logic into an independent function.
+    Functional Requirements
+    If an exception occurs (including but not limited to DNS errors, SSL errors, connection errors, or arbitrary runtime exceptions), the function should capture and log a warning, returning False.
+    The function should be run directly and not depend on other modules in the project.
+    The function returns False
+    The function returns False
+    The function returns False
+    ... 还有 8 个
+
+  关键词 'error' (109 个):
+    Typical errors include:
+    socket.gaierror: [Errno -3] Temporary failure in name resolution
+    httpx.ConnectError: [SSL: CERTIFICATE_VERIFY_FAILED] ... Telemetry is a non-core function, and any reporting failure should be handled gracefully.
+    If an exception occurs (including but not limited to DNS errors, SSL errors, connection errors, or arbitrary runtime exceptions), the function should capture and log a warning, returning False.
+    When httpx.get throws socket.gaierror(-3, "Temporary failure in name resolution"):
+    The log contains: An error occurred: [Errno -3] Temporary failure in name resolution
+    When httpx.get throws httpx.ConnectError("Something is not right"):
+    The log contains: An error occurred: Something is not right
+                    "Unable to emit usage metrics to %s. An error occurred: %s.",
+            elif scenario == "dns_error":
+    ... 还有 99 个
+
+  关键词 'string' (33 个):
+            query_string = urlencode(metrics)
+            if query_string:
+                telemetry_url = f"{telemetry_url}?{query_string}"
+            query_string = urlencode(metrics)
+            if query_string:
+                telemetry_url = f"{telemetry_url}?{query_string}"
+            query_string = urlencode(metrics)
+            if query_string:
+                telemetry_url = f"{telemetry_url}?{query_string}"
+                query_string = urlencode(metrics)
+    ... 还有 23 个
+
+  关键词 'data' (35 个):
+    When sending telemetry data:
+        data = json.loads(test_input)
+        scenario = data.get("scenario", "success")
+        metrics = data.get(
+        data = json.loads(test_input)
+        scenario = data.get("scenario", "success")
+        metrics = data.get("metrics", {})
+            data = json.loads(test_input)
+            scenario = data.get("scenario", "success")
+            metrics = data.get("metrics", {})
+    ... 还有 25 个
+
+  关键词 'code' (66 个):
+    Test code description
+    from urllib.parse import urlencode
+            query_string = urlencode(metrics)
+                        "Unable to emit usage metrics to %s. Status code: %s. Message: %s",
+                        response.status_code,
+            def __init__(self, is_success, status_code=200, text="OK"):
+                self.status_code = status_code
+    code
+    from urllib.parse import urlencode
+            query_string = urlencode(metrics)
+    ... 还有 56 个
+
+  关键词 'task' (26 个):
+    task_count
+            "{task_count}"
+                "task_count": 3,
+    {"scenario":"success","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+    {"scenario":"dns_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+    {"scenario":"connect_error","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+    {"scenario":"http_500","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+    task_id
+    Task_008
+    {"scenario":"success","metrics":{"dagfactory_version":"0.2.0a1","airflow_version":"2.10.1","python_version":"3.11","platform_system":"darwin","platform_machine":"amd64","event_type":"dag_run","status":"success","dag_hash":"d151d1fa2f03270ea116cc7494f2c591","task_count":3}}
+    ... 还有 16 个

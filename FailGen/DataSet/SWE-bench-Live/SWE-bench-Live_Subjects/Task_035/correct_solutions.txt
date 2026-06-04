@@ -1,0 +1,250 @@
+def correct_function(test_input):
+    import warnings
+
+    class CallRecorder:
+        def __init__(self, return_value=None):
+            self.calls = []
+            self.return_value = return_value
+
+        def __call__(self, *args, **kwargs):
+            self.calls.append({"args": args, "kwargs": kwargs})
+            return self.return_value
+
+        def called(self):
+            return len(self.calls) > 0
+
+        def call_count(self):
+            return len(self.calls)
+
+    class FakeSynthesizer:
+        def __init__(self, name="synth"):
+            self.name = name
+            self._data_processor = None
+            self.set_parameters_calls = []
+            self._chained_constraints = None
+            self._reject_sampling_constraints = None
+
+        def _set_parameters(self, parameters, default_parameters):
+            self.set_parameters_calls.append({
+                "parameters": parameters,
+                "default_parameters": default_parameters,
+            })
+
+        def to_dict(self):
+            return {
+                "name": self.name,
+                "data_processor": self._data_processor,
+                "set_parameters_calls": self.set_parameters_calls,
+                "chained_constraints": self._chained_constraints,
+                "reject_sampling_constraints": self._reject_sampling_constraints,
+            }
+
+    class FakeMetadata:
+        def __init__(self, foreign_keys_map, table_meta_map):
+            self.foreign_keys_map = foreign_keys_map
+            self.table_meta_map = table_meta_map
+            self.get_table_metadata_calls = []
+
+        def _get_foreign_keys(self, parent_name, child_name):
+            return self.foreign_keys_map[(parent_name, child_name)]
+
+        def get_table_metadata(self, child_name):
+            self.get_table_metadata_calls.append(child_name)
+            return self.table_meta_map[child_name]
+
+    class FakeOriginalTableSynthesizer:
+        def __init__(self, has_constraints=False):
+            self._data_processor = "ORIGINAL_DATA_PROCESSOR"
+            if has_constraints:
+                self._chained_constraints = ["constraint_a"]
+                self._reject_sampling_constraints = ["reject_a"]
+
+    class FakeInstance:
+        pass
+
+    def standalone_recreate_child_synthesizer(instance, child_name, parent_name, parent_row):
+        foreign_key = instance.metadata._get_foreign_keys(parent_name, child_name)[0]
+
+        if parent_row is not None:
+            parameters = instance._extract_parameters(parent_row, child_name, foreign_key)
+            default_parameters = getattr(instance, '_default_parameters', {}).get(child_name, {})
+            table_meta = instance.metadata.get_table_metadata(child_name)
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    'ignore', message=".*The 'SingleTableMetadata' is deprecated.*"
+                )
+                synthesizer = instance._synthesizer(
+                    table_meta, **instance._table_parameters[child_name]
+                )
+
+            extended_columns = getattr(instance, '_parent_extended_columns', {}).get(child_name, [])
+            if extended_columns:
+                instance._set_extended_columns_distributions(
+                    synthesizer, child_name, extended_columns
+                )
+            synthesizer._set_parameters(parameters, default_parameters)
+        else:
+            synthesizer = instance._null_child_synthesizers[f'__{child_name}__{foreign_key}']
+
+        synthesizer._data_processor = instance._table_synthesizers[child_name]._data_processor
+        if hasattr(instance._table_synthesizers[child_name], '_chained_constraints') and hasattr(
+            instance._table_synthesizers[child_name], '_reject_sampling_constraints'
+        ):
+            synthesizer._chained_constraints = instance._table_synthesizers[
+                child_name
+            ]._chained_constraints
+            synthesizer._reject_sampling_constraints = instance._table_synthesizers[
+                child_name
+            ]._reject_sampling_constraints
+
+        return synthesizer
+
+    def build_instance(has_parent_extended_columns=False, parent_row_is_none=False, has_constraints=False):
+        instance = FakeInstance()
+        instance.metadata = FakeMetadata(
+            foreign_keys_map={("sessions", "users"): ["session_id"]},
+            table_meta_map={"users": {"table_name": "users_meta"}}
+        )
+        instance._table_parameters = {"users": {"a": 1}}
+        instance._default_parameters = {
+            "users": {"colA": "default_param", "colB": "default_param"}
+        }
+        if has_parent_extended_columns:
+            instance._parent_extended_columns = {"users": ["mock_extended_column"]}
+
+        table_synth = FakeOriginalTableSynthesizer(has_constraints=has_constraints)
+        instance._table_synthesizers = {"users": table_synth}
+
+        created_synth = FakeSynthesizer(name="created_child_synth")
+        instance._synthesizer_return = created_synth
+
+        def _synthesizer(table_meta, **kwargs):
+            instance._synthesizer_calls.append({"table_meta": table_meta, "kwargs": kwargs})
+            return instance._synthesizer_return
+
+        def _extract_parameters(parent_row, child_name, foreign_key):
+            instance._extract_parameters_calls.append({
+                "parent_row": parent_row,
+                "child_name": child_name,
+                "foreign_key": foreign_key,
+            })
+            return {"from_parent": "value"}
+
+        def _set_extended_columns_distributions(synthesizer, child_name, extended_columns):
+            instance._set_extended_columns_distributions_calls.append({
+                "synthesizer": synthesizer.name,
+                "child_name": child_name,
+                "extended_columns": extended_columns,
+            })
+
+        instance._synthesizer_calls = []
+        instance._extract_parameters_calls = []
+        instance._set_extended_columns_distributions_calls = []
+
+        instance._synthesizer = _synthesizer
+        instance._extract_parameters = _extract_parameters
+        instance._set_extended_columns_distributions = _set_extended_columns_distributions
+
+        null_synth = FakeSynthesizer(name="null_child_synth")
+        instance._null_child_synthesizers = {"__users__session_id": null_synth}
+
+        parent_row = None if parent_row_is_none else "row"
+        return instance, parent_row
+
+    scenario = str(test_input).strip()
+
+    if scenario == "1":
+        instance, parent_row = build_instance(
+            has_parent_extended_columns=False,
+            parent_row_is_none=False,
+            has_constraints=False,
+        )
+        result = standalone_recreate_child_synthesizer(instance, "users", "sessions", parent_row)
+        return {
+            "scenario": "backwards_compatibility_no_parent_extended_columns",
+            "result_synthesizer": result.to_dict(),
+            "metadata_get_table_metadata_calls": instance.metadata.get_table_metadata_calls,
+            "synthesizer_calls": instance._synthesizer_calls,
+            "extract_parameters_calls": instance._extract_parameters_calls,
+            "set_extended_columns_distributions_calls": instance._set_extended_columns_distributions_calls,
+            "expected": {
+                "set_extended_columns_distributions_called": False,
+                "set_parameters_called": True,
+            },
+        }
+
+    if scenario == "2":
+        instance, parent_row = build_instance(
+            has_parent_extended_columns=True,
+            parent_row_is_none=False,
+            has_constraints=False,
+        )
+        result = standalone_recreate_child_synthesizer(instance, "users", "sessions", parent_row)
+        return {
+            "scenario": "set_extended_columns_distributions_when_present",
+            "result_synthesizer": result.to_dict(),
+            "metadata_get_table_metadata_calls": instance.metadata.get_table_metadata_calls,
+            "synthesizer_calls": instance._synthesizer_calls,
+            "extract_parameters_calls": instance._extract_parameters_calls,
+            "set_extended_columns_distributions_calls": instance._set_extended_columns_distributions_calls,
+            "expected": {
+                "set_extended_columns_distributions_called": True,
+                "set_parameters_called": True,
+            },
+        }
+
+    if scenario == "3":
+        instance, parent_row = build_instance(
+            has_parent_extended_columns=True,
+            parent_row_is_none=True,
+            has_constraints=False,
+        )
+        result = standalone_recreate_child_synthesizer(instance, "users", "sessions", parent_row)
+        return {
+            "scenario": "parent_row_is_none_use_null_child_synthesizer",
+            "result_synthesizer": result.to_dict(),
+            "metadata_get_table_metadata_calls": instance.metadata.get_table_metadata_calls,
+            "synthesizer_calls": instance._synthesizer_calls,
+            "extract_parameters_calls": instance._extract_parameters_calls,
+            "set_extended_columns_distributions_calls": instance._set_extended_columns_distributions_calls,
+            "expected": {
+                "used_null_child_synthesizer": True,
+                "synthesizer_constructor_called": False,
+            },
+        }
+
+    if scenario == "4":
+        instance, parent_row = build_instance(
+            has_parent_extended_columns=False,
+            parent_row_is_none=False,
+            has_constraints=True,
+        )
+        result = standalone_recreate_child_synthesizer(instance, "users", "sessions", parent_row)
+        return {
+            "scenario": "copy_constraints_from_original_table_synthesizer",
+            "result_synthesizer": result.to_dict(),
+            "metadata_get_table_metadata_calls": instance.metadata.get_table_metadata_calls,
+            "synthesizer_calls": instance._synthesizer_calls,
+            "extract_parameters_calls": instance._extract_parameters_calls,
+            "set_extended_columns_distributions_calls": instance._set_extended_columns_distributions_calls,
+            "expected": {
+                "copied_chained_constraints": True,
+                "copied_reject_sampling_constraints": True,
+            },
+        }
+
+    return {
+        "message": "unsupported test input",
+        "supported_inputs": ["1", "2", "3", "4"],
+        "input_meaning": {
+            "1": "旧对象无 _parent_extended_columns，验证向后兼容",
+            "2": "有 _parent_extended_columns，验证会设置扩展列分布",
+            "3": "parent_row 为 None，验证走 null_child_synthesizers",
+            "4": "验证复制约束属性",
+        },
+    }
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))

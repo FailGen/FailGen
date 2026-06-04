@@ -1,0 +1,129 @@
+def correct_function(test_input):
+    import pyarrow as pa
+
+    class Value:
+        def __init__(self, dtype):
+            self.dtype = dtype
+
+        def __call__(self):
+            mapping = {
+                "int32": pa.int32(),
+                "string": pa.string(),
+                "null": pa.null(),
+            }
+            return mapping[self.dtype]
+
+        def __repr__(self):
+            return f"Value({self.dtype!r})"
+
+    def cast_array_to_feature(array, feature, allow_primitive_to_str=True, allow_decimal_to_str=True):
+        if isinstance(array, pa.ExtensionArray):
+            array = array.storage
+
+        # struct -> dict feature
+        if pa.types.is_struct(array.type):
+            if isinstance(feature, dict) and (array_fields := {field.name for field in array.type}) <= set(feature):
+                null_array = pa.array([None] * len(array))
+                arrays = []
+                names = list(feature.keys())
+
+                for name, subfeature in feature.items():
+                    if name in array_fields:
+                        field_array = array.field(name)
+                    else:
+                        field_array = null_array
+                    arrays.append(cast_array_to_feature(field_array, subfeature))
+
+                return pa.StructArray.from_arrays(arrays, names=names, mask=array.is_null())
+
+        # null array -> cast to target type
+        if pa.types.is_null(array.type):
+            if isinstance(feature, dict):
+                arrays = [pa.array([None] * len(array), type=subfeature()) for _, subfeature in feature.items()]
+                return pa.StructArray.from_arrays(arrays, names=list(feature.keys()))
+            elif isinstance(feature, Value):
+                return pa.array([None] * len(array), type=feature())
+
+        # primitive feature
+        if isinstance(feature, Value):
+            target_type = feature()
+            if array.type == target_type:
+                return array
+            return pa.array(array.to_pylist(), type=target_type)
+
+        # empty struct or normal dict feature
+        if isinstance(feature, dict):
+            if len(feature) == 0:
+                # 支持空 struct
+                return pa.array(array.to_pylist(), type=pa.struct({}))
+
+            if pa.types.is_struct(array.type):
+                array_fields = {field.name for field in array.type}
+                arrays = []
+                for name, subfeature in feature.items():
+                    if name in array_fields:
+                        field_array = array.field(name)
+                        arrays.append(cast_array_to_feature(field_array, subfeature))
+                    else:
+                        arrays.append(pa.array([None] * len(array), type=subfeature()))
+                return pa.StructArray.from_arrays(arrays, names=list(feature.keys()), mask=array.is_null())
+
+        raise TypeError(f"Couldn't cast array of type {array.type} to {feature}")
+
+    test_input = test_input.strip()
+
+    if test_input == "empty_struct":
+        arr = pa.array([{}])
+        result = cast_array_to_feature(arr, {})
+        return {
+            "type": str(result.type),
+            "pylist": result.to_pylist(),
+            "expected_type": str(pa.struct({})),
+            "expected_pylist": arr.to_pylist(),
+            "pass": str(result.type) == str(pa.struct({})) and result.to_pylist() == arr.to_pylist(),
+        }
+
+    elif test_input == "missing_name":
+        array_list = [{"age": 25}, {"age": 63}]
+        expected_list = [{"age": 25, "name": None}, {"age": 63, "name": None}]
+        arr = pa.array(array_list)
+        feature = {"age": Value("int32"), "name": Value("string")}
+        cast_array = cast_array_to_feature(arr, feature)
+        return {
+            "type": str(cast_array.type),
+            "pylist": cast_array.to_pylist(),
+            "expected_type": str(pa.struct({"age": pa.int32(), "name": pa.string()})),
+            "expected_pylist": expected_list,
+            "pass": str(cast_array.type) == str(pa.struct({"age": pa.int32(), "name": pa.string()}))
+                    and cast_array.to_pylist() == expected_list,
+        }
+
+    elif test_input == "all_missing_fields":
+        array_list = [{}, {}]
+        expected_list = [{"age": None, "name": None}, {"age": None, "name": None}]
+        arr = pa.array(array_list)
+        feature = {"age": Value("int32"), "name": Value("string")}
+        cast_array = cast_array_to_feature(arr, feature)
+        return {
+            "type": str(cast_array.type),
+            "pylist": cast_array.to_pylist(),
+            "expected_type": str(pa.struct({"age": pa.int32(), "name": pa.string()})),
+            "expected_pylist": expected_list,
+            "pass": str(cast_array.type) == str(pa.struct({"age": pa.int32(), "name": pa.string()}))
+                    and cast_array.to_pylist() == expected_list,
+        }
+
+    else:
+        return {
+            "message": "unknown test input",
+            "available_inputs": [
+                "empty_struct",
+                "missing_name",
+                "all_missing_fields",
+            ],
+        }
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里可输入: empty_struct / missing_name / all_missing_fields
+    print(correct_function(test_input))

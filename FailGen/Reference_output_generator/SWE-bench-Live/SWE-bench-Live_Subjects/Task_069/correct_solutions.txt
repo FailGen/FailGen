@@ -1,0 +1,191 @@
+def correct_function(test_input):
+    import json
+
+    # -----------------------------
+    # 数据结构
+    # -----------------------------
+    class Require:
+        def __init__(self, ref_name):
+            self.ref = type("Ref", (), {"name": ref_name})()
+
+    class ComponentInfo:
+        def __init__(self, requires=None):
+            self._requires = requires or []
+
+        def parsed_requires(self):
+            # 返回 [(required_pkg, required_comp), ...]
+            return self._requires
+
+    class CppInfo:
+        def __init__(self, has_components=False, components=None):
+            self.has_components = has_components
+            self.components = components or {}
+
+    class Dep:
+        def __init__(self, name, cpp_info):
+            self.ref = type("Ref", (), {"name": name})()
+            self.cpp_info = cpp_info
+
+    # -----------------------------
+    # 独立实现的生成器
+    # -----------------------------
+    class Generator:
+        def __init__(self, conanfile=None):
+            self._conanfile = conanfile or {}
+
+        def _config_filename(self):
+            return "_release_x64"
+
+        def _condition(self):
+            return "'$(Configuration)|$(Platform)'=='Release|x64'"
+
+        def _dep_name(self, dep, build=False):
+            return dep.ref.name.replace(".", "-")
+
+        def _get_valid_xml_format(self, name):
+            return str(name).replace("::", "_").replace("-", "-").replace(".", "_")
+
+        def _vars_props_file(self, require, dep, full_name, cpp_info, build=False):
+            return f'<Project><PropertyGroup Label="Vars"><ConanPkgName>{full_name}</ConanPkgName></PropertyGroup></Project>'
+
+        def _activate_props_file(self, full_name, vars_filename, public_deps, build=False):
+            imports = []
+            for d in public_deps:
+                imports.append(
+                    f"""<Import Condition="'$(conan_{d}_props_imported)' != 'True'" Project="conan_{d}.props"/>"""
+                )
+            imports_str = "".join(imports)
+            return (
+                f'<Project>'
+                f'<Import Project="{vars_filename}"/>'
+                f'{imports_str}'
+                f'</Project>'
+            )
+
+        def _dep_props_file(self, dep_name, pkg_filename, activate_filename, condition, content=None):
+            current = (
+                f'<Project>'
+                f'<Import Condition="{condition}" Project="{activate_filename}"/>'
+                f'</Project>'
+            )
+            if content:
+                return content + current
+            return current
+
+        def get_transitive_requires(self, dep):
+            data = self._conanfile.get("transitive_requires", {})
+            result = {}
+            for pkg_name, resolved_name in data.items():
+                fake_dep = Dep(resolved_name, CppInfo())
+                result[pkg_name] = fake_dep
+            return result
+
+        def package_props_files(self, require, dep, build=False):
+            """
+            独立版 _package_props_files
+            """
+            conf_name = self._config_filename()
+            condition = self._condition()
+            dep_name = self._dep_name(dep, build)
+            result = {}
+            pkg_deps = self.get_transitive_requires(dep)  # only non-skipped dependencies
+
+            if dep.cpp_info.has_components:
+                pkg_aggregated_content = None
+                for comp_name, comp_info in dep.cpp_info.components.items():
+                    full_comp_name = "{}_{}".format(dep_name, self._get_valid_xml_format(comp_name))
+                    vars_filename = "conan_%s_vars%s.props" % (full_comp_name, conf_name)
+                    activate_filename = "conan_%s%s.props" % (full_comp_name, conf_name)
+                    comp_filename = "conan_%s.props" % full_comp_name
+                    pkg_filename = "conan_%s.props" % dep_name
+
+                    public_deps = []
+                    for required_pkg, required_comp in comp_info.parsed_requires():
+                        if required_pkg is not None:
+                            try:
+                                required = pkg_deps[required_pkg]
+                            except KeyError:
+                                required = None
+                            if required:
+                                required_name = required.ref.name
+                                public_deps.append(
+                                    required_name if required_pkg == required_comp
+                                    else "{}_{}".format(required_name, required_comp)
+                                )
+                        else:
+                            public_deps.append("{}_{}".format(dep_name, required_comp))
+                    public_deps = [self._get_valid_xml_format(d) for d in public_deps]
+
+                    result[vars_filename] = self._vars_props_file(require, dep, full_comp_name, comp_info, build=build)
+                    result[activate_filename] = self._activate_props_file(full_comp_name, vars_filename, public_deps, build=build)
+                    result[comp_filename] = self._dep_props_file(full_comp_name, comp_filename, activate_filename, condition)
+
+                    comp_condition = "'$(conan_%s_props_imported)' != 'True'" % full_comp_name
+                    pkg_aggregated_content = self._dep_props_file(
+                        dep_name, pkg_filename, comp_filename, condition=comp_condition, content=pkg_aggregated_content
+                    )
+                    result[pkg_filename] = pkg_aggregated_content
+            else:
+                cpp_info = dep.cpp_info
+                vars_filename = "conan_%s_vars%s.props" % (dep_name, conf_name)
+                activate_filename = "conan_%s%s.props" % (dep_name, conf_name)
+                pkg_filename = "conan_%s.props" % dep_name
+                public_deps = [self._dep_name(d, build) for d in pkg_deps.values()]
+
+                result[vars_filename] = self._vars_props_file(require, dep, dep_name, cpp_info, build=build)
+                result[activate_filename] = self._activate_props_file(dep_name, vars_filename, public_deps, build=build)
+                result[pkg_filename] = self._dep_props_file(dep_name, pkg_filename, activate_filename, condition=condition)
+            return result
+
+    # -----------------------------
+    # 解析输入
+    # -----------------------------
+    data = json.loads(test_input)
+    dep_name = data["dep_name"]
+    require_name = data.get("require_name", dep_name)
+    has_components = data.get("has_components", False)
+    transitive_requires = data.get("transitive_requires", {})
+    build = data.get("build", False)
+
+    if has_components:
+        components = {}
+        for comp_name, requires_list in data.get("components", {}).items():
+            parsed = []
+            for item in requires_list:
+                # item 形如:
+                # {"required_pkg": "zlib", "required_comp": "zlib"}
+                # {"required_pkg": None, "required_comp": "crypto"}
+                parsed.append((item.get("required_pkg"), item.get("required_comp")))
+            components[comp_name] = ComponentInfo(parsed)
+        cpp_info = CppInfo(has_components=True, components=components)
+    else:
+        cpp_info = CppInfo(has_components=False)
+
+    dep = Dep(dep_name, cpp_info)
+    require = Require(require_name)
+
+    gen = Generator(conanfile={"transitive_requires": transitive_requires})
+    result = gen.package_props_files(require, dep, build=build)
+    return json.dumps(result, indent=2, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+"""
+测试输入1：无组件包，zlib 被 replace 为 zlib-ng
+{"dep_name":"opens sl","require_name":"openssl","has_components":false,"transitive_requires":{"zlib":"zlib-ng"}}
+
+测试输入2：openssl 有组件 crypto，依赖外部包 zlib，replace 后应映射到 zlib-ng
+{"dep_name":"openssl","require_name":"openssl","has_components":true,"transitive_requires":{"zlib":"zlib-ng"},"components":{"crypto":[{"required_pkg":"zlib","required_comp":"zlib"}]}}
+
+测试输入3：同包组件依赖，ssl 依赖 crypto
+{"dep_name":"openssl","require_name":"openssl","has_components":true,"transitive_requires":{},"components":{"crypto":[],"ssl":[{"required_pkg":null,"required_comp":"crypto"}]}}
+
+测试输入4：混合依赖，crypto 依赖 zlib 包，ssl 依赖本包 crypto
+{"dep_name":"openssl","require_name":"openssl","has_components":true,"transitive_requires":{"zlib":"zlib-ng"},"components":{"crypto":[{"required_pkg":"zlib","required_comp":"zlib"}],"ssl":[{"required_pkg":null,"required_comp":"crypto"}]}}
+
+测试输入5：外部组件依赖，openssl::crypto 依赖 zlib-ng::myzlib
+{"dep_name":"openssl","require_name":"openssl","has_components":true,"transitive_requires":{"zlib":"zlib-ng"},"components":{"crypto":[{"required_pkg":"zlib","required_comp":"myzlib"}]}}
+"""

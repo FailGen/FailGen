@@ -1,0 +1,189 @@
+Requirements Document:
+
+Background Goal: Add chunks support to `open_groups` and `open_datatree` consistent with `open_dataset`, and complete related default parameters, documentation, tests, and type annotations.
+
+Feature Requirements:
+
+`open_groups` Support:
+
+chunks
+cache
+decode_cf
+mask_and_scale
+decode_times
+decode_timedelta
+use_cftime
+concat_characters
+decode_coords
+drop_variables
+inline_array
+chunked_array_type
+from_array_kwargs
+backend_kwargs
+`open_datatree` supports all the above parameters similar to `open_dataset`.
+
+When `chunks` is passed in, the data should be opened as a chunked array.
+
+When `chunks=None`, dask chunking is not used by default.
+
+Cache Default Behavior:
+
+Defaults to True when chunks is None
+
+Otherwise, defaults to False.
+Behavior Consistency Requirements:
+
+`decode_cf=False` in `open_datatree` must be correctly passed to the underlying open logic to maintain consistency with `open_dataset`.
+
+`open_groups` and `open_datatree` should support explicitly specifying chunk sizes when opening from disk.
+
+`open_datatree(..., chunks=...)` should actually take effect.
+
+`open_groups(..., chunks=...)` should actually take effect.
+DataTree Related Implementation Requirements:
+
+Use `group_subtrees` instead of `map_over_datasets`.
+
+Protect variables from being written to, preventing direct writing to read-only variables on the backend.
+
+Reuse the `_protect_dataset_variables_inplace` approach.
+
+Add type hints for `_protect_datatree_variables_inplace` and `_protect_dataset_variables_inplace`.
+
+Copy `_close` from the backend tree to the corresponding node in the result tree.
+
+Copy the name from the backend tree to the result tree.
+
+Testing Requirements
+
+Add chunk tests for open_groups.
+
+Add chunk tests for open_datatree.
+
+Tests should cover both Zarr and NetCDF4 backends.
+
+`test_open_groups_chunks` / `test_open_datatree_chunks` require `requires_dask`.
+
+Add a test with `decode_cf=False` to verify that the dtype is not changed by CF decoding.
+
+Added chunk comparison tools:
+
+diff_chunks
+assert_chunks_equal
+Test code organization
+
+@requires_dask
+
+def test_open_groups_chunks(self, tmpdir) -> None:
+
+""Test `open_groups` with chunks on a zarr store."""
+
+chunks = {"x": 2, "y": 1}
+
+filepath = tmpdir / "test.zarr"
+
+root_data = xr.Dataset({"a": ("y", [6, 7, 8]), "set0": ("x", [9, 10])})
+
+set1_data = xr.Dataset({"a": ("y", [-1, 0, 1]), "b": ("x", [-10, 6])})
+
+set2_data = xr.Dataset({"a": ("y", [1, 2, 3]), "b": ("x", [0.1, 0.2])}) 
+original_tree = DataTree.from_dict( 
+{ 
+"/": root_data.chunk(chunks), 
+"/group1": set1_data.chunk(chunks), 
+"/group2": set2_data.chunk(chunks), 
+} 
+) 
+original_tree.to_zarr(filepath, mode="w") 
+
+dict_of_datasets = open_groups(filepath, engine="zarr", chunks=chunks) 
+
+for path, ds in dict_of_datasets.items(): 
+assert { 
+k: max(vs) for k, vs in ds.chunksizes.items() 
+} == chunks, f"unexpected chunking for {path}" 
+
+for ds in dict_of_datasets.values(): 
+ds.close()
+
+
+@requires_dask
+def test_open_datatree_chunks(self, tmpdir, simple_datatree) -> None: 
+filepath = tmpdir / "test.zarr" 
+
+chunks = {"x": 2, "y": 1} 
+
+root_data = xr.Dataset({"a": ("y", [6, 7, 8]), "set0": ("x", [9, 10])}) 
+set1_data = xr.Dataset({"a": ("y", [-1, 0, 1]), "b": ("x", [-10, 6])}) 
+set2_data = xr.Dataset({"a": ("y", [1, 2, 3]), "b": ("x", [0.1, 0.2])}) 
+original_tree = DataTree.from_dict( 
+{ 
+"/": root_data.chunk(chunks), 
+"/group1": set1_data.chunk(chunks), 
+"/group2": set2_data.chunk(chunks), 
+} 
+) 
+original_tree.to_zarr(filepath) 
+
+with open_datatree(filepath, engine="zarr", chunks=chunks) as tree: 
+xr.testing.assert_identical(tree, original_tree) 
+assert_chunks_equal(tree, original_tree, enforce_dask=True)
+
+
+@requires_dask
+def test_open_groups_chunks(self, tmpdir) -> None: 
+"""Test `open_groups` with chunks on a netcdf4 file.""" 
+
+chunks = {"x": 2, "y": 1} 
+filepath = tmpdir / "test.nc" 
+
+root_data = xr.Dataset({"a": ("y", [6, 7, 8]), "set0": ("x", [9, 10])}) 
+set1_data = xr.Dataset({"a": ("y", [-1, 0, 1]), "b": ("x", [-10, 6])}) 
+set2_data = xr.Dataset({"a": ("y", [1, 2, 3]), "b": ("x", [0.1, 0.2])}) 
+original_tree = DataTree.from_dict( 
+{ 
+"/": root_data.chunk(chunks), 
+"/group1": set1_data.chunk(chunks), 
+"/group2": set2_data.chunk(chunks), 
+} 
+) 
+original_tree.to_netcdf(filepath, mode="w") 
+
+dict_of_datasets = open_groups(filepath, engine="netcdf4", chunks=chunks) 
+
+for path, ds in dict_of_datasets.items(): 
+assert { 
+k: max(vs) for k, vs in ds.chunksizes.items() 
+} == chunks, f"unexpected chunking for {path}" 
+
+for ds in dict_of_datasets.values(): 
+ds.close()
+
+
+@requires_dask
+def test_open_datatree_chunks(self, tmpdir, simple_datatree) -> None: 
+filepath = tmpdir / "test.nc" 
+
+chunks = {"x": 2, "y": 1} 
+
+root_data = xr.Dataset({"a": ("y", [6, 7, 8]), "set0": ("x", [9, 10])}) 
+set1_data = xr.Dataset({"a": ("y", [-1, 0, 1]), "b": ("x", [-10, 6])}) 
+set2_data = xr.Dataset({"a": ("y", [1, 2, 3]), "b": ("x", [0.1, 0.2])}) 
+original_tree = DataTree.from_dict( 
+{ 
+"/": root_data.chunk(chunks), 
+"/group1": set1_data.chunk(chunks), 
+"/group2": set2_data.chunk(chunks), 
+} 
+) 
+original_tree.to_netcdf(filepath, engine="netcdf4") 
+
+with open_datatree(filepath, engine="netcdf4", chunks=chunks) as tree: 
+xr.testing.assert_identical(tree, original_tree) 
+assert_chunks_equal(tree, original_tree, enforce_dask=True)
+
+
+def diff_chunks( 
+comparison: dict[tuple[str, Hashable], bool], tree1: DataTree, tree2: DataTree
+) -> str: 
+mismatching_variables = [loc for loc,

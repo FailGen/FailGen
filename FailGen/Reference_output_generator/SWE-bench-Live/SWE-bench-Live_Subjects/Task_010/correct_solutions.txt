@@ -1,0 +1,117 @@
+import json
+import ssl
+
+
+def correct_function(test_input):
+    class FakeManager:
+        def __init__(self, ssl_context):
+            self.connection_pool_kw = {"ssl_context": ssl_context}
+
+    class SSLContextAdapter:
+        def __init__(self):
+            self.poolmanager = None
+            self.init_poolmanager()
+
+        def get_ssl_context(self):
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.check_hostname = True
+            ctx.verify_mode = ssl.CERT_REQUIRED
+            return ctx
+
+        def init_poolmanager(self, *args, **kwargs):
+            kwargs["ssl_context"] = self.get_ssl_context()
+            self.poolmanager = FakeManager(kwargs["ssl_context"])
+            return self.poolmanager
+
+        def proxy_manager_for(self, *args, **kwargs):
+            kwargs["ssl_context"] = self.poolmanager.connection_pool_kw["ssl_context"]
+            return FakeManager(kwargs["ssl_context"])
+
+        def send(self, *args, verify=True, **kwargs):
+            ssl_context = self.poolmanager.connection_pool_kw.get("ssl_context")
+            if ssl_context:
+                ssl_context.check_hostname = bool(verify)
+                ssl_context.verify_mode = ssl.CERT_NONE if not verify else ssl.CERT_REQUIRED
+            return {
+                "sent": True,
+                "verify": verify,
+                "check_hostname": ssl_context.check_hostname,
+                "verify_mode": ssl_context.verify_mode,
+            }
+
+    raw = test_input.strip()
+    try:
+        data = json.loads(raw)
+    except Exception:
+        data = {"scenario": raw}
+
+    scenario = data.get("scenario", "proxy_http")
+    adapter = SSLContextAdapter()
+
+    if scenario in ("proxy_http", "proxy_socks4", "proxy_socks5"):
+        proxy_map = {
+            "proxy_http": "http://",
+            "proxy_socks4": "socks4://",
+            "proxy_socks5": "socks5://",
+        }
+        proxymanager = adapter.proxy_manager_for(proxy_map[scenario])
+        ssl_context_poolmanager = adapter.poolmanager.connection_pool_kw.get("ssl_context")
+        ssl_context_proxymanager = proxymanager.connection_pool_kw.get("ssl_context")
+        return {
+            "scenario": scenario,
+            "same_ssl_context": ssl_context_poolmanager is ssl_context_proxymanager,
+            "poolmanager_ssl_context_id": id(ssl_context_poolmanager),
+            "proxymanager_ssl_context_id": id(ssl_context_proxymanager),
+        }
+
+    elif scenario == "verify_true":
+        result = adapter.send(verify=True)
+        return {
+            "scenario": scenario,
+            "check_hostname": result["check_hostname"],
+            "verify_mode": "CERT_REQUIRED" if result["verify_mode"] == ssl.CERT_REQUIRED else str(result["verify_mode"]),
+        }
+
+    elif scenario == "verify_false":
+        result = adapter.send(verify=False)
+        return {
+            "scenario": scenario,
+            "check_hostname": result["check_hostname"],
+            "verify_mode": "CERT_NONE" if result["verify_mode"] == ssl.CERT_NONE else str(result["verify_mode"]),
+        }
+
+    else:
+        return {
+            "error": "Unknown scenario",
+            "supported_scenarios": [
+                "proxy_http",
+                "proxy_socks4",
+                "proxy_socks5",
+                "verify_true",
+                "verify_false",
+            ],
+        }
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+"""
+可直接手工调试的测试输入：
+
+1. 测试 http 代理是否复用同一个 SSLContext
+{"scenario":"proxy_http"}
+
+2. 测试 socks4 代理是否复用同一个 SSLContext
+{"scenario":"proxy_socks4"}
+
+3. 测试 socks5 代理是否复用同一个 SSLContext
+{"scenario":"proxy_socks5"}
+
+4. 测试 verify=True 时 SSLContext 属性
+{"scenario":"verify_true"}
+
+5. 测试 verify=False 时 SSLContext 属性
+{"scenario":"verify_false"}
+"""

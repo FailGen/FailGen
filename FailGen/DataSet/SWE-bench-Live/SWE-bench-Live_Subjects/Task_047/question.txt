@@ -1,0 +1,95 @@
+Requirements Document:
+
+Background
+This change comes from PR #3920: Allow Fn::Transform alongside keys in mappings.
+
+The goal is to allow Fn::Transform to exist as a co-located key in CloudFormation Mappings without affecting Fn::FindInMap's validation of other normal mapping keys.
+
+Problem Description
+In the old logic, when Fn::Transform exists in addition to normal mapping keys in Mappings, Fn::FindInMap might misjudge this scenario as invalid when validating the first parameter (map name).
+
+The actual requirements are:
+
+Fn::Transform can coexist with normal mapping keys;
+
+If Fn::Transform exists in Mappings, an error should not be immediately raised when the map name does not match;
+
+Requirement Goal
+Implement a standalone function that does not depend on other classes, utility functions, or context objects within the project, directly receiving test input and performing core validation and parsing logic similar to Fn::FindInMap.
+
+Input Format
+The input is a dictionary containing:
+
+instance: An array of Fn::FindInMap parameters to be parsed
+
+mappings: Mappings definitions
+
+Example:
+
+{
+"instance": ["A", "B", "C"],
+
+"mappings": {
+
+"foo": {"first": {"second": "bar"}},
+
+"Fn::Transform": "foobar",
+
+"A": {"B": {"C": "VALUE"}}
+
+}
+
+Processing Rules
+
+instance must be an array of length 3 or 4; otherwise, no result is returned.
+
+A fourth parameter {"DefaultValue": ...} is supported.
+
+When there is no normal mapping in Mappings but Fn::Transform exists, no error is reported; it is skipped.
+
+When the first parameter, map name, is not in a normal mapping key:
+
+If DefaultValue is provided, the default value is returned.
+
+If Mappings contains... If `Fn::Transform` is selected, skip the error; otherwise, return an error. When a mapping is matched: If the mapping itself is a transform node, skip it; validate the second and third level keys; if a value is found, return it; if not, determine whether to return a default value or an error based on the existence of `DefaultValue`.
+
+Test code organization
+The original test intent is as follows:
+
+@pytest.mark.parametrize( 
+"name,instance,response", 
+[ 
+( 
+"Valid FindInMap using transform key (maybe) with fn", 
+{"Fn::FindInMap": [{"Ref": "AWS::Region"}, "B", "C"]}, 
+[], 
+), 
+( 
+"Valid FindInMap using transform key (maybe)", 
+{"Fn::FindInMap": ["A", "B", "C"]}, 
+[], 
+), 
+],
+)
+def test_find_in_map_with_transform(name, instance, response): 
+context = Context( 
+mappings=Mappings.create_from_dict( 
+{ 
+"foo": {"first": {"second": "bar"}}, 
+"Fn::Transform": "foobar", 
+} 
+), 
+resources={}, 
+) `_resolve(name, instance, response, context=context)`
+This standalone implementation is described below.
+For easier manual debugging, the correct code is provided below:
+
+It does not depend on pytest;
+It does not depend on project-specific Validator, Context, Mappings, is_function, etc.;
+It runs directly from a dictionary input;
+It will output the parsing result or error message;
+It retains the key logic:
+
+if mappings_has_transform:
+
+continue

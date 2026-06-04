@@ -1,0 +1,3488 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_050
+文件大小: 60230 字节
+提取的字符串数量: 1647
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+5src/cfnlint/rules/resources/iam/StatementResources.py
+signature
+None
+description
+Requirements Document:
+Objective: Update rule I3510 so that when validating the matching relationship between Actions and Resources in an IAM Statement, validation will pass as long as any one valid resource is matched, instead of requiring all resources to be strictly matched.
+Background:
+PR: Update I3510 to only validate one resource is matched #4032
+Related issue: fix #4031
+Merge date: Mar 19, 2025
+Key Changes:
+When an instance is not an object, no error is reported; it is skipped directly.
+Iterate through Resources and NotResources.
+If a resource contains "*", it is considered to pass directly.
+If the resource is a function expression:
+When a Ref parameter references a template parameter, validation is skipped directly.
+For other function ARN scenarios, mark using_fn_arns=True; subsequent resource format validation is skipped.
+Iterate through Actions:
+Skip non-string actions.
+Skip actions containing * or ?.
+Skip actions without :.
+Skip services not in the mapping. The permission is not skipped in the mapping.
+If the resource requirement corresponding to the action is a specific ARN format:
+If at least one resource in the current statement matches any allowed ARN format, the action passes.
+If none are matched, an error is returned.
+If the resource requirement corresponding to the action is not a specific ARN (e.g., requiring *), the current implementation only debugs and does not report an error.
+The core of this fix: Past logic easily led to "valid resources in the resource list, but still reporting an error."
+The fix changes it to: only verifying that at least one resource is matched.
+Test code reorganization:
+The following scenarios should be covered:
+Instance is not an object: return null.
+Resource is "*": pass directly.
+Action contains wildcards: skip.
+Illegal Action format: skip.
+Refer to parameter: skip.
+Resource contains at least one valid ARN: pass.
+All resources do not match: report an error.
+For multiple Actions + multiple Resources, as long as one matches, the corresponding action passes.
+`cloudformation:CreateStackSet` does not throw an error in scenarios with * resource requirements.
+`cloudformation:CreateStack` performs ARN verification on stack/...
+canonical_solution
+import json
+import re
+def correct_function(test_input):
+    """
+    独立可运行版本
+    - 输入: JSON 字符串 / dict
+: JSON 
+ / dict
+    - 输出: list[dict]
+: list[dict]
+    保留原始 for...else 语义：
+ for...else 
+        for arn_format in arn_formats:
+            arn = _Arn(arn_format)
+            if arn in all_resource_arns:
+                break
+        else:
+            返回错误
+    """
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+        "ec2": {
+            "Actions": {
+                "createtags": {"Resources": ["snapshot"]},
+            },
+            "Resources": {
+                "snapshot": {
+                    "ARNFormats": [
+                        "arn:${Partition}:ec2:*::snapshot/*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(v):
+        return v if isinstance(v, list) else [v]
+    def is_function(v):
+        if isinstance(v, dict) and len(v) == 1:
+            k = next(iter(v))
+            return k, v[k]
+        return None, None
+    class _Arn:
+        def __init__(self, value):
+            self.value = value
+        def __repr__(self):
+            return self.value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, _Arn):
+                return False
+            # 保留“模板 arn 是否能匹配真实资源 arn”的比较效果
+ arn 
+ arn
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        if not test_input:
+            return []
+        try:
+            instance = json.loads(test_input)
+        except json.JSONDecodeError:
+            return [{"message": "input is not valid JSON", "path": []}]
+    else:
+        instance = test_input
+    if not isinstance(instance, dict):
+        return []
+    using_fn_arns = False
+    all_resources = set()
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+        resources = ensure_list(instance[key])
+        for resource in resources:
+            if not isinstance(resource, str):
+                k, v = is_function(resource)
+                if k is None:
+                    continue
+                if k == "Ref" and isinstance(v, str):
+                    if v in parameters:
+                        return []
+                using_fn_arns = True
+                continue
+            if resource == "*":
+                return []
+            all_resources.add(resource)
+    all_resource_arns = [_Arn(a) for a in all_resources]
+    errors = []
+    for action in ensure_list(instance.get("Action", [])):
+        if not isinstance(action, str):
+            continue
+        if any(x in action for x in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+        if service not in service_map:
+            continue
+        if permission not in service_map[service]["Actions"]:
+            continue
+        resources = service_map[service]["Actions"][permission].get("Resources", None)
+        if isinstance(resources, (list, str)):
+            if using_fn_arns:
+                continue
+            resources = ensure_list(resources)
+            # 这里只校验“任意一个资源类型命中即可”
+            action_matched = False
+            last_arn_formats = None
+            for resource_name in resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                last_arn_formats = arn_formats
+                # 这里保留你要求不能丢的 for...else 语义
+ for...else 
+                for arn_format in arn_formats:
+                    arn = _Arn(arn_format)
+                    if arn in all_resource_arns:
+                        action_matched = True
+                        break
+                else:
+                    # 当前 resource_name 的 arn_formats 没命中，继续尝试下一个 resource_name
+ resource_name 
+ arn_formats 
+ resource_name
+                    continue
+                # 命中后退出 resources 循环
+ resources 
+                break
+            if not action_matched:
+                errors.append(
+                    {
+                        "message": f"action {action!r} requires a resource of {last_arn_formats!r}",
+                        "path": ["Resource"],
+                    }
+                )
+        else:
+            # 与原实现一致：这里只 debug，不报错
+ debug
+            pass
+    return errors
+if __name__ == "__main__":
+    test_inputs = [
+        '{"Action":"cloudformation:CreateStackSet","Resource":"*"}',
+        '{"Action":["cloudformation:CreateStack"],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:stack/dne/*"]}',
+        '{"Action":["cloudformation:CreateStack"],"Resource":["arn:aws:logs:us-east-1:123456789012:stack/dne/*"]}',
+        '{"Action":["cloudformation:CreateStack","logs:CreateLogGroup"],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:stack/dne/*","arn:aws:logs:us-east-1:123456789012:log-group:dne"]}',
+        '{"Action":[{"Ref":"MyParameter"}],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:*"]}',
+        '{"Action":"logs:CreateLogGroup","Resource":"arn:aws:logs:us-east-1:123456789012:log-group:dne"}'
+    ]
+    print("可选测试输入示例：")
+    for i, t in enumerate(test_inputs, 1):
+        print(f"{i}. {t}")
+    test_input = input("请输入一条 JSON 测试输入: ")
+ JSON 
+: ")
+    print(correct_function(test_input))
+task_id
+Task_050
+test_cases
+9{"Action":"cloudformation:CreateStackSet","Resource":"*"}
+r{"Action":["cloudformation:CreateStack"],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:stack/dne/*"]}
+h{"Action":["cloudformation:CreateStack"],"Resource":["arn:aws:logs:us-east-1:123456789012:stack/dne/*"]}
+{"Action":["cloudformation:CreateStack","logs:CreateLogGroup"],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:stack/dne/*","arn:aws:logs:us-east-1:123456789012:log-group:dne"]}
+a{"Action":[{"Ref":"MyParameter"}],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:*"]}
+_{"Action":"logs:CreateLogGroup","Resource":"arn:aws:logs:us-east-1:123456789012:log-group:dne"}
+imports
+constraints
+additional_information
+code
+import json
+import re
+import sys
+def main():
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(v):
+        return v if isinstance(v, list) else [v]
+    def is_function(v):
+        if isinstance(v, dict) and len(v) == 1:
+            k = next(iter(v))
+            return k, v[k]
+        return None, None
+    class _Arn:
+        def __init__(self, value):
+            self.value = value
+        def __repr__(self):
+            return self.value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, _Arn):
+                return False
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    try:
+        test_input = sys.stdin.read().strip()
+        if not test_input:
+            print([])
+            return
+        instance = json.loads(test_input)
+    except json.JSONDecodeError:
+        print([{"message": "input is not valid JSON", "path": []}])
+        return
+    if not isinstance(instance, dict):
+        print([])
+        return
+    using_fn_arns = False
+    all_resources = set()
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+        resources = ensure_list(instance[key])
+        for resource in resources:
+            if not isinstance(resource, str):
+                k, v = is_function(resource)
+                if k is None:
+                    continue
+                if k == "Ref" and isinstance(v, str):
+                    if v in parameters:
+                        print([])
+                        return
+                using_fn_arns = True
+                continue
+            if resource == "*":
+                print([])
+                return
+            all_resources.add(resource)
+    all_resource_arns = [_Arn(a) for a in all_resources]
+    errors = []
+    for action in ensure_list(instance.get("Action", [])):
+        if not isinstance(action, str):
+            continue
+        if any(x in action for x in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+        if service not in service_map:
+            continue
+        if permission not in service_map[service]["Actions"]:
+            continue
+        resources = service_map[service]["Actions"][permission].get("Resources", None)
+        if isinstance(resources, (list, str)):
+            if using_fn_arns:
+                continue
+            resources = ensure_list(resources)
+            matched = False
+            for resource_name in resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                for arn_format in arn_formats:
+                    arn = _Arn(arn_format)
+                    if arn in all_resource_arns:
+                        matched = True
+                        break
+                
+                if matched:
+                    break
+            if not matched and arn_formats:
+                errors.append(
+                    {
+                        "message": f"action {action!r} requires a resource matching one of {arn_formats!r}",
+                        "path": ["Resource"],
+                    }
+                )
+        else:
+            pass
+    print(errors)
+if __name__ == "__main__":
+    main()
+import json
+import re
+import sys
+def validate_iam_statement():
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+        "ec2": {
+            "Actions": {
+                "createtags": {"Resources": ["snapshot"]},
+            },
+            "Resources": {
+                "snapshot": {
+                    "ARNFormats": [
+                        "arn:${Partition}:ec2:*::snapshot/*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(v):
+        return v if isinstance(v, list) else [v]
+    def is_function(v):
+        if isinstance(v, dict) and len(v) == 1:
+            k = next(iter(v))
+            return k, v[k]
+        return None, None
+    class _Arn:
+        def __init__(self, value):
+            self.value = value
+        def __repr__(self):
+            return self.value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, _Arn):
+                return False
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    # Read input from stdin
+    input_data = sys.stdin.read().strip()
+    
+    if not input_data:
+        print(json.dumps([]))
+        return
+    try:
+        instance = json.loads(input_data)
+    except json.JSONDecodeError:
+        print(json.dumps([{"message": "input is not valid JSON", "path": []}]))
+        return
+    if not isinstance(instance, dict):
+        print(json.dumps([]))
+        return
+    using_fn_arns = False
+    all_resources = set()
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+        resources = ensure_list(instance[key])
+        for resource in resources:
+            if not isinstance(resource, str):
+                k, v = is_function(resource)
+                if k is None:
+                    continue
+                if k == "Ref" and isinstance(v, str):
+                    if v in parameters:
+                        print(json.dumps([]))
+                        return
+                using_fn_arns = True
+                continue
+            if resource == "*":
+                print(json.dumps([]))
+                return
+            all_resources.add(resource)
+    all_resource_arns = [_Arn(a) for a in all_resources]
+    errors = []
+    for action in ensure_list(instance.get("Action", []))):
+        if not isinstance(action, str):
+            continue
+        if any(x in action for x in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+        if service not in service_map:
+            continue
+        if permission not in service_map[service]["Actions"]:
+            continue
+        resources = service_map[service]["Actions"][permission].get("Resources", None)
+        if isinstance(resources, (list, str)):
+            if using_fn_arns:
+                continue
+            resources = ensure_list(resources)
+            for resource_name in resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                # Check if at least one resource matches any allowed ARN format
+                matched = False
+                for arn_format in arn_formats:
+                    arn = _Arn(arn_format)
+                    if any(arn == resource_arn for resource_arn in all_resource_arns):
+                        matched = True
+                        break
+                if not matched and arn_formats:
+                    errors.append({
+                        "message": f"action {action} requires at least one resource matching {arn_formats}",
+                        "path": ["Resource"]
+                    })
+    print(json.dumps(errors))
+if __name__ == "__main__":
+    validate_iam_statement()
+import json
+import re
+import sys
+def main():
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(v):
+        return v if isinstance(v, list) else [v]
+    def is_function(v):
+        if isinstance(v, dict) and len(v) == 1:
+            k = next(iter(v))
+            return k, v[k]
+        return None, None
+    class _Arn:
+        def __init__(self, value):
+            self.value = value
+        def __repr__(self):
+            return self.value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, _Arn):
+                return False
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    try:
+        test_input = sys.stdin.read().strip()
+        if not test_input:
+            print([])
+            return
+        instance = json.loads(test_input)
+    except json.JSONDecodeError:
+        print([{"message": "input is not valid JSON", "path": []}])
+        return
+    if not isinstance(instance, dict):
+        print([])
+        return
+    using_fn_arns = False
+    all_resources = set()
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+        resources = ensure_list(instance[key])
+        for resource in resources:
+            if not isinstance(resource, str):
+                k, v = is_function(resource)
+                if k is None:
+                    continue
+                if k == "Ref" and isinstance(v, str):
+                    if v in parameters:
+                        print([])
+                        return
+                using_fn_arns = True
+                continue
+            if resource == "*":
+                print([])
+                return
+            all_resources.add(resource)
+    all_resource_arns = [_Arn(a) for a in all_resources]
+    errors = []
+    for action in ensure_list(instance.get("Action", [])):
+        if not isinstance(action, str):
+            continue
+        if any(x in action for x in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+        if service not in service_map:
+            continue
+        if permission not in service_map[service]["Actions"]:
+            continue
+        resources = service_map[service]["Actions"][permission].get("Resources", None)
+        if isinstance(resources, (list, str)):
+            if using_fn_arns:
+                continue
+            resources = ensure_list(resources)
+            matched = False
+            for resource_name in resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                for arn_format in arn_formats:
+                    arn = _Arn(arn_format)
+                    if arn in all_resource_arns:
+                        matched = True
+                        break
+                
+                if matched:
+                    break
+            if not matched and arn_formats:
+                errors.append(
+                    {
+                        "message": f"action {action!r} requires a resource matching one of {arn_formats!r}",
+                        "path": ["Resource"],
+                    }
+                )
+        else:
+            continue
+    print(json.dumps(errors, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+import re
+def validate_iam_statement(test_input):
+    """
+    Validates IAM Statement according to the specified requirements.
+    Returns a list of validation errors or empty list if valid.
+    """
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(value):
+        return value if isinstance(value, list) else [value]
+    def is_function(value):
+        if isinstance(value, dict) and len(value) == 1:
+            key = next(iter(value))
+            return key, value[key]
+        return None, None
+    class ARN:
+        def __init__(self, value):
+            self.value = value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, ARN):
+                return False
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    # Parse input
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        if not test_input:
+            return []
+        try:
+            instance = json.loads(test_input)
+        except json.JSONDecodeError:
+            return [{"message": "Invalid JSON input", "path": []}]
+    else:
+        instance = test_input
+    if not isinstance(instance, dict):
+        return []
+    using_fn_arns = False
+    all_resources = set()
+    # Process Resources and NotResources
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+        resources = ensure_list(instance[key])
+        for resource in resources:
+            if not isinstance(resource, str):
+                fn_key, fn_value = is_function(resource)
+                if fn_key is None:
+                    continue
+                if fn_key == "Ref" and isinstance(fn_value, str):
+                    if fn_value in parameters:
+                        return []
+                using_fn_arns = True
+                continue
+            if resource == "*":
+                return []
+            all_resources.add(resource)
+    all_resource_arns = [ARN(a) for a in all_resources]
+    errors = []
+    # Process Actions
+    for action in ensure_list(instance.get("Action", [])):
+        if not isinstance(action, str):
+            continue
+        if any(x in action for x in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+        if service not in service_map:
+            continue
+        if permission not in service_map[service]["Actions"]:
+            continue
+        required_resources = service_map[service]["Actions"][permission].get("Resources")
+        if isinstance(required_resources, (list, str)):
+            if using_fn_arns:
+                continue
+            required_resources = ensure_list(required_resources)
+            found_valid_resource = False
+            for resource_name in required_resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                for arn_format in arn_formats:
+                    required_arn = ARN(arn_format)
+                    for resource_arn in all_resource_arns:
+                        if required_arn == resource_arn:
+                            found_valid_resource = True
+                            break
+                    if found_valid_resource:
+                        break
+            if not found_valid_resource and arn_formats:
+                errors.append({
+                    "message": f"Action {action} requires at least one resource matching {arn_formats}",
+                    "path": ["Resource"]
+                })
+    return errors
+if __name__ == "__main__":
+    print("Enter IAM Statement JSON to validate:")
+    user_input = input().strip()
+    validation_errors = validate_iam_statement(user_input)
+    
+    if validation_errors:
+        print("Validation Errors:")
+        for error in validation_errors:
+            print(f"- {error['message']}")
+    else:
+        print("Validation passed - no errors found")
+import json
+import re
+import sys
+def validate_iam_statement():
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+        "ec2": {
+            "Actions": {
+                "createtags": {"Resources": ["snapshot"]},
+            },
+            "Resources": {
+                "snapshot": {
+                    "ARNFormats": [
+                        "arn:${Partition}:ec2:*::snapshot/*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(v):
+        return v if isinstance(v, list) else [v]
+    def is_function(v):
+        if isinstance(v, dict) and len(v) == 1:
+            k = next(iter(v))
+            return k, v[k]
+        return None, None
+    class _Arn:
+        def __init__(self, value):
+            self.value = value
+        def __repr__(self):
+            return self.value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, _Arn):
+                return False
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    try:
+        input_data = sys.stdin.read().strip()
+        if not input_data:
+            print(json.dumps([]))
+            return
+        
+        instance = json.loads(input_data)
+    except json.JSONDecodeError:
+        print(json.dumps([{"message": "input is not valid JSON", "path": []}]))
+        return
+    if not isinstance(instance, dict):
+        print(json.dumps([]))
+        return
+    using_fn_arns = False
+    all_resources = set()
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+        resources = ensure_list(instance[key])
+        for resource in resources:
+            if not isinstance(resource, str):
+                k, v = is_function(resource)
+                if k is None:
+                    continue
+                if k == "Ref" and isinstance(v, str):
+                    if v in parameters:
+                        print(json.dumps([]))
+                        return
+                using_fn_arns = True
+                continue
+            if resource == "*":
+                print(json.dumps([]))
+                return
+            all_resources.add(resource)
+    all_resource_arns = [_Arn(a) for a in all_resources]
+    errors = []
+    for action in ensure_list(instance.get("Action", [])):
+        if not isinstance(action, str):
+            continue
+        if any(x in action for x in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+        if service not in service_map:
+            continue
+        if permission not in service_map[service]["Actions"]:
+            continue
+        resources = service_map[service]["Actions"][permission].get("Resources", None)
+        if isinstance(resources, (list, str)):
+            if using_fn_arns:
+                continue
+            resources = ensure_list(resources)
+            for resource_name in resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                matched = False
+                for arn_format in arn_formats:
+                    arn = _Arn(arn_format)
+                    if any(arn == existing_arn for existing_arn in all_resource_arns):
+                        matched = True
+                        break
+                if not matched and arn_formats:
+                    errors.append({
+                        "message": f"action {action} requires at least one resource matching {arn_formats}",
+                        "path": ["Resource"]
+                    })
+        else:
+            pass
+    print(json.dumps(errors))
+if __name__ == "__main__":
+    validate_iam_statement()
+import json
+import re
+import sys
+def validate_iam_statement():
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+        "ec2": {
+            "Actions": {
+                "createtags": {"Resources": ["snapshot"]},
+            },
+            "Resources": {
+                "snapshot": {
+                    "ARNFormats": [
+                        "arn:${Partition}:ec2:*::snapshot/*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(v):
+        return v if isinstance(v, list) else [v]
+    def is_function(v):
+        if isinstance(v, dict) and len(v) == 1:
+            k = next(iter(v))
+            return k, v[k]
+        return None, None
+    class _Arn:
+        def __init__(self, value):
+            self.value = value
+        def __repr__(self):
+            return self.value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, _Arn):
+                return False
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    # Read input from stdin
+    input_data = sys.stdin.read().strip()
+    
+    if not input_data:
+        print(json.dumps([]))
+        return
+    try:
+        instance = json.loads(input_data)
+    except json.JSONDecodeError:
+        print(json.dumps([{"message": "input is not valid JSON", "path": []}]))
+        return
+    if not isinstance(instance, dict):
+        print(json.dumps([]))
+        return
+    using_fn_arns = False
+    all_resources = set()
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+        resources = ensure_list(instance[key])
+        for resource in resources:
+            if not isinstance(resource, str):
+                k, v = is_function(resource)
+                if k is None:
+                    continue
+                if k == "Ref" and isinstance(v, str):
+                    if v in parameters:
+                        print(json.dumps([]))
+                        return
+                using_fn_arns = True
+                continue
+            if resource == "*":
+                print(json.dumps([]))
+                return
+            all_resources.add(resource)
+    all_resource_arns = [_Arn(a) for a in all_resources]
+    errors = []
+    for action in ensure_list(instance.get("Action", [])):
+        if not isinstance(action, str):
+            continue
+        if any(x in action for x in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+        if service not in service_map:
+            continue
+        if permission not in service_map[service]["Actions"]:
+            continue
+        resources = service_map[service]["Actions"][permission].get("Resources", None)
+        if isinstance(resources, (list, str)):
+            if using_fn_arns:
+                continue
+            resources = ensure_list(resources)
+            for resource_name in resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                # Check if at least one ARN format matches any resource
+                matched = False
+                for arn_format in arn_formats:
+                    arn = _Arn(arn_format)
+                    if any(arn == resource_arn for resource_arn in all_resource_arns):
+                        matched = True
+                        break
+                if not matched and arn_formats:
+                    errors.append(
+                        {
+                            "message": f"action {action!r} requires a resource matching one of {arn_formats!r}",
+                            "path": ["Resource"],
+                        }
+                    )
+        else:
+            pass
+    print(json.dumps(errors))
+if __name__ == "__main__":
+    validate_iam_statement()
+h'X'
+import json
+import re
+import sys
+def main():
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(v):
+        return v if isinstance(v, list) else [v]
+    def is_function(v):
+        if isinstance(v, dict) and len(v) == 1:
+            k = next(iter(v))
+            return k, v[k]
+        return None, None
+    class _Arn:
+        def __init__(self, value):
+            self.value = value
+        def __repr__(self):
+            return self.value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, _Arn):
+                return False
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    try:
+        input_data = sys.stdin.read().strip()
+        if not input_data:
+            print("[]")
+            return
+        instance = json.loads(input_data)
+    except json.JSONDecodeError:
+        print('[{"message": "input is not valid JSON", "path": []}]')
+        return
+    if not isinstance(instance, dict):
+        print("[]")
+        return
+    using_fn_arns = False
+    all_resources = set()
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+        resources = ensure_list(instance[key])
+        for resource in resources:
+            if not isinstance(resource, str):
+                k, v = is_function(resource)
+                if k is None:
+                    continue
+                if k == "Ref" and isinstance(v, str):
+                    if v in parameters:
+                        print("[]")
+                        return
+                using_fn_arns = True
+                continue
+            if resource == "*":
+                print("[]")
+                return
+            all_resources.add(resource)
+    all_resource_arns = [_Arn(a) for a in all_resources]
+    errors = []
+    for action in ensure_list(instance.get("Action", [])):
+        if not isinstance(action, str):
+            continue
+        if any(x in action for x in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+        if service not in service_map:
+            continue
+        if permission not in service_map[service]["Actions"]:
+            continue
+        resources = service_map[service]["Actions"][permission].get("Resources", None)
+        if isinstance(resources, (list, str)):
+            if using_fn_arns:
+                continue
+            resources = ensure_list(resources)
+            found_match = False
+            for resource_name in resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                for arn_format in arn_formats:
+                    arn = _Arn(arn_format)
+                    if arn in all_resource_arns:
+                        found_match = True
+                        break
+                
+                if found_match:
+                    break
+            if not found_match and arn_formats:
+                errors.append(
+                    {
+                        "message": f"action {action!r} requires a resource matching one of {arn_formats!r}",
+                        "path": ["Resource"],
+                    }
+                )
+        else:
+            pass
+    print(json.dumps(errors))
+if __name__ == "__main__":
+    main()
+h'XW
+import json
+import re
+import sys
+def validate_iam_statement(test_input):
+    """
+    Validates IAM Statement according to the specified requirements.
+    Returns a list of validation errors or empty list if validation passes.
+    """
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(value):
+        return value if isinstance(value, list) else [value]
+    def is_function(value):
+        if isinstance(value, dict) and len(value) == 1:
+            key = next(iter(value))
+            return key, value[key]
+        return None, None
+    class Arn:
+        def __init__(self, value):
+            self.value = value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, Arn):
+                return False
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    # Parse input
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        if not test_input:
+            return []
+        try:
+            instance = json.loads(test_input)
+        except json.JSONDecodeError:
+            return [{"message": "Invalid JSON input", "path": []}]
+    else:
+        instance = test_input
+    if not isinstance(instance, dict):
+        return []
+    using_fn_arns = False
+    all_resources = set()
+    # Process Resources and NotResources
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+        resources = ensure_list(instance[key])
+        for resource in resources:
+            if not isinstance(resource, str):
+                fn_key, fn_value = is_function(resource)
+                if fn_key is None:
+                    continue
+                if fn_key == "Ref" and isinstance(fn_value, str):
+                    if fn_value in parameters:
+                        return []
+                using_fn_arns = True
+                continue
+            if resource == "*":
+                return []
+            all_resources.add(resource)
+    all_resource_arns = [Arn(a) for a in all_resources]
+    errors = []
+    # Process Actions
+    for action in ensure_list(instance.get("Action", [])):
+        if not isinstance(action, str):
+            continue
+        if any(wildcard in action for wildcard in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+        if service not in service_map:
+            continue
+        if permission not in service_map[service]["Actions"]:
+            continue
+        required_resources = service_map[service]["Actions"][permission].get("Resources")
+        if isinstance(required_resources, (list, str)):
+            if using_fn_arns:
+                continue
+            required_resources = ensure_list(required_resources)
+            found_valid_resource = False
+            for resource_name in required_resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                for arn_format in arn_formats:
+                    required_arn = Arn(arn_format)
+                    for resource_arn in all_resource_arns:
+                        if required_arn == resource_arn:
+                            found_valid_resource = True
+                            break
+                    if found_valid_resource:
+                        break
+            if not found_valid_resource and arn_formats:
+                errors.append({
+                    "message": f"Action {action} requires at least one resource matching {arn_formats}",
+                    "path": ["Resource"]
+                })
+    return errors
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = sys.stdin.read().strip()
+    
+    # Validate the IAM statement
+    validation_errors = validate_iam_statement(input_data)
+    
+    # Output the results
+    print(json.dumps(validation_errors, indent=2))
+import json
+import re
+import sys
+def validate_iam_statement(test_input):
+    """
+    Validates IAM Statement according to the specified requirements.
+    Returns list of validation errors or empty list if valid.
+    """
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(value):
+        return value if isinstance(value, list) else [value]
+    def is_function(value):
+        if isinstance(value, dict) and len(value) == 1:
+            key = next(iter(value))
+            return key, value[key]
+        return None, None
+    class Arn:
+        def __init__(self, value):
+            self.value = value
+        def __repr__(self):
+            return self.value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, Arn):
+                return False
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    # Parse input
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        if not test_input:
+            return []
+        try:
+            instance = json.loads(test_input)
+        except json.JSONDecodeError:
+            return [{"message": "Invalid JSON input", "path": []}]
+    else:
+        instance = test_input
+    if not isinstance(instance, dict):
+        return []
+    using_fn_arns = False
+    all_resources = set()
+    # Process Resources and NotResources
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+        resources = ensure_list(instance[key])
+        for resource in resources:
+            if not isinstance(resource, str):
+                fn_key, fn_value = is_function(resource)
+                if fn_key is None:
+                    continue
+                if fn_key == "Ref" and isinstance(fn_value, str):
+                    if fn_value in parameters:
+                        return []
+                using_fn_arns = True
+                continue
+            if resource == "*":
+                return []
+            all_resources.add(resource)
+    all_resource_arns = [Arn(a) for a in all_resources]
+    errors = []
+    # Process Actions
+    for action in ensure_list(instance.get("Action", [])):
+        if not isinstance(action, str):
+            continue
+        if any(x in action for x in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+        if service not in service_map:
+            continue
+        if permission not in service_map[service]["Actions"]:
+            continue
+        required_resources = service_map[service]["Actions"][permission].get("Resources")
+        if isinstance(required_resources, (list, str)):
+            if using_fn_arns:
+                continue
+            required_resources = ensure_list(required_resources)
+            action_has_valid_resource = False
+            for resource_name in required_resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                for arn_format in arn_formats:
+                    required_arn = Arn(arn_format)
+                    # Check if any resource matches the required format
+                    for resource_arn in all_resource_arns:
+                        if required_arn == resource_arn:
+                            action_has_valid_resource = True
+                            break
+                    if action_has_valid_resource:
+                        break
+            if not action_has_valid_resource and arn_formats:
+                errors.append(
+                    {
+                        "message": f"Action {action!r} requires at least one resource matching {arn_formats!r}",
+                        "path": ["Resource"],
+                    }
+                )
+    return errors
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = sys.stdin.read().strip()
+    
+    # Validate the IAM statement
+    validation_errors = validate_iam_statement(input_data)
+    
+    # Output results as JSON
+    print(json.dumps(validation_errors, indent=2))
+h'X}
+import json
+import re
+import sys
+def main():
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+    }
+    parameters = {"MyParameter"}
+    def ensure_list(v):
+        return v if isinstance(v, list) else [v]
+    def is_function(v):
+        if isinstance(v, dict) and len(v) == 1:
+            k = next(iter(v))
+            return k, v[k]
+        return None, None
+    class _Arn:
+        def __init__(self, value):
+            self.value = value
+        def __repr__(self):
+            return self.value
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+        def __eq__(self, other):
+            if not isinstance(other, _Arn):
+                return False
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+    try:
+        test_input = sys.stdin.read().strip()
+        if not test_input:
+            print([])
+            return
+        try:
+            instance = json.loads(test_input)
+        except json.JSONDecodeError:
+            print([{"message": "input is not valid JSON", "path": []}])
+            return
+        if not isinstance(instance, dict):
+            print([])
+            return
+        using_fn_arns = False
+        all_resources = set()
+        for key in ["Resource", "NotResource"]:
+            if key not in instance:
+                continue
+            resources = ensure_list(instance[key])
+            for resource in resources:
+                if not isinstance(resource, str):
+                    k, v = is_function(resource)
+                    if k is None:
+                        continue
+                    if k == "Ref" and isinstance(v, str):
+                        if v in parameters:
+                            print([])
+                            return
+                    using_fn_arns = True
+                    continue
+                if resource == "*":
+                    print([])
+                    return
+                all_resources.add(resource)
+        all_resource_arns = [_Arn(a) for a in all_resources]
+        errors = []
+        for action in ensure_list(instance.get("Action", [])):
+            if not isinstance(action, str):
+                continue
+            if any(x in action for x in ["*", "?"]):
+                continue
+            if ":" not in action:
+                continue
+            service, permission = action.split(":", 1)
+            service = service.lower()
+            permission = permission.lower()
+            if service not in service_map:
+                continue
+            if permission not in service_map[service]["Actions"]:
+                continue
+            resources = service_map[service]["Actions"][permission].get("Resources", None)
+            if isinstance(resources, (list, str)):
+                if using_fn_arns:
+                    continue
+                resources = ensure_list(resources)
+                matched = False
+                for resource_name in resources:
+                    arn_formats = service_map[service]["Resources"][resource_name].get(
+                        "ARNFormats", []
+                    )
+                    for arn_format in arn_formats:
+                        arn = _Arn(arn_format)
+                        if arn in all_resource_arns:
+                            matched = True
+                            break
+                    if matched:
+                        break
+                if not matched and arn_formats:
+                    errors.append(
+                        {
+                            "message": f"action {action!r} requires a resource matching one of {arn_formats!r}",
+                            "path": ["Resource"],
+                        }
+                    )
+            else:
+                pass
+        print(errors)
+    except Exception as e:
+        print([{"message": f"Unexpected error: {str(e)}", "path": []}])
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): 5src/cfnlint/rules/resources/iam/StatementResources.py
+偏移 0x0000ba (     186): signature
+偏移 0x0000c6 (     198): None
+偏移 0x0000cd (     205): description
+偏移 0x0000de (     222): Requirements Document:
+偏移 0x0000f6 (     246): Objective: Update rule I3510 so that when validating the matching relationship between Actions and Resources in an IAM Statement, validation will pass as long as any one valid resource is matched, instead of requiring all resources to be strictly matched.
+偏移 0x0001f7 (     503): Background:
+偏移 0x000203 (     515): PR: Update I3510 to only validate one resource is matched #4032
+偏移 0x000243 (     579): Related issue: fix #4031
+偏移 0x00025c (     604): Merge date: Mar 19, 2025
+偏移 0x000275 (     629): Key Changes:
+偏移 0x000283 (     643): When an instance is not an object, no error is reported; it is skipped directly.
+偏移 0x0002d5 (     725): Iterate through Resources and NotResources.
+偏移 0x000302 (     770): If a resource contains "*", it is considered to pass directly.
+偏移 0x000342 (     834): If the resource is a function expression:
+偏移 0x00036d (     877): When a Ref parameter references a template parameter, validation is skipped directly.
+偏移 0x0003c4 (     964): For other function ARN scenarios, mark using_fn_arns=True; subsequent resource format validation is skipped.
+偏移 0x000432 (    1074): Iterate through Actions:
+偏移 0x00044c (    1100): Skip non-string actions.
+偏移 0x000466 (    1126): Skip actions containing * or ?.
+偏移 0x000487 (    1159): Skip actions without :.
+偏移 0x0004a0 (    1184): Skip services not in the mapping. The permission is not skipped in the mapping.
+偏移 0x0004f1 (    1265): If the resource requirement corresponding to the action is a specific ARN format:
+偏移 0x000543 (    1347): If at least one resource in the current statement matches any allowed ARN format, the action passes.
+偏移 0x0005a9 (    1449): If none are matched, an error is returned.
+偏移 0x0005d5 (    1493): If the resource requirement corresponding to the action is not a specific ARN (e.g., requiring *), the current implementation only debugs and does not report an error.
+偏移 0x00067e (    1662): The core of this fix: Past logic easily led to "valid resources in the resource list, but still reporting an error."
+偏移 0x0006f4 (    1780): The fix changes it to: only verifying that at least one resource is matched.
+偏移 0x000742 (    1858): Test code reorganization:
+偏移 0x00075d (    1885): The following scenarios should be covered:
+偏移 0x000789 (    1929): Instance is not an object: return null.
+偏移 0x0007b2 (    1970): Resource is "*": pass directly.
+偏移 0x0007d3 (    2003): Action contains wildcards: skip.
+偏移 0x0007f5 (    2037): Illegal Action format: skip.
+偏移 0x000813 (    2067): Refer to parameter: skip.
+偏移 0x00082e (    2094): Resource contains at least one valid ARN: pass.
+偏移 0x00085f (    2143): All resources do not match: report an error.
+偏移 0x00088d (    2189): For multiple Actions + multiple Resources, as long as one matches, the corresponding action passes.
+偏移 0x0008f2 (    2290): `cloudformation:CreateStackSet` does not throw an error in scenarios with * resource requirements.
+偏移 0x000956 (    2390): `cloudformation:CreateStack` performs ARN verification on stack/...
+偏移 0x00099c (    2460): canonical_solution
+偏移 0x0009b4 (    2484): import json
+偏移 0x0009c0 (    2496): import re
+偏移 0x0009cc (    2508): def correct_function(test_input):
+偏移 0x0009ee (    2542):     """
+偏移 0x0009f6 (    2550):     独立可运行版本
+偏移 0x000a10 (    2576):     - 输入: JSON 字符串 / dict
+偏移 0x000a1c (    2588): : JSON 
+偏移 0x000a2c (    2604):  / dict
+偏移 0x000a34 (    2612):     - 输出: list[dict]
+偏移 0x000a40 (    2624): : list[dict]
+偏移 0x000a4d (    2637):     保留原始 for...else 语义：
+偏移 0x000a5d (    2653):  for...else 
+偏移 0x000a73 (    2675):         for arn_format in arn_formats:
+偏移 0x000a9a (    2714):             arn = _Arn(arn_format)
+偏移 0x000abd (    2749):             if arn in all_resource_arns:
+偏移 0x000ae6 (    2790):                 break
+偏移 0x000afc (    2812):         else:
+偏移 0x000b0a (    2826):             返回错误
+偏移 0x000b23 (    2851):     """
+偏移 0x000b2c (    2860):     service_map = {
+偏移 0x000b40 (    2880):         "cloudformation": {
+偏移 0x000b5c (    2908):             "Actions": {
+偏移 0x000b75 (    2933):                 "createstack": {"Resources": ["stack"]},
+偏移 0x000bae (    2990):                 "createstackset": {"Resources": None},
+偏移 0x000be5 (    3045):             },
+偏移 0x000bf4 (    3060):             "Resources": {
+偏移 0x000c0f (    3087):                 "stack": {
+偏移 0x000c2a (    3114):                     "ARNFormats": [
+偏移 0x000c4e (    3150):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x000ca6 (    3238):                     ]
+偏移 0x000cbc (    3260):                 }
+偏移 0x000cce (    3278):             },
+偏移 0x000cdd (    3293):         },
+偏移 0x000ce8 (    3304):         "logs": {
+偏移 0x000cfa (    3322):             "Actions": {
+偏移 0x000d13 (    3347):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x000d53 (    3411):             },
+偏移 0x000d62 (    3426):             "Resources": {
+偏移 0x000d7d (    3453):                 "log-group": {
+偏移 0x000d9c (    3484):                     "ARNFormats": [
+偏移 0x000dc0 (    3520):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x000e13 (    3603):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x000e65 (    3685):                     ]
+偏移 0x000e7b (    3707):                 }
+偏移 0x000e8d (    3725):             },
+偏移 0x000e9c (    3740):         },
+偏移 0x000ea7 (    3751):         "ec2": {
+偏移 0x000eb8 (    3768):             "Actions": {
+偏移 0x000ed1 (    3793):                 "createtags": {"Resources": ["snapshot"]},
+偏移 0x000f0c (    3852):             },
+偏移 0x000f1b (    3867):             "Resources": {
+偏移 0x000f36 (    3894):                 "snapshot": {
+偏移 0x000f54 (    3924):                     "ARNFormats": [
+偏移 0x000f78 (    3960):                         "arn:${Partition}:ec2:*::snapshot/*",
+偏移 0x000fb6 (    4022):                     ]
+偏移 0x000fcc (    4044):                 }
+偏移 0x000fde (    4062):             },
+偏移 0x000fed (    4077):         },
+偏移 0x000ff8 (    4088):     }
+偏移 0x000fff (    4095):     parameters = {"MyParameter"}
+偏移 0x001021 (    4129):     def ensure_list(v):
+偏移 0x001039 (    4153):         return v if isinstance(v, list) else [v]
+偏移 0x00106b (    4203):     def is_function(v):
+偏移 0x001083 (    4227):         if isinstance(v, dict) and len(v) == 1:
+偏移 0x0010b3 (    4275):             k = next(iter(v))
+偏移 0x0010d1 (    4305):             return k, v[k]
+偏移 0x0010ec (    4332):         return None, None
+偏移 0x001107 (    4359):     class _Arn:
+偏移 0x001117 (    4375):         def __init__(self, value):
+偏移 0x00113a (    4410):             self.value = value
+偏移 0x00115a (    4442):         def __repr__(self):
+偏移 0x001176 (    4470):             return self.value
+偏移 0x001195 (    4501):         def _to_regex(self, pattern):
+偏移 0x0011bb (    4539):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x0011fa (    4602):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x001236 (    4662):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x001273 (    4723):             return "^" + pattern + "$"
+偏移 0x00129b (    4763):         def __eq__(self, other):
+偏移 0x0012bc (    4796):             if not isinstance(other, _Arn):
+偏移 0x0012e8 (    4840):                 return False
+偏移 0x001305 (    4869):             # 保留“模板 arn 是否能匹配真实资源 arn”的比较效果
+偏移 0x001322 (    4898):  arn 
+偏移 0x001342 (    4930):  arn
+偏移 0x001359 (    4953):             regex = self._to_regex(self.value)
+偏移 0x001388 (    5000):             return re.match(regex, other.value) is not None
+偏移 0x0013c5 (    5061):     if isinstance(test_input, str):
+偏移 0x0013e9 (    5097):         test_input = test_input.strip()
+偏移 0x001411 (    5137):         if not test_input:
+偏移 0x00142c (    5164):             return []
+偏移 0x001442 (    5186):         try:
+偏移 0x00144f (    5199):             instance = json.loads(test_input)
+偏移 0x00147d (    5245):         except json.JSONDecodeError:
+偏移 0x0014a2 (    5282):             return [{"message": "input is not valid JSON", "path": []}]
+偏移 0x0014ea (    5354):     else:
+偏移 0x0014f4 (    5364):         instance = test_input
+偏移 0x001513 (    5395):     if not isinstance(instance, dict):
+偏移 0x00153a (    5434):         return []
+偏移 0x00154d (    5453):     using_fn_arns = False
+偏移 0x001567 (    5479):     all_resources = set()
+偏移 0x001582 (    5506):     for key in ["Resource", "NotResource"]:
+偏移 0x0015ae (    5550):         if key not in instance:
+偏移 0x0015ce (    5582):             continue
+偏移 0x0015e4 (    5604):         resources = ensure_list(instance[key])
+偏移 0x001614 (    5652):         for resource in resources:
+偏移 0x001637 (    5687):             if not isinstance(resource, str):
+偏移 0x001665 (    5733):                 k, v = is_function(resource)
+偏移 0x001692 (    5778):                 if k is None:
+偏移 0x0016b0 (    5808):                     continue
+偏移 0x0016cd (    5837):                 if k == "Ref" and isinstance(v, str):
+偏移 0x001703 (    5891):                     if v in parameters:
+偏移 0x00172b (    5931):                         return []
+偏移 0x00174d (    5965):                 using_fn_arns = True
+偏移 0x001772 (    6002):                 continue
+偏移 0x00178c (    6028):             if resource == "*":
+偏移 0x0017ac (    6060):                 return []
+偏移 0x0017c7 (    6087):             all_resources.add(resource)
+偏移 0x0017f0 (    6128):     all_resource_arns = [_Arn(a) for a in all_resources]
+偏移 0x001829 (    6185):     errors = []
+偏移 0x00183a (    6202):     for action in ensure_list(instance.get("Action", [])):
+偏移 0x001875 (    6261):         if not isinstance(action, str):
+偏移 0x00189d (    6301):             continue
+偏移 0x0018b2 (    6322):         if any(x in action for x in ["*", "?"]):
+偏移 0x0018e3 (    6371):             continue
+偏移 0x0018f8 (    6392):         if ":" not in action:
+偏移 0x001916 (    6422):             continue
+偏移 0x00192c (    6444):         service, permission = action.split(":", 1)
+偏移 0x00195f (    6495):         service = service.lower()
+偏移 0x001981 (    6529):         permission = permission.lower()
+偏移 0x0019aa (    6570):         if service not in service_map:
+偏移 0x0019d1 (    6609):             continue
+偏移 0x0019e7 (    6631):         if permission not in service_map[service]["Actions"]:
+偏移 0x001a25 (    6693):             continue
+偏移 0x001a3b (    6715):         resources = service_map[service]["Actions"][permission].get("Resources", None)
+偏移 0x001a93 (    6803):         if isinstance(resources, (list, str)):
+偏移 0x001ac2 (    6850):             if using_fn_arns:
+偏移 0x001ae0 (    6880):                 continue
+偏移 0x001afa (    6906):             resources = ensure_list(resources)
+偏移 0x001b2a (    6954):             # 这里只校验“任意一个资源类型命中即可”
+偏移 0x001b72 (    7026):             action_matched = False
+偏移 0x001b95 (    7061):             last_arn_formats = None
+偏移 0x001bba (    7098):             for resource_name in resources:
+偏移 0x001be6 (    7142):                 arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x001c3a (    7226):                     "ARNFormats", []
+偏移 0x001c5f (    7263):                 )
+偏移 0x001c71 (    7281):                 last_arn_formats = arn_formats
+偏移 0x001ca1 (    7329):                 # 这里保留你要求不能丢的 for...else 语义
+偏移 0x001cd4 (    7380):  for...else 
+偏移 0x001ce7 (    7399):                 for arn_format in arn_formats:
+偏移 0x001d16 (    7446):                     arn = _Arn(arn_format)
+偏移 0x001d41 (    7489):                     if arn in all_resource_arns:
+偏移 0x001d72 (    7538):                         action_matched = True
+偏移 0x001da0 (    7584):                         break
+偏移 0x001dbe (    7614):                 else:
+偏移 0x001dd4 (    7636):                     # 当前 resource_name 的 arn_formats 没命中，继续尝试下一个 resource_name
+偏移 0x001df0 (    7664):  resource_name 
+偏移 0x001e02 (    7682):  arn_formats 
+偏移 0x001e30 (    7728):  resource_name
+偏移 0x001e3f (    7743):                     continue
+偏移 0x001e5d (    7773):                 # 命中后退出 resources 循环
+偏移 0x001e7e (    7806):  resources 
+偏移 0x001e90 (    7824):                 break
+偏移 0x001ea7 (    7847):             if not action_matched:
+偏移 0x001eca (    7882):                 errors.append(
+偏移 0x001ee9 (    7913):                     {
+偏移 0x001eff (    7935):                         "message": f"action {action!r} requires a resource of {last_arn_formats!r}",
+偏移 0x001f64 (    8036):                         "path": ["Resource"],
+偏移 0x001f92 (    8082):                     }
+偏移 0x001fa8 (    8104):                 )
+偏移 0x001fba (    8122):         else:
+偏移 0x001fc8 (    8136):             # 与原实现一致：这里只 debug，不报错
+偏移 0x001ff4 (    8180):  debug
+偏移 0x002007 (    8199):             pass
+偏移 0x002019 (    8217):     return errors
+偏移 0x00202d (    8237): if __name__ == "__main__":
+偏移 0x002048 (    8264):     test_inputs = [
+偏移 0x00205c (    8284):         '{"Action":"cloudformation:CreateStackSet","Resource":"*"}',
+偏移 0x0020a1 (    8353):         '{"Action":["cloudformation:CreateStack"],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:stack/dne/*"]}',
+偏移 0x00211f (    8479):         '{"Action":["cloudformation:CreateStack"],"Resource":["arn:aws:logs:us-east-1:123456789012:stack/dne/*"]}',
+偏移 0x002193 (    8595):         '{"Action":["cloudformation:CreateStack","logs:CreateLogGroup"],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:stack/dne/*","arn:aws:logs:us-east-1:123456789012:log-group:dne"]}',
+偏移 0x00225b (    8795):         '{"Action":[{"Ref":"MyParameter"}],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:*"]}',
+偏移 0x0022c8 (    8904):         '{"Action":"logs:CreateLogGroup","Resource":"arn:aws:logs:us-east-1:123456789012:log-group:dne"}'
+偏移 0x002332 (    9010):     ]
+偏移 0x002339 (    9017):     print("可选测试输入示例：")
+偏移 0x002362 (    9058):     for i, t in enumerate(test_inputs, 1):
+偏移 0x00238d (    9101):         print(f"{i}. {t}")
+偏移 0x0023a9 (    9129):     test_input = input("请输入一条 JSON 测试输入: ")
+偏移 0x0023d0 (    9168):  JSON 
+偏移 0x0023e2 (    9186): : ")
+偏移 0x0023e7 (    9191):     print(correct_function(test_input))
+偏移 0x002411 (    9233): task_id
+偏移 0x00241b (    9243): Task_050
+偏移 0x002426 (    9254): test_cases
+偏移 0x002437 (    9271): 9{"Action":"cloudformation:CreateStackSet","Resource":"*"}
+偏移 0x002476 (    9334): r{"Action":["cloudformation:CreateStack"],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:stack/dne/*"]}
+偏移 0x0024ee (    9454): h{"Action":["cloudformation:CreateStack"],"Resource":["arn:aws:logs:us-east-1:123456789012:stack/dne/*"]}
+偏移 0x00255d (    9565): {"Action":["cloudformation:CreateStack","logs:CreateLogGroup"],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:stack/dne/*","arn:aws:logs:us-east-1:123456789012:log-group:dne"]}
+偏移 0x00261e (    9758): a{"Action":[{"Ref":"MyParameter"}],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:*"]}
+偏移 0x002685 (    9861): _{"Action":"logs:CreateLogGroup","Resource":"arn:aws:logs:us-east-1:123456789012:log-group:dne"}
+偏移 0x0026ea (    9962): imports
+偏移 0x0026f5 (    9973): constraints
+偏移 0x002704 (    9988): additional_information
+偏移 0x002720 (   10016): code
+偏移 0x00272a (   10026): import json
+偏移 0x002736 (   10038): import re
+偏移 0x002740 (   10048): import sys
+偏移 0x00274c (   10060): def main():
+偏移 0x002758 (   10072):     service_map = {
+偏移 0x00276c (   10092):         "cloudformation": {
+偏移 0x002788 (   10120):             "Actions": {
+偏移 0x0027a1 (   10145):                 "createstack": {"Resources": ["stack"]},
+偏移 0x0027da (   10202):                 "createstackset": {"Resources": None},
+偏移 0x002811 (   10257):             },
+偏移 0x002820 (   10272):             "Resources": {
+偏移 0x00283b (   10299):                 "stack": {
+偏移 0x002856 (   10326):                     "ARNFormats": [
+偏移 0x00287a (   10362):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x0028d2 (   10450):                     ]
+偏移 0x0028e8 (   10472):                 }
+偏移 0x0028fa (   10490):             },
+偏移 0x002909 (   10505):         },
+偏移 0x002914 (   10516):         "logs": {
+偏移 0x002926 (   10534):             "Actions": {
+偏移 0x00293f (   10559):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x00297f (   10623):             },
+偏移 0x00298e (   10638):             "Resources": {
+偏移 0x0029a9 (   10665):                 "log-group": {
+偏移 0x0029c8 (   10696):                     "ARNFormats": [
+偏移 0x0029ec (   10732):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x002a3f (   10815):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x002a91 (   10897):                     ]
+偏移 0x002aa7 (   10919):                 }
+偏移 0x002ab9 (   10937):             },
+偏移 0x002ac8 (   10952):         },
+偏移 0x002ad3 (   10963):     }
+偏移 0x002ada (   10970):     parameters = {"MyParameter"}
+偏移 0x002afc (   11004):     def ensure_list(v):
+偏移 0x002b14 (   11028):         return v if isinstance(v, list) else [v]
+偏移 0x002b46 (   11078):     def is_function(v):
+偏移 0x002b5e (   11102):         if isinstance(v, dict) and len(v) == 1:
+偏移 0x002b8e (   11150):             k = next(iter(v))
+偏移 0x002bac (   11180):             return k, v[k]
+偏移 0x002bc7 (   11207):         return None, None
+偏移 0x002be2 (   11234):     class _Arn:
+偏移 0x002bf2 (   11250):         def __init__(self, value):
+偏移 0x002c15 (   11285):             self.value = value
+偏移 0x002c35 (   11317):         def __repr__(self):
+偏移 0x002c51 (   11345):             return self.value
+偏移 0x002c70 (   11376):         def _to_regex(self, pattern):
+偏移 0x002c96 (   11414):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x002cd5 (   11477):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x002d11 (   11537):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x002d4e (   11598):             return "^" + pattern + "$"
+偏移 0x002d76 (   11638):         def __eq__(self, other):
+偏移 0x002d97 (   11671):             if not isinstance(other, _Arn):
+偏移 0x002dc3 (   11715):                 return False
+偏移 0x002de0 (   11744):             regex = self._to_regex(self.value)
+偏移 0x002e0f (   11791):             return re.match(regex, other.value) is not None
+偏移 0x002e4c (   11852):     try:
+偏移 0x002e55 (   11861):         test_input = sys.stdin.read().strip()
+偏移 0x002e83 (   11907):         if not test_input:
+偏移 0x002e9e (   11934):             print([])
+偏移 0x002eb4 (   11956):             return
+偏移 0x002ec8 (   11976):         instance = json.loads(test_input)
+偏移 0x002ef2 (   12018):     except json.JSONDecodeError:
+偏移 0x002f13 (   12051):         print([{"message": "input is not valid JSON", "path": []}])
+偏移 0x002f57 (   12119):         return
+偏移 0x002f67 (   12135):     if not isinstance(instance, dict):
+偏移 0x002f8e (   12174):         print([])
+偏移 0x002fa0 (   12192):         return
+偏移 0x002fb0 (   12208):     using_fn_arns = False
+偏移 0x002fca (   12234):     all_resources = set()
+偏移 0x002fe5 (   12261):     for key in ["Resource", "NotResource"]:
+偏移 0x003011 (   12305):         if key not in instance:
+偏移 0x003031 (   12337):             continue
+偏移 0x003047 (   12359):         resources = ensure_list(instance[key])
+偏移 0x003077 (   12407):         for resource in resources:
+偏移 0x00309a (   12442):             if not isinstance(resource, str):
+偏移 0x0030c8 (   12488):                 k, v = is_function(resource)
+偏移 0x0030f5 (   12533):                 if k is None:
+偏移 0x003113 (   12563):                     continue
+偏移 0x003130 (   12592):                 if k == "Ref" and isinstance(v, str):
+偏移 0x003166 (   12646):                     if v in parameters:
+偏移 0x00318e (   12686):                         print([])
+偏移 0x0031b0 (   12720):                         return
+偏移 0x0031cf (   12751):                 using_fn_arns = True
+偏移 0x0031f4 (   12788):                 continue
+偏移 0x00320e (   12814):             if resource == "*":
+偏移 0x00322e (   12846):                 print([])
+偏移 0x003248 (   12872):                 return
+偏移 0x003260 (   12896):             all_resources.add(resource)
+偏移 0x003289 (   12937):     all_resource_arns = [_Arn(a) for a in all_resources]
+偏移 0x0032c2 (   12994):     errors = []
+偏移 0x0032d3 (   13011):     for action in ensure_list(instance.get("Action", [])):
+偏移 0x00330e (   13070):         if not isinstance(action, str):
+偏移 0x003336 (   13110):             continue
+偏移 0x00334b (   13131):         if any(x in action for x in ["*", "?"]):
+偏移 0x00337c (   13180):             continue
+偏移 0x003391 (   13201):         if ":" not in action:
+偏移 0x0033af (   13231):             continue
+偏移 0x0033c5 (   13253):         service, permission = action.split(":", 1)
+偏移 0x0033f8 (   13304):         service = service.lower()
+偏移 0x00341a (   13338):         permission = permission.lower()
+偏移 0x003443 (   13379):         if service not in service_map:
+偏移 0x00346a (   13418):             continue
+偏移 0x003480 (   13440):         if permission not in service_map[service]["Actions"]:
+偏移 0x0034be (   13502):             continue
+偏移 0x0034d4 (   13524):         resources = service_map[service]["Actions"][permission].get("Resources", None)
+偏移 0x00352c (   13612):         if isinstance(resources, (list, str)):
+偏移 0x00355b (   13659):             if using_fn_arns:
+偏移 0x003579 (   13689):                 continue
+偏移 0x003593 (   13715):             resources = ensure_list(resources)
+偏移 0x0035c2 (   13762):             matched = False
+偏移 0x0035df (   13791):             for resource_name in resources:
+偏移 0x00360b (   13835):                 arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x00365f (   13919):                     "ARNFormats", []
+偏移 0x003684 (   13956):                 )
+偏移 0x003697 (   13975):                 for arn_format in arn_formats:
+偏移 0x0036c6 (   14022):                     arn = _Arn(arn_format)
+偏移 0x0036f1 (   14065):                     if arn in all_resource_arns:
+偏移 0x003722 (   14114):                         matched = True
+偏移 0x003749 (   14153):                         break
+偏移 0x003767 (   14183):                 
+偏移 0x003778 (   14200):                 if matched:
+偏移 0x003794 (   14228):                     break
+偏移 0x0037af (   14255):             if not matched and arn_formats:
+偏移 0x0037db (   14299):                 errors.append(
+偏移 0x0037fa (   14330):                     {
+偏移 0x003810 (   14352):                         "message": f"action {action!r} requires a resource matching one of {arn_formats!r}",
+偏移 0x00387d (   14461):                         "path": ["Resource"],
+偏移 0x0038ab (   14507):                     }
+偏移 0x0038c1 (   14529):                 )
+偏移 0x0038d3 (   14547):         else:
+偏移 0x0038e1 (   14561):             pass
+偏移 0x0038f3 (   14579):     print(errors)
+偏移 0x003906 (   14598): if __name__ == "__main__":
+偏移 0x003921 (   14625):     main()
+偏移 0x003945 (   14661): import json
+偏移 0x003951 (   14673): import re
+偏移 0x00395b (   14683): import sys
+偏移 0x003967 (   14695): def validate_iam_statement():
+偏移 0x003985 (   14725):     service_map = {
+偏移 0x003999 (   14745):         "cloudformation": {
+偏移 0x0039b5 (   14773):             "Actions": {
+偏移 0x0039ce (   14798):                 "createstack": {"Resources": ["stack"]},
+偏移 0x003a07 (   14855):                 "createstackset": {"Resources": None},
+偏移 0x003a3e (   14910):             },
+偏移 0x003a4d (   14925):             "Resources": {
+偏移 0x003a68 (   14952):                 "stack": {
+偏移 0x003a83 (   14979):                     "ARNFormats": [
+偏移 0x003aa7 (   15015):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x003aff (   15103):                     ]
+偏移 0x003b15 (   15125):                 }
+偏移 0x003b27 (   15143):             },
+偏移 0x003b36 (   15158):         },
+偏移 0x003b41 (   15169):         "logs": {
+偏移 0x003b53 (   15187):             "Actions": {
+偏移 0x003b6c (   15212):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x003bac (   15276):             },
+偏移 0x003bbb (   15291):             "Resources": {
+偏移 0x003bd6 (   15318):                 "log-group": {
+偏移 0x003bf5 (   15349):                     "ARNFormats": [
+偏移 0x003c19 (   15385):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x003c6c (   15468):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x003cbe (   15550):                     ]
+偏移 0x003cd4 (   15572):                 }
+偏移 0x003ce6 (   15590):             },
+偏移 0x003cf5 (   15605):         },
+偏移 0x003d00 (   15616):         "ec2": {
+偏移 0x003d11 (   15633):             "Actions": {
+偏移 0x003d2a (   15658):                 "createtags": {"Resources": ["snapshot"]},
+偏移 0x003d65 (   15717):             },
+偏移 0x003d74 (   15732):             "Resources": {
+偏移 0x003d8f (   15759):                 "snapshot": {
+偏移 0x003dad (   15789):                     "ARNFormats": [
+偏移 0x003dd1 (   15825):                         "arn:${Partition}:ec2:*::snapshot/*",
+偏移 0x003e0f (   15887):                     ]
+偏移 0x003e25 (   15909):                 }
+偏移 0x003e37 (   15927):             },
+偏移 0x003e46 (   15942):         },
+偏移 0x003e51 (   15953):     }
+偏移 0x003e58 (   15960):     parameters = {"MyParameter"}
+偏移 0x003e7a (   15994):     def ensure_list(v):
+偏移 0x003e92 (   16018):         return v if isinstance(v, list) else [v]
+偏移 0x003ec4 (   16068):     def is_function(v):
+偏移 0x003edc (   16092):         if isinstance(v, dict) and len(v) == 1:
+偏移 0x003f0c (   16140):             k = next(iter(v))
+偏移 0x003f2a (   16170):             return k, v[k]
+偏移 0x003f45 (   16197):         return None, None
+偏移 0x003f60 (   16224):     class _Arn:
+偏移 0x003f70 (   16240):         def __init__(self, value):
+偏移 0x003f93 (   16275):             self.value = value
+偏移 0x003fb3 (   16307):         def __repr__(self):
+偏移 0x003fcf (   16335):             return self.value
+偏移 0x003fee (   16366):         def _to_regex(self, pattern):
+偏移 0x004014 (   16404):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x004053 (   16467):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x00408f (   16527):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x0040cc (   16588):             return "^" + pattern + "$"
+偏移 0x0040f4 (   16628):         def __eq__(self, other):
+偏移 0x004115 (   16661):             if not isinstance(other, _Arn):
+偏移 0x004141 (   16705):                 return False
+偏移 0x00415e (   16734):             regex = self._to_regex(self.value)
+偏移 0x00418d (   16781):             return re.match(regex, other.value) is not None
+偏移 0x0041ca (   16842):     # Read input from stdin
+偏移 0x0041e6 (   16870):     input_data = sys.stdin.read().strip()
+偏移 0x004210 (   16912):     
+偏移 0x004215 (   16917):     if not input_data:
+偏移 0x00422c (   16940):         print(json.dumps([]))
+偏移 0x00424a (   16970):         return
+偏移 0x00425a (   16986):     try:
+偏移 0x004263 (   16995):         instance = json.loads(input_data)
+偏移 0x00428d (   17037):     except json.JSONDecodeError:
+偏移 0x0042ae (   17070):         print(json.dumps([{"message": "input is not valid JSON", "path": []}]))
+偏移 0x0042fe (   17150):         return
+偏移 0x00430e (   17166):     if not isinstance(instance, dict):
+偏移 0x004335 (   17205):         print(json.dumps([]))
+偏移 0x004353 (   17235):         return
+偏移 0x004363 (   17251):     using_fn_arns = False
+偏移 0x00437d (   17277):     all_resources = set()
+偏移 0x004398 (   17304):     for key in ["Resource", "NotResource"]:
+偏移 0x0043c4 (   17348):         if key not in instance:
+偏移 0x0043e4 (   17380):             continue
+偏移 0x0043fa (   17402):         resources = ensure_list(instance[key])
+偏移 0x00442a (   17450):         for resource in resources:
+偏移 0x00444d (   17485):             if not isinstance(resource, str):
+偏移 0x00447b (   17531):                 k, v = is_function(resource)
+偏移 0x0044a8 (   17576):                 if k is None:
+偏移 0x0044c6 (   17606):                     continue
+偏移 0x0044e3 (   17635):                 if k == "Ref" and isinstance(v, str):
+偏移 0x004519 (   17689):                     if v in parameters:
+偏移 0x004541 (   17729):                         print(json.dumps([]))
+偏移 0x00456f (   17775):                         return
+偏移 0x00458e (   17806):                 using_fn_arns = True
+偏移 0x0045b3 (   17843):                 continue
+偏移 0x0045cd (   17869):             if resource == "*":
+偏移 0x0045ed (   17901):                 print(json.dumps([]))
+偏移 0x004613 (   17939):                 return
+偏移 0x00462b (   17963):             all_resources.add(resource)
+偏移 0x004654 (   18004):     all_resource_arns = [_Arn(a) for a in all_resources]
+偏移 0x00468d (   18061):     errors = []
+偏移 0x00469e (   18078):     for action in ensure_list(instance.get("Action", []))):
+偏移 0x0046da (   18138):         if not isinstance(action, str):
+偏移 0x004702 (   18178):             continue
+偏移 0x004717 (   18199):         if any(x in action for x in ["*", "?"]):
+偏移 0x004748 (   18248):             continue
+偏移 0x00475d (   18269):         if ":" not in action:
+偏移 0x00477b (   18299):             continue
+偏移 0x004791 (   18321):         service, permission = action.split(":", 1)
+偏移 0x0047c4 (   18372):         service = service.lower()
+偏移 0x0047e6 (   18406):         permission = permission.lower()
+偏移 0x00480f (   18447):         if service not in service_map:
+偏移 0x004836 (   18486):             continue
+偏移 0x00484c (   18508):         if permission not in service_map[service]["Actions"]:
+偏移 0x00488a (   18570):             continue
+偏移 0x0048a0 (   18592):         resources = service_map[service]["Actions"][permission].get("Resources", None)
+偏移 0x0048f8 (   18680):         if isinstance(resources, (list, str)):
+偏移 0x004927 (   18727):             if using_fn_arns:
+偏移 0x004945 (   18757):                 continue
+偏移 0x00495f (   18783):             resources = ensure_list(resources)
+偏移 0x00498f (   18831):             for resource_name in resources:
+偏移 0x0049bb (   18875):                 arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x004a0f (   18959):                     "ARNFormats", []
+偏移 0x004a34 (   18996):                 )
+偏移 0x004a47 (   19015):                 # Check if at least one resource matches any allowed ARN format
+偏移 0x004a97 (   19095):                 matched = False
+偏移 0x004ab7 (   19127):                 for arn_format in arn_formats:
+偏移 0x004ae6 (   19174):                     arn = _Arn(arn_format)
+偏移 0x004b11 (   19217):                     if any(arn == resource_arn for resource_arn in all_resource_arns):
+偏移 0x004b68 (   19304):                         matched = True
+偏移 0x004b8f (   19343):                         break
+偏移 0x004bae (   19374):                 if not matched and arn_formats:
+偏移 0x004bde (   19422):                     errors.append({
+偏移 0x004c02 (   19458):                         "message": f"action {action} requires at least one resource matching {arn_formats}",
+偏移 0x004c6f (   19567):                         "path": ["Resource"]
+偏移 0x004c9c (   19612):                     })
+偏移 0x004cb4 (   19636):     print(json.dumps(errors))
+偏移 0x004cd3 (   19667): if __name__ == "__main__":
+偏移 0x004cee (   19694):     validate_iam_statement()
+偏移 0x004d24 (   19748): import json
+偏移 0x004d30 (   19760): import re
+偏移 0x004d3a (   19770): import sys
+偏移 0x004d46 (   19782): def main():
+偏移 0x004d52 (   19794):     service_map = {
+偏移 0x004d66 (   19814):         "cloudformation": {
+偏移 0x004d82 (   19842):             "Actions": {
+偏移 0x004d9b (   19867):                 "createstack": {"Resources": ["stack"]},
+偏移 0x004dd4 (   19924):                 "createstackset": {"Resources": None},
+偏移 0x004e0b (   19979):             },
+偏移 0x004e1a (   19994):             "Resources": {
+偏移 0x004e35 (   20021):                 "stack": {
+偏移 0x004e50 (   20048):                     "ARNFormats": [
+偏移 0x004e74 (   20084):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x004ecc (   20172):                     ]
+偏移 0x004ee2 (   20194):                 }
+偏移 0x004ef4 (   20212):             },
+偏移 0x004f03 (   20227):         },
+偏移 0x004f0e (   20238):         "logs": {
+偏移 0x004f20 (   20256):             "Actions": {
+偏移 0x004f39 (   20281):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x004f79 (   20345):             },
+偏移 0x004f88 (   20360):             "Resources": {
+偏移 0x004fa3 (   20387):                 "log-group": {
+偏移 0x004fc2 (   20418):                     "ARNFormats": [
+偏移 0x004fe6 (   20454):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x005039 (   20537):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x00508b (   20619):                     ]
+偏移 0x0050a1 (   20641):                 }
+偏移 0x0050b3 (   20659):             },
+偏移 0x0050c2 (   20674):         },
+偏移 0x0050cd (   20685):     }
+偏移 0x0050d4 (   20692):     parameters = {"MyParameter"}
+偏移 0x0050f6 (   20726):     def ensure_list(v):
+偏移 0x00510e (   20750):         return v if isinstance(v, list) else [v]
+偏移 0x005140 (   20800):     def is_function(v):
+偏移 0x005158 (   20824):         if isinstance(v, dict) and len(v) == 1:
+偏移 0x005188 (   20872):             k = next(iter(v))
+偏移 0x0051a6 (   20902):             return k, v[k]
+偏移 0x0051c1 (   20929):         return None, None
+偏移 0x0051dc (   20956):     class _Arn:
+偏移 0x0051ec (   20972):         def __init__(self, value):
+偏移 0x00520f (   21007):             self.value = value
+偏移 0x00522f (   21039):         def __repr__(self):
+偏移 0x00524b (   21067):             return self.value
+偏移 0x00526a (   21098):         def _to_regex(self, pattern):
+偏移 0x005290 (   21136):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x0052cf (   21199):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x00530b (   21259):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x005348 (   21320):             return "^" + pattern + "$"
+偏移 0x005370 (   21360):         def __eq__(self, other):
+偏移 0x005391 (   21393):             if not isinstance(other, _Arn):
+偏移 0x0053bd (   21437):                 return False
+偏移 0x0053da (   21466):             regex = self._to_regex(self.value)
+偏移 0x005409 (   21513):             return re.match(regex, other.value) is not None
+偏移 0x005446 (   21574):     try:
+偏移 0x00544f (   21583):         test_input = sys.stdin.read().strip()
+偏移 0x00547d (   21629):         if not test_input:
+偏移 0x005498 (   21656):             print([])
+偏移 0x0054ae (   21678):             return
+偏移 0x0054c2 (   21698):         instance = json.loads(test_input)
+偏移 0x0054ec (   21740):     except json.JSONDecodeError:
+偏移 0x00550d (   21773):         print([{"message": "input is not valid JSON", "path": []}])
+偏移 0x005551 (   21841):         return
+偏移 0x005561 (   21857):     if not isinstance(instance, dict):
+偏移 0x005588 (   21896):         print([])
+偏移 0x00559a (   21914):         return
+偏移 0x0055aa (   21930):     using_fn_arns = False
+偏移 0x0055c4 (   21956):     all_resources = set()
+偏移 0x0055df (   21983):     for key in ["Resource", "NotResource"]:
+偏移 0x00560b (   22027):         if key not in instance:
+偏移 0x00562b (   22059):             continue
+偏移 0x005641 (   22081):         resources = ensure_list(instance[key])
+偏移 0x005671 (   22129):         for resource in resources:
+偏移 0x005694 (   22164):             if not isinstance(resource, str):
+偏移 0x0056c2 (   22210):                 k, v = is_function(resource)
+偏移 0x0056ef (   22255):                 if k is None:
+偏移 0x00570d (   22285):                     continue
+偏移 0x00572a (   22314):                 if k == "Ref" and isinstance(v, str):
+偏移 0x005760 (   22368):                     if v in parameters:
+偏移 0x005788 (   22408):                         print([])
+偏移 0x0057aa (   22442):                         return
+偏移 0x0057c9 (   22473):                 using_fn_arns = True
+偏移 0x0057ee (   22510):                 continue
+偏移 0x005808 (   22536):             if resource == "*":
+偏移 0x005828 (   22568):                 print([])
+偏移 0x005842 (   22594):                 return
+偏移 0x00585a (   22618):             all_resources.add(resource)
+偏移 0x005883 (   22659):     all_resource_arns = [_Arn(a) for a in all_resources]
+偏移 0x0058bc (   22716):     errors = []
+偏移 0x0058cd (   22733):     for action in ensure_list(instance.get("Action", [])):
+偏移 0x005908 (   22792):         if not isinstance(action, str):
+偏移 0x005930 (   22832):             continue
+偏移 0x005945 (   22853):         if any(x in action for x in ["*", "?"]):
+偏移 0x005976 (   22902):             continue
+偏移 0x00598b (   22923):         if ":" not in action:
+偏移 0x0059a9 (   22953):             continue
+偏移 0x0059bf (   22975):         service, permission = action.split(":", 1)
+偏移 0x0059f2 (   23026):         service = service.lower()
+偏移 0x005a14 (   23060):         permission = permission.lower()
+偏移 0x005a3d (   23101):         if service not in service_map:
+偏移 0x005a64 (   23140):             continue
+偏移 0x005a7a (   23162):         if permission not in service_map[service]["Actions"]:
+偏移 0x005ab8 (   23224):             continue
+偏移 0x005ace (   23246):         resources = service_map[service]["Actions"][permission].get("Resources", None)
+偏移 0x005b26 (   23334):         if isinstance(resources, (list, str)):
+偏移 0x005b55 (   23381):             if using_fn_arns:
+偏移 0x005b73 (   23411):                 continue
+偏移 0x005b8d (   23437):             resources = ensure_list(resources)
+偏移 0x005bbc (   23484):             matched = False
+偏移 0x005bd9 (   23513):             for resource_name in resources:
+偏移 0x005c05 (   23557):                 arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x005c59 (   23641):                     "ARNFormats", []
+偏移 0x005c7e (   23678):                 )
+偏移 0x005c91 (   23697):                 for arn_format in arn_formats:
+偏移 0x005cc0 (   23744):                     arn = _Arn(arn_format)
+偏移 0x005ceb (   23787):                     if arn in all_resource_arns:
+偏移 0x005d1c (   23836):                         matched = True
+偏移 0x005d43 (   23875):                         break
+偏移 0x005d61 (   23905):                 
+偏移 0x005d72 (   23922):                 if matched:
+偏移 0x005d8e (   23950):                     break
+偏移 0x005da9 (   23977):             if not matched and arn_formats:
+偏移 0x005dd5 (   24021):                 errors.append(
+偏移 0x005df4 (   24052):                     {
+偏移 0x005e0a (   24074):                         "message": f"action {action!r} requires a resource matching one of {arn_formats!r}",
+偏移 0x005e77 (   24183):                         "path": ["Resource"],
+偏移 0x005ea5 (   24229):                     }
+偏移 0x005ebb (   24251):                 )
+偏移 0x005ecd (   24269):         else:
+偏移 0x005edb (   24283):             continue
+偏移 0x005ef1 (   24305):     print(json.dumps(errors, indent=2))
+偏移 0x005f1a (   24346): if __name__ == "__main__":
+偏移 0x005f35 (   24373):     main()
+偏移 0x005f59 (   24409): import json
+偏移 0x005f65 (   24421): import re
+偏移 0x005f71 (   24433): def validate_iam_statement(test_input):
+偏移 0x005f99 (   24473):     """
+偏移 0x005fa1 (   24481):     Validates IAM Statement according to the specified requirements.
+偏移 0x005fe6 (   24550):     Returns a list of validation errors or empty list if valid.
+偏移 0x006026 (   24614):     """
+偏移 0x00602e (   24622):     service_map = {
+偏移 0x006042 (   24642):         "cloudformation": {
+偏移 0x00605e (   24670):             "Actions": {
+偏移 0x006077 (   24695):                 "createstack": {"Resources": ["stack"]},
+偏移 0x0060b0 (   24752):                 "createstackset": {"Resources": None},
+偏移 0x0060e7 (   24807):             },
+偏移 0x0060f6 (   24822):             "Resources": {
+偏移 0x006111 (   24849):                 "stack": {
+偏移 0x00612c (   24876):                     "ARNFormats": [
+偏移 0x006150 (   24912):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x0061a8 (   25000):                     ]
+偏移 0x0061be (   25022):                 }
+偏移 0x0061d0 (   25040):             },
+偏移 0x0061df (   25055):         },
+偏移 0x0061ea (   25066):         "logs": {
+偏移 0x0061fc (   25084):             "Actions": {
+偏移 0x006215 (   25109):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x006255 (   25173):             },
+偏移 0x006264 (   25188):             "Resources": {
+偏移 0x00627f (   25215):                 "log-group": {
+偏移 0x00629e (   25246):                     "ARNFormats": [
+偏移 0x0062c2 (   25282):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x006315 (   25365):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x006367 (   25447):                     ]
+偏移 0x00637d (   25469):                 }
+偏移 0x00638f (   25487):             },
+偏移 0x00639e (   25502):         },
+偏移 0x0063a9 (   25513):     }
+偏移 0x0063b0 (   25520):     parameters = {"MyParameter"}
+偏移 0x0063d2 (   25554):     def ensure_list(value):
+偏移 0x0063ee (   25582):         return value if isinstance(value, list) else [value]
+偏移 0x00642c (   25644):     def is_function(value):
+偏移 0x006448 (   25672):         if isinstance(value, dict) and len(value) == 1:
+偏移 0x006480 (   25728):             key = next(iter(value))
+偏移 0x0064a4 (   25764):             return key, value[key]
+偏移 0x0064c7 (   25799):         return None, None
+偏移 0x0064e2 (   25826):     class ARN:
+偏移 0x0064f1 (   25841):         def __init__(self, value):
+偏移 0x006514 (   25876):             self.value = value
+偏移 0x006534 (   25908):         def _to_regex(self, pattern):
+偏移 0x00655a (   25946):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x006599 (   26009):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x0065d5 (   26069):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x006612 (   26130):             return "^" + pattern + "$"
+偏移 0x00663a (   26170):         def __eq__(self, other):
+偏移 0x00665b (   26203):             if not isinstance(other, ARN):
+偏移 0x006686 (   26246):                 return False
+偏移 0x0066a3 (   26275):             regex = self._to_regex(self.value)
+偏移 0x0066d2 (   26322):             return re.match(regex, other.value) is not None
+偏移 0x00670f (   26383):     # Parse input
+偏移 0x006721 (   26401):     if isinstance(test_input, str):
+偏移 0x006745 (   26437):         test_input = test_input.strip()
+偏移 0x00676d (   26477):         if not test_input:
+偏移 0x006788 (   26504):             return []
+偏移 0x00679e (   26526):         try:
+偏移 0x0067ab (   26539):             instance = json.loads(test_input)
+偏移 0x0067d9 (   26585):         except json.JSONDecodeError:
+偏移 0x0067fe (   26622):             return [{"message": "Invalid JSON input", "path": []}]
+偏移 0x006841 (   26689):     else:
+偏移 0x00684b (   26699):         instance = test_input
+偏移 0x00686a (   26730):     if not isinstance(instance, dict):
+偏移 0x006891 (   26769):         return []
+偏移 0x0068a4 (   26788):     using_fn_arns = False
+偏移 0x0068be (   26814):     all_resources = set()
+偏移 0x0068d9 (   26841):     # Process Resources and NotResources
+偏移 0x006902 (   26882):     for key in ["Resource", "NotResource"]:
+偏移 0x00692e (   26926):         if key not in instance:
+偏移 0x00694e (   26958):             continue
+偏移 0x006964 (   26980):         resources = ensure_list(instance[key])
+偏移 0x006994 (   27028):         for resource in resources:
+偏移 0x0069b7 (   27063):             if not isinstance(resource, str):
+偏移 0x0069e5 (   27109):                 fn_key, fn_value = is_function(resource)
+偏移 0x006a1e (   27166):                 if fn_key is None:
+偏移 0x006a41 (   27201):                     continue
+偏移 0x006a5e (   27230):                 if fn_key == "Ref" and isinstance(fn_value, str):
+偏移 0x006aa0 (   27296):                     if fn_value in parameters:
+偏移 0x006acf (   27343):                         return []
+偏移 0x006af1 (   27377):                 using_fn_arns = True
+偏移 0x006b16 (   27414):                 continue
+偏移 0x006b30 (   27440):             if resource == "*":
+偏移 0x006b50 (   27472):                 return []
+偏移 0x006b6b (   27499):             all_resources.add(resource)
+偏移 0x006b94 (   27540):     all_resource_arns = [ARN(a) for a in all_resources]
+偏移 0x006bcc (   27596):     errors = []
+偏移 0x006bdd (   27613):     # Process Actions
+偏移 0x006bf3 (   27635):     for action in ensure_list(instance.get("Action", [])):
+偏移 0x006c2e (   27694):         if not isinstance(action, str):
+偏移 0x006c56 (   27734):             continue
+偏移 0x006c6b (   27755):         if any(x in action for x in ["*", "?"]):
+偏移 0x006c9c (   27804):             continue
+偏移 0x006cb1 (   27825):         if ":" not in action:
+偏移 0x006ccf (   27855):             continue
+偏移 0x006ce5 (   27877):         service, permission = action.split(":", 1)
+偏移 0x006d18 (   27928):         service = service.lower()
+偏移 0x006d3a (   27962):         permission = permission.lower()
+偏移 0x006d63 (   28003):         if service not in service_map:
+偏移 0x006d8a (   28042):             continue
+偏移 0x006da0 (   28064):         if permission not in service_map[service]["Actions"]:
+偏移 0x006dde (   28126):             continue
+偏移 0x006df4 (   28148):         required_resources = service_map[service]["Actions"][permission].get("Resources")
+偏移 0x006e4f (   28239):         if isinstance(required_resources, (list, str)):
+偏移 0x006e87 (   28295):             if using_fn_arns:
+偏移 0x006ea5 (   28325):                 continue
+偏移 0x006ebf (   28351):             required_resources = ensure_list(required_resources)
+偏移 0x006f00 (   28416):             found_valid_resource = False
+偏移 0x006f2a (   28458):             for resource_name in required_resources:
+偏移 0x006f5f (   28511):                 arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x006fb3 (   28595):                     "ARNFormats", []
+偏移 0x006fd8 (   28632):                 )
+偏移 0x006feb (   28651):                 for arn_format in arn_formats:
+偏移 0x00701a (   28698):                     required_arn = ARN(arn_format)
+偏移 0x00704d (   28749):                     for resource_arn in all_resource_arns:
+偏移 0x007088 (   28808):                         if required_arn == resource_arn:
+偏移 0x0070c1 (   28865):                             found_valid_resource = True
+偏移 0x0070f9 (   28921):                             break
+偏移 0x00711b (   28955):                     if found_valid_resource:
+偏移 0x007148 (   29000):                         break
+偏移 0x007167 (   29031):             if not found_valid_resource and arn_formats:
+偏移 0x0071a0 (   29088):                 errors.append({
+偏移 0x0071c0 (   29120):                     "message": f"Action {action} requires at least one resource matching {arn_formats}",
+偏移 0x007229 (   29225):                     "path": ["Resource"]
+偏移 0x007252 (   29266):                 })
+偏移 0x007266 (   29286):     return errors
+偏移 0x00727a (   29306): if __name__ == "__main__":
+偏移 0x007295 (   29333):     print("Enter IAM Statement JSON to validate:")
+偏移 0x0072c8 (   29384):     user_input = input().strip()
+偏移 0x0072e9 (   29417):     validation_errors = validate_iam_statement(user_input)
+偏移 0x007324 (   29476):     
+偏移 0x007329 (   29481):     if validation_errors:
+偏移 0x007343 (   29507):         print("Validation Errors:")
+偏移 0x007367 (   29543):         for error in validation_errors:
+偏移 0x00738f (   29583):             print(f"- {error['message']}")
+偏移 0x0073ba (   29626):     else:
+偏移 0x0073c4 (   29636):         print("Validation passed - no errors found")
+偏移 0x007412 (   29714): import json
+偏移 0x00741e (   29726): import re
+偏移 0x007428 (   29736): import sys
+偏移 0x007434 (   29748): def validate_iam_statement():
+偏移 0x007452 (   29778):     service_map = {
+偏移 0x007466 (   29798):         "cloudformation": {
+偏移 0x007482 (   29826):             "Actions": {
+偏移 0x00749b (   29851):                 "createstack": {"Resources": ["stack"]},
+偏移 0x0074d4 (   29908):                 "createstackset": {"Resources": None},
+偏移 0x00750b (   29963):             },
+偏移 0x00751a (   29978):             "Resources": {
+偏移 0x007535 (   30005):                 "stack": {
+偏移 0x007550 (   30032):                     "ARNFormats": [
+偏移 0x007574 (   30068):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x0075cc (   30156):                     ]
+偏移 0x0075e2 (   30178):                 }
+偏移 0x0075f4 (   30196):             },
+偏移 0x007603 (   30211):         },
+偏移 0x00760e (   30222):         "logs": {
+偏移 0x007620 (   30240):             "Actions": {
+偏移 0x007639 (   30265):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x007679 (   30329):             },
+偏移 0x007688 (   30344):             "Resources": {
+偏移 0x0076a3 (   30371):                 "log-group": {
+偏移 0x0076c2 (   30402):                     "ARNFormats": [
+偏移 0x0076e6 (   30438):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x007739 (   30521):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x00778b (   30603):                     ]
+偏移 0x0077a1 (   30625):                 }
+偏移 0x0077b3 (   30643):             },
+偏移 0x0077c2 (   30658):         },
+偏移 0x0077cd (   30669):         "ec2": {
+偏移 0x0077de (   30686):             "Actions": {
+偏移 0x0077f7 (   30711):                 "createtags": {"Resources": ["snapshot"]},
+偏移 0x007832 (   30770):             },
+偏移 0x007841 (   30785):             "Resources": {
+偏移 0x00785c (   30812):                 "snapshot": {
+偏移 0x00787a (   30842):                     "ARNFormats": [
+偏移 0x00789e (   30878):                         "arn:${Partition}:ec2:*::snapshot/*",
+偏移 0x0078dc (   30940):                     ]
+偏移 0x0078f2 (   30962):                 }
+偏移 0x007904 (   30980):             },
+偏移 0x007913 (   30995):         },
+偏移 0x00791e (   31006):     }
+偏移 0x007925 (   31013):     parameters = {"MyParameter"}
+偏移 0x007947 (   31047):     def ensure_list(v):
+偏移 0x00795f (   31071):         return v if isinstance(v, list) else [v]
+偏移 0x007991 (   31121):     def is_function(v):
+偏移 0x0079a9 (   31145):         if isinstance(v, dict) and len(v) == 1:
+偏移 0x0079d9 (   31193):             k = next(iter(v))
+偏移 0x0079f7 (   31223):             return k, v[k]
+偏移 0x007a12 (   31250):         return None, None
+偏移 0x007a2d (   31277):     class _Arn:
+偏移 0x007a3d (   31293):         def __init__(self, value):
+偏移 0x007a60 (   31328):             self.value = value
+偏移 0x007a80 (   31360):         def __repr__(self):
+偏移 0x007a9c (   31388):             return self.value
+偏移 0x007abb (   31419):         def _to_regex(self, pattern):
+偏移 0x007ae1 (   31457):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x007b20 (   31520):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x007b5c (   31580):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x007b99 (   31641):             return "^" + pattern + "$"
+偏移 0x007bc1 (   31681):         def __eq__(self, other):
+偏移 0x007be2 (   31714):             if not isinstance(other, _Arn):
+偏移 0x007c0e (   31758):                 return False
+偏移 0x007c2b (   31787):             regex = self._to_regex(self.value)
+偏移 0x007c5a (   31834):             return re.match(regex, other.value) is not None
+偏移 0x007c97 (   31895):     try:
+偏移 0x007ca0 (   31904):         input_data = sys.stdin.read().strip()
+偏移 0x007cce (   31950):         if not input_data:
+偏移 0x007ce9 (   31977):             print(json.dumps([]))
+偏移 0x007d0b (   32011):             return
+偏移 0x007d1e (   32030):         
+偏移 0x007d27 (   32039):         instance = json.loads(input_data)
+偏移 0x007d51 (   32081):     except json.JSONDecodeError:
+偏移 0x007d72 (   32114):         print(json.dumps([{"message": "input is not valid JSON", "path": []}]))
+偏移 0x007dc2 (   32194):         return
+偏移 0x007dd2 (   32210):     if not isinstance(instance, dict):
+偏移 0x007df9 (   32249):         print(json.dumps([]))
+偏移 0x007e17 (   32279):         return
+偏移 0x007e27 (   32295):     using_fn_arns = False
+偏移 0x007e41 (   32321):     all_resources = set()
+偏移 0x007e5c (   32348):     for key in ["Resource", "NotResource"]:
+偏移 0x007e88 (   32392):         if key not in instance:
+偏移 0x007ea8 (   32424):             continue
+偏移 0x007ebe (   32446):         resources = ensure_list(instance[key])
+偏移 0x007eee (   32494):         for resource in resources:
+偏移 0x007f11 (   32529):             if not isinstance(resource, str):
+偏移 0x007f3f (   32575):                 k, v = is_function(resource)
+偏移 0x007f6c (   32620):                 if k is None:
+偏移 0x007f8a (   32650):                     continue
+偏移 0x007fa7 (   32679):                 if k == "Ref" and isinstance(v, str):
+偏移 0x007fdd (   32733):                     if v in parameters:
+偏移 0x008005 (   32773):                         print(json.dumps([]))
+偏移 0x008033 (   32819):                         return
+偏移 0x008052 (   32850):                 using_fn_arns = True
+偏移 0x008077 (   32887):                 continue
+偏移 0x008091 (   32913):             if resource == "*":
+偏移 0x0080b1 (   32945):                 print(json.dumps([]))
+偏移 0x0080d7 (   32983):                 return
+偏移 0x0080ef (   33007):             all_resources.add(resource)
+偏移 0x008118 (   33048):     all_resource_arns = [_Arn(a) for a in all_resources]
+偏移 0x008151 (   33105):     errors = []
+偏移 0x008162 (   33122):     for action in ensure_list(instance.get("Action", [])):
+偏移 0x00819d (   33181):         if not isinstance(action, str):
+偏移 0x0081c5 (   33221):             continue
+偏移 0x0081da (   33242):         if any(x in action for x in ["*", "?"]):
+偏移 0x00820b (   33291):             continue
+偏移 0x008220 (   33312):         if ":" not in action:
+偏移 0x00823e (   33342):             continue
+偏移 0x008254 (   33364):         service, permission = action.split(":", 1)
+偏移 0x008287 (   33415):         service = service.lower()
+偏移 0x0082a9 (   33449):         permission = permission.lower()
+偏移 0x0082d2 (   33490):         if service not in service_map:
+偏移 0x0082f9 (   33529):             continue
+偏移 0x00830f (   33551):         if permission not in service_map[service]["Actions"]:
+偏移 0x00834d (   33613):             continue
+偏移 0x008363 (   33635):         resources = service_map[service]["Actions"][permission].get("Resources", None)
+偏移 0x0083bb (   33723):         if isinstance(resources, (list, str)):
+偏移 0x0083ea (   33770):             if using_fn_arns:
+偏移 0x008408 (   33800):                 continue
+偏移 0x008422 (   33826):             resources = ensure_list(resources)
+偏移 0x008452 (   33874):             for resource_name in resources:
+偏移 0x00847e (   33918):                 arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x0084d2 (   34002):                     "ARNFormats", []
+偏移 0x0084f7 (   34039):                 )
+偏移 0x00850a (   34058):                 matched = False
+偏移 0x00852a (   34090):                 for arn_format in arn_formats:
+偏移 0x008559 (   34137):                     arn = _Arn(arn_format)
+偏移 0x008584 (   34180):                     if any(arn == existing_arn for existing_arn in all_resource_arns):
+偏移 0x0085db (   34267):                         matched = True
+偏移 0x008602 (   34306):                         break
+偏移 0x008621 (   34337):                 if not matched and arn_formats:
+偏移 0x008651 (   34385):                     errors.append({
+偏移 0x008675 (   34421):                         "message": f"action {action} requires at least one resource matching {arn_formats}",
+偏移 0x0086e2 (   34530):                         "path": ["Resource"]
+偏移 0x00870f (   34575):                     })
+偏移 0x008726 (   34598):         else:
+偏移 0x008734 (   34612):             pass
+偏移 0x008746 (   34630):     print(json.dumps(errors))
+偏移 0x008765 (   34661): if __name__ == "__main__":
+偏移 0x008780 (   34688):     validate_iam_statement()
+偏移 0x0087b6 (   34742): import json
+偏移 0x0087c2 (   34754): import re
+偏移 0x0087cc (   34764): import sys
+偏移 0x0087d8 (   34776): def validate_iam_statement():
+偏移 0x0087f6 (   34806):     service_map = {
+偏移 0x00880a (   34826):         "cloudformation": {
+偏移 0x008826 (   34854):             "Actions": {
+偏移 0x00883f (   34879):                 "createstack": {"Resources": ["stack"]},
+偏移 0x008878 (   34936):                 "createstackset": {"Resources": None},
+偏移 0x0088af (   34991):             },
+偏移 0x0088be (   35006):             "Resources": {
+偏移 0x0088d9 (   35033):                 "stack": {
+偏移 0x0088f4 (   35060):                     "ARNFormats": [
+偏移 0x008918 (   35096):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x008970 (   35184):                     ]
+偏移 0x008986 (   35206):                 }
+偏移 0x008998 (   35224):             },
+偏移 0x0089a7 (   35239):         },
+偏移 0x0089b2 (   35250):         "logs": {
+偏移 0x0089c4 (   35268):             "Actions": {
+偏移 0x0089dd (   35293):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x008a1d (   35357):             },
+偏移 0x008a2c (   35372):             "Resources": {
+偏移 0x008a47 (   35399):                 "log-group": {
+偏移 0x008a66 (   35430):                     "ARNFormats": [
+偏移 0x008a8a (   35466):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x008add (   35549):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x008b2f (   35631):                     ]
+偏移 0x008b45 (   35653):                 }
+偏移 0x008b57 (   35671):             },
+偏移 0x008b66 (   35686):         },
+偏移 0x008b71 (   35697):         "ec2": {
+偏移 0x008b82 (   35714):             "Actions": {
+偏移 0x008b9b (   35739):                 "createtags": {"Resources": ["snapshot"]},
+偏移 0x008bd6 (   35798):             },
+偏移 0x008be5 (   35813):             "Resources": {
+偏移 0x008c00 (   35840):                 "snapshot": {
+偏移 0x008c1e (   35870):                     "ARNFormats": [
+偏移 0x008c42 (   35906):                         "arn:${Partition}:ec2:*::snapshot/*",
+偏移 0x008c80 (   35968):                     ]
+偏移 0x008c96 (   35990):                 }
+偏移 0x008ca8 (   36008):             },
+偏移 0x008cb7 (   36023):         },
+偏移 0x008cc2 (   36034):     }
+偏移 0x008cc9 (   36041):     parameters = {"MyParameter"}
+偏移 0x008ceb (   36075):     def ensure_list(v):
+偏移 0x008d03 (   36099):         return v if isinstance(v, list) else [v]
+偏移 0x008d35 (   36149):     def is_function(v):
+偏移 0x008d4d (   36173):         if isinstance(v, dict) and len(v) == 1:
+偏移 0x008d7d (   36221):             k = next(iter(v))
+偏移 0x008d9b (   36251):             return k, v[k]
+偏移 0x008db6 (   36278):         return None, None
+偏移 0x008dd1 (   36305):     class _Arn:
+偏移 0x008de1 (   36321):         def __init__(self, value):
+偏移 0x008e04 (   36356):             self.value = value
+偏移 0x008e24 (   36388):         def __repr__(self):
+偏移 0x008e40 (   36416):             return self.value
+偏移 0x008e5f (   36447):         def _to_regex(self, pattern):
+偏移 0x008e85 (   36485):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x008ec4 (   36548):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x008f00 (   36608):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x008f3d (   36669):             return "^" + pattern + "$"
+偏移 0x008f65 (   36709):         def __eq__(self, other):
+偏移 0x008f86 (   36742):             if not isinstance(other, _Arn):
+偏移 0x008fb2 (   36786):                 return False
+偏移 0x008fcf (   36815):             regex = self._to_regex(self.value)
+偏移 0x008ffe (   36862):             return re.match(regex, other.value) is not None
+偏移 0x00903b (   36923):     # Read input from stdin
+偏移 0x009057 (   36951):     input_data = sys.stdin.read().strip()
+偏移 0x009081 (   36993):     
+偏移 0x009086 (   36998):     if not input_data:
+偏移 0x00909d (   37021):         print(json.dumps([]))
+偏移 0x0090bb (   37051):         return
+偏移 0x0090cb (   37067):     try:
+偏移 0x0090d4 (   37076):         instance = json.loads(input_data)
+偏移 0x0090fe (   37118):     except json.JSONDecodeError:
+偏移 0x00911f (   37151):         print(json.dumps([{"message": "input is not valid JSON", "path": []}]))
+偏移 0x00916f (   37231):         return
+偏移 0x00917f (   37247):     if not isinstance(instance, dict):
+偏移 0x0091a6 (   37286):         print(json.dumps([]))
+偏移 0x0091c4 (   37316):         return
+偏移 0x0091d4 (   37332):     using_fn_arns = False
+偏移 0x0091ee (   37358):     all_resources = set()
+偏移 0x009209 (   37385):     for key in ["Resource", "NotResource"]:
+偏移 0x009235 (   37429):         if key not in instance:
+偏移 0x009255 (   37461):             continue
+偏移 0x00926b (   37483):         resources = ensure_list(instance[key])
+偏移 0x00929b (   37531):         for resource in resources:
+偏移 0x0092be (   37566):             if not isinstance(resource, str):
+偏移 0x0092ec (   37612):                 k, v = is_function(resource)
+偏移 0x009319 (   37657):                 if k is None:
+偏移 0x009337 (   37687):                     continue
+偏移 0x009354 (   37716):                 if k == "Ref" and isinstance(v, str):
+偏移 0x00938a (   37770):                     if v in parameters:
+偏移 0x0093b2 (   37810):                         print(json.dumps([]))
+偏移 0x0093e0 (   37856):                         return
+偏移 0x0093ff (   37887):                 using_fn_arns = True
+偏移 0x009424 (   37924):                 continue
+偏移 0x00943e (   37950):             if resource == "*":
+偏移 0x00945e (   37982):                 print(json.dumps([]))
+偏移 0x009484 (   38020):                 return
+偏移 0x00949c (   38044):             all_resources.add(resource)
+偏移 0x0094c5 (   38085):     all_resource_arns = [_Arn(a) for a in all_resources]
+偏移 0x0094fe (   38142):     errors = []
+偏移 0x00950f (   38159):     for action in ensure_list(instance.get("Action", [])):
+偏移 0x00954a (   38218):         if not isinstance(action, str):
+偏移 0x009572 (   38258):             continue
+偏移 0x009587 (   38279):         if any(x in action for x in ["*", "?"]):
+偏移 0x0095b8 (   38328):             continue
+偏移 0x0095cd (   38349):         if ":" not in action:
+偏移 0x0095eb (   38379):             continue
+偏移 0x009601 (   38401):         service, permission = action.split(":", 1)
+偏移 0x009634 (   38452):         service = service.lower()
+偏移 0x009656 (   38486):         permission = permission.lower()
+偏移 0x00967f (   38527):         if service not in service_map:
+偏移 0x0096a6 (   38566):             continue
+偏移 0x0096bc (   38588):         if permission not in service_map[service]["Actions"]:
+偏移 0x0096fa (   38650):             continue
+偏移 0x009710 (   38672):         resources = service_map[service]["Actions"][permission].get("Resources", None)
+偏移 0x009768 (   38760):         if isinstance(resources, (list, str)):
+偏移 0x009797 (   38807):             if using_fn_arns:
+偏移 0x0097b5 (   38837):                 continue
+偏移 0x0097cf (   38863):             resources = ensure_list(resources)
+偏移 0x0097ff (   38911):             for resource_name in resources:
+偏移 0x00982b (   38955):                 arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x00987f (   39039):                     "ARNFormats", []
+偏移 0x0098a4 (   39076):                 )
+偏移 0x0098b7 (   39095):                 # Check if at least one ARN format matches any resource
+偏移 0x0098ff (   39167):                 matched = False
+偏移 0x00991f (   39199):                 for arn_format in arn_formats:
+偏移 0x00994e (   39246):                     arn = _Arn(arn_format)
+偏移 0x009979 (   39289):                     if any(arn == resource_arn for resource_arn in all_resource_arns):
+偏移 0x0099d0 (   39376):                         matched = True
+偏移 0x0099f7 (   39415):                         break
+偏移 0x009a16 (   39446):                 if not matched and arn_formats:
+偏移 0x009a46 (   39494):                     errors.append(
+偏移 0x009a69 (   39529):                         {
+偏移 0x009a83 (   39555):                             "message": f"action {action!r} requires a resource matching one of {arn_formats!r}",
+偏移 0x009af4 (   39668):                             "path": ["Resource"],
+偏移 0x009b26 (   39718):                         }
+偏移 0x009b40 (   39744):                     )
+偏移 0x009b56 (   39766):         else:
+偏移 0x009b64 (   39780):             pass
+偏移 0x009b76 (   39798):     print(json.dumps(errors))
+偏移 0x009b95 (   39829): if __name__ == "__main__":
+偏移 0x009bb0 (   39856):     validate_iam_statement()
+偏移 0x009bdf (   39903): h'X'
+偏移 0x009be6 (   39910): import json
+偏移 0x009bf2 (   39922): import re
+偏移 0x009bfc (   39932): import sys
+偏移 0x009c08 (   39944): def main():
+偏移 0x009c14 (   39956):     service_map = {
+偏移 0x009c28 (   39976):         "cloudformation": {
+偏移 0x009c44 (   40004):             "Actions": {
+偏移 0x009c5d (   40029):                 "createstack": {"Resources": ["stack"]},
+偏移 0x009c96 (   40086):                 "createstackset": {"Resources": None},
+偏移 0x009ccd (   40141):             },
+偏移 0x009cdc (   40156):             "Resources": {
+偏移 0x009cf7 (   40183):                 "stack": {
+偏移 0x009d12 (   40210):                     "ARNFormats": [
+偏移 0x009d36 (   40246):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x009d8e (   40334):                     ]
+偏移 0x009da4 (   40356):                 }
+偏移 0x009db6 (   40374):             },
+偏移 0x009dc5 (   40389):         },
+偏移 0x009dd0 (   40400):         "logs": {
+偏移 0x009de2 (   40418):             "Actions": {
+偏移 0x009dfb (   40443):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x009e3b (   40507):             },
+偏移 0x009e4a (   40522):             "Resources": {
+偏移 0x009e65 (   40549):                 "log-group": {
+偏移 0x009e84 (   40580):                     "ARNFormats": [
+偏移 0x009ea8 (   40616):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x009efb (   40699):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x009f4d (   40781):                     ]
+偏移 0x009f63 (   40803):                 }
+偏移 0x009f75 (   40821):             },
+偏移 0x009f84 (   40836):         },
+偏移 0x009f8f (   40847):     }
+偏移 0x009f96 (   40854):     parameters = {"MyParameter"}
+偏移 0x009fb8 (   40888):     def ensure_list(v):
+偏移 0x009fd0 (   40912):         return v if isinstance(v, list) else [v]
+偏移 0x00a002 (   40962):     def is_function(v):
+偏移 0x00a01a (   40986):         if isinstance(v, dict) and len(v) == 1:
+偏移 0x00a04a (   41034):             k = next(iter(v))
+偏移 0x00a068 (   41064):             return k, v[k]
+偏移 0x00a083 (   41091):         return None, None
+偏移 0x00a09e (   41118):     class _Arn:
+偏移 0x00a0ae (   41134):         def __init__(self, value):
+偏移 0x00a0d1 (   41169):             self.value = value
+偏移 0x00a0f1 (   41201):         def __repr__(self):
+偏移 0x00a10d (   41229):             return self.value
+偏移 0x00a12c (   41260):         def _to_regex(self, pattern):
+偏移 0x00a152 (   41298):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x00a191 (   41361):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x00a1cd (   41421):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x00a20a (   41482):             return "^" + pattern + "$"
+偏移 0x00a232 (   41522):         def __eq__(self, other):
+偏移 0x00a253 (   41555):             if not isinstance(other, _Arn):
+偏移 0x00a27f (   41599):                 return False
+偏移 0x00a29c (   41628):             regex = self._to_regex(self.value)
+偏移 0x00a2cb (   41675):             return re.match(regex, other.value) is not None
+偏移 0x00a308 (   41736):     try:
+偏移 0x00a311 (   41745):         input_data = sys.stdin.read().strip()
+偏移 0x00a33f (   41791):         if not input_data:
+偏移 0x00a35a (   41818):             print("[]")
+偏移 0x00a372 (   41842):             return
+偏移 0x00a386 (   41862):         instance = json.loads(input_data)
+偏移 0x00a3b0 (   41904):     except json.JSONDecodeError:
+偏移 0x00a3d1 (   41937):         print('[{"message": "input is not valid JSON", "path": []}]')
+偏移 0x00a417 (   42007):         return
+偏移 0x00a427 (   42023):     if not isinstance(instance, dict):
+偏移 0x00a44e (   42062):         print("[]")
+偏移 0x00a462 (   42082):         return
+偏移 0x00a472 (   42098):     using_fn_arns = False
+偏移 0x00a48c (   42124):     all_resources = set()
+偏移 0x00a4a7 (   42151):     for key in ["Resource", "NotResource"]:
+偏移 0x00a4d3 (   42195):         if key not in instance:
+偏移 0x00a4f3 (   42227):             continue
+偏移 0x00a509 (   42249):         resources = ensure_list(instance[key])
+偏移 0x00a539 (   42297):         for resource in resources:
+偏移 0x00a55c (   42332):             if not isinstance(resource, str):
+偏移 0x00a58a (   42378):                 k, v = is_function(resource)
+偏移 0x00a5b7 (   42423):                 if k is None:
+偏移 0x00a5d5 (   42453):                     continue
+偏移 0x00a5f2 (   42482):                 if k == "Ref" and isinstance(v, str):
+偏移 0x00a628 (   42536):                     if v in parameters:
+偏移 0x00a650 (   42576):                         print("[]")
+偏移 0x00a674 (   42612):                         return
+偏移 0x00a693 (   42643):                 using_fn_arns = True
+偏移 0x00a6b8 (   42680):                 continue
+偏移 0x00a6d2 (   42706):             if resource == "*":
+偏移 0x00a6f2 (   42738):                 print("[]")
+偏移 0x00a70e (   42766):                 return
+偏移 0x00a726 (   42790):             all_resources.add(resource)
+偏移 0x00a74f (   42831):     all_resource_arns = [_Arn(a) for a in all_resources]
+偏移 0x00a788 (   42888):     errors = []
+偏移 0x00a799 (   42905):     for action in ensure_list(instance.get("Action", [])):
+偏移 0x00a7d4 (   42964):         if not isinstance(action, str):
+偏移 0x00a7fc (   43004):             continue
+偏移 0x00a811 (   43025):         if any(x in action for x in ["*", "?"]):
+偏移 0x00a842 (   43074):             continue
+偏移 0x00a857 (   43095):         if ":" not in action:
+偏移 0x00a875 (   43125):             continue
+偏移 0x00a88b (   43147):         service, permission = action.split(":", 1)
+偏移 0x00a8be (   43198):         service = service.lower()
+偏移 0x00a8e0 (   43232):         permission = permission.lower()
+偏移 0x00a909 (   43273):         if service not in service_map:
+偏移 0x00a930 (   43312):             continue
+偏移 0x00a946 (   43334):         if permission not in service_map[service]["Actions"]:
+偏移 0x00a984 (   43396):             continue
+偏移 0x00a99a (   43418):         resources = service_map[service]["Actions"][permission].get("Resources", None)
+偏移 0x00a9f2 (   43506):         if isinstance(resources, (list, str)):
+偏移 0x00aa21 (   43553):             if using_fn_arns:
+偏移 0x00aa3f (   43583):                 continue
+偏移 0x00aa59 (   43609):             resources = ensure_list(resources)
+偏移 0x00aa88 (   43656):             found_match = False
+偏移 0x00aaa9 (   43689):             for resource_name in resources:
+偏移 0x00aad5 (   43733):                 arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x00ab29 (   43817):                     "ARNFormats", []
+偏移 0x00ab4e (   43854):                 )
+偏移 0x00ab61 (   43873):                 for arn_format in arn_formats:
+偏移 0x00ab90 (   43920):                     arn = _Arn(arn_format)
+偏移 0x00abbb (   43963):                     if arn in all_resource_arns:
+偏移 0x00abec (   44012):                         found_match = True
+偏移 0x00ac17 (   44055):                         break
+偏移 0x00ac35 (   44085):                 
+偏移 0x00ac46 (   44102):                 if found_match:
+偏移 0x00ac66 (   44134):                     break
+偏移 0x00ac81 (   44161):             if not found_match and arn_formats:
+偏移 0x00acb1 (   44209):                 errors.append(
+偏移 0x00acd0 (   44240):                     {
+偏移 0x00ace6 (   44262):                         "message": f"action {action!r} requires a resource matching one of {arn_formats!r}",
+偏移 0x00ad53 (   44371):                         "path": ["Resource"],
+偏移 0x00ad81 (   44417):                     }
+偏移 0x00ad97 (   44439):                 )
+偏移 0x00ada9 (   44457):         else:
+偏移 0x00adb7 (   44471):             pass
+偏移 0x00adc9 (   44489):     print(json.dumps(errors))
+偏移 0x00ade8 (   44520): if __name__ == "__main__":
+偏移 0x00ae03 (   44547):     main()
+偏移 0x00ae20 (   44576): h'XW
+偏移 0x00ae27 (   44583): import json
+偏移 0x00ae33 (   44595): import re
+偏移 0x00ae3d (   44605): import sys
+偏移 0x00ae4a (   44618): def validate_iam_statement(test_input):
+偏移 0x00ae72 (   44658):     """
+偏移 0x00ae7a (   44666):     Validates IAM Statement according to the specified requirements.
+偏移 0x00aebf (   44735):     Returns a list of validation errors or empty list if validation passes.
+偏移 0x00af0b (   44811):     """
+偏移 0x00af13 (   44819):     service_map = {
+偏移 0x00af27 (   44839):         "cloudformation": {
+偏移 0x00af43 (   44867):             "Actions": {
+偏移 0x00af5c (   44892):                 "createstack": {"Resources": ["stack"]},
+偏移 0x00af95 (   44949):                 "createstackset": {"Resources": None},
+偏移 0x00afcc (   45004):             },
+偏移 0x00afdb (   45019):             "Resources": {
+偏移 0x00aff6 (   45046):                 "stack": {
+偏移 0x00b011 (   45073):                     "ARNFormats": [
+偏移 0x00b035 (   45109):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x00b08d (   45197):                     ]
+偏移 0x00b0a3 (   45219):                 }
+偏移 0x00b0b5 (   45237):             },
+偏移 0x00b0c4 (   45252):         },
+偏移 0x00b0cf (   45263):         "logs": {
+偏移 0x00b0e1 (   45281):             "Actions": {
+偏移 0x00b0fa (   45306):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x00b13a (   45370):             },
+偏移 0x00b149 (   45385):             "Resources": {
+偏移 0x00b164 (   45412):                 "log-group": {
+偏移 0x00b183 (   45443):                     "ARNFormats": [
+偏移 0x00b1a7 (   45479):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x00b1fa (   45562):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x00b24c (   45644):                     ]
+偏移 0x00b262 (   45666):                 }
+偏移 0x00b274 (   45684):             },
+偏移 0x00b283 (   45699):         },
+偏移 0x00b28e (   45710):     }
+偏移 0x00b295 (   45717):     parameters = {"MyParameter"}
+偏移 0x00b2b7 (   45751):     def ensure_list(value):
+偏移 0x00b2d3 (   45779):         return value if isinstance(value, list) else [value]
+偏移 0x00b311 (   45841):     def is_function(value):
+偏移 0x00b32d (   45869):         if isinstance(value, dict) and len(value) == 1:
+偏移 0x00b365 (   45925):             key = next(iter(value))
+偏移 0x00b389 (   45961):             return key, value[key]
+偏移 0x00b3ac (   45996):         return None, None
+偏移 0x00b3c7 (   46023):     class Arn:
+偏移 0x00b3d6 (   46038):         def __init__(self, value):
+偏移 0x00b3f9 (   46073):             self.value = value
+偏移 0x00b419 (   46105):         def _to_regex(self, pattern):
+偏移 0x00b43f (   46143):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x00b47e (   46206):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x00b4ba (   46266):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x00b4f7 (   46327):             return "^" + pattern + "$"
+偏移 0x00b51f (   46367):         def __eq__(self, other):
+偏移 0x00b540 (   46400):             if not isinstance(other, Arn):
+偏移 0x00b56b (   46443):                 return False
+偏移 0x00b588 (   46472):             regex = self._to_regex(self.value)
+偏移 0x00b5b7 (   46519):             return re.match(regex, other.value) is not None
+偏移 0x00b5f4 (   46580):     # Parse input
+偏移 0x00b606 (   46598):     if isinstance(test_input, str):
+偏移 0x00b62a (   46634):         test_input = test_input.strip()
+偏移 0x00b652 (   46674):         if not test_input:
+偏移 0x00b66d (   46701):             return []
+偏移 0x00b683 (   46723):         try:
+偏移 0x00b690 (   46736):             instance = json.loads(test_input)
+偏移 0x00b6be (   46782):         except json.JSONDecodeError:
+偏移 0x00b6e3 (   46819):             return [{"message": "Invalid JSON input", "path": []}]
+偏移 0x00b726 (   46886):     else:
+偏移 0x00b730 (   46896):         instance = test_input
+偏移 0x00b74f (   46927):     if not isinstance(instance, dict):
+偏移 0x00b776 (   46966):         return []
+偏移 0x00b789 (   46985):     using_fn_arns = False
+偏移 0x00b7a3 (   47011):     all_resources = set()
+偏移 0x00b7be (   47038):     # Process Resources and NotResources
+偏移 0x00b7e7 (   47079):     for key in ["Resource", "NotResource"]:
+偏移 0x00b813 (   47123):         if key not in instance:
+偏移 0x00b833 (   47155):             continue
+偏移 0x00b849 (   47177):         resources = ensure_list(instance[key])
+偏移 0x00b879 (   47225):         for resource in resources:
+偏移 0x00b89c (   47260):             if not isinstance(resource, str):
+偏移 0x00b8ca (   47306):                 fn_key, fn_value = is_function(resource)
+偏移 0x00b903 (   47363):                 if fn_key is None:
+偏移 0x00b926 (   47398):                     continue
+偏移 0x00b943 (   47427):                 if fn_key == "Ref" and isinstance(fn_value, str):
+偏移 0x00b985 (   47493):                     if fn_value in parameters:
+偏移 0x00b9b4 (   47540):                         return []
+偏移 0x00b9d6 (   47574):                 using_fn_arns = True
+偏移 0x00b9fb (   47611):                 continue
+偏移 0x00ba15 (   47637):             if resource == "*":
+偏移 0x00ba35 (   47669):                 return []
+偏移 0x00ba50 (   47696):             all_resources.add(resource)
+偏移 0x00ba79 (   47737):     all_resource_arns = [Arn(a) for a in all_resources]
+偏移 0x00bab1 (   47793):     errors = []
+偏移 0x00bac2 (   47810):     # Process Actions
+偏移 0x00bad8 (   47832):     for action in ensure_list(instance.get("Action", [])):
+偏移 0x00bb13 (   47891):         if not isinstance(action, str):
+偏移 0x00bb3b (   47931):             continue
+偏移 0x00bb50 (   47952):         if any(wildcard in action for wildcard in ["*", "?"]):
+偏移 0x00bb8f (   48015):             continue
+偏移 0x00bba4 (   48036):         if ":" not in action:
+偏移 0x00bbc2 (   48066):             continue
+偏移 0x00bbd8 (   48088):         service, permission = action.split(":", 1)
+偏移 0x00bc0b (   48139):         service = service.lower()
+偏移 0x00bc2d (   48173):         permission = permission.lower()
+偏移 0x00bc56 (   48214):         if service not in service_map:
+偏移 0x00bc7d (   48253):             continue
+偏移 0x00bc92 (   48274):         if permission not in service_map[service]["Actions"]:
+偏移 0x00bcd0 (   48336):             continue
+偏移 0x00bce6 (   48358):         required_resources = service_map[service]["Actions"][permission].get("Resources")
+偏移 0x00bd41 (   48449):         if isinstance(required_resources, (list, str)):
+偏移 0x00bd79 (   48505):             if using_fn_arns:
+偏移 0x00bd97 (   48535):                 continue
+偏移 0x00bdb1 (   48561):             required_resources = ensure_list(required_resources)
+偏移 0x00bdf2 (   48626):             found_valid_resource = False
+偏移 0x00be1c (   48668):             for resource_name in required_resources:
+偏移 0x00be51 (   48721):                 arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x00bea5 (   48805):                     "ARNFormats", []
+偏移 0x00beca (   48842):                 )
+偏移 0x00bedd (   48861):                 for arn_format in arn_formats:
+偏移 0x00bf0c (   48908):                     required_arn = Arn(arn_format)
+偏移 0x00bf3f (   48959):                     for resource_arn in all_resource_arns:
+偏移 0x00bf7a (   49018):                         if required_arn == resource_arn:
+偏移 0x00bfb3 (   49075):                             found_valid_resource = True
+偏移 0x00bfeb (   49131):                             break
+偏移 0x00c00d (   49165):                     if found_valid_resource:
+偏移 0x00c03a (   49210):                         break
+偏移 0x00c059 (   49241):             if not found_valid_resource and arn_formats:
+偏移 0x00c092 (   49298):                 errors.append({
+偏移 0x00c0b2 (   49330):                     "message": f"Action {action} requires at least one resource matching {arn_formats}",
+偏移 0x00c11b (   49435):                     "path": ["Resource"]
+偏移 0x00c144 (   49476):                 })
+偏移 0x00c158 (   49496):     return errors
+偏移 0x00c16c (   49516): if __name__ == "__main__":
+偏移 0x00c187 (   49543):     # Read input from stdin
+偏移 0x00c1a3 (   49571):     input_data = sys.stdin.read().strip()
+偏移 0x00c1cd (   49613):     
+偏移 0x00c1d2 (   49618):     # Validate the IAM statement
+偏移 0x00c1f3 (   49651):     validation_errors = validate_iam_statement(input_data)
+偏移 0x00c22e (   49710):     
+偏移 0x00c233 (   49715):     # Output the results
+偏移 0x00c24c (   49740):     print(json.dumps(validation_errors, indent=2))
+偏移 0x00c298 (   49816): import json
+偏移 0x00c2a4 (   49828): import re
+偏移 0x00c2ae (   49838): import sys
+偏移 0x00c2bb (   49851): def validate_iam_statement(test_input):
+偏移 0x00c2e3 (   49891):     """
+偏移 0x00c2eb (   49899):     Validates IAM Statement according to the specified requirements.
+偏移 0x00c330 (   49968):     Returns list of validation errors or empty list if valid.
+偏移 0x00c36e (   50030):     """
+偏移 0x00c376 (   50038):     service_map = {
+偏移 0x00c38a (   50058):         "cloudformation": {
+偏移 0x00c3a6 (   50086):             "Actions": {
+偏移 0x00c3bf (   50111):                 "createstack": {"Resources": ["stack"]},
+偏移 0x00c3f8 (   50168):                 "createstackset": {"Resources": None},
+偏移 0x00c42f (   50223):             },
+偏移 0x00c43e (   50238):             "Resources": {
+偏移 0x00c459 (   50265):                 "stack": {
+偏移 0x00c474 (   50292):                     "ARNFormats": [
+偏移 0x00c498 (   50328):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x00c4f0 (   50416):                     ]
+偏移 0x00c506 (   50438):                 }
+偏移 0x00c518 (   50456):             },
+偏移 0x00c527 (   50471):         },
+偏移 0x00c532 (   50482):         "logs": {
+偏移 0x00c544 (   50500):             "Actions": {
+偏移 0x00c55d (   50525):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x00c59d (   50589):             },
+偏移 0x00c5ac (   50604):             "Resources": {
+偏移 0x00c5c7 (   50631):                 "log-group": {
+偏移 0x00c5e6 (   50662):                     "ARNFormats": [
+偏移 0x00c60a (   50698):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x00c65d (   50781):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x00c6af (   50863):                     ]
+偏移 0x00c6c5 (   50885):                 }
+偏移 0x00c6d7 (   50903):             },
+偏移 0x00c6e6 (   50918):         },
+偏移 0x00c6f1 (   50929):     }
+偏移 0x00c6f8 (   50936):     parameters = {"MyParameter"}
+偏移 0x00c71a (   50970):     def ensure_list(value):
+偏移 0x00c736 (   50998):         return value if isinstance(value, list) else [value]
+偏移 0x00c774 (   51060):     def is_function(value):
+偏移 0x00c790 (   51088):         if isinstance(value, dict) and len(value) == 1:
+偏移 0x00c7c8 (   51144):             key = next(iter(value))
+偏移 0x00c7ec (   51180):             return key, value[key]
+偏移 0x00c80f (   51215):         return None, None
+偏移 0x00c82a (   51242):     class Arn:
+偏移 0x00c839 (   51257):         def __init__(self, value):
+偏移 0x00c85c (   51292):             self.value = value
+偏移 0x00c87c (   51324):         def __repr__(self):
+偏移 0x00c898 (   51352):             return self.value
+偏移 0x00c8b7 (   51383):         def _to_regex(self, pattern):
+偏移 0x00c8dd (   51421):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x00c91c (   51484):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x00c958 (   51544):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x00c995 (   51605):             return "^" + pattern + "$"
+偏移 0x00c9bd (   51645):         def __eq__(self, other):
+偏移 0x00c9de (   51678):             if not isinstance(other, Arn):
+偏移 0x00ca09 (   51721):                 return False
+偏移 0x00ca26 (   51750):             regex = self._to_regex(self.value)
+偏移 0x00ca55 (   51797):             return re.match(regex, other.value) is not None
+偏移 0x00ca92 (   51858):     # Parse input
+偏移 0x00caa4 (   51876):     if isinstance(test_input, str):
+偏移 0x00cac8 (   51912):         test_input = test_input.strip()
+偏移 0x00caf0 (   51952):         if not test_input:
+偏移 0x00cb0b (   51979):             return []
+偏移 0x00cb21 (   52001):         try:
+偏移 0x00cb2e (   52014):             instance = json.loads(test_input)
+偏移 0x00cb5c (   52060):         except json.JSONDecodeError:
+偏移 0x00cb81 (   52097):             return [{"message": "Invalid JSON input", "path": []}]
+偏移 0x00cbc4 (   52164):     else:
+偏移 0x00cbce (   52174):         instance = test_input
+偏移 0x00cbed (   52205):     if not isinstance(instance, dict):
+偏移 0x00cc14 (   52244):         return []
+偏移 0x00cc27 (   52263):     using_fn_arns = False
+偏移 0x00cc41 (   52289):     all_resources = set()
+偏移 0x00cc5c (   52316):     # Process Resources and NotResources
+偏移 0x00cc85 (   52357):     for key in ["Resource", "NotResource"]:
+偏移 0x00ccb1 (   52401):         if key not in instance:
+偏移 0x00ccd1 (   52433):             continue
+偏移 0x00cce7 (   52455):         resources = ensure_list(instance[key])
+偏移 0x00cd17 (   52503):         for resource in resources:
+偏移 0x00cd3a (   52538):             if not isinstance(resource, str):
+偏移 0x00cd68 (   52584):                 fn_key, fn_value = is_function(resource)
+偏移 0x00cda1 (   52641):                 if fn_key is None:
+偏移 0x00cdc4 (   52676):                     continue
+偏移 0x00cde1 (   52705):                 if fn_key == "Ref" and isinstance(fn_value, str):
+偏移 0x00ce23 (   52771):                     if fn_value in parameters:
+偏移 0x00ce52 (   52818):                         return []
+偏移 0x00ce74 (   52852):                 using_fn_arns = True
+偏移 0x00ce99 (   52889):                 continue
+偏移 0x00ceb3 (   52915):             if resource == "*":
+偏移 0x00ced3 (   52947):                 return []
+偏移 0x00ceee (   52974):             all_resources.add(resource)
+偏移 0x00cf17 (   53015):     all_resource_arns = [Arn(a) for a in all_resources]
+偏移 0x00cf4f (   53071):     errors = []
+偏移 0x00cf60 (   53088):     # Process Actions
+偏移 0x00cf76 (   53110):     for action in ensure_list(instance.get("Action", [])):
+偏移 0x00cfb1 (   53169):         if not isinstance(action, str):
+偏移 0x00cfd9 (   53209):             continue
+偏移 0x00cfee (   53230):         if any(x in action for x in ["*", "?"]):
+偏移 0x00d01f (   53279):             continue
+偏移 0x00d034 (   53300):         if ":" not in action:
+偏移 0x00d052 (   53330):             continue
+偏移 0x00d068 (   53352):         service, permission = action.split(":", 1)
+偏移 0x00d09b (   53403):         service = service.lower()
+偏移 0x00d0bd (   53437):         permission = permission.lower()
+偏移 0x00d0e6 (   53478):         if service not in service_map:
+偏移 0x00d10d (   53517):             continue
+偏移 0x00d123 (   53539):         if permission not in service_map[service]["Actions"]:
+偏移 0x00d161 (   53601):             continue
+偏移 0x00d177 (   53623):         required_resources = service_map[service]["Actions"][permission].get("Resources")
+偏移 0x00d1d2 (   53714):         if isinstance(required_resources, (list, str)):
+偏移 0x00d20a (   53770):             if using_fn_arns:
+偏移 0x00d228 (   53800):                 continue
+偏移 0x00d242 (   53826):             required_resources = ensure_list(required_resources)
+偏移 0x00d283 (   53891):             action_has_valid_resource = False
+偏移 0x00d2b2 (   53938):             for resource_name in required_resources:
+偏移 0x00d2e7 (   53991):                 arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x00d33b (   54075):                     "ARNFormats", []
+偏移 0x00d360 (   54112):                 )
+偏移 0x00d373 (   54131):                 for arn_format in arn_formats:
+偏移 0x00d3a2 (   54178):                     required_arn = Arn(arn_format)
+偏移 0x00d3d5 (   54229):                     # Check if any resource matches the required format
+偏移 0x00d41d (   54301):                     for resource_arn in all_resource_arns:
+偏移 0x00d458 (   54360):                         if required_arn == resource_arn:
+偏移 0x00d491 (   54417):                             action_has_valid_resource = True
+偏移 0x00d4ce (   54478):                             break
+偏移 0x00d4f0 (   54512):                     if action_has_valid_resource:
+偏移 0x00d522 (   54562):                         break
+偏移 0x00d541 (   54593):             if not action_has_valid_resource and arn_formats:
+偏移 0x00d57f (   54655):                 errors.append(
+偏移 0x00d59e (   54686):                     {
+偏移 0x00d5b4 (   54708):                         "message": f"Action {action!r} requires at least one resource matching {arn_formats!r}",
+偏移 0x00d625 (   54821):                         "path": ["Resource"],
+偏移 0x00d653 (   54867):                     }
+偏移 0x00d669 (   54889):                 )
+偏移 0x00d67c (   54908):     return errors
+偏移 0x00d690 (   54928): if __name__ == "__main__":
+偏移 0x00d6ab (   54955):     # Read input from stdin
+偏移 0x00d6c7 (   54983):     input_data = sys.stdin.read().strip()
+偏移 0x00d6f1 (   55025):     
+偏移 0x00d6f6 (   55030):     # Validate the IAM statement
+偏移 0x00d717 (   55063):     validation_errors = validate_iam_statement(input_data)
+偏移 0x00d752 (   55122):     
+偏移 0x00d757 (   55127):     # Output results as JSON
+偏移 0x00d774 (   55156):     print(json.dumps(validation_errors, indent=2))
+偏移 0x00d7b9 (   55225): h'X}
+偏移 0x00d7c0 (   55232): import json
+偏移 0x00d7cc (   55244): import re
+偏移 0x00d7d6 (   55254): import sys
+偏移 0x00d7e2 (   55266): def main():
+偏移 0x00d7ee (   55278):     service_map = {
+偏移 0x00d802 (   55298):         "cloudformation": {
+偏移 0x00d81e (   55326):             "Actions": {
+偏移 0x00d837 (   55351):                 "createstack": {"Resources": ["stack"]},
+偏移 0x00d870 (   55408):                 "createstackset": {"Resources": None},
+偏移 0x00d8a7 (   55463):             },
+偏移 0x00d8b6 (   55478):             "Resources": {
+偏移 0x00d8d1 (   55505):                 "stack": {
+偏移 0x00d8ec (   55532):                     "ARNFormats": [
+偏移 0x00d910 (   55568):                         "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+偏移 0x00d968 (   55656):                     ]
+偏移 0x00d97e (   55678):                 }
+偏移 0x00d990 (   55696):             },
+偏移 0x00d99f (   55711):         },
+偏移 0x00d9aa (   55722):         "logs": {
+偏移 0x00d9bc (   55740):             "Actions": {
+偏移 0x00d9d5 (   55765):                 "createloggroup": {"Resources": ["log-group"]},
+偏移 0x00da15 (   55829):             },
+偏移 0x00da24 (   55844):             "Resources": {
+偏移 0x00da3f (   55871):                 "log-group": {
+偏移 0x00da5e (   55902):                     "ARNFormats": [
+偏移 0x00da82 (   55938):                         "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+偏移 0x00dad5 (   56021):                         "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+偏移 0x00db27 (   56103):                     ]
+偏移 0x00db3d (   56125):                 }
+偏移 0x00db4f (   56143):             },
+偏移 0x00db5e (   56158):         },
+偏移 0x00db69 (   56169):     }
+偏移 0x00db70 (   56176):     parameters = {"MyParameter"}
+偏移 0x00db92 (   56210):     def ensure_list(v):
+偏移 0x00dbaa (   56234):         return v if isinstance(v, list) else [v]
+偏移 0x00dbdc (   56284):     def is_function(v):
+偏移 0x00dbf4 (   56308):         if isinstance(v, dict) and len(v) == 1:
+偏移 0x00dc24 (   56356):             k = next(iter(v))
+偏移 0x00dc42 (   56386):             return k, v[k]
+偏移 0x00dc5d (   56413):         return None, None
+偏移 0x00dc78 (   56440):     class _Arn:
+偏移 0x00dc88 (   56456):         def __init__(self, value):
+偏移 0x00dcab (   56491):             self.value = value
+偏移 0x00dccb (   56523):         def __repr__(self):
+偏移 0x00dce7 (   56551):             return self.value
+偏移 0x00dd06 (   56582):         def _to_regex(self, pattern):
+偏移 0x00dd2c (   56620):             pattern = pattern.replace("${Partition}", "[^:]+")
+偏移 0x00dd6b (   56683):             pattern = pattern.replace("${Region}", "[^:]+")
+偏移 0x00dda7 (   56743):             pattern = pattern.replace("${Account}", "[^:]+")
+偏移 0x00dde4 (   56804):             return "^" + pattern + "$"
+偏移 0x00de0c (   56844):         def __eq__(self, other):
+偏移 0x00de2d (   56877):             if not isinstance(other, _Arn):
+偏移 0x00de59 (   56921):                 return False
+偏移 0x00de76 (   56950):             regex = self._to_regex(self.value)
+偏移 0x00dea5 (   56997):             return re.match(regex, other.value) is not None
+偏移 0x00dee2 (   57058):     try:
+偏移 0x00deeb (   57067):         test_input = sys.stdin.read().strip()
+偏移 0x00df19 (   57113):         if not test_input:
+偏移 0x00df34 (   57140):             print([])
+偏移 0x00df4a (   57162):             return
+偏移 0x00df5e (   57182):         try:
+偏移 0x00df6b (   57195):             instance = json.loads(test_input)
+偏移 0x00df99 (   57241):         except json.JSONDecodeError:
+偏移 0x00dfbe (   57278):             print([{"message": "input is not valid JSON", "path": []}])
+偏移 0x00e006 (   57350):             return
+偏移 0x00e01a (   57370):         if not isinstance(instance, dict):
+偏移 0x00e045 (   57413):             print([])
+偏移 0x00e05b (   57435):             return
+偏移 0x00e06f (   57455):         using_fn_arns = False
+偏移 0x00e08d (   57485):         all_resources = set()
+偏移 0x00e0ac (   57516):         for key in ["Resource", "NotResource"]:
+偏移 0x00e0dc (   57564):             if key not in instance:
+偏移 0x00e100 (   57600):                 continue
+偏移 0x00e11a (   57626):             resources = ensure_list(instance[key])
+偏移 0x00e14e (   57678):             for resource in resources:
+偏移 0x00e175 (   57717):                 if not isinstance(resource, str):
+偏移 0x00e1a7 (   57767):                     k, v = is_function(resource)
+偏移 0x00e1d8 (   57816):                     if k is None:
+偏移 0x00e1fa (   57850):                         continue
+偏移 0x00e21b (   57883):                     if k == "Ref" and isinstance(v, str):
+偏移 0x00e255 (   57941):                         if v in parameters:
+偏移 0x00e281 (   57985):                             print([])
+偏移 0x00e2a7 (   58023):                             return
+偏移 0x00e2ca (   58058):                     using_fn_arns = True
+偏移 0x00e2f3 (   58099):                     continue
+偏移 0x00e311 (   58129):                 if resource == "*":
+偏移 0x00e335 (   58165):                     print([])
+偏移 0x00e353 (   58195):                     return
+偏移 0x00e36f (   58223):                 all_resources.add(resource)
+偏移 0x00e39c (   58268):         all_resource_arns = [_Arn(a) for a in all_resources]
+偏移 0x00e3d9 (   58329):         errors = []
+偏移 0x00e3ee (   58350):         for action in ensure_list(instance.get("Action", [])):
+偏移 0x00e42d (   58413):             if not isinstance(action, str):
+偏移 0x00e459 (   58457):                 continue
+偏移 0x00e472 (   58482):             if any(x in action for x in ["*", "?"]):
+偏移 0x00e4a7 (   58535):                 continue
+偏移 0x00e4c0 (   58560):             if ":" not in action:
+偏移 0x00e4e2 (   58594):                 continue
+偏移 0x00e4fc (   58620):             service, permission = action.split(":", 1)
+偏移 0x00e533 (   58675):             service = service.lower()
+偏移 0x00e559 (   58713):             permission = permission.lower()
+偏移 0x00e586 (   58758):             if service not in service_map:
+偏移 0x00e5b1 (   58801):                 continue
+偏移 0x00e5cb (   58827):             if permission not in service_map[service]["Actions"]:
+偏移 0x00e60d (   58893):                 continue
+偏移 0x00e627 (   58919):             resources = service_map[service]["Actions"][permission].get("Resources", None)
+偏移 0x00e683 (   59011):             if isinstance(resources, (list, str)):
+偏移 0x00e6b6 (   59062):                 if using_fn_arns:
+偏移 0x00e6d8 (   59096):                     continue
+偏移 0x00e6f6 (   59126):                 resources = ensure_list(resources)
+偏移 0x00e729 (   59177):                 matched = False
+偏移 0x00e74a (   59210):                 for resource_name in resources:
+偏移 0x00e77a (   59258):                     arn_formats = service_map[service]["Resources"][resource_name].get(
+偏移 0x00e7d2 (   59346):                         "ARNFormats", []
+偏移 0x00e7fb (   59387):                     )
+偏移 0x00e812 (   59410):                     for arn_format in arn_formats:
+偏移 0x00e845 (   59461):                         arn = _Arn(arn_format)
+偏移 0x00e874 (   59508):                         if arn in all_resource_arns:
+偏移 0x00e8a9 (   59561):                             matched = True
+偏移 0x00e8d4 (   59604):                             break
+偏移 0x00e8f6 (   59638):                     if matched:
+偏移 0x00e916 (   59670):                         break
+偏移 0x00e935 (   59701):                 if not matched and arn_formats:
+偏移 0x00e965 (   59749):                     errors.append(
+偏移 0x00e988 (   59784):                         {
+偏移 0x00e9a2 (   59810):                             "message": f"action {action!r} requires a resource matching one of {arn_formats!r}",
+偏移 0x00ea13 (   59923):                             "path": ["Resource"],
+偏移 0x00ea45 (   59973):                         }
+偏移 0x00ea5f (   59999):                     )
+偏移 0x00ea75 (   60021):             else:
+偏移 0x00ea87 (   60039):                 pass
+偏移 0x00ea9d (   60061):         print(errors)
+偏移 0x00eab4 (   60084):     except Exception as e:
+偏移 0x00eacf (   60111):         print([{"message": f"Unexpected error: {str(e)}", "path": []}])
+偏移 0x00eb18 (   60184): if __name__ == "__main__":
+偏移 0x00eb33 (   60211):     main()
+偏移 0x00eb42 (   60226): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 17 个字符串
+  长度   5: 13 个字符串
+  长度   6: 2 个字符串
+  长度   7: 12 个字符串
+  长度   8: 10 个字符串
+  长度   9: 17 个字符串
+  长度  10: 40 个字符串
+  长度  11: 20 个字符串
+  长度  12: 9 个字符串
+  长度  13: 9 个字符串
+  长度  14: 70 个字符串
+  长度  15: 19 个字符串
+  长度  16: 13 个字符串
+  长度  17: 67 个字符串
+  长度  18: 10 个字符串
+  长度  19: 14 个字符串
+  长度  20: 63 个字符串
+  长度  21: 54 个字符串
+  长度  22: 13 个字符串
+  长度  23: 20 个字符串
+  长度  24: 57 个字符串
+  长度  25: 48 个字符串
+  长度  26: 68 个字符串
+  长度  27: 35 个字符串
+  长度  28: 30 个字符串
+  长度  29: 78 个字符串
+  长度  30: 33 个字符串
+  长度  31: 31 个字符串
+  长度  32: 33 个字符串
+  长度  33: 26 个字符串
+  长度  34: 34 个字符串
+  长度  35: 40 个字符串
+  长度  36: 26 个字符串
+  长度  37: 16 个字符串
+  长度  38: 38 个字符串
+  长度  39: 48 个字符串
+  长度  40: 10 个字符串
+  长度  41: 11 个字符串
+  长度  42: 18 个字符串
+  长度  43: 35 个字符串
+  长度  44: 12 个字符串
+  长度  45: 30 个字符串
+  长度  46: 50 个字符串
+  长度  47: 16 个字符串
+  长度  48: 22 个字符串
+  长度  49: 4 个字符串
+  长度  50: 20 个字符串
+  长度  52: 6 个字符串
+  长度  53: 7 个字符串
+  长度  54: 13 个字符串
+  长度  55: 11 个字符串
+  长度  56: 26 个字符串
+  长度  57: 1 个字符串
+  长度  58: 20 个字符串
+  长度  59: 23 个字符串
+  长度  60: 16 个字符串
+  长度  61: 16 个字符串
+  长度  62: 14 个字符串
+  长度  63: 13 个字符串
+  长度  64: 3 个字符串
+  长度  65: 4 个字符串
+  长度  66: 3 个字符串
+  长度  67: 3 个字符串
+  长度  68: 4 个字符串
+  长度  69: 1 个字符串
+  长度  71: 5 个字符串
+  长度  75: 1 个字符串
+  长度  76: 1 个字符串
+  长度  78: 1 个字符串
+  长度  79: 5 个字符串
+  长度  80: 1 个字符串
+  长度  81: 12 个字符串
+  长度  82: 11 个字符串
+  长度  83: 10 个字符串
+  长度  85: 1 个字符串
+  长度  86: 10 个字符串
+  长度  87: 12 个字符串
+  长度  89: 3 个字符串
+  长度  90: 1 个字符串
+  长度  96: 1 个字符串
+  长度  98: 2 个字符串
+  长度  99: 1 个字符串
+  长度 100: 2 个字符串
+  长度 104: 2 个字符串
+  长度 105: 2 个字符串
+  长度 108: 7 个字符串
+  长度 112: 3 个字符串
+  长度 115: 2 个字符串
+  长度 116: 1 个字符串
+  长度 125: 1 个字符串
+  长度 167: 1 个字符串
+  长度 188: 1 个字符串
+  长度 199: 1 个字符串
+  长度 255: 1 个字符串
+
+最长字符串 (长度 255):
+  偏移: 0x0000f6
+  内容: Objective: Update rule I3510 so that when validating the matching relationship between Actions and Resources in an IAM Statement, validation will pass as long as any one valid resource is matched, ins...
+
+包含关键词的字符串:
+
+  关键词 'main' (19 个):
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 9 个
+
+  关键词 'func' (28 个):
+    difftrust.core.function
+    Function
+    If the resource is a function expression:
+    For other function ARN scenarios, mark using_fn_arns=True; subsequent resource format validation is skipped.
+    def correct_function(test_input):
+        def is_function(v):
+                    k, v = is_function(resource)
+        print(correct_function(test_input))
+        def is_function(v):
+                    k, v = is_function(resource)
+    ... 还有 18 个
+
+  关键词 'error' (64 个):
+    When an instance is not an object, no error is reported; it is skipped directly.
+    If none are matched, an error is returned.
+    If the resource requirement corresponding to the action is not a specific ARN (e.g., requiring *), the current implementation only debugs and does not report an error.
+    The core of this fix: Past logic easily led to "valid resources in the resource list, but still reporting an error."
+    All resources do not match: report an error.
+    `cloudformation:CreateStackSet` does not throw an error in scenarios with * resource requirements.
+            except json.JSONDecodeError:
+        errors = []
+                    errors.append(
+        return errors
+    ... 还有 54 个
+
+  关键词 'string' (1 个):
+    Skip non-string actions.
+
+  关键词 'data' (16 个):
+        input_data = sys.stdin.read().strip()
+        if not input_data:
+            instance = json.loads(input_data)
+            input_data = sys.stdin.read().strip()
+            if not input_data:
+            instance = json.loads(input_data)
+        input_data = sys.stdin.read().strip()
+        if not input_data:
+            instance = json.loads(input_data)
+            input_data = sys.stdin.read().strip()
+    ... 还有 6 个
+
+  关键词 'code' (13 个):
+    Test code reorganization:
+            except json.JSONDecodeError:
+    code
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+            except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+    ... 还有 3 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_050

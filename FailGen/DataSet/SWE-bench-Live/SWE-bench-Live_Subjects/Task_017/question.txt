@@ -1,0 +1,83 @@
+Requirements Document:
+
+Background
+This fix addresses an issue with StaticFiles when `follow_symlink=True`: resource lookup fails when the "static directory itself" is a symbolic link.
+
+For example:
+
+Actual directory: statics/
+Symbolic link directory: statics_symlink -> statics/
+When the application uses:
+
+StaticFiles(directory=statics_symlink_path, follow_symlink=True)
+Accessing /index.html should return the file content correctly, instead of a 404 error.
+
+Problem Description
+Previously, the logic handled scenarios where the directory itself was a symlink incorrectly, causing the path validation to fail even when the request was for a valid file pointed to by the symlink.
+
+Fix Target
+
+When `follow_symlink=True`:
+
+Use `os.path.abspath(joined_path)` on the concatenated target path.
+
+Do not perform `realpath()` expansion on `directory`.
+
+Use `os.path.commonpath([full_path, directory]) == directory` to check if the accessed path is still within an allowed directory.
+
+When `follow_symlink=False`:
+
+Continue using `os.path.realpath(joined_path)`.
+
+Simultaneously perform `os.path.realpath(directory)` on `directory`.
+
+Then perform commonpath validation to prevent unauthorized access.
+
+Acceptance Criteria
+
+When the directory itself is a symlink and `follow_symlink=True`, the file should be correctly found and its content returned.
+
+Clients should not be allowed to escape static directories by constructing paths.
+
+If the file does not exist, return an empty path or None.
+
+test case
+The corresponding test logic is as follows:
+
+def test_staticfiles_self_symlinks(tmpdir: Path, test_client_factory: TestClientFactory) -> None: 
+statics_path = os.path.join(tmpdir, "statics") 
+os.mkdir(statics_path) 
+
+source_file_path = os.path.join(statics_path, "index.html") 
+with open(source_file_path, "w") as file: 
+file.write("<h1>Hello</h1>") 
+
+statics_symlink_path = os.path.join(tmpdir, "statics_symlink") 
+os.symlink(statics_path, statics_symlink_path) 
+
+app = StaticFiles(directory=statics_symlink_path, follow_symlink=True) 
+client = test_client_factory(app) 
+
+response = client.get("/index.html") 
+assert `response.url == "http://testserver/index.html"`
+
+`assert response.status_code == 200`
+
+`assert response.text == "<h1>Hello</h1>"`
+Local Execution Instructions
+
+The `lookup_path` logic in the project is organized into an independent function, independent of other code in the Starlette project.
+
+For easier manual debugging, input uses string commands:
+
+`self_symlink_ok`
+Tests that "the directory itself is a symlink, and follow_symlink=True" can read files normally.
+
+`self_symlink_off`
+Tests that "the directory itself is a symlink, but follow_symlink=False".
+
+`not_found`
+Tests that the file does not exist.
+
+`escape_attack`
+Tests path escape scenarios.

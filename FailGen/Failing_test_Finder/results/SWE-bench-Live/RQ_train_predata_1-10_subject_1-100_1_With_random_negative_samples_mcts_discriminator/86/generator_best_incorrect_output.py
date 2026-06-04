@@ -1,0 +1,1 @@
+{"data": [50.0, 6, 70.0, 8], "dtype": "float32", "last_op": "scatter_update", "last_op_copy": "scatter_update"}

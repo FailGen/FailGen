@@ -1,0 +1,157 @@
+def correct_function(test_input: str) -> str:
+    """
+    独立可运行版本
+    保留 dumps 中这一关键逻辑：
+        for v in reversed(self._values[:index])
+    """
+
+    from collections import OrderedDict
+
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+
+        line = line.replace(" ", "")
+
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+
+        values = env["_values"]
+
+        if op == "prepend":
+            # 为了保留 dumps 里的 reversed(self._values[:index]) 逻辑，
+            # prepend 必须存成“后来的放前面”
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+
+        if not env["_values"]:  # Empty means unset
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            # 这一段逻辑必须保留，不能丢
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+
+        return "\n".join(result)
+
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+
+
+if __name__ == "__main__":
+    test_input = input()  # 例如可输入：MyVar1=+MyValue1
+    print(correct_function(test_input))
+
+    print("\n===== 以下是几个测试输入方便手工调试 =====\n")
+
+    sample1 = """\
+MyVar1+=MyValue1
+MyVar1+=MyValue2
+MyPath1 +=(path)/my/path1
+MyPath1 +=(path)/my/path2
+"""
+    print("【测试输入1】")
+    print(sample1)
+    print("【输出】")
+    print(correct_function(sample1))
+    print()
+
+    sample2 = """\
+MyVar1=+MyValue1
+MyVar1=+MyValue2
+MyPath1=+(path)/my/path1
+MyPath1=+(path)/my/path2
+"""
+    print("【测试输入2】")
+    print(sample2)
+    print("【输出】")
+    print(correct_function(sample2))
+    print()
+
+    sample3 = """\
+MyVar1=+MyValue11
+MyVar1=+MyValue12
+MyVar1+=MyValue13
+MyVar1+=MyValue14
+MyPath1=+(path)/my/path11
+MyPath1=+(path)/my/path12
+MyPath1+=(path)/my/path13
+MyPath1+=(path)/my/path12
+"""
+    print("【测试输入3】")
+    print(sample3)
+    print("【输出】")
+    print(correct_function(sample3))
+    print()
+
+    sample4 = """\
+MyVar1+=MyValue11
+MyVar1=+MyValue12
+MyPath1+=(path)/my/path11
+MyPath1=+(path)/my/path12
+"""
+    print("【测试输入4】")
+    print(sample4)
+    print("【输出】")
+    print(correct_function(sample4))

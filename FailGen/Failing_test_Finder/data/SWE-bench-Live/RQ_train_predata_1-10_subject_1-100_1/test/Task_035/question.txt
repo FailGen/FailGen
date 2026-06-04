@@ -1,0 +1,86 @@
+Requirements Document:
+
+Background
+Existing Fixes:
+
+PR #2615: Set extended column distributions on recreated synthesizers
+
+PR #2636: Sample backwards compatibility fix
+
+Issue Source:
+The new version uses `_parent_extended_columns` in `_recreate_child_synthesizer`.
+
+However, older versions/older serialized objects may not have this attribute, causing backward incompatibility during sampling.
+
+Fix Goal:
+Use `getattr(self, '_parent_extended_columns', {})` in `_recreate_child_synthesizer`. When the attribute does not exist, do not throw an error and do not call `_set_extended_columns_distributions`.
+
+Feature Requirements
+Provide a standalone, runnable function version that simulates the following logic:
+Input `child_name`, `parent_name`, `parent_row`
+Get the foreign key
+If `parent_row` is not None
+Extract parameters
+Get the default parameters: `default_parameters = getattr(self, '_default_parameters', ...)` {}).get(child_name, {})
+Creates a child table synthesizer
+Gets extended columns: extended_columns = getattr(self, '_parent_extended_columns', {}).get(child_name, [])
+If extended_columns is not null, calls _set_extended_columns_distributions
+Calls synthesizer._set_parameters(parameters, default_parameters)
+Otherwise, retrieves an existing synthesizer from _null_child_synthesizers
+Finally, synchronizes _data_processor
+If the original table synthesizer has both _chained_constraints and _reject_sampling_constraints, it is synchronized thereto
+Returns the synthesizer
+Backward compatibility requirements
+When the instance does not have the _parent_extended_columns attribute:
+The program must run normally
+_set_extended_columns_distributions should not be called
+When the instance has _parent_extended_columns and the current When the list corresponding to `child_name` is not empty:
+
+`_set_extended_columns_distributions` should be called.
+
+Test Points
+
+Test 1: The old object has no `_parent_extended_columns`
+
+The synthesizer should be returned normally.
+
+`_set_parameters` should be called.
+
+`_set_extended_columns_distributions` should not be called.
+
+Test 2: The new object has `_parent_extended_columns = {'users': ['mock_extended_column']}`
+
+The synthesizer should be returned normally.
+
+`_set_extended_columns_distributions` should be called.
+
+`_set_parameters` should be called.
+
+Test 3: `parent_row` is None
+
+The object should be returned from `_null_child_synthesizers`.
+
+Test 4: Constraint attribute copying
+
+If the source synthesizer has two constraint attributes, they should also be included in the returned object.
+
+Reference Test Code Meaning Summary
+
+Original Test 1:
+
+Assert the synthesizer is... `_synthesizer.return_value`
+`metadata.get_table_metadata('users')` is called
+
+`_synthesizer(table_meta, a=1)` is called
+
+`_set_parameters(extracted_params, default_parameters)` is called
+
+`_extract_parameters(parent_row, table_name, 'session_id')` is called
+
+`_set_extended_columns_distributions.assert_not_called()`
+
+Original Test 2:
+
+When `_parent_extended_columns = {'users': ['mock_extended_column']}`
+
+`_set_extended_columns_distributions` should be called

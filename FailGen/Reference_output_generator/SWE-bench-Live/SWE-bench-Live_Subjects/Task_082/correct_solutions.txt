@@ -1,0 +1,116 @@
+import json
+from enum import Enum
+
+
+def correct_function(test_input=""):
+    class DistributedBackend(str, Enum):
+        DEEPSPEED = "deepspeed"
+        FSDP = "fsdp"
+
+    DEFAULTS = {
+        "MODEL_REPO": "instructlab/granite-7b-lab",
+        "DATASETS_DIR": "/data/instructlab/datasets",
+        "CHECKPOINTS_DIR": "/data/instructlab/checkpoints",
+        "INTERNAL_DIR": "/data/instructlab/internal",
+        "DEFAULT_JUDGE_MODEL": "/cache/instructlab/models/prometheus-eval/prometheus-8x7b-v2.0",
+        "PHASED_DIR": "/data/instructlab/phased",
+    }
+
+    def normalize_distributed_backend(value, validate_default=False):
+        """
+        保留原始语义：
+        1. 字段类型属于 DistributedBackend
+        2. 默认值可以直接是 DistributedBackend.FSDP
+        3. validate_default=True 时默认值也必须校验
+        4. 最终输出使用 enum.value，即 'fsdp' / 'deepspeed'
+        """
+        if isinstance(value, DistributedBackend):
+            normalized = value
+        elif isinstance(value, str):
+            try:
+                normalized = DistributedBackend(value)
+            except ValueError:
+                raise ValueError("distributed_backend 非法，仅支持: fsdp, deepspeed")
+        else:
+            raise ValueError("distributed_backend 类型非法，仅支持字符串或 DistributedBackend 枚举值")
+
+        # 模拟 validate_default=True：默认值也执行同样校验路径
+        if validate_default and normalized not in (
+            DistributedBackend.FSDP,
+            DistributedBackend.DEEPSPEED,
+        ):
+            raise ValueError("默认 distributed_backend 非法")
+
+        # 模拟 use_enum_values=True：最终返回枚举 value，而不是枚举对象
+        return normalized.value
+
+    # 这里必须保留“默认值来自枚举成员”这一逻辑，不能直接写成 "fsdp"
+    distributed_backend_default = DistributedBackend.FSDP
+
+    config = {
+        "pipeline": "full",
+        "model_path": DEFAULTS["MODEL_REPO"],
+        "device": "cpu",
+        "data_path": DEFAULTS["DATASETS_DIR"],
+        "ckpt_output_dir": DEFAULTS["CHECKPOINTS_DIR"],
+        "data_output_dir": DEFAULTS["INTERNAL_DIR"],
+        "max_seq_len": 4096,
+        "max_batch_len": 5000,
+        "num_epochs": 10,
+        "effective_batch_size": 64,
+        "save_samples": 250000,
+        "checkpoint_at_epoch": True,
+        "deepspeed_cpu_offload_optimizer": False,
+        "fsdp_cpu_offload_optimizer": False,
+        # 保留 default=DistributedBackend.FSDP + validate_default=True + use_enum_values=True 的完整语义
+        "distributed_backend": normalize_distributed_backend(
+            distributed_backend_default, validate_default=True
+        ),
+        "lora_rank": 0,
+        "lora_quantize_dtype": "nf4",
+        "is_padding_free": False,
+        "nproc_per_node": 1,
+        "disable_flash_attn": False,
+        "additional_args": {},
+        "phased_phase1_num_epochs": 7,
+        "phased_phase1_samples_per_save": 0,
+        "phased_phase1_effective_batch_size": 128,
+        "phased_phase2_num_epochs": 10,
+        "phased_phase2_samples_per_save": 0,
+        "phased_phase2_effective_batch_size": 3840,
+        "phased_mt_bench_judge": DEFAULTS["DEFAULT_JUDGE_MODEL"],
+        "phased_base_dir": DEFAULTS["PHASED_DIR"],
+        "training_journal": None,
+    }
+
+    if test_input is None or str(test_input).strip() == "":
+        return config
+
+    try:
+        user_input = json.loads(test_input)
+    except json.JSONDecodeError as e:
+        return {"error": f"输入不是合法 JSON: {str(e)}"}
+
+    if not isinstance(user_input, dict):
+        return {"error": "输入必须是 JSON 对象，例如：{\"distributed_backend\":\"fsdp\"}"}
+
+    for key, value in user_input.items():
+        if key == "distributed_backend":
+            try:
+                config[key] = normalize_distributed_backend(value, validate_default=False)
+            except ValueError as e:
+                return {"error": str(e)}
+        else:
+            config[key] = value
+
+    return config
+
+
+if __name__ == "__main__":
+    test_input = input()  # 可手工输入:
+    # 1. 直接回车
+    # 2. {"distributed_backend":"deepspeed"}
+    # 3. {"distributed_backend":"fsdp","device":"cuda","nproc_per_node":4}
+    # 4. {"distributed_backend":"abc"}
+    # 5. {"device":"cuda","effective_batch_size":128,"additional_args":{"lr":0.0001}}
+    print(correct_function(test_input))

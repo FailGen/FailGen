@@ -1,0 +1,89 @@
+Requirements Document:
+
+Background
+IPython's pretty printer searches along the MRO (Method Resolution Order) of the object type when displaying objects:
+
+Registered Type Printers
+
+_repr_pretty_
+
+__repr__
+
+A historical fix states that if a subclass defines its own __repr__(), it should take precedence over the parent class's pretty printer.
+
+This corresponds to the previous change:
+
+"Ensure that __repr__() methods override pretty printers for parent classes"
+
+This Requirement
+
+Fixes an issue where the pretty printer cannot correctly recognize and use a custom __repr__ when __repr__ is assigned the value functools.partialmethod(...) in NamedTuple.
+
+Root Cause
+The old logic roughly determined whether a class had a custom __repr__ by:
+
+Whether __repr__ is in cls.__dict__
+
+and whether cls.__dict__['__repr__'] is callable
+
+. However, when `__repr__` is assigned via `partialmethod`, `cls.__dict__['__repr__']` is itself a descriptor object and cannot be directly evaluated as a normal function, causing the custom `__repr__` to be incorrectly recognized.
+
+Correct Behavior
+When a class (e.g., a subclass of `NamedTuple`) defines `__repr__` as follows:
+
+`Foo.__repr__ = partialmethod(lambda obj: "Hello World")`
+
+the pretty printer should recognize this as a valid custom `__repr__` and ultimately output:
+
+"Hello World"
+Fixed Points
+When determining if `__repr__` is available:
+
+Still check `"__repr__"` in `cls.__dict__`
+
+But callability cannot be directly checked by looking at `cls.__dict__['__repr__']`
+
+It should instead check if the result of `getattr(cls, "__repr__", None)` is callable
+
+This ensures compatibility with descriptors like `partialmethod`.
+
+test code
+Test 1: NamedTuple + partialmethod
+
+def test_custom_repr_namedtuple_partialmethod(): 
+from functools import partialmethod 
+from typing import NamedTuple 
+
+class Foo(NamedTuple): 
+... 
+
+Foo.__repr__ = partialmethod(lambda obj: "Hello World") 
+foo = Foo() 
+
+f = PlainTextFormatter() 
+assert f.pprint 
+assert f(foo) == "Hello World"
+Test 2: Subclass custom repr should override parent class pretty printer
+
+from collections import Counter, OrderedDict
+
+class OrderedCounter(Counter, OrderedDict): 
+'Counter that remembers the order elements are first encountered' 
+
+def __repr__(self): 
+return '%s(%r)' % (self.__class__.__name__, OrderedDict(self)) 
+
+def __reduce__(self): 
+return self.__class__, (OrderedDict(self),)
+
+def test_custom_repr():
+
+""A custom repr should override a pretty printer for a parent type"""
+
+oc = OrderedCounter("abracadabra")
+
+assert "OrderedCounter(OrderedDict" in pretty.pretty(oc) Manual Debugging Input Instructions You can test the following inputs one by one:
+
+namedtuple_partialmethod
+orderedcounter_repr
+normal_namedtuple

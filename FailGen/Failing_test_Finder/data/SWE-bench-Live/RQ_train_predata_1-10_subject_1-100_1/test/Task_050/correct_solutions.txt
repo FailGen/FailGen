@@ -1,0 +1,211 @@
+import json
+import re
+
+
+def correct_function(test_input):
+    """
+    独立可运行版本
+    - 输入: JSON 字符串 / dict
+    - 输出: list[dict]
+    保留原始 for...else 语义：
+        for arn_format in arn_formats:
+            arn = _Arn(arn_format)
+            if arn in all_resource_arns:
+                break
+        else:
+            返回错误
+    """
+
+    service_map = {
+        "cloudformation": {
+            "Actions": {
+                "createstack": {"Resources": ["stack"]},
+                "createstackset": {"Resources": None},
+            },
+            "Resources": {
+                "stack": {
+                    "ARNFormats": [
+                        "arn:${Partition}:cloudformation:${Region}:${Account}:stack/.*"
+                    ]
+                }
+            },
+        },
+        "logs": {
+            "Actions": {
+                "createloggroup": {"Resources": ["log-group"]},
+            },
+            "Resources": {
+                "log-group": {
+                    "ARNFormats": [
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group:.*",
+                        "arn:${Partition}:logs:${Region}:${Account}:log-group.*",
+                    ]
+                }
+            },
+        },
+        "ec2": {
+            "Actions": {
+                "createtags": {"Resources": ["snapshot"]},
+            },
+            "Resources": {
+                "snapshot": {
+                    "ARNFormats": [
+                        "arn:${Partition}:ec2:*::snapshot/*",
+                    ]
+                }
+            },
+        },
+    }
+
+    parameters = {"MyParameter"}
+
+    def ensure_list(v):
+        return v if isinstance(v, list) else [v]
+
+    def is_function(v):
+        if isinstance(v, dict) and len(v) == 1:
+            k = next(iter(v))
+            return k, v[k]
+        return None, None
+
+    class _Arn:
+        def __init__(self, value):
+            self.value = value
+
+        def __repr__(self):
+            return self.value
+
+        def _to_regex(self, pattern):
+            pattern = pattern.replace("${Partition}", "[^:]+")
+            pattern = pattern.replace("${Region}", "[^:]+")
+            pattern = pattern.replace("${Account}", "[^:]+")
+            return "^" + pattern + "$"
+
+        def __eq__(self, other):
+            if not isinstance(other, _Arn):
+                return False
+            # 保留“模板 arn 是否能匹配真实资源 arn”的比较效果
+            regex = self._to_regex(self.value)
+            return re.match(regex, other.value) is not None
+
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        if not test_input:
+            return []
+        try:
+            instance = json.loads(test_input)
+        except json.JSONDecodeError:
+            return [{"message": "input is not valid JSON", "path": []}]
+    else:
+        instance = test_input
+
+    if not isinstance(instance, dict):
+        return []
+
+    using_fn_arns = False
+    all_resources = set()
+
+    for key in ["Resource", "NotResource"]:
+        if key not in instance:
+            continue
+
+        resources = ensure_list(instance[key])
+
+        for resource in resources:
+            if not isinstance(resource, str):
+                k, v = is_function(resource)
+                if k is None:
+                    continue
+                if k == "Ref" and isinstance(v, str):
+                    if v in parameters:
+                        return []
+                using_fn_arns = True
+                continue
+
+            if resource == "*":
+                return []
+
+            all_resources.add(resource)
+
+    all_resource_arns = [_Arn(a) for a in all_resources]
+    errors = []
+
+    for action in ensure_list(instance.get("Action", [])):
+        if not isinstance(action, str):
+            continue
+        if any(x in action for x in ["*", "?"]):
+            continue
+        if ":" not in action:
+            continue
+
+        service, permission = action.split(":", 1)
+        service = service.lower()
+        permission = permission.lower()
+
+        if service not in service_map:
+            continue
+
+        if permission not in service_map[service]["Actions"]:
+            continue
+
+        resources = service_map[service]["Actions"][permission].get("Resources", None)
+
+        if isinstance(resources, (list, str)):
+            if using_fn_arns:
+                continue
+
+            resources = ensure_list(resources)
+
+            # 这里只校验“任意一个资源类型命中即可”
+            action_matched = False
+            last_arn_formats = None
+
+            for resource_name in resources:
+                arn_formats = service_map[service]["Resources"][resource_name].get(
+                    "ARNFormats", []
+                )
+                last_arn_formats = arn_formats
+
+                # 这里保留你要求不能丢的 for...else 语义
+                for arn_format in arn_formats:
+                    arn = _Arn(arn_format)
+                    if arn in all_resource_arns:
+                        action_matched = True
+                        break
+                else:
+                    # 当前 resource_name 的 arn_formats 没命中，继续尝试下一个 resource_name
+                    continue
+
+                # 命中后退出 resources 循环
+                break
+
+            if not action_matched:
+                errors.append(
+                    {
+                        "message": f"action {action!r} requires a resource of {last_arn_formats!r}",
+                        "path": ["Resource"],
+                    }
+                )
+        else:
+            # 与原实现一致：这里只 debug，不报错
+            pass
+
+    return errors
+
+
+if __name__ == "__main__":
+    test_inputs = [
+        '{"Action":"cloudformation:CreateStackSet","Resource":"*"}',
+        '{"Action":["cloudformation:CreateStack"],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:stack/dne/*"]}',
+        '{"Action":["cloudformation:CreateStack"],"Resource":["arn:aws:logs:us-east-1:123456789012:stack/dne/*"]}',
+        '{"Action":["cloudformation:CreateStack","logs:CreateLogGroup"],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:stack/dne/*","arn:aws:logs:us-east-1:123456789012:log-group:dne"]}',
+        '{"Action":[{"Ref":"MyParameter"}],"Resource":["arn:aws:cloudformation:us-east-1:123456789012:*"]}',
+        '{"Action":"logs:CreateLogGroup","Resource":"arn:aws:logs:us-east-1:123456789012:log-group:dne"}'
+    ]
+
+    print("可选测试输入示例：")
+    for i, t in enumerate(test_inputs, 1):
+        print(f"{i}. {t}")
+
+    test_input = input("请输入一条 JSON 测试输入: ")
+    print(correct_function(test_input))

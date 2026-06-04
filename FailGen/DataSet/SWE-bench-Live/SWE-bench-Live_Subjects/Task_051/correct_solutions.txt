@@ -1,0 +1,291 @@
+def correct_function(test_input):
+    """
+    独立可运行版本，保留原逻辑语义：
+    1. 找出非叶子账户
+    2. 收集每个账户上的 txn_postings
+    3. 对于非叶子账户：
+       - 没有 txn_postings -> 跳过
+       - 全部是 open / balance -> 跳过
+       - 否则报错
+    4. 报错时优先关联到账户 open 指令
+    """
+
+    class Open:
+        def __init__(self, date, account, raw, lineno):
+            self.date = date
+            self.account = account
+            self.raw = raw
+            self.meta = {"filename": "<input>", "lineno": lineno}
+
+    class Balance:
+        def __init__(self, date, account, amount, currency, raw, lineno):
+            self.date = date
+            self.account = account
+            self.amount = amount
+            self.currency = currency
+            self.raw = raw
+            self.meta = {"filename": "<input>", "lineno": lineno}
+
+    class Posting:
+        def __init__(self, date, account, raw, lineno):
+            self.date = date
+            self.account = account
+            self.raw = raw
+            self.meta = {"filename": "<input>", "lineno": lineno}
+
+    class LeafOnlyError:
+        def __init__(self, source, message, entry):
+            self.source = source
+            self.message = message
+            self.entry = entry
+
+        def __repr__(self):
+            return f"LeafOnlyError(source={self.source}, message={self.message!r}, entry={self.entry})"
+
+    class RealAccount:
+        def __init__(self, account):
+            self.account = account
+            self.children = {}
+            self.txn_postings = []
+
+        def __len__(self):
+            return len(self.children)
+
+    def new_metadata(filename, lineno):
+        return {"filename": filename, "lineno": lineno}
+
+    def get_account_open_close(entries):
+        result = {}
+        for entry in entries:
+            if isinstance(entry, Open):
+                result.setdefault(entry.account, [None, None])[0] = entry
+        return result
+
+    def realize(entries):
+        real_accounts = {}
+
+        def get_or_create(account_name):
+            if account_name not in real_accounts:
+                real_accounts[account_name] = RealAccount(account_name)
+            return real_accounts[account_name]
+
+        # 建立所有账户节点及父子关系
+        all_accounts = set()
+        for entry in entries:
+            if hasattr(entry, "account"):
+                all_accounts.add(entry.account)
+
+        for account in sorted(all_accounts):
+            parts = account.split(":")
+            for i in range(1, len(parts) + 1):
+                current = ":".join(parts[:i])
+                get_or_create(current)
+            for i in range(1, len(parts)):
+                parent = ":".join(parts[:i])
+                child = ":".join(parts[:i + 1])
+                real_accounts[parent].children[child] = real_accounts[child]
+
+        # 挂载 txn_postings
+        for entry in entries:
+            if hasattr(entry, "account"):
+                real_accounts[entry.account].txn_postings.append(entry)
+
+        return real_accounts
+
+    # -------------------------
+    # 解析输入
+    # -------------------------
+    lines = test_input.splitlines()
+    entries = []
+
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        lineno = i + 1
+
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+
+        # 去掉注释
+        if ";;" in line:
+            line = line.split(";;", 1)[0].rstrip()
+
+        if not line:
+            i += 1
+            continue
+
+        parts = line.split()
+
+        # open
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append(Open(parts[0], parts[2], raw, lineno))
+            i += 1
+            continue
+
+        # balance
+        if len(parts) >= 5 and parts[1] == "balance":
+            entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+            i += 1
+            continue
+
+        # transaction
+        if len(parts) >= 2 and parts[1] == "*":
+            txn_date = parts[0]
+            i += 1
+            while i < len(lines):
+                posting_raw = lines[i]
+                posting_lineno = i + 1
+
+                if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+                    break
+
+                posting_line = posting_raw.strip()
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;", 1)[0].rstrip()
+
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    if posting_parts:
+                        account = posting_parts[0]
+                        entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+                i += 1
+            continue
+
+        i += 1
+
+    # -------------------------
+    # 实现 validate_leaf_only
+    # -------------------------
+    real_root = realize(entries)
+
+    default_meta = new_metadata("<leafonly>", 0)
+    open_close_map = None
+    errors = []
+
+    for account_name in sorted(real_root):
+        real_account = real_root[account_name]
+
+        # 对应：
+        # if len(real_account) == 0 or not real_account.txn_postings:
+        #     continue
+        if len(real_account) == 0 or not real_account.txn_postings:
+            continue
+
+        # 对应：
+        # allowed_types = (data.Open, data.Balance)
+        allowed_types = (Open, Balance)
+
+        # 对应：
+        # postings = real_account.txn_postings
+        postings = real_account.txn_postings
+
+        # 对应：
+        # if all(isinstance(post, allowed_types) for post in postings):
+        #     continue
+        if all(isinstance(post, allowed_types) for post in postings):
+            continue
+
+        # 对应：
+        # if open_close_map is None:
+        #     open_close_map = getters.get_account_open_close(entries)
+        if open_close_map is None:
+            open_close_map = get_account_open_close(entries)
+
+        # 对应：
+        # try:
+        #     open_entry = open_close_map[real_account.account][0]
+        # except KeyError:
+        #     open_entry = None
+        try:
+            open_entry = open_close_map[real_account.account][0]
+        except KeyError:
+            open_entry = None
+
+        # 对应 errors.append(...)
+        errors.append(
+            LeafOnlyError(
+                open_entry.meta if open_entry else default_meta,
+                "Non-leaf account '{}' has postings on it".format(real_account.account),
+                open_entry,
+            )
+        )
+
+    return {
+        "error_count": len(errors),
+        "errors": [
+            {
+                "source": err.source,
+                "message": err.message,
+                "entry_account": err.entry.account if err.entry else None,
+            }
+            for err in errors
+        ],
+    }
+
+
+if __name__ == "__main__":
+    test_inputs = [
+        # 1. 题目中的原始测试：应当通过，0 个错误
+        """plugin "beancount.plugins.leafonly"
+
+2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Other
+
+2011-05-17 * "Something"
+  Expenses:Food:Restaurant   1.00 USD
+  Assets:Other              -1.00 USD
+
+2011-05-18 balance Expenses:Food 1.00 USD  ;; Allowed balance posting.
+""",
+
+        # 2. 非叶子账户直接发生交易分录：应报错
+        """2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Cash
+
+2011-05-17 * "Bad posting"
+  Expenses:Food             1.00 USD
+  Assets:Cash              -1.00 USD
+""",
+
+        # 3. 叶子账户发生交易分录：应当合法
+        """2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Cash
+
+2011-05-17 * "Good posting"
+  Expenses:Food:Restaurant  1.00 USD
+  Assets:Cash              -1.00 USD
+""",
+
+        # 4. 非叶子账户只有 open，没有 balance，也没有 posting：应当合法
+        """2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+""",
+
+        # 5. 非叶子账户没有 open，但有非法 posting：也应报错
+        """2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Cash
+
+2011-05-17 * "Bad posting without open"
+  Expenses:Food            1.00 USD
+  Assets:Cash             -1.00 USD
+""",
+    ]
+
+    print("===== 内置测试输入示例 =====")
+    for idx, sample in enumerate(test_inputs, 1):
+        print(f"\n--- test_input_{idx} ---")
+        print(sample)
+        print("result:")
+        print(correct_function(sample))
+
+    print("\n===== 手工输入模式 =====")
+    print("请输入多行内容，结束后按 Ctrl+D(Linux/Mac) 或 Ctrl+Z 回车(Windows)：")
+    import sys
+    manual_input = sys.stdin.read()
+    if manual_input.strip():
+        print(correct_function(manual_input))

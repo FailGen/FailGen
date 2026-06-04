@@ -1,0 +1,2319 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_062
+文件大小: 48020 字节
+提取的字符串数量: 1073
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+$conans/client/graph/compatibility.py
+signature
+None
+description
+Requirements Document:
+Background
+An issue exists in Conan's msvc cppstd compatibility fallback logic: when compiler=msvc and compiler.version=194, if cppstd compatibility fallback is also enabled, the system may incorrectly ignore existing binary packages with the same compiler version but different cppstd.
+This fix requires ensuring that:
+msvc 194 will not skip compatible binaries that differ only in cppstd under the current version 194 due to the msvc -> 193 fallback rule.
+Compatibility combinations should cover combinations of multiple factors, not just a single factor.
+When combining multiple compatibility factors, existing combinations should be preserved, and new combinations should be extended based on them.
+Requirements Description
+A standalone, runnable function needs to be implemented to simulate the compatibility calculation logic in Conan, primarily supporting:
+compiler
+compiler.version
+compiler.runtime
+compiler.cppstd
+optional compiler.cstd
+msvc 194 -> 193 fallback
+cppstd compatibility value list generation
+multi-factor combination generation
+duplicate output
+Key Fix: The original issue was that when generating compatibility combinations, if the msvc fallback factor was included, it might cause combinations of "same version, different cppstd" values ​​that should have been retained to not be correctly included in the results.
+that should have been retained to not be correctly included in the results.
+The correct logic should be:
+First, retain the existing factor combinations;
+Then, perform a Cartesian expansion of the new factor and the existing combination;
+The final result should simultaneously include:
+Only cppstd changes
+Only compiler.version fallback
+The cppstd + compiler.version fallback combination
+Test Objective
+For the following input scenario:
+compiler=msvc
+compiler.version=194
+compiler.runtime=dynamic
+Dep dependency uses compiler.cppstd=20 for building
+Application package uses compiler.cppstd=17
+The compatibility logic must be able to generate a compatibility candidate configuration containing:
+compiler.version=194, compiler.cppstd=20
+, and should not ignore it simply because of the fallback to 193.
+Test Code Semantic Reorganization
+The core meaning of the original test is as follows:
+Create a `dep/1.0` package with a profile of `msvc 194 dynamic` and specify `cppstd=20`.
+Create an `app/1.0` that depends on `dep/1.0`, with the same profile of `msvc 194 dynamic`, but specifying `cppstd=17`.
+Assert that when `app` parses `dep`, it can find a compatible binary that already exists for `dep/1.0`, i.e., a package with the same profile of `msvc 194` but specifying `cppstd=20`.
+Independent Implementation Requirements
+Do not depend on Conan project internal functions.
+Retain only the minimum runnable logic relevant to this requirement.
+Provide `correct_function(test_input)` for direct execution.
+Provide manually debuggable test input examples in `__main__`.
+Test Input Format Conventions
+Use JSON string input, for example:
+"settings": {
+"compiler": "msvc",
+"compiler.version": "194",
+"compiler.runtime": "dynamic",
+"compiler.cppstd": "17"
+} Manual debugging of test input is recommended.
+Below are some test inputs that can be directly copied to the console:
+Test 1: Core scenario, msvc 194 + cppstd 17
+Expected: The output must contain compiler.version=194, compiler.cppstd=20, and should also include the 193 fallback related combinations.
+{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+Test 2: Typical scenario in the problem, msvc 194 + cppstd 20
+Expected: Should contain combinations of 194+14/17/20 and 193+14/17/20.
+{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+Test 3: Versions that do not trigger MSVC fallback
+Expectation: No compiler.version=193 fallback will occur.
+{"settings":{"compiler":"msvc","compiler.version":"193","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+Test 4: Non-MSVC compiler
+Expectation: No MSVC fallback will be generated; cppstd compatibility will also not take effect according to the current simplified rules.
+{"settings":{"compiler":"gcc","compiler.version":"13","compiler.cppstd":"20"}}
+Test 5: Combination Scenario with cstd
+Expected: Simultaneously test multi-factor combinations of cppstd, cstd, and msvc fallback.
+{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20","compiler.cstd":"17"}}
+Test 6: Disable cppstd compatibility, only retain msvc fallback
+Expected: Only version fallback will appear; combinations of different cppstds will not occur.
+{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"},"extension_properties":{"compatibility_cppstd":false}}
+Test 7: Missing compiler.version
+Expected: Returns an empty compatibility list.
+{"settings":{"compiler":"msvc","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+Expected Output: Outputs a list of compatible configurations, which should include at least:
+Combinations of different cppstds for the current version, e.g., 194 + 20
+Combinations of the same cppstd for the fallback version, e.g., 193 + 17
+Combinations of different cppstds for the fallback version, e.g., 193 + 20
+canonical_solution
+def correct_function(test_input):
+    import json
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        # 独立可运行的简化兼容集合
+        # 保证当前值在候选中，避免被忽略
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations.extend(new_combinations)
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    # 可直接复制以下任意一行到运行输入中进行手工调试：
+    # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+    # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+    # {"settings":{"compiler":"msvc","compiler.version":"193","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+    # {"settings":{"compiler":"gcc","compiler.version":"13","compiler.cppstd":"20"}}
+    # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20","compiler.cstd":"17"}}
+    # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"},"extension_properties":{"compatibility_cppstd":false}}
+    # {"settings":{"compiler":"msvc","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+    test_input = input()
+    print(correct_function(test_input))
+task_id
+Task_062
+test_cases
+m{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+m{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+m{"settings":{"compiler":"msvc","compiler.version":"193","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+N{"settings":{"compiler":"gcc","compiler.version":"13","compiler.cppstd":"20"}}
+{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20","compiler.cstd":"17"}}
+{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"},"extension_properties":{"compatibility_cppstd":false}}
+T{"settings":{"compiler":"msvc","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+imports
+constraints
+additional_information
+code
+import json
+def correct_function(test_input):
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations = new_combinations
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h)X;
+import json
+def correct_function(test_input):
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        # Simplified compatibility set for standalone implementation
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        # Handle cppstd compatibility
+        if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        # Handle cstd compatibility
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd", True):
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        # Handle MSVC version fallback
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        # Generate all combinations
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations = new_combinations
+        # Remove duplicates while preserving order
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h)X6
+import json
+def correct_function(test_input):
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd", True):
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations = new_combinations
+        
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h)XD
+import json
+def correct_function(test_input):
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations = new_combinations
+        
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h)X6
+import json
+def correct_function(test_input):
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd", True):
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations = new_combinations
+        
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h)X<
+import json
+def correct_function(test_input):
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations = new_combinations
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h)X6
+import json
+def correct_function(test_input):
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd", True):
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations = new_combinations
+        
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h)XD
+import json
+def correct_function(test_input):
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations = new_combinations
+        
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h)X.
+import json
+def correct_function(test_input):
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd", True):
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations = new_combinations
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h)X6
+import json
+def correct_function(test_input):
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+        if compiler != "msvc" or not version or current is None:
+            return None
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+        if not compiler or not compiler_version:
+            return []
+        base = dict(settings)
+        factors = []
+        if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd", True):
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    new_comb = comb.copy()
+                    new_comb.update(f)
+                    new_combinations.append(new_comb)
+            combinations = new_combinations
+        
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+    compat_list = build_compatibility(settings, extension_properties)
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): $conans/client/graph/compatibility.py
+偏移 0x0000a9 (     169): signature
+偏移 0x0000b5 (     181): None
+偏移 0x0000bc (     188): description
+偏移 0x0000cd (     205): Requirements Document:
+偏移 0x0000e5 (     229): Background
+偏移 0x0000f0 (     240): An issue exists in Conan's msvc cppstd compatibility fallback logic: when compiler=msvc and compiler.version=194, if cppstd compatibility fallback is also enabled, the system may incorrectly ignore existing binary packages with the same compiler version but different cppstd.
+偏移 0x000205 (     517): This fix requires ensuring that:
+偏移 0x000227 (     551): msvc 194 will not skip compatible binaries that differ only in cppstd under the current version 194 due to the msvc -> 193 fallback rule.
+偏移 0x0002b2 (     690): Compatibility combinations should cover combinations of multiple factors, not just a single factor.
+偏移 0x000317 (     791): When combining multiple compatibility factors, existing combinations should be preserved, and new combinations should be extended based on them.
+偏移 0x0003a9 (     937): Requirements Description
+偏移 0x0003c3 (     963): A standalone, runnable function needs to be implemented to simulate the compatibility calculation logic in Conan, primarily supporting:
+偏移 0x00044c (    1100): compiler
+偏移 0x000455 (    1109): compiler.version
+偏移 0x000466 (    1126): compiler.runtime
+偏移 0x000477 (    1143): compiler.cppstd
+偏移 0x000487 (    1159): optional compiler.cstd
+偏移 0x00049e (    1182): msvc 194 -> 193 fallback
+偏移 0x0004b7 (    1207): cppstd compatibility value list generation
+偏移 0x0004e2 (    1250): multi-factor combination generation
+偏移 0x000506 (    1286): duplicate output
+偏移 0x000517 (    1303): Key Fix: The original issue was that when generating compatibility combinations, if the msvc fallback factor was included, it might cause combinations of "same version, different cppstd" values ​​that should have been retained to not be correctly included in the results.
+偏移 0x0005df (    1503): that should have been retained to not be correctly included in the results.
+偏移 0x00062c (    1580): The correct logic should be:
+偏移 0x00064a (    1610): First, retain the existing factor combinations;
+偏移 0x00067b (    1659): Then, perform a Cartesian expansion of the new factor and the existing combination;
+偏移 0x0006d0 (    1744): The final result should simultaneously include:
+偏移 0x000701 (    1793): Only cppstd changes
+偏移 0x000716 (    1814): Only compiler.version fallback
+偏移 0x000736 (    1846): The cppstd + compiler.version fallback combination
+偏移 0x00076a (    1898): Test Objective
+偏移 0x000779 (    1913): For the following input scenario:
+偏移 0x00079c (    1948): compiler=msvc
+偏移 0x0007ab (    1963): compiler.version=194
+偏移 0x0007c1 (    1985): compiler.runtime=dynamic
+偏移 0x0007db (    2011): Dep dependency uses compiler.cppstd=20 for building
+偏移 0x000810 (    2064): Application package uses compiler.cppstd=17
+偏移 0x00083d (    2109): The compatibility logic must be able to generate a compatibility candidate configuration containing:
+偏移 0x0008a3 (    2211): compiler.version=194, compiler.cppstd=20
+偏移 0x0008cc (    2252): , and should not ignore it simply because of the fallback to 193.
+偏移 0x00090f (    2319): Test Code Semantic Reorganization
+偏移 0x000932 (    2354): The core meaning of the original test is as follows:
+偏移 0x000968 (    2408): Create a `dep/1.0` package with a profile of `msvc 194 dynamic` and specify `cppstd=20`.
+偏移 0x0009c1 (    2497): Create an `app/1.0` that depends on `dep/1.0`, with the same profile of `msvc 194 dynamic`, but specifying `cppstd=17`.
+偏移 0x000a39 (    2617): Assert that when `app` parses `dep`, it can find a compatible binary that already exists for `dep/1.0`, i.e., a package with the same profile of `msvc 194` but specifying `cppstd=20`.
+偏移 0x000af2 (    2802): Independent Implementation Requirements
+偏移 0x000b1b (    2843): Do not depend on Conan project internal functions.
+偏移 0x000b4e (    2894): Retain only the minimum runnable logic relevant to this requirement.
+偏移 0x000b93 (    2963): Provide `correct_function(test_input)` for direct execution.
+偏移 0x000bd1 (    3025): Provide manually debuggable test input examples in `__main__`.
+偏移 0x000c11 (    3089): Test Input Format Conventions
+偏移 0x000c2f (    3119): Use JSON string input, for example:
+偏移 0x000c56 (    3158): "settings": {
+偏移 0x000c65 (    3173): "compiler": "msvc",
+偏移 0x000c7a (    3194): "compiler.version": "194",
+偏移 0x000c96 (    3222): "compiler.runtime": "dynamic",
+偏移 0x000cb6 (    3254): "compiler.cppstd": "17"
+偏移 0x000cd1 (    3281): } Manual debugging of test input is recommended.
+偏移 0x000d03 (    3331): Below are some test inputs that can be directly copied to the console:
+偏移 0x000d4b (    3403): Test 1: Core scenario, msvc 194 + cppstd 17
+偏移 0x000d77 (    3447): Expected: The output must contain compiler.version=194, compiler.cppstd=20, and should also include the 193 fallback related combinations.
+偏移 0x000e03 (    3587): {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+偏移 0x000e72 (    3698): Test 2: Typical scenario in the problem, msvc 194 + cppstd 20
+偏移 0x000eb0 (    3760): Expected: Should contain combinations of 194+14/17/20 and 193+14/17/20.
+偏移 0x000ef9 (    3833): {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+偏移 0x000f67 (    3943): Test 3: Versions that do not trigger MSVC fallback
+偏移 0x000f9b (    3995): Expectation: No compiler.version=193 fallback will occur.
+偏移 0x000fd6 (    4054): {"settings":{"compiler":"msvc","compiler.version":"193","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+偏移 0x001044 (    4164): Test 4: Non-MSVC compiler
+偏移 0x00105f (    4191): Expectation: No MSVC fallback will be generated; cppstd compatibility will also not take effect according to the current simplified rules.
+偏移 0x0010eb (    4331): {"settings":{"compiler":"gcc","compiler.version":"13","compiler.cppstd":"20"}}
+偏移 0x00113a (    4410): Test 5: Combination Scenario with cstd
+偏移 0x001162 (    4450): Expected: Simultaneously test multi-factor combinations of cppstd, cstd, and msvc fallback.
+偏移 0x0011bf (    4543): {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20","compiler.cstd":"17"}}
+偏移 0x001242 (    4674): Test 6: Disable cppstd compatibility, only retain msvc fallback
+偏移 0x001283 (    4739): Expected: Only version fallback will appear; combinations of different cppstds will not occur.
+偏移 0x0012e3 (    4835): {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"},"extension_properties":{"compatibility_cppstd":false}}
+偏移 0x001387 (    4999): Test 7: Missing compiler.version
+偏移 0x0013a8 (    5032): Expected: Returns an empty compatibility list.
+偏移 0x0013d8 (    5080): {"settings":{"compiler":"msvc","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+偏移 0x00142d (    5165): Expected Output: Outputs a list of compatible configurations, which should include at least:
+偏移 0x00148b (    5259): Combinations of different cppstds for the current version, e.g., 194 + 20
+偏移 0x0014d5 (    5333): Combinations of the same cppstd for the fallback version, e.g., 193 + 17
+偏移 0x00151e (    5406): Combinations of different cppstds for the fallback version, e.g., 193 + 20
+偏移 0x00156b (    5483): canonical_solution
+偏移 0x001583 (    5507): def correct_function(test_input):
+偏移 0x0015a5 (    5541):     import json
+偏移 0x0015b6 (    5558):     def supported_cppstd(settings):
+偏移 0x0015da (    5594):         compiler = settings.get("compiler")
+偏移 0x001606 (    5638):         version = settings.get("compiler.version")
+偏移 0x001639 (    5689):         current = settings.get("compiler.cppstd")
+偏移 0x00166c (    5740):         if compiler != "msvc" or not version or current is None:
+偏移 0x0016ad (    5805):             return None
+偏移 0x0016c6 (    5830):         try:
+偏移 0x0016d3 (    5843):             current_int = int(current)
+偏移 0x0016fa (    5882):         except Exception:
+偏移 0x001714 (    5908):             return [current]
+偏移 0x001732 (    5938):         # 独立可运行的简化兼容集合
+偏移 0x001761 (    5985):         # 保证当前值在候选中，避免被忽略
+偏移 0x001799 (    6041):         candidates = [14, 17, 20, 23]
+偏移 0x0017bf (    6079):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x001805 (    6149):         if str(current_int) not in candidates:
+偏移 0x001834 (    6196):             candidates.append(str(current_int))
+偏移 0x001864 (    6244):         return candidates
+偏移 0x00187f (    6271):     def supported_cstd(settings):
+偏移 0x0018a1 (    6305):         current = settings.get("compiler.cstd")
+偏移 0x0018d1 (    6353):         if current is None:
+偏移 0x0018ed (    6381):             return None
+偏移 0x001905 (    6405):         try:
+偏移 0x001912 (    6418):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x001962 (    6498):             base = [90, 99, 11, 17]
+偏移 0x001986 (    6534):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x0019c4 (    6596):             if str(current) not in vals:
+偏移 0x0019ed (    6637):                 vals.append(str(current))
+偏移 0x001a17 (    6679):             return vals
+偏移 0x001a2f (    6703):         except Exception:
+偏移 0x001a49 (    6729):             return [str(current)]
+偏移 0x001a6c (    6764):     def build_compatibility(settings, extension_properties=None):
+偏移 0x001aae (    6830):         extension_properties = extension_properties or {}
+偏移 0x001ae8 (    6888):         compiler = settings.get("compiler")
+偏移 0x001b14 (    6932):         compiler_version = settings.get("compiler.version")
+偏移 0x001b50 (    6992):         cppstd = settings.get("compiler.cppstd")
+偏移 0x001b82 (    7042):         if not compiler or not compiler_version:
+偏移 0x001bb3 (    7091):             return []
+偏移 0x001bca (    7114):         base = dict(settings)
+偏移 0x001be8 (    7144):         factors = []
+偏移 0x001bfe (    7166):         if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+偏移 0x001c5f (    7263):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x001c9f (    7327):             if cppstd_possible_values is not None:
+偏移 0x001cd2 (    7378):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x001d2c (    7468):         cstd = settings.get("compiler.cstd")
+偏移 0x001d59 (    7513):         if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+偏移 0x001db6 (    7606):             cstd_possible_values = supported_cstd(settings)
+偏移 0x001df2 (    7666):             if cstd_possible_values is not None:
+偏移 0x001e23 (    7715):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x001e86 (    7814):         if compiler == "msvc":
+偏移 0x001ea5 (    7845):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x001ee6 (    7910):             if msvc_fallback:
+偏移 0x001f04 (    7940):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x001f4b (    8011):         combinations = []
+偏移 0x001f65 (    8037):         for factor in factors:
+偏移 0x001f84 (    8068):             if not combinations:
+偏移 0x001fa5 (    8101):                 combinations = list(factor)
+偏移 0x001fd1 (    8145):                 continue
+偏移 0x001fea (    8170):             new_combinations = []
+偏移 0x00200c (    8204):             for comb in combinations:
+偏移 0x002032 (    8242):                 for f in factor:
+偏移 0x002053 (    8275):                     new_comb = comb.copy()
+偏移 0x00207e (    8318):                     new_comb.update(f)
+偏移 0x0020a5 (    8357):                     new_combinations.append(new_comb)
+偏移 0x0020db (    8411):             combinations.extend(new_combinations)
+偏移 0x00210e (    8462):         ret = []
+偏移 0x00211f (    8479):         seen = set()
+偏移 0x002134 (    8500):         for comb in combinations:
+偏移 0x002156 (    8534):             configuration = base.copy()
+偏移 0x00217e (    8574):             configuration.update(comb)
+偏移 0x0021a5 (    8613):             normalized = tuple(sorted(configuration.items()))
+偏移 0x0021e3 (    8675):             if normalized not in seen:
+偏移 0x00220a (    8714):                 seen.add(normalized)
+偏移 0x00222f (    8751):                 ret.append(configuration)
+偏移 0x002259 (    8793):         return ret
+偏移 0x00226d (    8813):     data = json.loads(test_input)
+偏移 0x00228f (    8847):     settings = data.get("settings", {})
+偏移 0x0022b7 (    8887):     extension_properties = data.get("extension_properties", {})
+偏移 0x0022f8 (    8952):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x00233f (    9023):     return json.dumps({
+偏移 0x002357 (    9047):         "input_settings": settings,
+偏移 0x00237b (    9083):         "compatibility_configurations": compat_list
+偏移 0x0023af (    9135):     }, ensure_ascii=False, indent=2)
+偏移 0x0023d6 (    9174): if __name__ == "__main__":
+偏移 0x0023f1 (    9201):     # 可直接复制以下任意一行到运行输入中进行手工调试：
+偏移 0x002440 (    9280):     # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+偏移 0x0024b4 (    9396):     # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+偏移 0x002528 (    9512):     # {"settings":{"compiler":"msvc","compiler.version":"193","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+偏移 0x00259c (    9628):     # {"settings":{"compiler":"gcc","compiler.version":"13","compiler.cppstd":"20"}}
+偏移 0x0025f1 (    9713):     # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20","compiler.cstd":"17"}}
+偏移 0x00267a (    9850):     # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"},"extension_properties":{"compatibility_cppstd":false}}
+偏移 0x002724 (   10020):     # {"settings":{"compiler":"msvc","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+偏移 0x00277f (   10111):     test_input = input()
+偏移 0x002798 (   10136):     print(correct_function(test_input))
+偏移 0x0027c2 (   10178): task_id
+偏移 0x0027cc (   10188): Task_062
+偏移 0x0027d7 (   10199): test_cases
+偏移 0x0027e8 (   10216): m{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+偏移 0x00285b (   10331): m{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+偏移 0x0028ce (   10446): m{"settings":{"compiler":"msvc","compiler.version":"193","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+偏移 0x002941 (   10561): N{"settings":{"compiler":"gcc","compiler.version":"13","compiler.cppstd":"20"}}
+偏移 0x002996 (   10646): {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20","compiler.cstd":"17"}}
+偏移 0x002a1e (   10782): {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"},"extension_properties":{"compatibility_cppstd":false}}
+偏移 0x002ac6 (   10950): T{"settings":{"compiler":"msvc","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+偏移 0x002b20 (   11040): imports
+偏移 0x002b2b (   11051): constraints
+偏移 0x002b3a (   11066): additional_information
+偏移 0x002b56 (   11094): code
+偏移 0x002b60 (   11104): import json
+偏移 0x002b6d (   11117): def correct_function(test_input):
+偏移 0x002b8f (   11151):     def supported_cppstd(settings):
+偏移 0x002bb3 (   11187):         compiler = settings.get("compiler")
+偏移 0x002bdf (   11231):         version = settings.get("compiler.version")
+偏移 0x002c12 (   11282):         current = settings.get("compiler.cppstd")
+偏移 0x002c45 (   11333):         if compiler != "msvc" or not version or current is None:
+偏移 0x002c86 (   11398):             return None
+偏移 0x002c9f (   11423):         try:
+偏移 0x002cac (   11436):             current_int = int(current)
+偏移 0x002cd3 (   11475):         except Exception:
+偏移 0x002ced (   11501):             return [current]
+偏移 0x002d0b (   11531):         candidates = [14, 17, 20, 23]
+偏移 0x002d31 (   11569):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x002d77 (   11639):         if str(current_int) not in candidates:
+偏移 0x002da6 (   11686):             candidates.append(str(current_int))
+偏移 0x002dd6 (   11734):         return candidates
+偏移 0x002df1 (   11761):     def supported_cstd(settings):
+偏移 0x002e13 (   11795):         current = settings.get("compiler.cstd")
+偏移 0x002e43 (   11843):         if current is None:
+偏移 0x002e5f (   11871):             return None
+偏移 0x002e77 (   11895):         try:
+偏移 0x002e84 (   11908):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x002ed4 (   11988):             base = [90, 99, 11, 17]
+偏移 0x002ef8 (   12024):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x002f36 (   12086):             if str(current) not in vals:
+偏移 0x002f5f (   12127):                 vals.append(str(current))
+偏移 0x002f89 (   12169):             return vals
+偏移 0x002fa1 (   12193):         except Exception:
+偏移 0x002fbb (   12219):             return [str(current)]
+偏移 0x002fde (   12254):     def build_compatibility(settings, extension_properties=None):
+偏移 0x003020 (   12320):         extension_properties = extension_properties or {}
+偏移 0x00305a (   12378):         compiler = settings.get("compiler")
+偏移 0x003086 (   12422):         compiler_version = settings.get("compiler.version")
+偏移 0x0030c2 (   12482):         cppstd = settings.get("compiler.cppstd")
+偏移 0x0030f4 (   12532):         if not compiler or not compiler_version:
+偏移 0x003125 (   12581):             return []
+偏移 0x00313c (   12604):         base = dict(settings)
+偏移 0x00315a (   12634):         factors = []
+偏移 0x003170 (   12656):         if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+偏移 0x0031d1 (   12753):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x003211 (   12817):             if cppstd_possible_values is not None:
+偏移 0x003244 (   12868):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x00329e (   12958):         cstd = settings.get("compiler.cstd")
+偏移 0x0032cb (   13003):         if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+偏移 0x003328 (   13096):             cstd_possible_values = supported_cstd(settings)
+偏移 0x003364 (   13156):             if cstd_possible_values is not None:
+偏移 0x003395 (   13205):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x0033f8 (   13304):         if compiler == "msvc":
+偏移 0x003417 (   13335):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x003458 (   13400):             if msvc_fallback:
+偏移 0x003476 (   13430):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x0034bd (   13501):         combinations = []
+偏移 0x0034d7 (   13527):         for factor in factors:
+偏移 0x0034f6 (   13558):             if not combinations:
+偏移 0x003517 (   13591):                 combinations = list(factor)
+偏移 0x003543 (   13635):                 continue
+偏移 0x00355c (   13660):             new_combinations = []
+偏移 0x00357e (   13694):             for comb in combinations:
+偏移 0x0035a4 (   13732):                 for f in factor:
+偏移 0x0035c5 (   13765):                     new_comb = comb.copy()
+偏移 0x0035f0 (   13808):                     new_comb.update(f)
+偏移 0x003617 (   13847):                     new_combinations.append(new_comb)
+偏移 0x00364d (   13901):             combinations = new_combinations
+偏移 0x00367a (   13946):         ret = []
+偏移 0x00368b (   13963):         seen = set()
+偏移 0x0036a0 (   13984):         for comb in combinations:
+偏移 0x0036c2 (   14018):             configuration = base.copy()
+偏移 0x0036ea (   14058):             configuration.update(comb)
+偏移 0x003711 (   14097):             normalized = tuple(sorted(configuration.items()))
+偏移 0x00374f (   14159):             if normalized not in seen:
+偏移 0x003776 (   14198):                 seen.add(normalized)
+偏移 0x00379b (   14235):                 ret.append(configuration)
+偏移 0x0037c5 (   14277):         return ret
+偏移 0x0037d9 (   14297):     data = json.loads(test_input)
+偏移 0x0037fb (   14331):     settings = data.get("settings", {})
+偏移 0x003823 (   14371):     extension_properties = data.get("extension_properties", {})
+偏移 0x003864 (   14436):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x0038ab (   14507):     return json.dumps({
+偏移 0x0038c3 (   14531):         "input_settings": settings,
+偏移 0x0038e7 (   14567):         "compatibility_configurations": compat_list
+偏移 0x00391b (   14619):     }, ensure_ascii=False, indent=2)
+偏移 0x003941 (   14657): if __name__ == "__main__":
+偏移 0x00395c (   14684):     test_input = input()
+偏移 0x003975 (   14709):     print(correct_function(test_input))
+偏移 0x0039af (   14767): h)X;
+偏移 0x0039b6 (   14774): import json
+偏移 0x0039c3 (   14787): def correct_function(test_input):
+偏移 0x0039e5 (   14821):     def supported_cppstd(settings):
+偏移 0x003a09 (   14857):         compiler = settings.get("compiler")
+偏移 0x003a35 (   14901):         version = settings.get("compiler.version")
+偏移 0x003a68 (   14952):         current = settings.get("compiler.cppstd")
+偏移 0x003a9b (   15003):         if compiler != "msvc" or not version or current is None:
+偏移 0x003adc (   15068):             return None
+偏移 0x003af5 (   15093):         try:
+偏移 0x003b02 (   15106):             current_int = int(current)
+偏移 0x003b29 (   15145):         except Exception:
+偏移 0x003b43 (   15171):             return [current]
+偏移 0x003b61 (   15201):         # Simplified compatibility set for standalone implementation
+偏移 0x003ba6 (   15270):         candidates = [14, 17, 20, 23]
+偏移 0x003bcc (   15308):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x003c12 (   15378):         if str(current_int) not in candidates:
+偏移 0x003c41 (   15425):             candidates.append(str(current_int))
+偏移 0x003c71 (   15473):         return candidates
+偏移 0x003c8c (   15500):     def supported_cstd(settings):
+偏移 0x003cae (   15534):         current = settings.get("compiler.cstd")
+偏移 0x003cde (   15582):         if current is None:
+偏移 0x003cfa (   15610):             return None
+偏移 0x003d12 (   15634):         try:
+偏移 0x003d1f (   15647):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x003d6f (   15727):             base = [90, 99, 11, 17]
+偏移 0x003d93 (   15763):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x003dd1 (   15825):             if str(current) not in vals:
+偏移 0x003dfa (   15866):                 vals.append(str(current))
+偏移 0x003e24 (   15908):             return vals
+偏移 0x003e3c (   15932):         except Exception:
+偏移 0x003e56 (   15958):             return [str(current)]
+偏移 0x003e79 (   15993):     def build_compatibility(settings, extension_properties=None):
+偏移 0x003ebb (   16059):         extension_properties = extension_properties or {}
+偏移 0x003ef5 (   16117):         compiler = settings.get("compiler")
+偏移 0x003f21 (   16161):         compiler_version = settings.get("compiler.version")
+偏移 0x003f5d (   16221):         cppstd = settings.get("compiler.cppstd")
+偏移 0x003f8f (   16271):         if not compiler or not compiler_version:
+偏移 0x003fc0 (   16320):             return []
+偏移 0x003fd7 (   16343):         base = dict(settings)
+偏移 0x003ff5 (   16373):         factors = []
+偏移 0x00400b (   16395):         # Handle cppstd compatibility
+偏移 0x004031 (   16433):         if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+偏移 0x00408b (   16523):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x0040cb (   16587):             if cppstd_possible_values is not None:
+偏移 0x0040fe (   16638):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x004158 (   16728):         # Handle cstd compatibility
+偏移 0x00417c (   16764):         cstd = settings.get("compiler.cstd")
+偏移 0x0041a9 (   16809):         if cstd is not None and extension_properties.get("compatibility_cstd", True):
+偏移 0x0041ff (   16895):             cstd_possible_values = supported_cstd(settings)
+偏移 0x00423b (   16955):             if cstd_possible_values is not None:
+偏移 0x00426c (   17004):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x0042cf (   17103):         # Handle MSVC version fallback
+偏移 0x0042f6 (   17142):         if compiler == "msvc":
+偏移 0x004315 (   17173):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x004356 (   17238):             if msvc_fallback:
+偏移 0x004374 (   17268):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x0043bb (   17339):         # Generate all combinations
+偏移 0x0043df (   17375):         combinations = []
+偏移 0x0043f9 (   17401):         for factor in factors:
+偏移 0x004418 (   17432):             if not combinations:
+偏移 0x004439 (   17465):                 combinations = list(factor)
+偏移 0x004465 (   17509):                 continue
+偏移 0x00447e (   17534):             new_combinations = []
+偏移 0x0044a0 (   17568):             for comb in combinations:
+偏移 0x0044c6 (   17606):                 for f in factor:
+偏移 0x0044e7 (   17639):                     new_comb = comb.copy()
+偏移 0x004512 (   17682):                     new_comb.update(f)
+偏移 0x004539 (   17721):                     new_combinations.append(new_comb)
+偏移 0x00456f (   17775):             combinations = new_combinations
+偏移 0x00459c (   17820):         # Remove duplicates while preserving order
+偏移 0x0045cf (   17871):         ret = []
+偏移 0x0045e0 (   17888):         seen = set()
+偏移 0x0045f5 (   17909):         for comb in combinations:
+偏移 0x004617 (   17943):             configuration = base.copy()
+偏移 0x00463f (   17983):             configuration.update(comb)
+偏移 0x004666 (   18022):             normalized = tuple(sorted(configuration.items()))
+偏移 0x0046a4 (   18084):             if normalized not in seen:
+偏移 0x0046cb (   18123):                 seen.add(normalized)
+偏移 0x0046f0 (   18160):                 ret.append(configuration)
+偏移 0x00471a (   18202):         return ret
+偏移 0x00472e (   18222):     data = json.loads(test_input)
+偏移 0x004750 (   18256):     settings = data.get("settings", {})
+偏移 0x004778 (   18296):     extension_properties = data.get("extension_properties", {})
+偏移 0x0047b9 (   18361):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x004800 (   18432):     return json.dumps({
+偏移 0x004818 (   18456):         "input_settings": settings,
+偏移 0x00483c (   18492):         "compatibility_configurations": compat_list
+偏移 0x004870 (   18544):     }, ensure_ascii=False, indent=2)
+偏移 0x004896 (   18582): if __name__ == "__main__":
+偏移 0x0048b1 (   18609):     test_input = input()
+偏移 0x0048ca (   18634):     print(correct_function(test_input))
+偏移 0x004904 (   18692): h)X6
+偏移 0x00490b (   18699): import json
+偏移 0x004918 (   18712): def correct_function(test_input):
+偏移 0x00493a (   18746):     def supported_cppstd(settings):
+偏移 0x00495e (   18782):         compiler = settings.get("compiler")
+偏移 0x00498a (   18826):         version = settings.get("compiler.version")
+偏移 0x0049bd (   18877):         current = settings.get("compiler.cppstd")
+偏移 0x0049f0 (   18928):         if compiler != "msvc" or not version or current is None:
+偏移 0x004a31 (   18993):             return None
+偏移 0x004a4a (   19018):         try:
+偏移 0x004a57 (   19031):             current_int = int(current)
+偏移 0x004a7e (   19070):         except Exception:
+偏移 0x004a98 (   19096):             return [current]
+偏移 0x004ab6 (   19126):         candidates = [14, 17, 20, 23]
+偏移 0x004adc (   19164):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x004b22 (   19234):         if str(current_int) not in candidates:
+偏移 0x004b51 (   19281):             candidates.append(str(current_int))
+偏移 0x004b81 (   19329):         return candidates
+偏移 0x004b9c (   19356):     def supported_cstd(settings):
+偏移 0x004bbe (   19390):         current = settings.get("compiler.cstd")
+偏移 0x004bee (   19438):         if current is None:
+偏移 0x004c0a (   19466):             return None
+偏移 0x004c22 (   19490):         try:
+偏移 0x004c2f (   19503):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x004c7f (   19583):             base = [90, 99, 11, 17]
+偏移 0x004ca3 (   19619):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x004ce1 (   19681):             if str(current) not in vals:
+偏移 0x004d0a (   19722):                 vals.append(str(current))
+偏移 0x004d34 (   19764):             return vals
+偏移 0x004d4c (   19788):         except Exception:
+偏移 0x004d66 (   19814):             return [str(current)]
+偏移 0x004d89 (   19849):     def build_compatibility(settings, extension_properties=None):
+偏移 0x004dcb (   19915):         extension_properties = extension_properties or {}
+偏移 0x004e05 (   19973):         compiler = settings.get("compiler")
+偏移 0x004e31 (   20017):         compiler_version = settings.get("compiler.version")
+偏移 0x004e6d (   20077):         cppstd = settings.get("compiler.cppstd")
+偏移 0x004e9f (   20127):         if not compiler or not compiler_version:
+偏移 0x004ed0 (   20176):             return []
+偏移 0x004ee7 (   20199):         base = dict(settings)
+偏移 0x004f05 (   20229):         factors = []
+偏移 0x004f1b (   20251):         if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+偏移 0x004f75 (   20341):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x004fb5 (   20405):             if cppstd_possible_values is not None:
+偏移 0x004fe8 (   20456):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x005042 (   20546):         cstd = settings.get("compiler.cstd")
+偏移 0x00506f (   20591):         if cstd is not None and extension_properties.get("compatibility_cstd", True):
+偏移 0x0050c5 (   20677):             cstd_possible_values = supported_cstd(settings)
+偏移 0x005101 (   20737):             if cstd_possible_values is not None:
+偏移 0x005132 (   20786):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x005195 (   20885):         if compiler == "msvc":
+偏移 0x0051b4 (   20916):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x0051f5 (   20981):             if msvc_fallback:
+偏移 0x005213 (   21011):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x00525a (   21082):         combinations = []
+偏移 0x005274 (   21108):         for factor in factors:
+偏移 0x005293 (   21139):             if not combinations:
+偏移 0x0052b4 (   21172):                 combinations = list(factor)
+偏移 0x0052e0 (   21216):                 continue
+偏移 0x0052f9 (   21241):             new_combinations = []
+偏移 0x00531b (   21275):             for comb in combinations:
+偏移 0x005341 (   21313):                 for f in factor:
+偏移 0x005362 (   21346):                     new_comb = comb.copy()
+偏移 0x00538d (   21389):                     new_comb.update(f)
+偏移 0x0053b4 (   21428):                     new_combinations.append(new_comb)
+偏移 0x0053ea (   21482):             combinations = new_combinations
+偏移 0x005416 (   21526):         
+偏移 0x00541f (   21535):         ret = []
+偏移 0x005430 (   21552):         seen = set()
+偏移 0x005445 (   21573):         for comb in combinations:
+偏移 0x005467 (   21607):             configuration = base.copy()
+偏移 0x00548f (   21647):             configuration.update(comb)
+偏移 0x0054b6 (   21686):             normalized = tuple(sorted(configuration.items()))
+偏移 0x0054f4 (   21748):             if normalized not in seen:
+偏移 0x00551b (   21787):                 seen.add(normalized)
+偏移 0x005540 (   21824):                 ret.append(configuration)
+偏移 0x00556a (   21866):         return ret
+偏移 0x00557e (   21886):     data = json.loads(test_input)
+偏移 0x0055a0 (   21920):     settings = data.get("settings", {})
+偏移 0x0055c8 (   21960):     extension_properties = data.get("extension_properties", {})
+偏移 0x005609 (   22025):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x005650 (   22096):     return json.dumps({
+偏移 0x005668 (   22120):         "input_settings": settings,
+偏移 0x00568c (   22156):         "compatibility_configurations": compat_list
+偏移 0x0056c0 (   22208):     }, ensure_ascii=False, indent=2)
+偏移 0x0056e6 (   22246): if __name__ == "__main__":
+偏移 0x005701 (   22273):     test_input = input()
+偏移 0x00571a (   22298):     print(correct_function(test_input))
+偏移 0x005754 (   22356): h)XD
+偏移 0x00575b (   22363): import json
+偏移 0x005768 (   22376): def correct_function(test_input):
+偏移 0x00578a (   22410):     def supported_cppstd(settings):
+偏移 0x0057ae (   22446):         compiler = settings.get("compiler")
+偏移 0x0057da (   22490):         version = settings.get("compiler.version")
+偏移 0x00580d (   22541):         current = settings.get("compiler.cppstd")
+偏移 0x005840 (   22592):         if compiler != "msvc" or not version or current is None:
+偏移 0x005881 (   22657):             return None
+偏移 0x00589a (   22682):         try:
+偏移 0x0058a7 (   22695):             current_int = int(current)
+偏移 0x0058ce (   22734):         except Exception:
+偏移 0x0058e8 (   22760):             return [current]
+偏移 0x005906 (   22790):         candidates = [14, 17, 20, 23]
+偏移 0x00592c (   22828):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x005972 (   22898):         if str(current_int) not in candidates:
+偏移 0x0059a1 (   22945):             candidates.append(str(current_int))
+偏移 0x0059d1 (   22993):         return candidates
+偏移 0x0059ec (   23020):     def supported_cstd(settings):
+偏移 0x005a0e (   23054):         current = settings.get("compiler.cstd")
+偏移 0x005a3e (   23102):         if current is None:
+偏移 0x005a5a (   23130):             return None
+偏移 0x005a72 (   23154):         try:
+偏移 0x005a7f (   23167):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x005acf (   23247):             base = [90, 99, 11, 17]
+偏移 0x005af3 (   23283):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x005b31 (   23345):             if str(current) not in vals:
+偏移 0x005b5a (   23386):                 vals.append(str(current))
+偏移 0x005b84 (   23428):             return vals
+偏移 0x005b9c (   23452):         except Exception:
+偏移 0x005bb6 (   23478):             return [str(current)]
+偏移 0x005bd9 (   23513):     def build_compatibility(settings, extension_properties=None):
+偏移 0x005c1b (   23579):         extension_properties = extension_properties or {}
+偏移 0x005c55 (   23637):         compiler = settings.get("compiler")
+偏移 0x005c81 (   23681):         compiler_version = settings.get("compiler.version")
+偏移 0x005cbd (   23741):         cppstd = settings.get("compiler.cppstd")
+偏移 0x005cef (   23791):         if not compiler or not compiler_version:
+偏移 0x005d20 (   23840):             return []
+偏移 0x005d37 (   23863):         base = dict(settings)
+偏移 0x005d55 (   23893):         factors = []
+偏移 0x005d6b (   23915):         if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+偏移 0x005dcc (   24012):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x005e0c (   24076):             if cppstd_possible_values is not None:
+偏移 0x005e3f (   24127):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x005e99 (   24217):         cstd = settings.get("compiler.cstd")
+偏移 0x005ec6 (   24262):         if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+偏移 0x005f23 (   24355):             cstd_possible_values = supported_cstd(settings)
+偏移 0x005f5f (   24415):             if cstd_possible_values is not None:
+偏移 0x005f90 (   24464):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x005ff3 (   24563):         if compiler == "msvc":
+偏移 0x006012 (   24594):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x006053 (   24659):             if msvc_fallback:
+偏移 0x006071 (   24689):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x0060b8 (   24760):         combinations = []
+偏移 0x0060d2 (   24786):         for factor in factors:
+偏移 0x0060f1 (   24817):             if not combinations:
+偏移 0x006112 (   24850):                 combinations = list(factor)
+偏移 0x00613e (   24894):                 continue
+偏移 0x006157 (   24919):             new_combinations = []
+偏移 0x006179 (   24953):             for comb in combinations:
+偏移 0x00619f (   24991):                 for f in factor:
+偏移 0x0061c0 (   25024):                     new_comb = comb.copy()
+偏移 0x0061eb (   25067):                     new_comb.update(f)
+偏移 0x006212 (   25106):                     new_combinations.append(new_comb)
+偏移 0x006248 (   25160):             combinations = new_combinations
+偏移 0x006274 (   25204):         
+偏移 0x00627d (   25213):         ret = []
+偏移 0x00628e (   25230):         seen = set()
+偏移 0x0062a3 (   25251):         for comb in combinations:
+偏移 0x0062c5 (   25285):             configuration = base.copy()
+偏移 0x0062ed (   25325):             configuration.update(comb)
+偏移 0x006314 (   25364):             normalized = tuple(sorted(configuration.items()))
+偏移 0x006352 (   25426):             if normalized not in seen:
+偏移 0x006379 (   25465):                 seen.add(normalized)
+偏移 0x00639e (   25502):                 ret.append(configuration)
+偏移 0x0063c8 (   25544):         return ret
+偏移 0x0063dc (   25564):     data = json.loads(test_input)
+偏移 0x0063fe (   25598):     settings = data.get("settings", {})
+偏移 0x006426 (   25638):     extension_properties = data.get("extension_properties", {})
+偏移 0x006467 (   25703):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x0064ae (   25774):     return json.dumps({
+偏移 0x0064c6 (   25798):         "input_settings": settings,
+偏移 0x0064ea (   25834):         "compatibility_configurations": compat_list
+偏移 0x00651e (   25886):     }, ensure_ascii=False, indent=2)
+偏移 0x006544 (   25924): if __name__ == "__main__":
+偏移 0x00655f (   25951):     test_input = input()
+偏移 0x006578 (   25976):     print(correct_function(test_input))
+偏移 0x0065b2 (   26034): h)X6
+偏移 0x0065b9 (   26041): import json
+偏移 0x0065c6 (   26054): def correct_function(test_input):
+偏移 0x0065e8 (   26088):     def supported_cppstd(settings):
+偏移 0x00660c (   26124):         compiler = settings.get("compiler")
+偏移 0x006638 (   26168):         version = settings.get("compiler.version")
+偏移 0x00666b (   26219):         current = settings.get("compiler.cppstd")
+偏移 0x00669e (   26270):         if compiler != "msvc" or not version or current is None:
+偏移 0x0066df (   26335):             return None
+偏移 0x0066f8 (   26360):         try:
+偏移 0x006705 (   26373):             current_int = int(current)
+偏移 0x00672c (   26412):         except Exception:
+偏移 0x006746 (   26438):             return [current]
+偏移 0x006764 (   26468):         candidates = [14, 17, 20, 23]
+偏移 0x00678a (   26506):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x0067d0 (   26576):         if str(current_int) not in candidates:
+偏移 0x0067ff (   26623):             candidates.append(str(current_int))
+偏移 0x00682f (   26671):         return candidates
+偏移 0x00684a (   26698):     def supported_cstd(settings):
+偏移 0x00686c (   26732):         current = settings.get("compiler.cstd")
+偏移 0x00689c (   26780):         if current is None:
+偏移 0x0068b8 (   26808):             return None
+偏移 0x0068d0 (   26832):         try:
+偏移 0x0068dd (   26845):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x00692d (   26925):             base = [90, 99, 11, 17]
+偏移 0x006951 (   26961):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x00698f (   27023):             if str(current) not in vals:
+偏移 0x0069b8 (   27064):                 vals.append(str(current))
+偏移 0x0069e2 (   27106):             return vals
+偏移 0x0069fa (   27130):         except Exception:
+偏移 0x006a14 (   27156):             return [str(current)]
+偏移 0x006a37 (   27191):     def build_compatibility(settings, extension_properties=None):
+偏移 0x006a79 (   27257):         extension_properties = extension_properties or {}
+偏移 0x006ab3 (   27315):         compiler = settings.get("compiler")
+偏移 0x006adf (   27359):         compiler_version = settings.get("compiler.version")
+偏移 0x006b1b (   27419):         cppstd = settings.get("compiler.cppstd")
+偏移 0x006b4d (   27469):         if not compiler or not compiler_version:
+偏移 0x006b7e (   27518):             return []
+偏移 0x006b95 (   27541):         base = dict(settings)
+偏移 0x006bb3 (   27571):         factors = []
+偏移 0x006bc9 (   27593):         if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+偏移 0x006c23 (   27683):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x006c63 (   27747):             if cppstd_possible_values is not None:
+偏移 0x006c96 (   27798):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x006cf0 (   27888):         cstd = settings.get("compiler.cstd")
+偏移 0x006d1d (   27933):         if cstd is not None and extension_properties.get("compatibility_cstd", True):
+偏移 0x006d73 (   28019):             cstd_possible_values = supported_cstd(settings)
+偏移 0x006daf (   28079):             if cstd_possible_values is not None:
+偏移 0x006de0 (   28128):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x006e43 (   28227):         if compiler == "msvc":
+偏移 0x006e62 (   28258):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x006ea3 (   28323):             if msvc_fallback:
+偏移 0x006ec1 (   28353):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x006f08 (   28424):         combinations = []
+偏移 0x006f22 (   28450):         for factor in factors:
+偏移 0x006f41 (   28481):             if not combinations:
+偏移 0x006f62 (   28514):                 combinations = list(factor)
+偏移 0x006f8e (   28558):                 continue
+偏移 0x006fa7 (   28583):             new_combinations = []
+偏移 0x006fc9 (   28617):             for comb in combinations:
+偏移 0x006fef (   28655):                 for f in factor:
+偏移 0x007010 (   28688):                     new_comb = comb.copy()
+偏移 0x00703b (   28731):                     new_comb.update(f)
+偏移 0x007062 (   28770):                     new_combinations.append(new_comb)
+偏移 0x007098 (   28824):             combinations = new_combinations
+偏移 0x0070c4 (   28868):         
+偏移 0x0070cd (   28877):         ret = []
+偏移 0x0070de (   28894):         seen = set()
+偏移 0x0070f3 (   28915):         for comb in combinations:
+偏移 0x007115 (   28949):             configuration = base.copy()
+偏移 0x00713d (   28989):             configuration.update(comb)
+偏移 0x007164 (   29028):             normalized = tuple(sorted(configuration.items()))
+偏移 0x0071a2 (   29090):             if normalized not in seen:
+偏移 0x0071c9 (   29129):                 seen.add(normalized)
+偏移 0x0071ee (   29166):                 ret.append(configuration)
+偏移 0x007218 (   29208):         return ret
+偏移 0x00722c (   29228):     data = json.loads(test_input)
+偏移 0x00724e (   29262):     settings = data.get("settings", {})
+偏移 0x007276 (   29302):     extension_properties = data.get("extension_properties", {})
+偏移 0x0072b7 (   29367):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x0072fe (   29438):     return json.dumps({
+偏移 0x007316 (   29462):         "input_settings": settings,
+偏移 0x00733a (   29498):         "compatibility_configurations": compat_list
+偏移 0x00736e (   29550):     }, ensure_ascii=False, indent=2)
+偏移 0x007394 (   29588): if __name__ == "__main__":
+偏移 0x0073af (   29615):     test_input = input()
+偏移 0x0073c8 (   29640):     print(correct_function(test_input))
+偏移 0x007402 (   29698): h)X<
+偏移 0x007409 (   29705): import json
+偏移 0x007416 (   29718): def correct_function(test_input):
+偏移 0x007438 (   29752):     def supported_cppstd(settings):
+偏移 0x00745c (   29788):         compiler = settings.get("compiler")
+偏移 0x007488 (   29832):         version = settings.get("compiler.version")
+偏移 0x0074bb (   29883):         current = settings.get("compiler.cppstd")
+偏移 0x0074ee (   29934):         if compiler != "msvc" or not version or current is None:
+偏移 0x00752f (   29999):             return None
+偏移 0x007548 (   30024):         try:
+偏移 0x007555 (   30037):             current_int = int(current)
+偏移 0x00757c (   30076):         except Exception:
+偏移 0x007596 (   30102):             return [current]
+偏移 0x0075b4 (   30132):         candidates = [14, 17, 20, 23]
+偏移 0x0075da (   30170):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x007620 (   30240):         if str(current_int) not in candidates:
+偏移 0x00764f (   30287):             candidates.append(str(current_int))
+偏移 0x00767f (   30335):         return candidates
+偏移 0x00769a (   30362):     def supported_cstd(settings):
+偏移 0x0076bc (   30396):         current = settings.get("compiler.cstd")
+偏移 0x0076ec (   30444):         if current is None:
+偏移 0x007708 (   30472):             return None
+偏移 0x007720 (   30496):         try:
+偏移 0x00772d (   30509):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x00777d (   30589):             base = [90, 99, 11, 17]
+偏移 0x0077a1 (   30625):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x0077df (   30687):             if str(current) not in vals:
+偏移 0x007808 (   30728):                 vals.append(str(current))
+偏移 0x007832 (   30770):             return vals
+偏移 0x00784a (   30794):         except Exception:
+偏移 0x007864 (   30820):             return [str(current)]
+偏移 0x007887 (   30855):     def build_compatibility(settings, extension_properties=None):
+偏移 0x0078c9 (   30921):         extension_properties = extension_properties or {}
+偏移 0x007903 (   30979):         compiler = settings.get("compiler")
+偏移 0x00792f (   31023):         compiler_version = settings.get("compiler.version")
+偏移 0x00796b (   31083):         cppstd = settings.get("compiler.cppstd")
+偏移 0x00799d (   31133):         if not compiler or not compiler_version:
+偏移 0x0079ce (   31182):             return []
+偏移 0x0079e5 (   31205):         base = dict(settings)
+偏移 0x007a03 (   31235):         factors = []
+偏移 0x007a19 (   31257):         if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+偏移 0x007a7a (   31354):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x007aba (   31418):             if cppstd_possible_values is not None:
+偏移 0x007aed (   31469):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x007b47 (   31559):         cstd = settings.get("compiler.cstd")
+偏移 0x007b74 (   31604):         if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+偏移 0x007bd1 (   31697):             cstd_possible_values = supported_cstd(settings)
+偏移 0x007c0d (   31757):             if cstd_possible_values is not None:
+偏移 0x007c3e (   31806):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x007ca1 (   31905):         if compiler == "msvc":
+偏移 0x007cc0 (   31936):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x007d01 (   32001):             if msvc_fallback:
+偏移 0x007d1f (   32031):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x007d66 (   32102):         combinations = []
+偏移 0x007d80 (   32128):         for factor in factors:
+偏移 0x007d9f (   32159):             if not combinations:
+偏移 0x007dc0 (   32192):                 combinations = list(factor)
+偏移 0x007dec (   32236):                 continue
+偏移 0x007e05 (   32261):             new_combinations = []
+偏移 0x007e27 (   32295):             for comb in combinations:
+偏移 0x007e4d (   32333):                 for f in factor:
+偏移 0x007e6e (   32366):                     new_comb = comb.copy()
+偏移 0x007e99 (   32409):                     new_comb.update(f)
+偏移 0x007ec0 (   32448):                     new_combinations.append(new_comb)
+偏移 0x007ef6 (   32502):             combinations = new_combinations
+偏移 0x007f23 (   32547):         ret = []
+偏移 0x007f34 (   32564):         seen = set()
+偏移 0x007f49 (   32585):         for comb in combinations:
+偏移 0x007f6b (   32619):             configuration = base.copy()
+偏移 0x007f93 (   32659):             configuration.update(comb)
+偏移 0x007fba (   32698):             normalized = tuple(sorted(configuration.items()))
+偏移 0x007ff8 (   32760):             if normalized not in seen:
+偏移 0x00801f (   32799):                 seen.add(normalized)
+偏移 0x008044 (   32836):                 ret.append(configuration)
+偏移 0x00806e (   32878):         return ret
+偏移 0x008082 (   32898):     data = json.loads(test_input)
+偏移 0x0080a4 (   32932):     settings = data.get("settings", {})
+偏移 0x0080cc (   32972):     extension_properties = data.get("extension_properties", {})
+偏移 0x00810d (   33037):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x008154 (   33108):     return json.dumps({
+偏移 0x00816c (   33132):         "input_settings": settings,
+偏移 0x008190 (   33168):         "compatibility_configurations": compat_list
+偏移 0x0081c4 (   33220):     }, ensure_ascii=False, indent=2)
+偏移 0x0081ea (   33258): if __name__ == "__main__":
+偏移 0x008205 (   33285):     test_input = input()
+偏移 0x00821e (   33310):     print(correct_function(test_input))
+偏移 0x008258 (   33368): h)X6
+偏移 0x00825f (   33375): import json
+偏移 0x00826c (   33388): def correct_function(test_input):
+偏移 0x00828e (   33422):     def supported_cppstd(settings):
+偏移 0x0082b2 (   33458):         compiler = settings.get("compiler")
+偏移 0x0082de (   33502):         version = settings.get("compiler.version")
+偏移 0x008311 (   33553):         current = settings.get("compiler.cppstd")
+偏移 0x008344 (   33604):         if compiler != "msvc" or not version or current is None:
+偏移 0x008385 (   33669):             return None
+偏移 0x00839e (   33694):         try:
+偏移 0x0083ab (   33707):             current_int = int(current)
+偏移 0x0083d2 (   33746):         except Exception:
+偏移 0x0083ec (   33772):             return [current]
+偏移 0x00840a (   33802):         candidates = [14, 17, 20, 23]
+偏移 0x008430 (   33840):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x008476 (   33910):         if str(current_int) not in candidates:
+偏移 0x0084a5 (   33957):             candidates.append(str(current_int))
+偏移 0x0084d5 (   34005):         return candidates
+偏移 0x0084f0 (   34032):     def supported_cstd(settings):
+偏移 0x008512 (   34066):         current = settings.get("compiler.cstd")
+偏移 0x008542 (   34114):         if current is None:
+偏移 0x00855e (   34142):             return None
+偏移 0x008576 (   34166):         try:
+偏移 0x008583 (   34179):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x0085d3 (   34259):             base = [90, 99, 11, 17]
+偏移 0x0085f7 (   34295):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x008635 (   34357):             if str(current) not in vals:
+偏移 0x00865e (   34398):                 vals.append(str(current))
+偏移 0x008688 (   34440):             return vals
+偏移 0x0086a0 (   34464):         except Exception:
+偏移 0x0086ba (   34490):             return [str(current)]
+偏移 0x0086dd (   34525):     def build_compatibility(settings, extension_properties=None):
+偏移 0x00871f (   34591):         extension_properties = extension_properties or {}
+偏移 0x008759 (   34649):         compiler = settings.get("compiler")
+偏移 0x008785 (   34693):         compiler_version = settings.get("compiler.version")
+偏移 0x0087c1 (   34753):         cppstd = settings.get("compiler.cppstd")
+偏移 0x0087f3 (   34803):         if not compiler or not compiler_version:
+偏移 0x008824 (   34852):             return []
+偏移 0x00883b (   34875):         base = dict(settings)
+偏移 0x008859 (   34905):         factors = []
+偏移 0x00886f (   34927):         if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+偏移 0x0088c9 (   35017):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x008909 (   35081):             if cppstd_possible_values is not None:
+偏移 0x00893c (   35132):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x008996 (   35222):         cstd = settings.get("compiler.cstd")
+偏移 0x0089c3 (   35267):         if cstd is not None and extension_properties.get("compatibility_cstd", True):
+偏移 0x008a19 (   35353):             cstd_possible_values = supported_cstd(settings)
+偏移 0x008a55 (   35413):             if cstd_possible_values is not None:
+偏移 0x008a86 (   35462):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x008ae9 (   35561):         if compiler == "msvc":
+偏移 0x008b08 (   35592):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x008b49 (   35657):             if msvc_fallback:
+偏移 0x008b67 (   35687):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x008bae (   35758):         combinations = []
+偏移 0x008bc8 (   35784):         for factor in factors:
+偏移 0x008be7 (   35815):             if not combinations:
+偏移 0x008c08 (   35848):                 combinations = list(factor)
+偏移 0x008c34 (   35892):                 continue
+偏移 0x008c4d (   35917):             new_combinations = []
+偏移 0x008c6f (   35951):             for comb in combinations:
+偏移 0x008c95 (   35989):                 for f in factor:
+偏移 0x008cb6 (   36022):                     new_comb = comb.copy()
+偏移 0x008ce1 (   36065):                     new_comb.update(f)
+偏移 0x008d08 (   36104):                     new_combinations.append(new_comb)
+偏移 0x008d3e (   36158):             combinations = new_combinations
+偏移 0x008d6a (   36202):         
+偏移 0x008d73 (   36211):         ret = []
+偏移 0x008d84 (   36228):         seen = set()
+偏移 0x008d99 (   36249):         for comb in combinations:
+偏移 0x008dbb (   36283):             configuration = base.copy()
+偏移 0x008de3 (   36323):             configuration.update(comb)
+偏移 0x008e0a (   36362):             normalized = tuple(sorted(configuration.items()))
+偏移 0x008e48 (   36424):             if normalized not in seen:
+偏移 0x008e6f (   36463):                 seen.add(normalized)
+偏移 0x008e94 (   36500):                 ret.append(configuration)
+偏移 0x008ebe (   36542):         return ret
+偏移 0x008ed2 (   36562):     data = json.loads(test_input)
+偏移 0x008ef4 (   36596):     settings = data.get("settings", {})
+偏移 0x008f1c (   36636):     extension_properties = data.get("extension_properties", {})
+偏移 0x008f5d (   36701):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x008fa4 (   36772):     return json.dumps({
+偏移 0x008fbc (   36796):         "input_settings": settings,
+偏移 0x008fe0 (   36832):         "compatibility_configurations": compat_list
+偏移 0x009014 (   36884):     }, ensure_ascii=False, indent=2)
+偏移 0x00903a (   36922): if __name__ == "__main__":
+偏移 0x009055 (   36949):     test_input = input()
+偏移 0x00906e (   36974):     print(correct_function(test_input))
+偏移 0x0090a8 (   37032): h)XD
+偏移 0x0090af (   37039): import json
+偏移 0x0090bc (   37052): def correct_function(test_input):
+偏移 0x0090de (   37086):     def supported_cppstd(settings):
+偏移 0x009102 (   37122):         compiler = settings.get("compiler")
+偏移 0x00912e (   37166):         version = settings.get("compiler.version")
+偏移 0x009161 (   37217):         current = settings.get("compiler.cppstd")
+偏移 0x009194 (   37268):         if compiler != "msvc" or not version or current is None:
+偏移 0x0091d5 (   37333):             return None
+偏移 0x0091ee (   37358):         try:
+偏移 0x0091fb (   37371):             current_int = int(current)
+偏移 0x009222 (   37410):         except Exception:
+偏移 0x00923c (   37436):             return [current]
+偏移 0x00925a (   37466):         candidates = [14, 17, 20, 23]
+偏移 0x009280 (   37504):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x0092c6 (   37574):         if str(current_int) not in candidates:
+偏移 0x0092f5 (   37621):             candidates.append(str(current_int))
+偏移 0x009325 (   37669):         return candidates
+偏移 0x009340 (   37696):     def supported_cstd(settings):
+偏移 0x009362 (   37730):         current = settings.get("compiler.cstd")
+偏移 0x009392 (   37778):         if current is None:
+偏移 0x0093ae (   37806):             return None
+偏移 0x0093c6 (   37830):         try:
+偏移 0x0093d3 (   37843):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x009423 (   37923):             base = [90, 99, 11, 17]
+偏移 0x009447 (   37959):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x009485 (   38021):             if str(current) not in vals:
+偏移 0x0094ae (   38062):                 vals.append(str(current))
+偏移 0x0094d8 (   38104):             return vals
+偏移 0x0094f0 (   38128):         except Exception:
+偏移 0x00950a (   38154):             return [str(current)]
+偏移 0x00952d (   38189):     def build_compatibility(settings, extension_properties=None):
+偏移 0x00956f (   38255):         extension_properties = extension_properties or {}
+偏移 0x0095a9 (   38313):         compiler = settings.get("compiler")
+偏移 0x0095d5 (   38357):         compiler_version = settings.get("compiler.version")
+偏移 0x009611 (   38417):         cppstd = settings.get("compiler.cppstd")
+偏移 0x009643 (   38467):         if not compiler or not compiler_version:
+偏移 0x009674 (   38516):             return []
+偏移 0x00968b (   38539):         base = dict(settings)
+偏移 0x0096a9 (   38569):         factors = []
+偏移 0x0096bf (   38591):         if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+偏移 0x009720 (   38688):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x009760 (   38752):             if cppstd_possible_values is not None:
+偏移 0x009793 (   38803):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x0097ed (   38893):         cstd = settings.get("compiler.cstd")
+偏移 0x00981a (   38938):         if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+偏移 0x009877 (   39031):             cstd_possible_values = supported_cstd(settings)
+偏移 0x0098b3 (   39091):             if cstd_possible_values is not None:
+偏移 0x0098e4 (   39140):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x009947 (   39239):         if compiler == "msvc":
+偏移 0x009966 (   39270):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x0099a7 (   39335):             if msvc_fallback:
+偏移 0x0099c5 (   39365):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x009a0c (   39436):         combinations = []
+偏移 0x009a26 (   39462):         for factor in factors:
+偏移 0x009a45 (   39493):             if not combinations:
+偏移 0x009a66 (   39526):                 combinations = list(factor)
+偏移 0x009a92 (   39570):                 continue
+偏移 0x009aab (   39595):             new_combinations = []
+偏移 0x009acd (   39629):             for comb in combinations:
+偏移 0x009af3 (   39667):                 for f in factor:
+偏移 0x009b14 (   39700):                     new_comb = comb.copy()
+偏移 0x009b3f (   39743):                     new_comb.update(f)
+偏移 0x009b66 (   39782):                     new_combinations.append(new_comb)
+偏移 0x009b9c (   39836):             combinations = new_combinations
+偏移 0x009bc8 (   39880):         
+偏移 0x009bd1 (   39889):         ret = []
+偏移 0x009be2 (   39906):         seen = set()
+偏移 0x009bf7 (   39927):         for comb in combinations:
+偏移 0x009c19 (   39961):             configuration = base.copy()
+偏移 0x009c41 (   40001):             configuration.update(comb)
+偏移 0x009c68 (   40040):             normalized = tuple(sorted(configuration.items()))
+偏移 0x009ca6 (   40102):             if normalized not in seen:
+偏移 0x009ccd (   40141):                 seen.add(normalized)
+偏移 0x009cf2 (   40178):                 ret.append(configuration)
+偏移 0x009d1c (   40220):         return ret
+偏移 0x009d30 (   40240):     data = json.loads(test_input)
+偏移 0x009d52 (   40274):     settings = data.get("settings", {})
+偏移 0x009d7a (   40314):     extension_properties = data.get("extension_properties", {})
+偏移 0x009dbb (   40379):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x009e02 (   40450):     return json.dumps({
+偏移 0x009e1a (   40474):         "input_settings": settings,
+偏移 0x009e3e (   40510):         "compatibility_configurations": compat_list
+偏移 0x009e72 (   40562):     }, ensure_ascii=False, indent=2)
+偏移 0x009e98 (   40600): if __name__ == "__main__":
+偏移 0x009eb3 (   40627):     test_input = input()
+偏移 0x009ecc (   40652):     print(correct_function(test_input))
+偏移 0x009f06 (   40710): h)X.
+偏移 0x009f0d (   40717): import json
+偏移 0x009f1a (   40730): def correct_function(test_input):
+偏移 0x009f3c (   40764):     def supported_cppstd(settings):
+偏移 0x009f60 (   40800):         compiler = settings.get("compiler")
+偏移 0x009f8c (   40844):         version = settings.get("compiler.version")
+偏移 0x009fbf (   40895):         current = settings.get("compiler.cppstd")
+偏移 0x009ff2 (   40946):         if compiler != "msvc" or not version or current is None:
+偏移 0x00a033 (   41011):             return None
+偏移 0x00a04c (   41036):         try:
+偏移 0x00a059 (   41049):             current_int = int(current)
+偏移 0x00a080 (   41088):         except Exception:
+偏移 0x00a09a (   41114):             return [current]
+偏移 0x00a0b8 (   41144):         candidates = [14, 17, 20, 23]
+偏移 0x00a0de (   41182):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x00a124 (   41252):         if str(current_int) not in candidates:
+偏移 0x00a153 (   41299):             candidates.append(str(current_int))
+偏移 0x00a183 (   41347):         return candidates
+偏移 0x00a19e (   41374):     def supported_cstd(settings):
+偏移 0x00a1c0 (   41408):         current = settings.get("compiler.cstd")
+偏移 0x00a1f0 (   41456):         if current is None:
+偏移 0x00a20c (   41484):             return None
+偏移 0x00a224 (   41508):         try:
+偏移 0x00a231 (   41521):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x00a281 (   41601):             base = [90, 99, 11, 17]
+偏移 0x00a2a5 (   41637):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x00a2e3 (   41699):             if str(current) not in vals:
+偏移 0x00a30c (   41740):                 vals.append(str(current))
+偏移 0x00a336 (   41782):             return vals
+偏移 0x00a34e (   41806):         except Exception:
+偏移 0x00a368 (   41832):             return [str(current)]
+偏移 0x00a38b (   41867):     def build_compatibility(settings, extension_properties=None):
+偏移 0x00a3cd (   41933):         extension_properties = extension_properties or {}
+偏移 0x00a407 (   41991):         compiler = settings.get("compiler")
+偏移 0x00a433 (   42035):         compiler_version = settings.get("compiler.version")
+偏移 0x00a46f (   42095):         cppstd = settings.get("compiler.cppstd")
+偏移 0x00a4a1 (   42145):         if not compiler or not compiler_version:
+偏移 0x00a4d2 (   42194):             return []
+偏移 0x00a4e9 (   42217):         base = dict(settings)
+偏移 0x00a507 (   42247):         factors = []
+偏移 0x00a51d (   42269):         if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+偏移 0x00a577 (   42359):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x00a5b7 (   42423):             if cppstd_possible_values is not None:
+偏移 0x00a5ea (   42474):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x00a644 (   42564):         cstd = settings.get("compiler.cstd")
+偏移 0x00a671 (   42609):         if cstd is not None and extension_properties.get("compatibility_cstd", True):
+偏移 0x00a6c7 (   42695):             cstd_possible_values = supported_cstd(settings)
+偏移 0x00a703 (   42755):             if cstd_possible_values is not None:
+偏移 0x00a734 (   42804):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x00a797 (   42903):         if compiler == "msvc":
+偏移 0x00a7b6 (   42934):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x00a7f7 (   42999):             if msvc_fallback:
+偏移 0x00a815 (   43029):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x00a85c (   43100):         combinations = []
+偏移 0x00a876 (   43126):         for factor in factors:
+偏移 0x00a895 (   43157):             if not combinations:
+偏移 0x00a8b6 (   43190):                 combinations = list(factor)
+偏移 0x00a8e2 (   43234):                 continue
+偏移 0x00a8fb (   43259):             new_combinations = []
+偏移 0x00a91d (   43293):             for comb in combinations:
+偏移 0x00a943 (   43331):                 for f in factor:
+偏移 0x00a964 (   43364):                     new_comb = comb.copy()
+偏移 0x00a98f (   43407):                     new_comb.update(f)
+偏移 0x00a9b6 (   43446):                     new_combinations.append(new_comb)
+偏移 0x00a9ec (   43500):             combinations = new_combinations
+偏移 0x00aa19 (   43545):         ret = []
+偏移 0x00aa2a (   43562):         seen = set()
+偏移 0x00aa3f (   43583):         for comb in combinations:
+偏移 0x00aa61 (   43617):             configuration = base.copy()
+偏移 0x00aa89 (   43657):             configuration.update(comb)
+偏移 0x00aab0 (   43696):             normalized = tuple(sorted(configuration.items()))
+偏移 0x00aaee (   43758):             if normalized not in seen:
+偏移 0x00ab15 (   43797):                 seen.add(normalized)
+偏移 0x00ab3a (   43834):                 ret.append(configuration)
+偏移 0x00ab64 (   43876):         return ret
+偏移 0x00ab78 (   43896):     data = json.loads(test_input)
+偏移 0x00ab9a (   43930):     settings = data.get("settings", {})
+偏移 0x00abc2 (   43970):     extension_properties = data.get("extension_properties", {})
+偏移 0x00ac03 (   44035):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x00ac4a (   44106):     return json.dumps({
+偏移 0x00ac62 (   44130):         "input_settings": settings,
+偏移 0x00ac86 (   44166):         "compatibility_configurations": compat_list
+偏移 0x00acba (   44218):     }, ensure_ascii=False, indent=2)
+偏移 0x00ace0 (   44256): if __name__ == "__main__":
+偏移 0x00acfb (   44283):     test_input = input()
+偏移 0x00ad14 (   44308):     print(correct_function(test_input))
+偏移 0x00ad4e (   44366): h)X6
+偏移 0x00ad55 (   44373): import json
+偏移 0x00ad62 (   44386): def correct_function(test_input):
+偏移 0x00ad84 (   44420):     def supported_cppstd(settings):
+偏移 0x00ada8 (   44456):         compiler = settings.get("compiler")
+偏移 0x00add4 (   44500):         version = settings.get("compiler.version")
+偏移 0x00ae07 (   44551):         current = settings.get("compiler.cppstd")
+偏移 0x00ae3a (   44602):         if compiler != "msvc" or not version or current is None:
+偏移 0x00ae7b (   44667):             return None
+偏移 0x00ae94 (   44692):         try:
+偏移 0x00aea1 (   44705):             current_int = int(current)
+偏移 0x00aec8 (   44744):         except Exception:
+偏移 0x00aee2 (   44770):             return [current]
+偏移 0x00af00 (   44800):         candidates = [14, 17, 20, 23]
+偏移 0x00af26 (   44838):         candidates = [str(v) for v in candidates if v <= current_int]
+偏移 0x00af6c (   44908):         if str(current_int) not in candidates:
+偏移 0x00af9b (   44955):             candidates.append(str(current_int))
+偏移 0x00afcb (   45003):         return candidates
+偏移 0x00afe6 (   45030):     def supported_cstd(settings):
+偏移 0x00b008 (   45064):         current = settings.get("compiler.cstd")
+偏移 0x00b038 (   45112):         if current is None:
+偏移 0x00b054 (   45140):             return None
+偏移 0x00b06c (   45164):         try:
+偏移 0x00b079 (   45177):             current_int = int(str(current).replace("gnu", "").replace("c", ""))
+偏移 0x00b0c9 (   45257):             base = [90, 99, 11, 17]
+偏移 0x00b0ed (   45293):             vals = [str(v) for v in base if v <= current_int]
+偏移 0x00b12b (   45355):             if str(current) not in vals:
+偏移 0x00b154 (   45396):                 vals.append(str(current))
+偏移 0x00b17e (   45438):             return vals
+偏移 0x00b196 (   45462):         except Exception:
+偏移 0x00b1b0 (   45488):             return [str(current)]
+偏移 0x00b1d3 (   45523):     def build_compatibility(settings, extension_properties=None):
+偏移 0x00b215 (   45589):         extension_properties = extension_properties or {}
+偏移 0x00b24f (   45647):         compiler = settings.get("compiler")
+偏移 0x00b27b (   45691):         compiler_version = settings.get("compiler.version")
+偏移 0x00b2b7 (   45751):         cppstd = settings.get("compiler.cppstd")
+偏移 0x00b2e9 (   45801):         if not compiler or not compiler_version:
+偏移 0x00b31a (   45850):             return []
+偏移 0x00b331 (   45873):         base = dict(settings)
+偏移 0x00b34f (   45903):         factors = []
+偏移 0x00b365 (   45925):         if cppstd is not None and extension_properties.get("compatibility_cppstd", True):
+偏移 0x00b3bf (   46015):             cppstd_possible_values = supported_cppstd(settings)
+偏移 0x00b3ff (   46079):             if cppstd_possible_values is not None:
+偏移 0x00b432 (   46130):                 factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+偏移 0x00b48c (   46220):         cstd = settings.get("compiler.cstd")
+偏移 0x00b4b9 (   46265):         if cstd is not None and extension_properties.get("compatibility_cstd", True):
+偏移 0x00b50f (   46351):             cstd_possible_values = supported_cstd(settings)
+偏移 0x00b54b (   46411):             if cstd_possible_values is not None:
+偏移 0x00b57c (   46460):                 factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+偏移 0x00b5df (   46559):         if compiler == "msvc":
+偏移 0x00b5fe (   46590):             msvc_fallback = {"194": "193"}.get(compiler_version)
+偏移 0x00b63f (   46655):             if msvc_fallback:
+偏移 0x00b65d (   46685):                 factors.append([{"compiler.version": msvc_fallback}])
+偏移 0x00b6a4 (   46756):         combinations = []
+偏移 0x00b6be (   46782):         for factor in factors:
+偏移 0x00b6dd (   46813):             if not combinations:
+偏移 0x00b6fe (   46846):                 combinations = list(factor)
+偏移 0x00b72a (   46890):                 continue
+偏移 0x00b743 (   46915):             new_combinations = []
+偏移 0x00b765 (   46949):             for comb in combinations:
+偏移 0x00b78b (   46987):                 for f in factor:
+偏移 0x00b7ac (   47020):                     new_comb = comb.copy()
+偏移 0x00b7d7 (   47063):                     new_comb.update(f)
+偏移 0x00b7fe (   47102):                     new_combinations.append(new_comb)
+偏移 0x00b834 (   47156):             combinations = new_combinations
+偏移 0x00b860 (   47200):         
+偏移 0x00b869 (   47209):         ret = []
+偏移 0x00b87a (   47226):         seen = set()
+偏移 0x00b88f (   47247):         for comb in combinations:
+偏移 0x00b8b1 (   47281):             configuration = base.copy()
+偏移 0x00b8d9 (   47321):             configuration.update(comb)
+偏移 0x00b900 (   47360):             normalized = tuple(sorted(configuration.items()))
+偏移 0x00b93e (   47422):             if normalized not in seen:
+偏移 0x00b965 (   47461):                 seen.add(normalized)
+偏移 0x00b98a (   47498):                 ret.append(configuration)
+偏移 0x00b9b4 (   47540):         return ret
+偏移 0x00b9c8 (   47560):     data = json.loads(test_input)
+偏移 0x00b9ea (   47594):     settings = data.get("settings", {})
+偏移 0x00ba12 (   47634):     extension_properties = data.get("extension_properties", {})
+偏移 0x00ba53 (   47699):     compat_list = build_compatibility(settings, extension_properties)
+偏移 0x00ba9a (   47770):     return json.dumps({
+偏移 0x00bab2 (   47794):         "input_settings": settings,
+偏移 0x00bad6 (   47830):         "compatibility_configurations": compat_list
+偏移 0x00bb0a (   47882):     }, ensure_ascii=False, indent=2)
+偏移 0x00bb30 (   47920): if __name__ == "__main__":
+偏移 0x00bb4b (   47947):     test_input = input()
+偏移 0x00bb64 (   47972):     print(correct_function(test_input))
+偏移 0x00bb90 (   48016): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 14 个字符串
+  长度   7: 2 个字符串
+  长度   8: 9 个字符串
+  长度   9: 1 个字符串
+  长度  10: 2 个字符串
+  长度  11: 12 个字符串
+  长度  12: 22 个字符串
+  长度  13: 3 个字符串
+  长度  14: 1 个字符串
+  长度  15: 2 个字符串
+  长度  16: 14 个字符串
+  长度  18: 12 个字符串
+  长度  19: 2 个字符串
+  长度  20: 23 个字符串
+  长度  21: 11 个字符串
+  长度  22: 4 个字符串
+  长度  23: 46 个字符串
+  长度  24: 25 个字符串
+  长度  25: 46 个字符串
+  长度  26: 12 个字符串
+  长度  27: 11 个字符串
+  长度  28: 13 个字符串
+  长度  29: 23 个字符串
+  长度  30: 25 个字符串
+  长度  32: 24 个字符串
+  长度  33: 68 个字符串
+  长度  35: 37 个字符串
+  长度  36: 22 个字符串
+  长度  37: 24 个字符串
+  长度  38: 46 个字符串
+  长度  39: 34 个字符串
+  长度  40: 12 个字符串
+  长度  41: 22 个字符串
+  长度  42: 12 个字符串
+  长度  43: 45 个字符串
+  长度  44: 11 个字符串
+  长度  46: 12 个字符串
+  长度  47: 24 个字符串
+  长度  48: 34 个字符串
+  长度  49: 12 个字符串
+  长度  50: 26 个字符串
+  长度  51: 12 个字符串
+  长度  52: 1 个字符串
+  长度  53: 11 个字符串
+  长度  57: 12 个字符串
+  长度  59: 22 个字符串
+  长度  60: 1 个字符串
+  长度  61: 23 个字符串
+  长度  62: 1 个字符串
+  长度  63: 23 个字符串
+  长度  64: 22 个字符串
+  长度  65: 12 个字符串
+  长度  68: 2 个字符串
+  长度  69: 33 个字符串
+  长度  70: 1 个字符串
+  长度  71: 1 个字符串
+  长度  72: 1 个字符串
+  长度  73: 1 个字符串
+  长度  74: 1 个字符串
+  长度  75: 1 个字符串
+  长度  78: 1 个字符串
+  长度  79: 12 个字符串
+  长度  83: 1 个字符串
+  长度  84: 2 个字符串
+  长度  85: 7 个字符串
+  长度  88: 12 个字符串
+  长度  89: 6 个字符串
+  长度  90: 1 个字符串
+  长度  91: 1 个字符串
+  长度  92: 6 个字符串
+  长度  94: 1 个字符串
+  长度  96: 5 个字符串
+  长度  97: 11 个字符串
+  长度  99: 1 个字符串
+  长度 100: 1 个字符串
+  长度 109: 3 个字符串
+  长度 110: 3 个字符串
+  长度 115: 3 个字符串
+  长度 119: 1 个字符串
+  长度 130: 2 个字符串
+  长度 135: 1 个字符串
+  长度 136: 1 个字符串
+  长度 137: 1 个字符串
+  长度 138: 2 个字符串
+  长度 144: 1 个字符串
+  长度 163: 2 个字符串
+  长度 169: 1 个字符串
+  长度 183: 1 个字符串
+  长度 271: 1 个字符串
+  长度 275: 1 个字符串
+
+最长字符串 (长度 275):
+  偏移: 0x0000f0
+  内容: An issue exists in Conan's msvc cppstd compatibility fallback logic: when compiler=msvc and compiler.version=194, if cppstd compatibility fallback is also enabled, the system may incorrectly ignore ex...
+
+包含关键词的字符串:
+
+  关键词 'main' (12 个):
+    Provide manually debuggable test input examples in `__main__`.
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 2 个
+
+  关键词 'func' (27 个):
+    difftrust.core.function
+    Function
+    A standalone, runnable function needs to be implemented to simulate the compatibility calculation logic in Conan, primarily supporting:
+    Do not depend on Conan project internal functions.
+    Provide `correct_function(test_input)` for direct execution.
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    def correct_function(test_input):
+    ... 还有 17 个
+
+  关键词 'string' (1 个):
+    Use JSON string input, for example:
+
+  关键词 'data' (33 个):
+        data = json.loads(test_input)
+        settings = data.get("settings", {})
+        extension_properties = data.get("extension_properties", {})
+        data = json.loads(test_input)
+        settings = data.get("settings", {})
+        extension_properties = data.get("extension_properties", {})
+        data = json.loads(test_input)
+        settings = data.get("settings", {})
+        extension_properties = data.get("extension_properties", {})
+        data = json.loads(test_input)
+    ... 还有 23 个
+
+  关键词 'code' (2 个):
+    Test Code Semantic Reorganization
+    code
+
+  关键词 'file' (3 个):
+    Create a `dep/1.0` package with a profile of `msvc 194 dynamic` and specify `cppstd=20`.
+    Create an `app/1.0` that depends on `dep/1.0`, with the same profile of `msvc 194 dynamic`, but specifying `cppstd=17`.
+    Assert that when `app` parses `dep`, it can find a compatible binary that already exists for `dep/1.0`, i.e., a package with the same profile of `msvc 194` but specifying `cppstd=20`.
+
+  关键词 'task' (2 个):
+    task_id
+    Task_062

@@ -1,0 +1,3161 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_093
+文件大小: 65085 字节
+提取的字符串数量: 1484
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+keras/src/models/functional.py
+signature
+None
+description
+Requirements Document:
+Requirement Background
+From Keras (Merged Fix): Use IndexError instead of ValueError in deserialize_node.
+Related Issue: #20307
+Merged PR: #20389
+Core Goal: When deserialize_node accesses _inbound_nodes of a layer during deserialization, if inbound_node_index is out of bounds, an IndexError should be thrown instead of a ValueError.
+Requirements Description
+In `deserialize_node(node_data, created_layers)`:
+If `node_data` is empty, return `([], {})`
+If `node_data` is a legacy list:
+Iterate through each `input_data`
+Parse from it:
+`inbound_layer_name`
+`inbound_node_index`
+`inbound_tensor_index`
+`kwargs` (if present)
+If the length of `input_data` is invalid, throw a `ValueError`
+If the length of `_inbound_nodes` for the layer corresponding to `created_layers[inbound_layer_name]` is insufficient to access `inbound_node_index`, throw an `IndexError`
+If `node_data` is a dictionary in the new format:
+Parse `args` and `kwargs`
+Iterate through the "tensor references"
+If the layer referenced in the tensor history exists, but its `_inbound_nodes` length is insufficient to access `inbound_node_index`, throw an `IndexError`
+If the layer does not exist, throw a `ValueError("Unknown layer:")` ...) Test Objectives
+Verify that the "model containing reused layers" can be deserialized correctly under the correct topology.
+Verify that an IndexError is thrown when the inbound node index goes out of bounds.
+Verify that a ValueError is thrown when the length of the invalid legacy input is invalid.
+Corresponding Test Code Semantics
+Original Test Intent:
+def test_load_model_containing_reused_layer(self):
+# https://github.com/keras-team/keras/issues/20307
+inputs = keras.Input((4,))
+reused_layer = keras.layers.Dense(4)
+x = reused_layer(inputs)
+x = keras.layers.Dense(4)(x)
+outputs = reused_layer(x)
+model = keras.Model(inputs, outputs)
+self.assertLen(model.layers, 3) # Input + 2 Dense layers
+`self._test_inference_after_instantiation(model)`
+Core test meaning:
+The model contains instances where the same layer is called repeatedly (reused layer).
+When deserializing nodes, the historical `_inbound_nodes` must be correctly retrieved based on the node index.
+If the index does not exist, an `IndexError` should be thrown.
+canonical_solution
+def correct_function(test_input):
+    import json
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+        def __repr__(self):
+            return f"FakeNode(output_tensors={self.output_tensors})"
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+        def __repr__(self):
+            return f"FakeLayer(name={self.name})"
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+        def __repr__(self):
+            return (
+                f"KerasTensor(history={self._pre_serialization_keras_history}, "
+                f"value={self.value})"
+            )
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        # 这里做最小可运行实现：
+        # 若发现 {"__type__": "KerasTensor", "history": [...], "value": ...}
+ {"__type__": "KerasTensor", "history": [...], "value": ...}
+        # 则转为 KerasTensor；否则原样递归返回
+ KerasTensor
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        """Return (args, kwargs) for calling the node layer."""
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            # Legacy case.
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                if len(input_data) == 3:
+                    kwargs = {}
+                elif len(input_data) == 4:
+                    kwargs = input_data[3]
+                else:
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                final_kwargs = kwargs
+                inbound_layer = created_layers[inbound_layer_name]
+                # Raise an error if the corresponding layer node
+                # has not yet been created
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        "Layer node index out of bounds.\n"
+                        f"inbound_layer = {inbound_layer}\n"
+                        "inbound_layer._inbound_nodes = "
+                        f"{inbound_layer._inbound_nodes}\n"
+                        f"inbound_node_index = {inbound_node_index}"
+                    )
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data["args"])
+        kwargs = deserialize_keras_object(node_data["kwargs"])
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer = created_layers.get(history[0], None)
+                if layer is None:
+                    raise ValueError(f"Unknown layer: {history[0]}")
+                inbound_node_index = history[1]
+                inbound_tensor_index = history[2]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        "Layer node index out of bounds.\n"
+                        f"inbound_layer = {layer}\n"
+                        f"inbound_layer._inbound_nodes = {layer._inbound_nodes}\n"
+                        f"inbound_node_index = {inbound_node_index}"
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[inbound_tensor_index]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        return {
+            "success": True,
+            "result": result,
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        }
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+    # 可手工调试用测试输入示例：
+    #
+    # 1. 正常 legacy case
+ legacy case
+    # {"created_layers":{"reused_layer":[["tensor_from_node0"],["tensor_from_node1"]]},"node_data":[["reused_layer",1,0]]}
+    #
+    # 2. 越界，应该抛出 IndexError
+ IndexError
+    # {"created_layers":{"reused_layer":[["tensor_from_node0"]]},"node_data":[["reused_layer",1,0]]}
+    #
+    # 3. 非法 legacy 输入长度，应该抛出 ValueError
+ legacy 
+ ValueError
+    # {"created_layers":{"reused_layer":[["tensor_from_node0"]]},"node_data":[["reused_layer",0,0,{},123]]}
+    #
+    # 4. 新格式 dict，正常
+ dict
+    # {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["layerA",0,0],"value":"placeholder"}],"kwargs":{}}}
+    #
+    # 5. 新格式 dict，越界，应该抛出 IndexError
+ dict
+ IndexError
+    # {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["layerA",1,0],"value":"placeholder"}],"kwargs":{}}}
+    #
+    # 6. 新格式 dict，未知层，应该抛出 ValueError
+ dict
+ ValueError
+    # {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["unknown_layer",0,0],"value":"placeholder"}],"kwargs":{}}}
+task_id
+Task_093
+test_cases
+t{"created_layers":{"reused_layer":[["tensor_from_node0"],["tensor_from_node1"]]},"node_data":[["reused_layer",1,0]]}
+^{"created_layers":{"reused_layer":[["tensor_from_node0"]]},"node_data":[["reused_layer",1,0]]}
+e{"created_layers":{"reused_layer":[["tensor_from_node0"]]},"node_data":[["reused_layer",0,0,{},123]]}
+{"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["layerA",0,0],"value":"placeholder"}],"kwargs":{}}}
+{"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["layerA",1,0],"value":"placeholder"}],"kwargs":{}}}
+{"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["unknown_layer",0,0],"value":"placeholder"}],"kwargs":{}}}
+imports
+constraints
+additional_information
+code
+import json
+def correct_function(test_input):
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+        def __repr__(self):
+            return f"FakeNode(output_tensors={self.output_tensors})"
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+        def __repr__(self):
+            return f"FakeLayer(name={self.name})"
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+        def __repr__(self):
+            return (
+                f"KerasTensor(history={self._pre_serialization_keras_history}, "
+                f"value={self.value})"
+            )
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                if len(input_data) not in (3, 4):
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                kwargs = input_data[3] if len(input_data) == 4 else {}
+                final_kwargs = kwargs
+                
+                inbound_layer = created_layers.get(inbound_layer_name)
+                if inbound_layer is None:
+                    raise ValueError(f"Unknown layer: {inbound_layer_name}")
+                
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        "Layer node index out of bounds.\n"
+                        f"inbound_layer = {inbound_layer}\n"
+                        f"inbound_layer._inbound_nodes = {inbound_layer._inbound_nodes}\n"
+                        f"inbound_node_index = {inbound_node_index}"
+                    )
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data["args"])
+        kwargs = deserialize_keras_object(node_data["kwargs"])
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer = created_layers.get(history[0], None)
+                if layer is None:
+                    raise ValueError(f"Unknown layer: {history[0]}")
+                inbound_node_index = history[1]
+                inbound_tensor_index = history[2]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        "Layer node index out of bounds.\n"
+                        f"inbound_layer = {layer}\n"
+                        f"inbound_layer._inbound_nodes = {layer._inbound_nodes}\n"
+                        f"inbound_node_index = {inbound_node_index}"
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[inbound_tensor_index]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        return {
+            "success": True,
+            "result": result,
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+import json
+def main():
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                if len(input_data) not in (3, 4):
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                kwargs = input_data[3] if len(input_data) == 4 else {}
+                final_kwargs = kwargs
+                
+                if inbound_layer_name not in created_layers:
+                    raise ValueError(f"Unknown layer: {inbound_layer_name}")
+                
+                inbound_layer = created_layers[inbound_layer_name]
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds for layer {inbound_layer_name}. "
+                        f"Requested index {inbound_node_index} but only "
+                        f"{len(inbound_layer._inbound_nodes)} nodes exist."
+                    )
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data["args"])
+        kwargs = deserialize_keras_object(node_data["kwargs"])
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer_name = history[0]
+                if layer_name not in created_layers:
+                    raise ValueError(f"Unknown layer: {layer_name}")
+                layer = created_layers[layer_name]
+                inbound_node_index = history[1]
+                inbound_tensor_index = history[2]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds for layer {layer_name}. "
+                        f"Requested index {inbound_node_index} but only "
+                        f"{len(layer._inbound_nodes)} nodes exist."
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[inbound_tensor_index]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        test_input = input()
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        print({
+            "success": True,
+            "result": result,
+        })
+    except Exception as e:
+        print({
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        })
+if __name__ == "__main__":
+    main()
+h'X-
+import json
+def main():
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                if len(input_data) not in (3, 4):
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                kwargs = input_data[3] if len(input_data) == 4 else {}
+                final_kwargs = kwargs
+                
+                inbound_layer = created_layers.get(inbound_layer_name)
+                if inbound_layer is None:
+                    raise ValueError(f"Unknown layer: {inbound_layer_name}")
+                
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds. "
+                        f"Requested index {inbound_node_index} but layer only has "
+                        f"{len(inbound_layer._inbound_nodes)} nodes."
+                    )
+                
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data["args"])
+        kwargs = deserialize_keras_object(node_data["kwargs"])
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer = created_layers.get(history[0])
+                if layer is None:
+                    raise ValueError(f"Unknown layer: {history[0]}")
+                inbound_node_index = history[1]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds. "
+                        f"Requested index {inbound_node_index} but layer only has "
+                        f"{len(layer._inbound_nodes)} nodes."
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[history[2]]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        test_input = input().strip()
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        print(json.dumps({
+            "success": True,
+            "result": str(result),  # Convert to string for JSON serialization
+        }))
+    except json.JSONDecodeError:
+        print(json.dumps({
+            "success": False,
+            "error_type": "JSONDecodeError",
+            "error_message": "Invalid JSON input",
+        }))
+    except Exception as e:
+        print(json.dumps({
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        }))
+if __name__ == "__main__":
+    main()
+h'X(
+import json
+def correct_function(test_input):
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+        def __repr__(self):
+            return f"FakeNode(output_tensors={self.output_tensors})"
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+        def __repr__(self):
+            return f"FakeLayer(name={self.name})"
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+        def __repr__(self):
+            return (
+                f"KerasTensor(history={self._pre_serialization_keras_history}, "
+                f"value={self.value})"
+            )
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                if len(input_data) not in (3, 4):
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                kwargs = input_data[3] if len(input_data) == 4 else {}
+                final_kwargs = kwargs
+                
+                inbound_layer = created_layers.get(inbound_layer_name)
+                if inbound_layer is None:
+                    raise ValueError(f"Unknown layer: {inbound_layer_name}")
+                
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds. "
+                        f"Requested index {inbound_node_index} for layer "
+                        f"{inbound_layer_name} which only has "
+                        f"{len(inbound_layer._inbound_nodes)} nodes."
+                    )
+                    
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data.get("args", []))
+        kwargs = deserialize_keras_object(node_data.get("kwargs", {}))
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer = created_layers.get(history[0])
+                if layer is None:
+                    raise ValueError(f"Unknown layer: {history[0]}")
+                inbound_node_index = history[1]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds. "
+                        f"Requested index {inbound_node_index} for layer "
+                        f"{history[0]} which only has "
+                        f"{len(layer._inbound_nodes)} nodes."
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[history[2]]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        return {
+            "success": True,
+            "result": result,
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+import json
+def main():
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                if len(input_data) not in (3, 4):
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                kwargs = input_data[3] if len(input_data) == 4 else {}
+                final_kwargs = kwargs
+                
+                inbound_layer = created_layers.get(inbound_layer_name)
+                if inbound_layer is None:
+                    raise ValueError(f"Unknown layer: {inbound_layer_name}")
+                
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds. "
+                        f"Requested index {inbound_node_index} "
+                        f"for layer {inbound_layer_name} which only has "
+                        f"{len(inbound_layer._inbound_nodes)} nodes."
+                    )
+                
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data.get("args", []))
+        kwargs = deserialize_keras_object(node_data.get("kwargs", {}))
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer = created_layers.get(history[0])
+                if layer is None:
+                    raise ValueError(f"Unknown layer: {history[0]}")
+                inbound_node_index = history[1]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds. "
+                        f"Requested index {inbound_node_index} "
+                        f"for layer {history[0]} which only has "
+                        f"{len(layer._inbound_nodes)} nodes."
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[history[2]]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        test_input = input()
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        print(json.dumps({
+            "success": True,
+            "result": str(result),  # Convert to string for JSON serialization
+        }))
+    except Exception as e:
+        print(json.dumps({
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        }))
+if __name__ == "__main__":
+    main()
+h'X]
+import json
+def correct_function(test_input):
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+        def __repr__(self):
+            return f"FakeNode(output_tensors={self.output_tensors})"
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+        def __repr__(self):
+            return f"FakeLayer(name={self.name})"
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+        def __repr__(self):
+            return (
+                f"KerasTensor(history={self._pre_serialization_keras_history}, "
+                f"value={self.value})"
+            )
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                if len(input_data) not in (3, 4):
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                kwargs = input_data[3] if len(input_data) == 4 else {}
+                final_kwargs = kwargs
+                
+                inbound_layer = created_layers.get(inbound_layer_name)
+                if inbound_layer is None:
+                    raise ValueError(f"Unknown layer: {inbound_layer_name}")
+                
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        "Layer node index out of bounds.\n"
+                        f"inbound_layer = {inbound_layer}\n"
+                        f"inbound_layer._inbound_nodes = {inbound_layer._inbound_nodes}\n"
+                        f"inbound_node_index = {inbound_node_index}"
+                    )
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data["args"])
+        kwargs = deserialize_keras_object(node_data["kwargs"])
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer = created_layers.get(history[0], None)
+                if layer is None:
+                    raise ValueError(f"Unknown layer: {history[0]}")
+                inbound_node_index = history[1]
+                inbound_tensor_index = history[2]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        "Layer node index out of bounds.\n"
+                        f"inbound_layer = {layer}\n"
+                        f"inbound_layer._inbound_nodes = {layer._inbound_nodes}\n"
+                        f"inbound_node_index = {inbound_node_index}"
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[inbound_tensor_index]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        return {
+            "success": True,
+            "result": result,
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+import json
+def main():
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                if len(input_data) not in (3, 4):
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                kwargs = input_data[3] if len(input_data) == 4 else {}
+                final_kwargs = kwargs
+                
+                inbound_layer = created_layers[inbound_layer_name]
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds. "
+                        f"inbound_layer={inbound_layer}, "
+                        f"inbound_node_index={inbound_node_index}"
+                    )
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data["args"])
+        kwargs = deserialize_keras_object(node_data["kwargs"])
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer = created_layers.get(history[0], None)
+                if layer is None:
+                    raise ValueError(f"Unknown layer: {history[0]}")
+                inbound_node_index = history[1]
+                inbound_tensor_index = history[2]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds. "
+                        f"inbound_layer={layer}, "
+                        f"inbound_node_index={inbound_node_index}"
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[inbound_tensor_index]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        test_input = input().strip()
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        print({
+            "success": True,
+            "result": result,
+        })
+    except Exception as e:
+        print({
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        })
+if __name__ == "__main__":
+    main()
+import json
+def main():
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                if len(input_data) not in (3, 4):
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                kwargs = input_data[3] if len(input_data) == 4 else {}
+                final_kwargs = kwargs
+                
+                if inbound_layer_name not in created_layers:
+                    raise ValueError(f"Unknown layer: {inbound_layer_name}")
+                    
+                inbound_layer = created_layers[inbound_layer_name]
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds for layer {inbound_layer_name}. "
+                        f"Requested index {inbound_node_index} but only "
+                        f"{len(inbound_layer._inbound_nodes)} nodes exist."
+                    )
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data["args"])
+        kwargs = deserialize_keras_object(node_data["kwargs"])
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer_name = history[0]
+                if layer_name not in created_layers:
+                    raise ValueError(f"Unknown layer: {layer_name}")
+                layer = created_layers[layer_name]
+                inbound_node_index = history[1]
+                inbound_tensor_index = history[2]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds for layer {layer_name}. "
+                        f"Requested index {inbound_node_index} but only "
+                        f"{len(layer._inbound_nodes)} nodes exist."
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[inbound_tensor_index]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        test_input = input()
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        print({
+            "success": True,
+            "result": result,
+        })
+    except Exception as e:
+        print({
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        })
+if __name__ == "__main__":
+    main()
+import json
+def main():
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                if len(input_data) not in (3, 4):
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                kwargs = input_data[3] if len(input_data) == 4 else {}
+                final_kwargs = kwargs
+                
+                inbound_layer = created_layers.get(inbound_layer_name)
+                if inbound_layer is None:
+                    raise ValueError(f"Unknown layer: {inbound_layer_name}")
+                
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds. "
+                        f"inbound_layer={inbound_layer}, "
+                        f"inbound_node_index={inbound_node_index}"
+                    )
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data["args"])
+        kwargs = deserialize_keras_object(node_data["kwargs"])
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer = created_layers.get(history[0])
+                if layer is None:
+                    raise ValueError(f"Unknown layer: {history[0]}")
+                inbound_node_index = history[1]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds. "
+                        f"inbound_layer={layer}, "
+                        f"inbound_node_index={inbound_node_index}"
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[history[2]]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        test_input = input().strip()
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        print({
+            "success": True,
+            "result": result,
+        })
+    except Exception as e:
+        print({
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        })
+if __name__ == "__main__":
+    main()
+import json
+def main():
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+    def deserialize_keras_object(obj):
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+    def deserialize_node(node_data, created_layers):
+        if not node_data:
+            return [], {}
+        if isinstance(node_data, list):
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                if len(input_data) not in (3, 4):
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                kwargs = input_data[3] if len(input_data) == 4 else {}
+                final_kwargs = kwargs
+                
+                if inbound_layer_name not in created_layers:
+                    raise ValueError(f"Unknown layer: {inbound_layer_name}")
+                
+                inbound_layer = created_layers[inbound_layer_name]
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds for layer '{inbound_layer_name}'. "
+                        f"Requested index {inbound_node_index} but only "
+                        f"{len(inbound_layer._inbound_nodes)} nodes exist."
+                    )
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+        args = deserialize_keras_object(node_data.get("args", []))
+        kwargs = deserialize_keras_object(node_data.get("kwargs", {}))
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer_name = history[0]
+                if layer_name not in created_layers:
+                    raise ValueError(f"Unknown layer: {layer_name}")
+                layer = created_layers[layer_name]
+                inbound_node_index = history[1]
+                inbound_tensor_index = history[2]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        f"Layer node index out of bounds for layer '{layer_name}'. "
+                        f"Requested index {inbound_node_index} but only "
+                        f"{len(layer._inbound_nodes)} nodes exist."
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[inbound_tensor_index]
+            return x
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+    try:
+        input_data = input().strip()
+        data = json.loads(input_data)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        print(json.dumps({
+            "success": True,
+            "result": str(result),  # Convert to string for JSON serialization
+        }))
+    except json.JSONDecodeError:
+        print(json.dumps({
+            "success": False,
+            "error_type": "JSONDecodeError",
+            "error_message": "Invalid JSON input"
+        }))
+    except Exception as e:
+        print(json.dumps({
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e)
+        }))
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): keras/src/models/functional.py
+偏移 0x0000a3 (     163): signature
+偏移 0x0000af (     175): None
+偏移 0x0000b6 (     182): description
+偏移 0x0000c7 (     199): Requirements Document:
+偏移 0x0000df (     223): Requirement Background
+偏移 0x0000f7 (     247): From Keras (Merged Fix): Use IndexError instead of ValueError in deserialize_node.
+偏移 0x00014b (     331): Related Issue: #20307
+偏移 0x000161 (     353): Merged PR: #20389
+偏移 0x000173 (     371): Core Goal: When deserialize_node accesses _inbound_nodes of a layer during deserialization, if inbound_node_index is out of bounds, an IndexError should be thrown instead of a ValueError.
+偏移 0x000230 (     560): Requirements Description
+偏移 0x00024a (     586): In `deserialize_node(node_data, created_layers)`:
+偏移 0x00027d (     637): If `node_data` is empty, return `([], {})`
+偏移 0x0002a9 (     681): If `node_data` is a legacy list:
+偏移 0x0002cb (     715): Iterate through each `input_data`
+偏移 0x0002ee (     750): Parse from it:
+偏移 0x0002fe (     766): `inbound_layer_name`
+偏移 0x000314 (     788): `inbound_node_index`
+偏移 0x00032a (     810): `inbound_tensor_index`
+偏移 0x000342 (     834): `kwargs` (if present)
+偏移 0x000359 (     857): If the length of `input_data` is invalid, throw a `ValueError`
+偏移 0x000399 (     921): If the length of `_inbound_nodes` for the layer corresponding to `created_layers[inbound_layer_name]` is insufficient to access `inbound_node_index`, throw an `IndexError`
+偏移 0x000446 (    1094): If `node_data` is a dictionary in the new format:
+偏移 0x000479 (    1145): Parse `args` and `kwargs`
+偏移 0x000494 (    1172): Iterate through the "tensor references"
+偏移 0x0004bd (    1213): If the layer referenced in the tensor history exists, but its `_inbound_nodes` length is insufficient to access `inbound_node_index`, throw an `IndexError`
+偏移 0x00055a (    1370): If the layer does not exist, throw a `ValueError("Unknown layer:")` ...) Test Objectives
+偏移 0x0005b4 (    1460): Verify that the "model containing reused layers" can be deserialized correctly under the correct topology.
+偏移 0x00061f (    1567): Verify that an IndexError is thrown when the inbound node index goes out of bounds.
+偏移 0x000673 (    1651): Verify that a ValueError is thrown when the length of the invalid legacy input is invalid.
+偏移 0x0006ce (    1742): Corresponding Test Code Semantics
+偏移 0x0006f1 (    1777): Original Test Intent:
+偏移 0x000708 (    1800): def test_load_model_containing_reused_layer(self):
+偏移 0x00073c (    1852): # https://github.com/keras-team/keras/issues/20307
+偏移 0x000770 (    1904): inputs = keras.Input((4,))
+偏移 0x00078c (    1932): reused_layer = keras.layers.Dense(4)
+偏移 0x0007b2 (    1970): x = reused_layer(inputs)
+偏移 0x0007cc (    1996): x = keras.layers.Dense(4)(x)
+偏移 0x0007ea (    2026): outputs = reused_layer(x)
+偏移 0x000805 (    2053): model = keras.Model(inputs, outputs)
+偏移 0x00082b (    2091): self.assertLen(model.layers, 3) # Input + 2 Dense layers
+偏移 0x000865 (    2149): `self._test_inference_after_instantiation(model)`
+偏移 0x000897 (    2199): Core test meaning:
+偏移 0x0008ab (    2219): The model contains instances where the same layer is called repeatedly (reused layer).
+偏移 0x000903 (    2307): When deserializing nodes, the historical `_inbound_nodes` must be correctly retrieved based on the node index.
+偏移 0x000973 (    2419): If the index does not exist, an `IndexError` should be thrown.
+偏移 0x0009b4 (    2484): canonical_solution
+偏移 0x0009cc (    2508): def correct_function(test_input):
+偏移 0x0009ee (    2542):     import json
+偏移 0x0009ff (    2559):     class FakeNode:
+偏移 0x000a13 (    2579):         def __init__(self, output_tensors):
+偏移 0x000a3f (    2623):             self.output_tensors = output_tensors
+偏移 0x000a71 (    2673):         def __repr__(self):
+偏移 0x000a8d (    2701):             return f"FakeNode(output_tensors={self.output_tensors})"
+偏移 0x000ad3 (    2771):     class FakeLayer:
+偏移 0x000ae8 (    2792):         def __init__(self, name, inbound_nodes=None):
+偏移 0x000b1e (    2846):             self.name = name
+偏移 0x000b3b (    2875):             self._inbound_nodes = inbound_nodes or []
+偏移 0x000b72 (    2930):         def __repr__(self):
+偏移 0x000b8e (    2958):             return f"FakeLayer(name={self.name})"
+偏移 0x000bc1 (    3009):     class KerasTensor:
+偏移 0x000bd8 (    3032):         def __init__(self, history=None, value=None):
+偏移 0x000c0e (    3086):             self._pre_serialization_keras_history = history
+偏移 0x000c4a (    3146):             self.value = value
+偏移 0x000c6a (    3178):         def __repr__(self):
+偏移 0x000c86 (    3206):             return (
+偏移 0x000c9b (    3227):                 f"KerasTensor(history={self._pre_serialization_keras_history}, "
+偏移 0x000cec (    3308):                 f"value={self.value})"
+偏移 0x000d13 (    3347):             )
+偏移 0x000d22 (    3362):     def unpack_singleton(x):
+偏移 0x000d3f (    3391):         if isinstance(x, list) and len(x) == 1:
+偏移 0x000d6f (    3439):             return x[0]
+偏移 0x000d87 (    3463):         return x
+偏移 0x000d99 (    3481):     def map_structure(fn, obj):
+偏移 0x000db9 (    3513):         if isinstance(obj, list):
+偏移 0x000ddb (    3547):             return [map_structure(fn, x) for x in obj]
+偏移 0x000e12 (    3602):         if isinstance(obj, tuple):
+偏移 0x000e35 (    3637):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x000e71 (    3697):         if isinstance(obj, dict):
+偏移 0x000e93 (    3731):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x000ed8 (    3800):         return fn(obj)
+偏移 0x000ef0 (    3824):     def deserialize_keras_object(obj):
+偏移 0x000f17 (    3863):         # 这里做最小可运行实现：
+偏移 0x000f43 (    3907):         # 若发现 {"__type__": "KerasTensor", "history": [...], "value": ...}
+偏移 0x000f56 (    3926):  {"__type__": "KerasTensor", "history": [...], "value": ...}
+偏移 0x000f93 (    3987):         # 则转为 KerasTensor；否则原样递归返回
+偏移 0x000fa6 (    4006):  KerasTensor
+偏移 0x000fce (    4046):         if isinstance(obj, dict):
+偏移 0x000ff0 (    4080):             if obj.get("__type__") == "KerasTensor":
+偏移 0x001025 (    4133):                 return KerasTensor(
+偏移 0x001049 (    4169):                     history=obj.get("history"),
+偏移 0x001079 (    4217):                     value=obj.get("value"),
+偏移 0x0010a5 (    4261):                 )
+偏移 0x0010b7 (    4279):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x001103 (    4355):         if isinstance(obj, list):
+偏移 0x001125 (    4389):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x001163 (    4451):         if isinstance(obj, tuple):
+偏移 0x001186 (    4486):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x0011c9 (    4553):         return obj
+偏移 0x0011dd (    4573):     def deserialize_node(node_data, created_layers):
+偏移 0x001212 (    4626):         """Return (args, kwargs) for calling the node layer."""
+偏移 0x001252 (    4690):         if not node_data:
+偏移 0x00126c (    4716):             return [], {}
+偏移 0x001287 (    4743):         if isinstance(node_data, list):
+偏移 0x0012af (    4783):             # Legacy case.
+偏移 0x0012ca (    4810):             input_tensors = []
+偏移 0x0012e9 (    4841):             final_kwargs = {}
+偏移 0x001307 (    4871):             for input_data in node_data:
+偏移 0x001330 (    4912):                 inbound_layer_name = input_data[0]
+偏移 0x001363 (    4963):                 inbound_node_index = input_data[1]
+偏移 0x001396 (    5014):                 inbound_tensor_index = input_data[2]
+偏移 0x0013cb (    5067):                 if len(input_data) == 3:
+偏移 0x0013f4 (    5108):                     kwargs = {}
+偏移 0x001414 (    5140):                 elif len(input_data) == 4:
+偏移 0x00143f (    5183):                     kwargs = input_data[3]
+偏移 0x00146a (    5226):                 else:
+偏移 0x001480 (    5248):                     raise ValueError(
+偏移 0x0014a6 (    5286):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x0014f4 (    5364):                     )
+偏移 0x00150a (    5386):                 final_kwargs = kwargs
+偏移 0x001530 (    5424):                 inbound_layer = created_layers[inbound_layer_name]
+偏移 0x001574 (    5492):                 # Raise an error if the corresponding layer node
+偏移 0x0015b5 (    5557):                 # has not yet been created
+偏移 0x0015e0 (    5600):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00162c (    5676):                     raise IndexError(
+偏移 0x001652 (    5714):                         "Layer node index out of bounds.\n"
+偏移 0x00168e (    5774):                         f"inbound_layer = {inbound_layer}\n"
+偏移 0x0016cb (    5835):                         "inbound_layer._inbound_nodes = "
+偏移 0x001705 (    5893):                         f"{inbound_layer._inbound_nodes}\n"
+偏移 0x001741 (    5953):                         f"inbound_node_index = {inbound_node_index}"
+偏移 0x001786 (    6022):                     )
+偏移 0x00179c (    6044):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x0017ec (    6124):                 input_tensors.append(
+偏移 0x001812 (    6162):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x001858 (    6232):                 )
+偏移 0x00186a (    6250):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x0018ae (    6318):         args = deserialize_keras_object(node_data["args"])
+偏移 0x0018e9 (    6377):         kwargs = deserialize_keras_object(node_data["kwargs"])
+偏移 0x001929 (    6441):         def convert_revived_tensor(x):
+偏移 0x001950 (    6480):             if isinstance(x, KerasTensor):
+偏移 0x00197b (    6523):                 history = x._pre_serialization_keras_history
+偏移 0x0019b8 (    6584):                 if history is None:
+偏移 0x0019dc (    6620):                     return x
+偏移 0x0019f9 (    6649):                 layer = created_layers.get(history[0], None)
+偏移 0x001a36 (    6710):                 if layer is None:
+偏移 0x001a58 (    6744):                     raise ValueError(f"Unknown layer: {history[0]}")
+偏移 0x001a9d (    6813):                 inbound_node_index = history[1]
+偏移 0x001acd (    6861):                 inbound_tensor_index = history[2]
+偏移 0x001aff (    6911):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x001b43 (    6979):                     raise IndexError(
+偏移 0x001b69 (    7017):                         "Layer node index out of bounds.\n"
+偏移 0x001ba5 (    7077):                         f"inbound_layer = {layer}\n"
+偏移 0x001bda (    7130):                         f"inbound_layer._inbound_nodes = {layer._inbound_nodes}\n"
+偏移 0x001c2d (    7213):                         f"inbound_node_index = {inbound_node_index}"
+偏移 0x001c72 (    7282):                     )
+偏移 0x001c88 (    7304):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x001cd0 (    7376):                 return inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x001d19 (    7449):             return x
+偏移 0x001d2f (    7471):         args = map_structure(convert_revived_tensor, args)
+偏移 0x001d6a (    7530):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x001da9 (    7593):         return args, kwargs
+偏移 0x001dc6 (    7622):     def build_created_layers(config):
+偏移 0x001dec (    7660):         created_layers = {}
+偏移 0x001e08 (    7688):         for layer_name, node_outputs_list in config.items():
+偏移 0x001e45 (    7749):             inbound_nodes = []
+偏移 0x001e64 (    7780):             for outputs in node_outputs_list:
+偏移 0x001e92 (    7826):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x001eca (    7882):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x001f18 (    7960):         return created_layers
+偏移 0x001f37 (    7991):     try:
+偏移 0x001f40 (    8000):         data = json.loads(test_input)
+偏移 0x001f66 (    8038):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x001fac (    8108):         node_data = data["node_data"]
+偏移 0x001fd2 (    8146):         result = deserialize_node(node_data, created_layers)
+偏移 0x00200f (    8207):         return {
+偏移 0x002020 (    8224):             "success": True,
+偏移 0x00203d (    8253):             "result": result,
+偏移 0x00205b (    8283):         }
+偏移 0x002065 (    8293):     except Exception as e:
+偏移 0x002080 (    8320):         return {
+偏移 0x002091 (    8337):             "success": False,
+偏移 0x0020af (    8367):             "error_type": type(e).__name__,
+偏移 0x0020db (    8411):             "error_message": str(e),
+偏移 0x002100 (    8448):         }
+偏移 0x00210c (    8460): if __name__ == "__main__":
+偏移 0x002127 (    8487):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x00217d (    8573):     print(correct_function(test_input))
+偏移 0x0021a6 (    8614):     # 可手工调试用测试输入示例：
+偏移 0x0021d4 (    8660):     #
+偏移 0x0021da (    8666):     # 1. 正常 legacy case
+偏移 0x0021e9 (    8681):  legacy case
+偏移 0x0021f6 (    8694):     # {"created_layers":{"reused_layer":[["tensor_from_node0"],["tensor_from_node1"]]},"node_data":[["reused_layer",1,0]]}
+偏移 0x002271 (    8817):     #
+偏移 0x002277 (    8823):     # 2. 越界，应该抛出 IndexError
+偏移 0x002295 (    8853):  IndexError
+偏移 0x0022a1 (    8865):     # {"created_layers":{"reused_layer":[["tensor_from_node0"]]},"node_data":[["reused_layer",1,0]]}
+偏移 0x002306 (    8966):     #
+偏移 0x00230c (    8972):     # 3. 非法 legacy 输入长度，应该抛出 ValueError
+偏移 0x00231b (    8987):  legacy 
+偏移 0x00233e (    9022):  ValueError
+偏移 0x00234a (    9034):     # {"created_layers":{"reused_layer":[["tensor_from_node0"]]},"node_data":[["reused_layer",0,0,{},123]]}
+偏移 0x0023b6 (    9142):     #
+偏移 0x0023bc (    9148):     # 4. 新格式 dict，正常
+偏移 0x0023ce (    9166):  dict
+偏移 0x0023dd (    9181):     # {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["layerA",0,0],"value":"placeholder"}],"kwargs":{}}}
+偏移 0x002477 (    9335):     #
+偏移 0x00247d (    9341):     # 5. 新格式 dict，越界，应该抛出 IndexError
+偏移 0x00248f (    9359):  dict
+偏移 0x0024ac (    9388):  IndexError
+偏移 0x0024b8 (    9400):     # {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["layerA",1,0],"value":"placeholder"}],"kwargs":{}}}
+偏移 0x002552 (    9554):     #
+偏移 0x002558 (    9560):     # 6. 新格式 dict，未知层，应该抛出 ValueError
+偏移 0x00256a (    9578):  dict
+偏移 0x00258a (    9610):  ValueError
+偏移 0x002596 (    9622):     # {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["unknown_layer",0,0],"value":"placeholder"}],"kwargs":{}}}
+偏移 0x002639 (    9785): task_id
+偏移 0x002643 (    9795): Task_093
+偏移 0x00264e (    9806): test_cases
+偏移 0x00265f (    9823): t{"created_layers":{"reused_layer":[["tensor_from_node0"],["tensor_from_node1"]]},"node_data":[["reused_layer",1,0]]}
+偏移 0x0026d9 (    9945): ^{"created_layers":{"reused_layer":[["tensor_from_node0"]]},"node_data":[["reused_layer",1,0]]}
+偏移 0x00273d (   10045): e{"created_layers":{"reused_layer":[["tensor_from_node0"]]},"node_data":[["reused_layer",0,0,{},123]]}
+偏移 0x0027a9 (   10153): {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["layerA",0,0],"value":"placeholder"}],"kwargs":{}}}
+偏移 0x002842 (   10306): {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["layerA",1,0],"value":"placeholder"}],"kwargs":{}}}
+偏移 0x0028db (   10459): {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["unknown_layer",0,0],"value":"placeholder"}],"kwargs":{}}}
+偏移 0x00297a (   10618): imports
+偏移 0x002985 (   10629): constraints
+偏移 0x002994 (   10644): additional_information
+偏移 0x0029b0 (   10672): code
+偏移 0x0029ba (   10682): import json
+偏移 0x0029c7 (   10695): def correct_function(test_input):
+偏移 0x0029e9 (   10729):     class FakeNode:
+偏移 0x0029fd (   10749):         def __init__(self, output_tensors):
+偏移 0x002a29 (   10793):             self.output_tensors = output_tensors
+偏移 0x002a5b (   10843):         def __repr__(self):
+偏移 0x002a77 (   10871):             return f"FakeNode(output_tensors={self.output_tensors})"
+偏移 0x002abd (   10941):     class FakeLayer:
+偏移 0x002ad2 (   10962):         def __init__(self, name, inbound_nodes=None):
+偏移 0x002b08 (   11016):             self.name = name
+偏移 0x002b25 (   11045):             self._inbound_nodes = inbound_nodes or []
+偏移 0x002b5c (   11100):         def __repr__(self):
+偏移 0x002b78 (   11128):             return f"FakeLayer(name={self.name})"
+偏移 0x002bab (   11179):     class KerasTensor:
+偏移 0x002bc2 (   11202):         def __init__(self, history=None, value=None):
+偏移 0x002bf8 (   11256):             self._pre_serialization_keras_history = history
+偏移 0x002c34 (   11316):             self.value = value
+偏移 0x002c54 (   11348):         def __repr__(self):
+偏移 0x002c70 (   11376):             return (
+偏移 0x002c85 (   11397):                 f"KerasTensor(history={self._pre_serialization_keras_history}, "
+偏移 0x002cd6 (   11478):                 f"value={self.value})"
+偏移 0x002cfd (   11517):             )
+偏移 0x002d0c (   11532):     def unpack_singleton(x):
+偏移 0x002d29 (   11561):         if isinstance(x, list) and len(x) == 1:
+偏移 0x002d59 (   11609):             return x[0]
+偏移 0x002d71 (   11633):         return x
+偏移 0x002d83 (   11651):     def map_structure(fn, obj):
+偏移 0x002da3 (   11683):         if isinstance(obj, list):
+偏移 0x002dc5 (   11717):             return [map_structure(fn, x) for x in obj]
+偏移 0x002dfc (   11772):         if isinstance(obj, tuple):
+偏移 0x002e1f (   11807):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x002e5b (   11867):         if isinstance(obj, dict):
+偏移 0x002e7d (   11901):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x002ec2 (   11970):         return fn(obj)
+偏移 0x002eda (   11994):     def deserialize_keras_object(obj):
+偏移 0x002f01 (   12033):         if isinstance(obj, dict):
+偏移 0x002f23 (   12067):             if obj.get("__type__") == "KerasTensor":
+偏移 0x002f58 (   12120):                 return KerasTensor(
+偏移 0x002f7c (   12156):                     history=obj.get("history"),
+偏移 0x002fac (   12204):                     value=obj.get("value"),
+偏移 0x002fd8 (   12248):                 )
+偏移 0x002fea (   12266):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x003036 (   12342):         if isinstance(obj, list):
+偏移 0x003058 (   12376):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x003096 (   12438):         if isinstance(obj, tuple):
+偏移 0x0030b9 (   12473):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x0030fc (   12540):         return obj
+偏移 0x003110 (   12560):     def deserialize_node(node_data, created_layers):
+偏移 0x003145 (   12613):         if not node_data:
+偏移 0x00315f (   12639):             return [], {}
+偏移 0x00317a (   12666):         if isinstance(node_data, list):
+偏移 0x0031a2 (   12706):             input_tensors = []
+偏移 0x0031c1 (   12737):             final_kwargs = {}
+偏移 0x0031df (   12767):             for input_data in node_data:
+偏移 0x003208 (   12808):                 if len(input_data) not in (3, 4):
+偏移 0x00323a (   12858):                     raise ValueError(
+偏移 0x003260 (   12896):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x0032ae (   12974):                     )
+偏移 0x0032c4 (   12996):                 inbound_layer_name = input_data[0]
+偏移 0x0032f7 (   13047):                 inbound_node_index = input_data[1]
+偏移 0x00332a (   13098):                 inbound_tensor_index = input_data[2]
+偏移 0x00335f (   13151):                 kwargs = input_data[3] if len(input_data) == 4 else {}
+偏移 0x0033a6 (   13222):                 final_kwargs = kwargs
+偏移 0x0033cc (   13260):                 
+偏移 0x0033dd (   13277):                 inbound_layer = created_layers.get(inbound_layer_name)
+偏移 0x003424 (   13348):                 if inbound_layer is None:
+偏移 0x00344e (   13390):                     raise ValueError(f"Unknown layer: {inbound_layer_name}")
+偏移 0x00349b (   13467):                 
+偏移 0x0034ac (   13484):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x0034f8 (   13560):                     raise IndexError(
+偏移 0x00351e (   13598):                         "Layer node index out of bounds.\n"
+偏移 0x00355a (   13658):                         f"inbound_layer = {inbound_layer}\n"
+偏移 0x003597 (   13719):                         f"inbound_layer._inbound_nodes = {inbound_layer._inbound_nodes}\n"
+偏移 0x0035f2 (   13810):                         f"inbound_node_index = {inbound_node_index}"
+偏移 0x003637 (   13879):                     )
+偏移 0x00364d (   13901):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x00369d (   13981):                 input_tensors.append(
+偏移 0x0036c3 (   14019):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x003709 (   14089):                 )
+偏移 0x00371b (   14107):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x00375f (   14175):         args = deserialize_keras_object(node_data["args"])
+偏移 0x00379a (   14234):         kwargs = deserialize_keras_object(node_data["kwargs"])
+偏移 0x0037da (   14298):         def convert_revived_tensor(x):
+偏移 0x003801 (   14337):             if isinstance(x, KerasTensor):
+偏移 0x00382c (   14380):                 history = x._pre_serialization_keras_history
+偏移 0x003869 (   14441):                 if history is None:
+偏移 0x00388d (   14477):                     return x
+偏移 0x0038aa (   14506):                 layer = created_layers.get(history[0], None)
+偏移 0x0038e7 (   14567):                 if layer is None:
+偏移 0x003909 (   14601):                     raise ValueError(f"Unknown layer: {history[0]}")
+偏移 0x00394e (   14670):                 inbound_node_index = history[1]
+偏移 0x00397e (   14718):                 inbound_tensor_index = history[2]
+偏移 0x0039b0 (   14768):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x0039f4 (   14836):                     raise IndexError(
+偏移 0x003a1a (   14874):                         "Layer node index out of bounds.\n"
+偏移 0x003a56 (   14934):                         f"inbound_layer = {layer}\n"
+偏移 0x003a8b (   14987):                         f"inbound_layer._inbound_nodes = {layer._inbound_nodes}\n"
+偏移 0x003ade (   15070):                         f"inbound_node_index = {inbound_node_index}"
+偏移 0x003b23 (   15139):                     )
+偏移 0x003b39 (   15161):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x003b81 (   15233):                 return inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x003bca (   15306):             return x
+偏移 0x003be0 (   15328):         args = map_structure(convert_revived_tensor, args)
+偏移 0x003c1b (   15387):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x003c5a (   15450):         return args, kwargs
+偏移 0x003c77 (   15479):     def build_created_layers(config):
+偏移 0x003c9d (   15517):         created_layers = {}
+偏移 0x003cb9 (   15545):         for layer_name, node_outputs_list in config.items():
+偏移 0x003cf6 (   15606):             inbound_nodes = []
+偏移 0x003d15 (   15637):             for outputs in node_outputs_list:
+偏移 0x003d43 (   15683):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x003d7b (   15739):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x003dc9 (   15817):         return created_layers
+偏移 0x003de8 (   15848):     try:
+偏移 0x003df1 (   15857):         data = json.loads(test_input)
+偏移 0x003e17 (   15895):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x003e5d (   15965):         node_data = data["node_data"]
+偏移 0x003e83 (   16003):         result = deserialize_node(node_data, created_layers)
+偏移 0x003ec0 (   16064):         return {
+偏移 0x003ed1 (   16081):             "success": True,
+偏移 0x003eee (   16110):             "result": result,
+偏移 0x003f0c (   16140):         }
+偏移 0x003f16 (   16150):     except Exception as e:
+偏移 0x003f31 (   16177):         return {
+偏移 0x003f42 (   16194):             "success": False,
+偏移 0x003f60 (   16224):             "error_type": type(e).__name__,
+偏移 0x003f8c (   16268):             "error_message": str(e),
+偏移 0x003fb1 (   16305):         }
+偏移 0x003fbc (   16316): if __name__ == "__main__":
+偏移 0x003fd7 (   16343):     test_input = input()
+偏移 0x003ff0 (   16368):     print(correct_function(test_input))
+偏移 0x004031 (   16433): import json
+偏移 0x00403e (   16446): def main():
+偏移 0x00404a (   16458):     class FakeNode:
+偏移 0x00405e (   16478):         def __init__(self, output_tensors):
+偏移 0x00408a (   16522):             self.output_tensors = output_tensors
+偏移 0x0040bc (   16572):     class FakeLayer:
+偏移 0x0040d1 (   16593):         def __init__(self, name, inbound_nodes=None):
+偏移 0x004107 (   16647):             self.name = name
+偏移 0x004124 (   16676):             self._inbound_nodes = inbound_nodes or []
+偏移 0x00415b (   16731):     class KerasTensor:
+偏移 0x004172 (   16754):         def __init__(self, history=None, value=None):
+偏移 0x0041a8 (   16808):             self._pre_serialization_keras_history = history
+偏移 0x0041e4 (   16868):             self.value = value
+偏移 0x004204 (   16900):     def unpack_singleton(x):
+偏移 0x004221 (   16929):         if isinstance(x, list) and len(x) == 1:
+偏移 0x004251 (   16977):             return x[0]
+偏移 0x004269 (   17001):         return x
+偏移 0x00427b (   17019):     def map_structure(fn, obj):
+偏移 0x00429b (   17051):         if isinstance(obj, list):
+偏移 0x0042bd (   17085):             return [map_structure(fn, x) for x in obj]
+偏移 0x0042f4 (   17140):         if isinstance(obj, tuple):
+偏移 0x004317 (   17175):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x004353 (   17235):         if isinstance(obj, dict):
+偏移 0x004375 (   17269):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x0043ba (   17338):         return fn(obj)
+偏移 0x0043d2 (   17362):     def deserialize_keras_object(obj):
+偏移 0x0043f9 (   17401):         if isinstance(obj, dict):
+偏移 0x00441b (   17435):             if obj.get("__type__") == "KerasTensor":
+偏移 0x004450 (   17488):                 return KerasTensor(
+偏移 0x004474 (   17524):                     history=obj.get("history"),
+偏移 0x0044a4 (   17572):                     value=obj.get("value"),
+偏移 0x0044d0 (   17616):                 )
+偏移 0x0044e2 (   17634):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x00452e (   17710):         if isinstance(obj, list):
+偏移 0x004550 (   17744):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x00458e (   17806):         if isinstance(obj, tuple):
+偏移 0x0045b1 (   17841):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x0045f4 (   17908):         return obj
+偏移 0x004608 (   17928):     def deserialize_node(node_data, created_layers):
+偏移 0x00463d (   17981):         if not node_data:
+偏移 0x004657 (   18007):             return [], {}
+偏移 0x004672 (   18034):         if isinstance(node_data, list):
+偏移 0x00469a (   18074):             input_tensors = []
+偏移 0x0046b9 (   18105):             final_kwargs = {}
+偏移 0x0046d7 (   18135):             for input_data in node_data:
+偏移 0x004700 (   18176):                 if len(input_data) not in (3, 4):
+偏移 0x004732 (   18226):                     raise ValueError(
+偏移 0x004758 (   18264):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x0047a6 (   18342):                     )
+偏移 0x0047bc (   18364):                 inbound_layer_name = input_data[0]
+偏移 0x0047ef (   18415):                 inbound_node_index = input_data[1]
+偏移 0x004822 (   18466):                 inbound_tensor_index = input_data[2]
+偏移 0x004857 (   18519):                 kwargs = input_data[3] if len(input_data) == 4 else {}
+偏移 0x00489e (   18590):                 final_kwargs = kwargs
+偏移 0x0048c4 (   18628):                 
+偏移 0x0048d5 (   18645):                 if inbound_layer_name not in created_layers:
+偏移 0x004912 (   18706):                     raise ValueError(f"Unknown layer: {inbound_layer_name}")
+偏移 0x00495f (   18783):                 
+偏移 0x004970 (   18800):                 inbound_layer = created_layers[inbound_layer_name]
+偏移 0x0049b3 (   18867):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x0049ff (   18943):                     raise IndexError(
+偏移 0x004a25 (   18981):                         f"Layer node index out of bounds for layer {inbound_layer_name}. "
+偏移 0x004a80 (   19072):                         f"Requested index {inbound_node_index} but only "
+偏移 0x004aca (   19146):                         f"{len(inbound_layer._inbound_nodes)} nodes exist."
+偏移 0x004b16 (   19222):                     )
+偏移 0x004b2c (   19244):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x004b7c (   19324):                 input_tensors.append(
+偏移 0x004ba2 (   19362):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x004be8 (   19432):                 )
+偏移 0x004bfa (   19450):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x004c3e (   19518):         args = deserialize_keras_object(node_data["args"])
+偏移 0x004c79 (   19577):         kwargs = deserialize_keras_object(node_data["kwargs"])
+偏移 0x004cb9 (   19641):         def convert_revived_tensor(x):
+偏移 0x004ce0 (   19680):             if isinstance(x, KerasTensor):
+偏移 0x004d0b (   19723):                 history = x._pre_serialization_keras_history
+偏移 0x004d48 (   19784):                 if history is None:
+偏移 0x004d6c (   19820):                     return x
+偏移 0x004d89 (   19849):                 layer_name = history[0]
+偏移 0x004db1 (   19889):                 if layer_name not in created_layers:
+偏移 0x004de6 (   19942):                     raise ValueError(f"Unknown layer: {layer_name}")
+偏移 0x004e2b (   20011):                 layer = created_layers[layer_name]
+偏移 0x004e5e (   20062):                 inbound_node_index = history[1]
+偏移 0x004e8e (   20110):                 inbound_tensor_index = history[2]
+偏移 0x004ec0 (   20160):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x004f04 (   20228):                     raise IndexError(
+偏移 0x004f2a (   20266):                         f"Layer node index out of bounds for layer {layer_name}. "
+偏移 0x004f7d (   20349):                         f"Requested index {inbound_node_index} but only "
+偏移 0x004fc7 (   20423):                         f"{len(layer._inbound_nodes)} nodes exist."
+偏移 0x00500b (   20491):                     )
+偏移 0x005021 (   20513):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x005069 (   20585):                 return inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x0050b2 (   20658):             return x
+偏移 0x0050c8 (   20680):         args = map_structure(convert_revived_tensor, args)
+偏移 0x005103 (   20739):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x005142 (   20802):         return args, kwargs
+偏移 0x00515f (   20831):     def build_created_layers(config):
+偏移 0x005185 (   20869):         created_layers = {}
+偏移 0x0051a1 (   20897):         for layer_name, node_outputs_list in config.items():
+偏移 0x0051de (   20958):             inbound_nodes = []
+偏移 0x0051fd (   20989):             for outputs in node_outputs_list:
+偏移 0x00522b (   21035):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x005263 (   21091):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x0052b1 (   21169):         return created_layers
+偏移 0x0052d0 (   21200):     try:
+偏移 0x0052d9 (   21209):         test_input = input()
+偏移 0x0052f6 (   21238):         data = json.loads(test_input)
+偏移 0x00531c (   21276):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x005362 (   21346):         node_data = data["node_data"]
+偏移 0x005388 (   21384):         result = deserialize_node(node_data, created_layers)
+偏移 0x0053c5 (   21445):         print({
+偏移 0x0053d5 (   21461):             "success": True,
+偏移 0x0053f2 (   21490):             "result": result,
+偏移 0x005410 (   21520):         })
+偏移 0x00541b (   21531):     except Exception as e:
+偏移 0x005436 (   21558):         print({
+偏移 0x005446 (   21574):             "success": False,
+偏移 0x005464 (   21604):             "error_type": type(e).__name__,
+偏移 0x005490 (   21648):             "error_message": str(e),
+偏移 0x0054b5 (   21685):         })
+偏移 0x0054c1 (   21697): if __name__ == "__main__":
+偏移 0x0054dc (   21724):     main()
+偏移 0x0054f9 (   21753): h'X-
+偏移 0x005500 (   21760): import json
+偏移 0x00550d (   21773): def main():
+偏移 0x005519 (   21785):     class FakeNode:
+偏移 0x00552d (   21805):         def __init__(self, output_tensors):
+偏移 0x005559 (   21849):             self.output_tensors = output_tensors
+偏移 0x00558b (   21899):     class FakeLayer:
+偏移 0x0055a0 (   21920):         def __init__(self, name, inbound_nodes=None):
+偏移 0x0055d6 (   21974):             self.name = name
+偏移 0x0055f3 (   22003):             self._inbound_nodes = inbound_nodes or []
+偏移 0x00562a (   22058):     class KerasTensor:
+偏移 0x005641 (   22081):         def __init__(self, history=None, value=None):
+偏移 0x005677 (   22135):             self._pre_serialization_keras_history = history
+偏移 0x0056b3 (   22195):             self.value = value
+偏移 0x0056d3 (   22227):     def unpack_singleton(x):
+偏移 0x0056f0 (   22256):         if isinstance(x, list) and len(x) == 1:
+偏移 0x005720 (   22304):             return x[0]
+偏移 0x005738 (   22328):         return x
+偏移 0x00574a (   22346):     def map_structure(fn, obj):
+偏移 0x00576a (   22378):         if isinstance(obj, list):
+偏移 0x00578c (   22412):             return [map_structure(fn, x) for x in obj]
+偏移 0x0057c3 (   22467):         if isinstance(obj, tuple):
+偏移 0x0057e6 (   22502):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x005822 (   22562):         if isinstance(obj, dict):
+偏移 0x005844 (   22596):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x005889 (   22665):         return fn(obj)
+偏移 0x0058a1 (   22689):     def deserialize_keras_object(obj):
+偏移 0x0058c8 (   22728):         if isinstance(obj, dict):
+偏移 0x0058ea (   22762):             if obj.get("__type__") == "KerasTensor":
+偏移 0x00591f (   22815):                 return KerasTensor(
+偏移 0x005943 (   22851):                     history=obj.get("history"),
+偏移 0x005973 (   22899):                     value=obj.get("value"),
+偏移 0x00599f (   22943):                 )
+偏移 0x0059b1 (   22961):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x0059fd (   23037):         if isinstance(obj, list):
+偏移 0x005a1f (   23071):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x005a5d (   23133):         if isinstance(obj, tuple):
+偏移 0x005a80 (   23168):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x005ac3 (   23235):         return obj
+偏移 0x005ad7 (   23255):     def deserialize_node(node_data, created_layers):
+偏移 0x005b0c (   23308):         if not node_data:
+偏移 0x005b26 (   23334):             return [], {}
+偏移 0x005b41 (   23361):         if isinstance(node_data, list):
+偏移 0x005b69 (   23401):             input_tensors = []
+偏移 0x005b88 (   23432):             final_kwargs = {}
+偏移 0x005ba6 (   23462):             for input_data in node_data:
+偏移 0x005bcf (   23503):                 if len(input_data) not in (3, 4):
+偏移 0x005c01 (   23553):                     raise ValueError(
+偏移 0x005c27 (   23591):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x005c75 (   23669):                     )
+偏移 0x005c8b (   23691):                 inbound_layer_name = input_data[0]
+偏移 0x005cbe (   23742):                 inbound_node_index = input_data[1]
+偏移 0x005cf1 (   23793):                 inbound_tensor_index = input_data[2]
+偏移 0x005d26 (   23846):                 kwargs = input_data[3] if len(input_data) == 4 else {}
+偏移 0x005d6d (   23917):                 final_kwargs = kwargs
+偏移 0x005d93 (   23955):                 
+偏移 0x005da4 (   23972):                 inbound_layer = created_layers.get(inbound_layer_name)
+偏移 0x005deb (   24043):                 if inbound_layer is None:
+偏移 0x005e15 (   24085):                     raise ValueError(f"Unknown layer: {inbound_layer_name}")
+偏移 0x005e62 (   24162):                 
+偏移 0x005e73 (   24179):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x005ebf (   24255):                     raise IndexError(
+偏移 0x005ee5 (   24293):                         f"Layer node index out of bounds. "
+偏移 0x005f21 (   24353):                         f"Requested index {inbound_node_index} but layer only has "
+偏移 0x005f75 (   24437):                         f"{len(inbound_layer._inbound_nodes)} nodes."
+偏移 0x005fbb (   24507):                     )
+偏移 0x005fd1 (   24529):                 
+偏移 0x005fe2 (   24546):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x006032 (   24626):                 input_tensors.append(
+偏移 0x006058 (   24664):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00609e (   24734):                 )
+偏移 0x0060b0 (   24752):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x0060f4 (   24820):         args = deserialize_keras_object(node_data["args"])
+偏移 0x00612f (   24879):         kwargs = deserialize_keras_object(node_data["kwargs"])
+偏移 0x00616f (   24943):         def convert_revived_tensor(x):
+偏移 0x006196 (   24982):             if isinstance(x, KerasTensor):
+偏移 0x0061c1 (   25025):                 history = x._pre_serialization_keras_history
+偏移 0x0061fe (   25086):                 if history is None:
+偏移 0x006222 (   25122):                     return x
+偏移 0x00623f (   25151):                 layer = created_layers.get(history[0])
+偏移 0x006276 (   25206):                 if layer is None:
+偏移 0x006298 (   25240):                     raise ValueError(f"Unknown layer: {history[0]}")
+偏移 0x0062dd (   25309):                 inbound_node_index = history[1]
+偏移 0x00630d (   25357):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x006351 (   25425):                     raise IndexError(
+偏移 0x006377 (   25463):                         f"Layer node index out of bounds. "
+偏移 0x0063b3 (   25523):                         f"Requested index {inbound_node_index} but layer only has "
+偏移 0x006407 (   25607):                         f"{len(layer._inbound_nodes)} nodes."
+偏移 0x006445 (   25669):                     )
+偏移 0x00645b (   25691):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x0064a3 (   25763):                 return inbound_node.output_tensors[history[2]]
+偏移 0x0064e2 (   25826):             return x
+偏移 0x0064f8 (   25848):         args = map_structure(convert_revived_tensor, args)
+偏移 0x006533 (   25907):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x006572 (   25970):         return args, kwargs
+偏移 0x00658f (   25999):     def build_created_layers(config):
+偏移 0x0065b5 (   26037):         created_layers = {}
+偏移 0x0065d1 (   26065):         for layer_name, node_outputs_list in config.items():
+偏移 0x00660e (   26126):             inbound_nodes = []
+偏移 0x00662d (   26157):             for outputs in node_outputs_list:
+偏移 0x00665b (   26203):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x006693 (   26259):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x0066e1 (   26337):         return created_layers
+偏移 0x006700 (   26368):     try:
+偏移 0x006709 (   26377):         test_input = input().strip()
+偏移 0x00672e (   26414):         data = json.loads(test_input)
+偏移 0x006754 (   26452):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x00679a (   26522):         node_data = data["node_data"]
+偏移 0x0067c0 (   26560):         result = deserialize_node(node_data, created_layers)
+偏移 0x0067fd (   26621):         print(json.dumps({
+偏移 0x006818 (   26648):             "success": True,
+偏移 0x006835 (   26677):             "result": str(result),  # Convert to string for JSON serialization
+偏移 0x006884 (   26756):         }))
+偏移 0x006890 (   26768):     except json.JSONDecodeError:
+偏移 0x0068b1 (   26801):         print(json.dumps({
+偏移 0x0068cc (   26828):             "success": False,
+偏移 0x0068ea (   26858):             "error_type": "JSONDecodeError",
+偏移 0x006917 (   26903):             "error_message": "Invalid JSON input",
+偏移 0x00694a (   26954):         }))
+偏移 0x006956 (   26966):     except Exception as e:
+偏移 0x006971 (   26993):         print(json.dumps({
+偏移 0x00698c (   27020):             "success": False,
+偏移 0x0069aa (   27050):             "error_type": type(e).__name__,
+偏移 0x0069d6 (   27094):             "error_message": str(e),
+偏移 0x0069fb (   27131):         }))
+偏移 0x006a08 (   27144): if __name__ == "__main__":
+偏移 0x006a23 (   27171):     main()
+偏移 0x006a40 (   27200): h'X(
+偏移 0x006a47 (   27207): import json
+偏移 0x006a54 (   27220): def correct_function(test_input):
+偏移 0x006a76 (   27254):     class FakeNode:
+偏移 0x006a8a (   27274):         def __init__(self, output_tensors):
+偏移 0x006ab6 (   27318):             self.output_tensors = output_tensors
+偏移 0x006ae8 (   27368):         def __repr__(self):
+偏移 0x006b04 (   27396):             return f"FakeNode(output_tensors={self.output_tensors})"
+偏移 0x006b4a (   27466):     class FakeLayer:
+偏移 0x006b5f (   27487):         def __init__(self, name, inbound_nodes=None):
+偏移 0x006b95 (   27541):             self.name = name
+偏移 0x006bb2 (   27570):             self._inbound_nodes = inbound_nodes or []
+偏移 0x006be9 (   27625):         def __repr__(self):
+偏移 0x006c05 (   27653):             return f"FakeLayer(name={self.name})"
+偏移 0x006c38 (   27704):     class KerasTensor:
+偏移 0x006c4f (   27727):         def __init__(self, history=None, value=None):
+偏移 0x006c85 (   27781):             self._pre_serialization_keras_history = history
+偏移 0x006cc1 (   27841):             self.value = value
+偏移 0x006ce1 (   27873):         def __repr__(self):
+偏移 0x006cfd (   27901):             return (
+偏移 0x006d12 (   27922):                 f"KerasTensor(history={self._pre_serialization_keras_history}, "
+偏移 0x006d63 (   28003):                 f"value={self.value})"
+偏移 0x006d8a (   28042):             )
+偏移 0x006d99 (   28057):     def unpack_singleton(x):
+偏移 0x006db6 (   28086):         if isinstance(x, list) and len(x) == 1:
+偏移 0x006de6 (   28134):             return x[0]
+偏移 0x006dfe (   28158):         return x
+偏移 0x006e10 (   28176):     def map_structure(fn, obj):
+偏移 0x006e30 (   28208):         if isinstance(obj, list):
+偏移 0x006e52 (   28242):             return [map_structure(fn, x) for x in obj]
+偏移 0x006e89 (   28297):         if isinstance(obj, tuple):
+偏移 0x006eac (   28332):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x006ee8 (   28392):         if isinstance(obj, dict):
+偏移 0x006f0a (   28426):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x006f4f (   28495):         return fn(obj)
+偏移 0x006f67 (   28519):     def deserialize_keras_object(obj):
+偏移 0x006f8e (   28558):         if isinstance(obj, dict):
+偏移 0x006fb0 (   28592):             if obj.get("__type__") == "KerasTensor":
+偏移 0x006fe5 (   28645):                 return KerasTensor(
+偏移 0x007009 (   28681):                     history=obj.get("history"),
+偏移 0x007039 (   28729):                     value=obj.get("value"),
+偏移 0x007065 (   28773):                 )
+偏移 0x007077 (   28791):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x0070c3 (   28867):         if isinstance(obj, list):
+偏移 0x0070e5 (   28901):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x007123 (   28963):         if isinstance(obj, tuple):
+偏移 0x007146 (   28998):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x007189 (   29065):         return obj
+偏移 0x00719d (   29085):     def deserialize_node(node_data, created_layers):
+偏移 0x0071d2 (   29138):         if not node_data:
+偏移 0x0071ec (   29164):             return [], {}
+偏移 0x007207 (   29191):         if isinstance(node_data, list):
+偏移 0x00722f (   29231):             input_tensors = []
+偏移 0x00724e (   29262):             final_kwargs = {}
+偏移 0x00726c (   29292):             for input_data in node_data:
+偏移 0x007295 (   29333):                 if len(input_data) not in (3, 4):
+偏移 0x0072c7 (   29383):                     raise ValueError(
+偏移 0x0072ed (   29421):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x00733b (   29499):                     )
+偏移 0x007351 (   29521):                 inbound_layer_name = input_data[0]
+偏移 0x007384 (   29572):                 inbound_node_index = input_data[1]
+偏移 0x0073b7 (   29623):                 inbound_tensor_index = input_data[2]
+偏移 0x0073ec (   29676):                 kwargs = input_data[3] if len(input_data) == 4 else {}
+偏移 0x007433 (   29747):                 final_kwargs = kwargs
+偏移 0x007459 (   29785):                 
+偏移 0x00746a (   29802):                 inbound_layer = created_layers.get(inbound_layer_name)
+偏移 0x0074b1 (   29873):                 if inbound_layer is None:
+偏移 0x0074db (   29915):                     raise ValueError(f"Unknown layer: {inbound_layer_name}")
+偏移 0x007528 (   29992):                 
+偏移 0x007539 (   30009):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x007585 (   30085):                     raise IndexError(
+偏移 0x0075ab (   30123):                         f"Layer node index out of bounds. "
+偏移 0x0075e7 (   30183):                         f"Requested index {inbound_node_index} for layer "
+偏移 0x007632 (   30258):                         f"{inbound_layer_name} which only has "
+偏移 0x007672 (   30322):                         f"{len(inbound_layer._inbound_nodes)} nodes."
+偏移 0x0076b8 (   30392):                     )
+偏移 0x0076ce (   30414):                     
+偏移 0x0076e3 (   30435):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x007733 (   30515):                 input_tensors.append(
+偏移 0x007759 (   30553):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00779f (   30623):                 )
+偏移 0x0077b1 (   30641):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x0077f5 (   30709):         args = deserialize_keras_object(node_data.get("args", []))
+偏移 0x007838 (   30776):         kwargs = deserialize_keras_object(node_data.get("kwargs", {}))
+偏移 0x007880 (   30848):         def convert_revived_tensor(x):
+偏移 0x0078a7 (   30887):             if isinstance(x, KerasTensor):
+偏移 0x0078d2 (   30930):                 history = x._pre_serialization_keras_history
+偏移 0x00790f (   30991):                 if history is None:
+偏移 0x007933 (   31027):                     return x
+偏移 0x007950 (   31056):                 layer = created_layers.get(history[0])
+偏移 0x007987 (   31111):                 if layer is None:
+偏移 0x0079a9 (   31145):                     raise ValueError(f"Unknown layer: {history[0]}")
+偏移 0x0079ee (   31214):                 inbound_node_index = history[1]
+偏移 0x007a1e (   31262):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x007a62 (   31330):                     raise IndexError(
+偏移 0x007a88 (   31368):                         f"Layer node index out of bounds. "
+偏移 0x007ac4 (   31428):                         f"Requested index {inbound_node_index} for layer "
+偏移 0x007b0f (   31503):                         f"{history[0]} which only has "
+偏移 0x007b47 (   31559):                         f"{len(layer._inbound_nodes)} nodes."
+偏移 0x007b85 (   31621):                     )
+偏移 0x007b9b (   31643):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x007be3 (   31715):                 return inbound_node.output_tensors[history[2]]
+偏移 0x007c22 (   31778):             return x
+偏移 0x007c38 (   31800):         args = map_structure(convert_revived_tensor, args)
+偏移 0x007c73 (   31859):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x007cb2 (   31922):         return args, kwargs
+偏移 0x007ccf (   31951):     def build_created_layers(config):
+偏移 0x007cf5 (   31989):         created_layers = {}
+偏移 0x007d11 (   32017):         for layer_name, node_outputs_list in config.items():
+偏移 0x007d4e (   32078):             inbound_nodes = []
+偏移 0x007d6d (   32109):             for outputs in node_outputs_list:
+偏移 0x007d9b (   32155):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x007dd3 (   32211):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x007e21 (   32289):         return created_layers
+偏移 0x007e40 (   32320):     try:
+偏移 0x007e49 (   32329):         data = json.loads(test_input)
+偏移 0x007e6f (   32367):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x007eb5 (   32437):         node_data = data["node_data"]
+偏移 0x007edb (   32475):         result = deserialize_node(node_data, created_layers)
+偏移 0x007f18 (   32536):         return {
+偏移 0x007f29 (   32553):             "success": True,
+偏移 0x007f46 (   32582):             "result": result,
+偏移 0x007f64 (   32612):         }
+偏移 0x007f6e (   32622):     except Exception as e:
+偏移 0x007f89 (   32649):         return {
+偏移 0x007f9a (   32666):             "success": False,
+偏移 0x007fb8 (   32696):             "error_type": type(e).__name__,
+偏移 0x007fe4 (   32740):             "error_message": str(e),
+偏移 0x008009 (   32777):         }
+偏移 0x008014 (   32788): if __name__ == "__main__":
+偏移 0x00802f (   32815):     test_input = input()
+偏移 0x008048 (   32840):     print(correct_function(test_input))
+偏移 0x008089 (   32905): import json
+偏移 0x008096 (   32918): def main():
+偏移 0x0080a2 (   32930):     class FakeNode:
+偏移 0x0080b6 (   32950):         def __init__(self, output_tensors):
+偏移 0x0080e2 (   32994):             self.output_tensors = output_tensors
+偏移 0x008114 (   33044):     class FakeLayer:
+偏移 0x008129 (   33065):         def __init__(self, name, inbound_nodes=None):
+偏移 0x00815f (   33119):             self.name = name
+偏移 0x00817c (   33148):             self._inbound_nodes = inbound_nodes or []
+偏移 0x0081b3 (   33203):     class KerasTensor:
+偏移 0x0081ca (   33226):         def __init__(self, history=None, value=None):
+偏移 0x008200 (   33280):             self._pre_serialization_keras_history = history
+偏移 0x00823c (   33340):             self.value = value
+偏移 0x00825c (   33372):     def unpack_singleton(x):
+偏移 0x008279 (   33401):         if isinstance(x, list) and len(x) == 1:
+偏移 0x0082a9 (   33449):             return x[0]
+偏移 0x0082c1 (   33473):         return x
+偏移 0x0082d3 (   33491):     def map_structure(fn, obj):
+偏移 0x0082f3 (   33523):         if isinstance(obj, list):
+偏移 0x008315 (   33557):             return [map_structure(fn, x) for x in obj]
+偏移 0x00834c (   33612):         if isinstance(obj, tuple):
+偏移 0x00836f (   33647):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x0083ab (   33707):         if isinstance(obj, dict):
+偏移 0x0083cd (   33741):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x008412 (   33810):         return fn(obj)
+偏移 0x00842a (   33834):     def deserialize_keras_object(obj):
+偏移 0x008451 (   33873):         if isinstance(obj, dict):
+偏移 0x008473 (   33907):             if obj.get("__type__") == "KerasTensor":
+偏移 0x0084a8 (   33960):                 return KerasTensor(
+偏移 0x0084cc (   33996):                     history=obj.get("history"),
+偏移 0x0084fc (   34044):                     value=obj.get("value"),
+偏移 0x008528 (   34088):                 )
+偏移 0x00853a (   34106):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x008586 (   34182):         if isinstance(obj, list):
+偏移 0x0085a8 (   34216):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x0085e6 (   34278):         if isinstance(obj, tuple):
+偏移 0x008609 (   34313):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x00864c (   34380):         return obj
+偏移 0x008660 (   34400):     def deserialize_node(node_data, created_layers):
+偏移 0x008695 (   34453):         if not node_data:
+偏移 0x0086af (   34479):             return [], {}
+偏移 0x0086ca (   34506):         if isinstance(node_data, list):
+偏移 0x0086f2 (   34546):             input_tensors = []
+偏移 0x008711 (   34577):             final_kwargs = {}
+偏移 0x00872f (   34607):             for input_data in node_data:
+偏移 0x008758 (   34648):                 if len(input_data) not in (3, 4):
+偏移 0x00878a (   34698):                     raise ValueError(
+偏移 0x0087b0 (   34736):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x0087fe (   34814):                     )
+偏移 0x008814 (   34836):                 inbound_layer_name = input_data[0]
+偏移 0x008847 (   34887):                 inbound_node_index = input_data[1]
+偏移 0x00887a (   34938):                 inbound_tensor_index = input_data[2]
+偏移 0x0088af (   34991):                 kwargs = input_data[3] if len(input_data) == 4 else {}
+偏移 0x0088f6 (   35062):                 final_kwargs = kwargs
+偏移 0x00891c (   35100):                 
+偏移 0x00892d (   35117):                 inbound_layer = created_layers.get(inbound_layer_name)
+偏移 0x008974 (   35188):                 if inbound_layer is None:
+偏移 0x00899e (   35230):                     raise ValueError(f"Unknown layer: {inbound_layer_name}")
+偏移 0x0089eb (   35307):                 
+偏移 0x0089fc (   35324):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x008a48 (   35400):                     raise IndexError(
+偏移 0x008a6e (   35438):                         f"Layer node index out of bounds. "
+偏移 0x008aaa (   35498):                         f"Requested index {inbound_node_index} "
+偏移 0x008aeb (   35563):                         f"for layer {inbound_layer_name} which only has "
+偏移 0x008b35 (   35637):                         f"{len(inbound_layer._inbound_nodes)} nodes."
+偏移 0x008b7b (   35707):                     )
+偏移 0x008b91 (   35729):                 
+偏移 0x008ba2 (   35746):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x008bf2 (   35826):                 input_tensors.append(
+偏移 0x008c18 (   35864):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x008c5e (   35934):                 )
+偏移 0x008c70 (   35952):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x008cb4 (   36020):         args = deserialize_keras_object(node_data.get("args", []))
+偏移 0x008cf7 (   36087):         kwargs = deserialize_keras_object(node_data.get("kwargs", {}))
+偏移 0x008d3f (   36159):         def convert_revived_tensor(x):
+偏移 0x008d66 (   36198):             if isinstance(x, KerasTensor):
+偏移 0x008d91 (   36241):                 history = x._pre_serialization_keras_history
+偏移 0x008dce (   36302):                 if history is None:
+偏移 0x008df2 (   36338):                     return x
+偏移 0x008e0f (   36367):                 layer = created_layers.get(history[0])
+偏移 0x008e46 (   36422):                 if layer is None:
+偏移 0x008e68 (   36456):                     raise ValueError(f"Unknown layer: {history[0]}")
+偏移 0x008ead (   36525):                 inbound_node_index = history[1]
+偏移 0x008edd (   36573):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x008f21 (   36641):                     raise IndexError(
+偏移 0x008f47 (   36679):                         f"Layer node index out of bounds. "
+偏移 0x008f83 (   36739):                         f"Requested index {inbound_node_index} "
+偏移 0x008fc4 (   36804):                         f"for layer {history[0]} which only has "
+偏移 0x009006 (   36870):                         f"{len(layer._inbound_nodes)} nodes."
+偏移 0x009044 (   36932):                     )
+偏移 0x00905a (   36954):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x0090a2 (   37026):                 return inbound_node.output_tensors[history[2]]
+偏移 0x0090e1 (   37089):             return x
+偏移 0x0090f7 (   37111):         args = map_structure(convert_revived_tensor, args)
+偏移 0x009132 (   37170):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x009171 (   37233):         return args, kwargs
+偏移 0x00918e (   37262):     def build_created_layers(config):
+偏移 0x0091b4 (   37300):         created_layers = {}
+偏移 0x0091d0 (   37328):         for layer_name, node_outputs_list in config.items():
+偏移 0x00920d (   37389):             inbound_nodes = []
+偏移 0x00922c (   37420):             for outputs in node_outputs_list:
+偏移 0x00925a (   37466):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x009292 (   37522):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x0092e0 (   37600):         return created_layers
+偏移 0x0092ff (   37631):     try:
+偏移 0x009308 (   37640):         test_input = input()
+偏移 0x009325 (   37669):         data = json.loads(test_input)
+偏移 0x00934b (   37707):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x009391 (   37777):         node_data = data["node_data"]
+偏移 0x0093b7 (   37815):         result = deserialize_node(node_data, created_layers)
+偏移 0x0093f4 (   37876):         print(json.dumps({
+偏移 0x00940f (   37903):             "success": True,
+偏移 0x00942c (   37932):             "result": str(result),  # Convert to string for JSON serialization
+偏移 0x00947b (   38011):         }))
+偏移 0x009487 (   38023):     except Exception as e:
+偏移 0x0094a2 (   38050):         print(json.dumps({
+偏移 0x0094bd (   38077):             "success": False,
+偏移 0x0094db (   38107):             "error_type": type(e).__name__,
+偏移 0x009507 (   38151):             "error_message": str(e),
+偏移 0x00952c (   38188):         }))
+偏移 0x009539 (   38201): if __name__ == "__main__":
+偏移 0x009554 (   38228):     main()
+偏移 0x009571 (   38257): h'X]
+偏移 0x009578 (   38264): import json
+偏移 0x009585 (   38277): def correct_function(test_input):
+偏移 0x0095a7 (   38311):     class FakeNode:
+偏移 0x0095bb (   38331):         def __init__(self, output_tensors):
+偏移 0x0095e7 (   38375):             self.output_tensors = output_tensors
+偏移 0x009619 (   38425):         def __repr__(self):
+偏移 0x009635 (   38453):             return f"FakeNode(output_tensors={self.output_tensors})"
+偏移 0x00967b (   38523):     class FakeLayer:
+偏移 0x009690 (   38544):         def __init__(self, name, inbound_nodes=None):
+偏移 0x0096c6 (   38598):             self.name = name
+偏移 0x0096e3 (   38627):             self._inbound_nodes = inbound_nodes or []
+偏移 0x00971a (   38682):         def __repr__(self):
+偏移 0x009736 (   38710):             return f"FakeLayer(name={self.name})"
+偏移 0x009769 (   38761):     class KerasTensor:
+偏移 0x009780 (   38784):         def __init__(self, history=None, value=None):
+偏移 0x0097b6 (   38838):             self._pre_serialization_keras_history = history
+偏移 0x0097f2 (   38898):             self.value = value
+偏移 0x009812 (   38930):         def __repr__(self):
+偏移 0x00982e (   38958):             return (
+偏移 0x009843 (   38979):                 f"KerasTensor(history={self._pre_serialization_keras_history}, "
+偏移 0x009894 (   39060):                 f"value={self.value})"
+偏移 0x0098bb (   39099):             )
+偏移 0x0098ca (   39114):     def unpack_singleton(x):
+偏移 0x0098e7 (   39143):         if isinstance(x, list) and len(x) == 1:
+偏移 0x009917 (   39191):             return x[0]
+偏移 0x00992f (   39215):         return x
+偏移 0x009941 (   39233):     def map_structure(fn, obj):
+偏移 0x009961 (   39265):         if isinstance(obj, list):
+偏移 0x009983 (   39299):             return [map_structure(fn, x) for x in obj]
+偏移 0x0099ba (   39354):         if isinstance(obj, tuple):
+偏移 0x0099dd (   39389):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x009a19 (   39449):         if isinstance(obj, dict):
+偏移 0x009a3b (   39483):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x009a80 (   39552):         return fn(obj)
+偏移 0x009a98 (   39576):     def deserialize_keras_object(obj):
+偏移 0x009abf (   39615):         if isinstance(obj, dict):
+偏移 0x009ae1 (   39649):             if obj.get("__type__") == "KerasTensor":
+偏移 0x009b16 (   39702):                 return KerasTensor(
+偏移 0x009b3a (   39738):                     history=obj.get("history"),
+偏移 0x009b6a (   39786):                     value=obj.get("value"),
+偏移 0x009b96 (   39830):                 )
+偏移 0x009ba8 (   39848):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x009bf4 (   39924):         if isinstance(obj, list):
+偏移 0x009c16 (   39958):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x009c54 (   40020):         if isinstance(obj, tuple):
+偏移 0x009c77 (   40055):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x009cba (   40122):         return obj
+偏移 0x009cce (   40142):     def deserialize_node(node_data, created_layers):
+偏移 0x009d03 (   40195):         if not node_data:
+偏移 0x009d1d (   40221):             return [], {}
+偏移 0x009d38 (   40248):         if isinstance(node_data, list):
+偏移 0x009d60 (   40288):             input_tensors = []
+偏移 0x009d7f (   40319):             final_kwargs = {}
+偏移 0x009d9d (   40349):             for input_data in node_data:
+偏移 0x009dc6 (   40390):                 if len(input_data) not in (3, 4):
+偏移 0x009df8 (   40440):                     raise ValueError(
+偏移 0x009e1e (   40478):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x009e6c (   40556):                     )
+偏移 0x009e82 (   40578):                 inbound_layer_name = input_data[0]
+偏移 0x009eb5 (   40629):                 inbound_node_index = input_data[1]
+偏移 0x009ee8 (   40680):                 inbound_tensor_index = input_data[2]
+偏移 0x009f1d (   40733):                 kwargs = input_data[3] if len(input_data) == 4 else {}
+偏移 0x009f64 (   40804):                 final_kwargs = kwargs
+偏移 0x009f8a (   40842):                 
+偏移 0x009f9b (   40859):                 inbound_layer = created_layers.get(inbound_layer_name)
+偏移 0x009fe2 (   40930):                 if inbound_layer is None:
+偏移 0x00a00c (   40972):                     raise ValueError(f"Unknown layer: {inbound_layer_name}")
+偏移 0x00a059 (   41049):                 
+偏移 0x00a06a (   41066):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00a0b6 (   41142):                     raise IndexError(
+偏移 0x00a0dc (   41180):                         "Layer node index out of bounds.\n"
+偏移 0x00a118 (   41240):                         f"inbound_layer = {inbound_layer}\n"
+偏移 0x00a155 (   41301):                         f"inbound_layer._inbound_nodes = {inbound_layer._inbound_nodes}\n"
+偏移 0x00a1b0 (   41392):                         f"inbound_node_index = {inbound_node_index}"
+偏移 0x00a1f5 (   41461):                     )
+偏移 0x00a20b (   41483):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x00a25b (   41563):                 input_tensors.append(
+偏移 0x00a281 (   41601):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00a2c7 (   41671):                 )
+偏移 0x00a2d9 (   41689):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x00a31d (   41757):         args = deserialize_keras_object(node_data["args"])
+偏移 0x00a358 (   41816):         kwargs = deserialize_keras_object(node_data["kwargs"])
+偏移 0x00a398 (   41880):         def convert_revived_tensor(x):
+偏移 0x00a3bf (   41919):             if isinstance(x, KerasTensor):
+偏移 0x00a3ea (   41962):                 history = x._pre_serialization_keras_history
+偏移 0x00a427 (   42023):                 if history is None:
+偏移 0x00a44b (   42059):                     return x
+偏移 0x00a468 (   42088):                 layer = created_layers.get(history[0], None)
+偏移 0x00a4a5 (   42149):                 if layer is None:
+偏移 0x00a4c7 (   42183):                     raise ValueError(f"Unknown layer: {history[0]}")
+偏移 0x00a50c (   42252):                 inbound_node_index = history[1]
+偏移 0x00a53c (   42300):                 inbound_tensor_index = history[2]
+偏移 0x00a56e (   42350):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00a5b2 (   42418):                     raise IndexError(
+偏移 0x00a5d8 (   42456):                         "Layer node index out of bounds.\n"
+偏移 0x00a614 (   42516):                         f"inbound_layer = {layer}\n"
+偏移 0x00a649 (   42569):                         f"inbound_layer._inbound_nodes = {layer._inbound_nodes}\n"
+偏移 0x00a69c (   42652):                         f"inbound_node_index = {inbound_node_index}"
+偏移 0x00a6e1 (   42721):                     )
+偏移 0x00a6f7 (   42743):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x00a73f (   42815):                 return inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00a788 (   42888):             return x
+偏移 0x00a79e (   42910):         args = map_structure(convert_revived_tensor, args)
+偏移 0x00a7d9 (   42969):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x00a818 (   43032):         return args, kwargs
+偏移 0x00a835 (   43061):     def build_created_layers(config):
+偏移 0x00a85b (   43099):         created_layers = {}
+偏移 0x00a877 (   43127):         for layer_name, node_outputs_list in config.items():
+偏移 0x00a8b4 (   43188):             inbound_nodes = []
+偏移 0x00a8d3 (   43219):             for outputs in node_outputs_list:
+偏移 0x00a901 (   43265):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x00a939 (   43321):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x00a987 (   43399):         return created_layers
+偏移 0x00a9a6 (   43430):     try:
+偏移 0x00a9af (   43439):         data = json.loads(test_input)
+偏移 0x00a9d5 (   43477):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x00aa1b (   43547):         node_data = data["node_data"]
+偏移 0x00aa41 (   43585):         result = deserialize_node(node_data, created_layers)
+偏移 0x00aa7e (   43646):         return {
+偏移 0x00aa8f (   43663):             "success": True,
+偏移 0x00aaac (   43692):             "result": result,
+偏移 0x00aaca (   43722):         }
+偏移 0x00aad4 (   43732):     except Exception as e:
+偏移 0x00aaef (   43759):         return {
+偏移 0x00ab00 (   43776):             "success": False,
+偏移 0x00ab1e (   43806):             "error_type": type(e).__name__,
+偏移 0x00ab4a (   43850):             "error_message": str(e),
+偏移 0x00ab6f (   43887):         }
+偏移 0x00ab7a (   43898): if __name__ == "__main__":
+偏移 0x00ab95 (   43925):     test_input = input()
+偏移 0x00abae (   43950):     print(correct_function(test_input))
+偏移 0x00abef (   44015): import json
+偏移 0x00abfc (   44028): def main():
+偏移 0x00ac08 (   44040):     class FakeNode:
+偏移 0x00ac1c (   44060):         def __init__(self, output_tensors):
+偏移 0x00ac48 (   44104):             self.output_tensors = output_tensors
+偏移 0x00ac7a (   44154):     class FakeLayer:
+偏移 0x00ac8f (   44175):         def __init__(self, name, inbound_nodes=None):
+偏移 0x00acc5 (   44229):             self.name = name
+偏移 0x00ace2 (   44258):             self._inbound_nodes = inbound_nodes or []
+偏移 0x00ad19 (   44313):     class KerasTensor:
+偏移 0x00ad30 (   44336):         def __init__(self, history=None, value=None):
+偏移 0x00ad66 (   44390):             self._pre_serialization_keras_history = history
+偏移 0x00ada2 (   44450):             self.value = value
+偏移 0x00adc2 (   44482):     def unpack_singleton(x):
+偏移 0x00addf (   44511):         if isinstance(x, list) and len(x) == 1:
+偏移 0x00ae0f (   44559):             return x[0]
+偏移 0x00ae27 (   44583):         return x
+偏移 0x00ae39 (   44601):     def map_structure(fn, obj):
+偏移 0x00ae59 (   44633):         if isinstance(obj, list):
+偏移 0x00ae7b (   44667):             return [map_structure(fn, x) for x in obj]
+偏移 0x00aeb2 (   44722):         if isinstance(obj, tuple):
+偏移 0x00aed5 (   44757):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x00af11 (   44817):         if isinstance(obj, dict):
+偏移 0x00af33 (   44851):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x00af78 (   44920):         return fn(obj)
+偏移 0x00af90 (   44944):     def deserialize_keras_object(obj):
+偏移 0x00afb7 (   44983):         if isinstance(obj, dict):
+偏移 0x00afd9 (   45017):             if obj.get("__type__") == "KerasTensor":
+偏移 0x00b00e (   45070):                 return KerasTensor(
+偏移 0x00b032 (   45106):                     history=obj.get("history"),
+偏移 0x00b062 (   45154):                     value=obj.get("value"),
+偏移 0x00b08e (   45198):                 )
+偏移 0x00b0a0 (   45216):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x00b0ec (   45292):         if isinstance(obj, list):
+偏移 0x00b10e (   45326):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x00b14c (   45388):         if isinstance(obj, tuple):
+偏移 0x00b16f (   45423):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x00b1b2 (   45490):         return obj
+偏移 0x00b1c6 (   45510):     def deserialize_node(node_data, created_layers):
+偏移 0x00b1fb (   45563):         if not node_data:
+偏移 0x00b215 (   45589):             return [], {}
+偏移 0x00b230 (   45616):         if isinstance(node_data, list):
+偏移 0x00b258 (   45656):             input_tensors = []
+偏移 0x00b277 (   45687):             final_kwargs = {}
+偏移 0x00b295 (   45717):             for input_data in node_data:
+偏移 0x00b2be (   45758):                 if len(input_data) not in (3, 4):
+偏移 0x00b2f0 (   45808):                     raise ValueError(
+偏移 0x00b316 (   45846):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x00b364 (   45924):                     )
+偏移 0x00b37a (   45946):                 inbound_layer_name = input_data[0]
+偏移 0x00b3ad (   45997):                 inbound_node_index = input_data[1]
+偏移 0x00b3e0 (   46048):                 inbound_tensor_index = input_data[2]
+偏移 0x00b415 (   46101):                 kwargs = input_data[3] if len(input_data) == 4 else {}
+偏移 0x00b45c (   46172):                 final_kwargs = kwargs
+偏移 0x00b482 (   46210):                 
+偏移 0x00b493 (   46227):                 inbound_layer = created_layers[inbound_layer_name]
+偏移 0x00b4d6 (   46294):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00b522 (   46370):                     raise IndexError(
+偏移 0x00b548 (   46408):                         f"Layer node index out of bounds. "
+偏移 0x00b584 (   46468):                         f"inbound_layer={inbound_layer}, "
+偏移 0x00b5bf (   46527):                         f"inbound_node_index={inbound_node_index}"
+偏移 0x00b602 (   46594):                     )
+偏移 0x00b618 (   46616):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x00b668 (   46696):                 input_tensors.append(
+偏移 0x00b68e (   46734):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00b6d4 (   46804):                 )
+偏移 0x00b6e6 (   46822):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x00b72a (   46890):         args = deserialize_keras_object(node_data["args"])
+偏移 0x00b765 (   46949):         kwargs = deserialize_keras_object(node_data["kwargs"])
+偏移 0x00b7a5 (   47013):         def convert_revived_tensor(x):
+偏移 0x00b7cc (   47052):             if isinstance(x, KerasTensor):
+偏移 0x00b7f7 (   47095):                 history = x._pre_serialization_keras_history
+偏移 0x00b834 (   47156):                 if history is None:
+偏移 0x00b858 (   47192):                     return x
+偏移 0x00b875 (   47221):                 layer = created_layers.get(history[0], None)
+偏移 0x00b8b2 (   47282):                 if layer is None:
+偏移 0x00b8d4 (   47316):                     raise ValueError(f"Unknown layer: {history[0]}")
+偏移 0x00b919 (   47385):                 inbound_node_index = history[1]
+偏移 0x00b949 (   47433):                 inbound_tensor_index = history[2]
+偏移 0x00b97b (   47483):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00b9bf (   47551):                     raise IndexError(
+偏移 0x00b9e5 (   47589):                         f"Layer node index out of bounds. "
+偏移 0x00ba21 (   47649):                         f"inbound_layer={layer}, "
+偏移 0x00ba54 (   47700):                         f"inbound_node_index={inbound_node_index}"
+偏移 0x00ba97 (   47767):                     )
+偏移 0x00baad (   47789):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x00baf5 (   47861):                 return inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00bb3e (   47934):             return x
+偏移 0x00bb54 (   47956):         args = map_structure(convert_revived_tensor, args)
+偏移 0x00bb8f (   48015):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x00bbce (   48078):         return args, kwargs
+偏移 0x00bbeb (   48107):     def build_created_layers(config):
+偏移 0x00bc11 (   48145):         created_layers = {}
+偏移 0x00bc2d (   48173):         for layer_name, node_outputs_list in config.items():
+偏移 0x00bc6a (   48234):             inbound_nodes = []
+偏移 0x00bc89 (   48265):             for outputs in node_outputs_list:
+偏移 0x00bcb7 (   48311):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x00bcef (   48367):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x00bd3d (   48445):         return created_layers
+偏移 0x00bd5c (   48476):     try:
+偏移 0x00bd65 (   48485):         test_input = input().strip()
+偏移 0x00bd8a (   48522):         data = json.loads(test_input)
+偏移 0x00bdb0 (   48560):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x00bdf6 (   48630):         node_data = data["node_data"]
+偏移 0x00be1c (   48668):         result = deserialize_node(node_data, created_layers)
+偏移 0x00be59 (   48729):         print({
+偏移 0x00be69 (   48745):             "success": True,
+偏移 0x00be86 (   48774):             "result": result,
+偏移 0x00bea4 (   48804):         })
+偏移 0x00beaf (   48815):     except Exception as e:
+偏移 0x00beca (   48842):         print({
+偏移 0x00beda (   48858):             "success": False,
+偏移 0x00bef8 (   48888):             "error_type": type(e).__name__,
+偏移 0x00bf24 (   48932):             "error_message": str(e),
+偏移 0x00bf49 (   48969):         })
+偏移 0x00bf55 (   48981): if __name__ == "__main__":
+偏移 0x00bf70 (   49008):     main()
+偏移 0x00bf94 (   49044): import json
+偏移 0x00bfa1 (   49057): def main():
+偏移 0x00bfad (   49069):     class FakeNode:
+偏移 0x00bfc1 (   49089):         def __init__(self, output_tensors):
+偏移 0x00bfed (   49133):             self.output_tensors = output_tensors
+偏移 0x00c01f (   49183):     class FakeLayer:
+偏移 0x00c034 (   49204):         def __init__(self, name, inbound_nodes=None):
+偏移 0x00c06a (   49258):             self.name = name
+偏移 0x00c087 (   49287):             self._inbound_nodes = inbound_nodes or []
+偏移 0x00c0be (   49342):     class KerasTensor:
+偏移 0x00c0d5 (   49365):         def __init__(self, history=None, value=None):
+偏移 0x00c10b (   49419):             self._pre_serialization_keras_history = history
+偏移 0x00c147 (   49479):             self.value = value
+偏移 0x00c167 (   49511):     def unpack_singleton(x):
+偏移 0x00c184 (   49540):         if isinstance(x, list) and len(x) == 1:
+偏移 0x00c1b4 (   49588):             return x[0]
+偏移 0x00c1cc (   49612):         return x
+偏移 0x00c1de (   49630):     def map_structure(fn, obj):
+偏移 0x00c1fe (   49662):         if isinstance(obj, list):
+偏移 0x00c220 (   49696):             return [map_structure(fn, x) for x in obj]
+偏移 0x00c257 (   49751):         if isinstance(obj, tuple):
+偏移 0x00c27a (   49786):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x00c2b6 (   49846):         if isinstance(obj, dict):
+偏移 0x00c2d8 (   49880):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x00c31d (   49949):         return fn(obj)
+偏移 0x00c335 (   49973):     def deserialize_keras_object(obj):
+偏移 0x00c35c (   50012):         if isinstance(obj, dict):
+偏移 0x00c37e (   50046):             if obj.get("__type__") == "KerasTensor":
+偏移 0x00c3b3 (   50099):                 return KerasTensor(
+偏移 0x00c3d7 (   50135):                     history=obj.get("history"),
+偏移 0x00c407 (   50183):                     value=obj.get("value"),
+偏移 0x00c433 (   50227):                 )
+偏移 0x00c445 (   50245):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x00c491 (   50321):         if isinstance(obj, list):
+偏移 0x00c4b3 (   50355):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x00c4f1 (   50417):         if isinstance(obj, tuple):
+偏移 0x00c514 (   50452):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x00c557 (   50519):         return obj
+偏移 0x00c56b (   50539):     def deserialize_node(node_data, created_layers):
+偏移 0x00c5a0 (   50592):         if not node_data:
+偏移 0x00c5ba (   50618):             return [], {}
+偏移 0x00c5d5 (   50645):         if isinstance(node_data, list):
+偏移 0x00c5fd (   50685):             input_tensors = []
+偏移 0x00c61c (   50716):             final_kwargs = {}
+偏移 0x00c63a (   50746):             for input_data in node_data:
+偏移 0x00c663 (   50787):                 if len(input_data) not in (3, 4):
+偏移 0x00c695 (   50837):                     raise ValueError(
+偏移 0x00c6bb (   50875):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x00c709 (   50953):                     )
+偏移 0x00c71f (   50975):                 inbound_layer_name = input_data[0]
+偏移 0x00c752 (   51026):                 inbound_node_index = input_data[1]
+偏移 0x00c785 (   51077):                 inbound_tensor_index = input_data[2]
+偏移 0x00c7ba (   51130):                 kwargs = input_data[3] if len(input_data) == 4 else {}
+偏移 0x00c801 (   51201):                 final_kwargs = kwargs
+偏移 0x00c827 (   51239):                 
+偏移 0x00c838 (   51256):                 if inbound_layer_name not in created_layers:
+偏移 0x00c875 (   51317):                     raise ValueError(f"Unknown layer: {inbound_layer_name}")
+偏移 0x00c8c2 (   51394):                     
+偏移 0x00c8d7 (   51415):                 inbound_layer = created_layers[inbound_layer_name]
+偏移 0x00c91a (   51482):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00c966 (   51558):                     raise IndexError(
+偏移 0x00c98c (   51596):                         f"Layer node index out of bounds for layer {inbound_layer_name}. "
+偏移 0x00c9e7 (   51687):                         f"Requested index {inbound_node_index} but only "
+偏移 0x00ca31 (   51761):                         f"{len(inbound_layer._inbound_nodes)} nodes exist."
+偏移 0x00ca7d (   51837):                     )
+偏移 0x00ca93 (   51859):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x00cae3 (   51939):                 input_tensors.append(
+偏移 0x00cb09 (   51977):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00cb4f (   52047):                 )
+偏移 0x00cb61 (   52065):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x00cba5 (   52133):         args = deserialize_keras_object(node_data["args"])
+偏移 0x00cbe0 (   52192):         kwargs = deserialize_keras_object(node_data["kwargs"])
+偏移 0x00cc20 (   52256):         def convert_revived_tensor(x):
+偏移 0x00cc47 (   52295):             if isinstance(x, KerasTensor):
+偏移 0x00cc72 (   52338):                 history = x._pre_serialization_keras_history
+偏移 0x00ccaf (   52399):                 if history is None:
+偏移 0x00ccd3 (   52435):                     return x
+偏移 0x00ccf0 (   52464):                 layer_name = history[0]
+偏移 0x00cd18 (   52504):                 if layer_name not in created_layers:
+偏移 0x00cd4d (   52557):                     raise ValueError(f"Unknown layer: {layer_name}")
+偏移 0x00cd92 (   52626):                 layer = created_layers[layer_name]
+偏移 0x00cdc5 (   52677):                 inbound_node_index = history[1]
+偏移 0x00cdf5 (   52725):                 inbound_tensor_index = history[2]
+偏移 0x00ce27 (   52775):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00ce6b (   52843):                     raise IndexError(
+偏移 0x00ce91 (   52881):                         f"Layer node index out of bounds for layer {layer_name}. "
+偏移 0x00cee4 (   52964):                         f"Requested index {inbound_node_index} but only "
+偏移 0x00cf2e (   53038):                         f"{len(layer._inbound_nodes)} nodes exist."
+偏移 0x00cf72 (   53106):                     )
+偏移 0x00cf88 (   53128):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x00cfd0 (   53200):                 return inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00d019 (   53273):             return x
+偏移 0x00d02f (   53295):         args = map_structure(convert_revived_tensor, args)
+偏移 0x00d06a (   53354):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x00d0a9 (   53417):         return args, kwargs
+偏移 0x00d0c6 (   53446):     def build_created_layers(config):
+偏移 0x00d0ec (   53484):         created_layers = {}
+偏移 0x00d108 (   53512):         for layer_name, node_outputs_list in config.items():
+偏移 0x00d145 (   53573):             inbound_nodes = []
+偏移 0x00d164 (   53604):             for outputs in node_outputs_list:
+偏移 0x00d192 (   53650):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x00d1ca (   53706):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x00d218 (   53784):         return created_layers
+偏移 0x00d237 (   53815):     try:
+偏移 0x00d240 (   53824):         test_input = input()
+偏移 0x00d25d (   53853):         data = json.loads(test_input)
+偏移 0x00d283 (   53891):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x00d2c9 (   53961):         node_data = data["node_data"]
+偏移 0x00d2ef (   53999):         result = deserialize_node(node_data, created_layers)
+偏移 0x00d32c (   54060):         print({
+偏移 0x00d33c (   54076):             "success": True,
+偏移 0x00d359 (   54105):             "result": result,
+偏移 0x00d377 (   54135):         })
+偏移 0x00d382 (   54146):     except Exception as e:
+偏移 0x00d39d (   54173):         print({
+偏移 0x00d3ad (   54189):             "success": False,
+偏移 0x00d3cb (   54219):             "error_type": type(e).__name__,
+偏移 0x00d3f7 (   54263):             "error_message": str(e),
+偏移 0x00d41c (   54300):         })
+偏移 0x00d428 (   54312): if __name__ == "__main__":
+偏移 0x00d443 (   54339):     main()
+偏移 0x00d467 (   54375): import json
+偏移 0x00d474 (   54388): def main():
+偏移 0x00d480 (   54400):     class FakeNode:
+偏移 0x00d494 (   54420):         def __init__(self, output_tensors):
+偏移 0x00d4c0 (   54464):             self.output_tensors = output_tensors
+偏移 0x00d4f2 (   54514):     class FakeLayer:
+偏移 0x00d507 (   54535):         def __init__(self, name, inbound_nodes=None):
+偏移 0x00d53d (   54589):             self.name = name
+偏移 0x00d55a (   54618):             self._inbound_nodes = inbound_nodes or []
+偏移 0x00d591 (   54673):     class KerasTensor:
+偏移 0x00d5a8 (   54696):         def __init__(self, history=None, value=None):
+偏移 0x00d5de (   54750):             self._pre_serialization_keras_history = history
+偏移 0x00d61a (   54810):             self.value = value
+偏移 0x00d63a (   54842):     def unpack_singleton(x):
+偏移 0x00d657 (   54871):         if isinstance(x, list) and len(x) == 1:
+偏移 0x00d687 (   54919):             return x[0]
+偏移 0x00d69f (   54943):         return x
+偏移 0x00d6b1 (   54961):     def map_structure(fn, obj):
+偏移 0x00d6d1 (   54993):         if isinstance(obj, list):
+偏移 0x00d6f3 (   55027):             return [map_structure(fn, x) for x in obj]
+偏移 0x00d72a (   55082):         if isinstance(obj, tuple):
+偏移 0x00d74d (   55117):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x00d789 (   55177):         if isinstance(obj, dict):
+偏移 0x00d7ab (   55211):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x00d7f0 (   55280):         return fn(obj)
+偏移 0x00d808 (   55304):     def deserialize_keras_object(obj):
+偏移 0x00d82f (   55343):         if isinstance(obj, dict):
+偏移 0x00d851 (   55377):             if obj.get("__type__") == "KerasTensor":
+偏移 0x00d886 (   55430):                 return KerasTensor(
+偏移 0x00d8aa (   55466):                     history=obj.get("history"),
+偏移 0x00d8da (   55514):                     value=obj.get("value"),
+偏移 0x00d906 (   55558):                 )
+偏移 0x00d918 (   55576):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x00d964 (   55652):         if isinstance(obj, list):
+偏移 0x00d986 (   55686):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x00d9c4 (   55748):         if isinstance(obj, tuple):
+偏移 0x00d9e7 (   55783):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x00da2a (   55850):         return obj
+偏移 0x00da3e (   55870):     def deserialize_node(node_data, created_layers):
+偏移 0x00da73 (   55923):         if not node_data:
+偏移 0x00da8d (   55949):             return [], {}
+偏移 0x00daa8 (   55976):         if isinstance(node_data, list):
+偏移 0x00dad0 (   56016):             input_tensors = []
+偏移 0x00daef (   56047):             final_kwargs = {}
+偏移 0x00db0d (   56077):             for input_data in node_data:
+偏移 0x00db36 (   56118):                 if len(input_data) not in (3, 4):
+偏移 0x00db68 (   56168):                     raise ValueError(
+偏移 0x00db8e (   56206):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x00dbdc (   56284):                     )
+偏移 0x00dbf2 (   56306):                 inbound_layer_name = input_data[0]
+偏移 0x00dc25 (   56357):                 inbound_node_index = input_data[1]
+偏移 0x00dc58 (   56408):                 inbound_tensor_index = input_data[2]
+偏移 0x00dc8d (   56461):                 kwargs = input_data[3] if len(input_data) == 4 else {}
+偏移 0x00dcd4 (   56532):                 final_kwargs = kwargs
+偏移 0x00dcfa (   56570):                 
+偏移 0x00dd0b (   56587):                 inbound_layer = created_layers.get(inbound_layer_name)
+偏移 0x00dd52 (   56658):                 if inbound_layer is None:
+偏移 0x00dd7c (   56700):                     raise ValueError(f"Unknown layer: {inbound_layer_name}")
+偏移 0x00ddc9 (   56777):                 
+偏移 0x00ddda (   56794):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00de26 (   56870):                     raise IndexError(
+偏移 0x00de4c (   56908):                         f"Layer node index out of bounds. "
+偏移 0x00de88 (   56968):                         f"inbound_layer={inbound_layer}, "
+偏移 0x00dec3 (   57027):                         f"inbound_node_index={inbound_node_index}"
+偏移 0x00df06 (   57094):                     )
+偏移 0x00df1c (   57116):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x00df6c (   57196):                 input_tensors.append(
+偏移 0x00df92 (   57234):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00dfd8 (   57304):                 )
+偏移 0x00dfea (   57322):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x00e02e (   57390):         args = deserialize_keras_object(node_data["args"])
+偏移 0x00e069 (   57449):         kwargs = deserialize_keras_object(node_data["kwargs"])
+偏移 0x00e0a9 (   57513):         def convert_revived_tensor(x):
+偏移 0x00e0d0 (   57552):             if isinstance(x, KerasTensor):
+偏移 0x00e0fb (   57595):                 history = x._pre_serialization_keras_history
+偏移 0x00e138 (   57656):                 if history is None:
+偏移 0x00e15c (   57692):                     return x
+偏移 0x00e179 (   57721):                 layer = created_layers.get(history[0])
+偏移 0x00e1b0 (   57776):                 if layer is None:
+偏移 0x00e1d2 (   57810):                     raise ValueError(f"Unknown layer: {history[0]}")
+偏移 0x00e217 (   57879):                 inbound_node_index = history[1]
+偏移 0x00e247 (   57927):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00e28b (   57995):                     raise IndexError(
+偏移 0x00e2b1 (   58033):                         f"Layer node index out of bounds. "
+偏移 0x00e2ed (   58093):                         f"inbound_layer={layer}, "
+偏移 0x00e320 (   58144):                         f"inbound_node_index={inbound_node_index}"
+偏移 0x00e363 (   58211):                     )
+偏移 0x00e379 (   58233):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x00e3c1 (   58305):                 return inbound_node.output_tensors[history[2]]
+偏移 0x00e400 (   58368):             return x
+偏移 0x00e416 (   58390):         args = map_structure(convert_revived_tensor, args)
+偏移 0x00e451 (   58449):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x00e490 (   58512):         return args, kwargs
+偏移 0x00e4ad (   58541):     def build_created_layers(config):
+偏移 0x00e4d3 (   58579):         created_layers = {}
+偏移 0x00e4ef (   58607):         for layer_name, node_outputs_list in config.items():
+偏移 0x00e52c (   58668):             inbound_nodes = []
+偏移 0x00e54b (   58699):             for outputs in node_outputs_list:
+偏移 0x00e579 (   58745):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x00e5b1 (   58801):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x00e5ff (   58879):         return created_layers
+偏移 0x00e61e (   58910):     try:
+偏移 0x00e627 (   58919):         test_input = input().strip()
+偏移 0x00e64c (   58956):         data = json.loads(test_input)
+偏移 0x00e672 (   58994):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x00e6b8 (   59064):         node_data = data["node_data"]
+偏移 0x00e6de (   59102):         result = deserialize_node(node_data, created_layers)
+偏移 0x00e71b (   59163):         print({
+偏移 0x00e72b (   59179):             "success": True,
+偏移 0x00e748 (   59208):             "result": result,
+偏移 0x00e766 (   59238):         })
+偏移 0x00e771 (   59249):     except Exception as e:
+偏移 0x00e78c (   59276):         print({
+偏移 0x00e79c (   59292):             "success": False,
+偏移 0x00e7ba (   59322):             "error_type": type(e).__name__,
+偏移 0x00e7e6 (   59366):             "error_message": str(e),
+偏移 0x00e80b (   59403):         })
+偏移 0x00e817 (   59415): if __name__ == "__main__":
+偏移 0x00e832 (   59442):     main()
+偏移 0x00e856 (   59478): import json
+偏移 0x00e863 (   59491): def main():
+偏移 0x00e86f (   59503):     class FakeNode:
+偏移 0x00e883 (   59523):         def __init__(self, output_tensors):
+偏移 0x00e8af (   59567):             self.output_tensors = output_tensors
+偏移 0x00e8e1 (   59617):     class FakeLayer:
+偏移 0x00e8f6 (   59638):         def __init__(self, name, inbound_nodes=None):
+偏移 0x00e92c (   59692):             self.name = name
+偏移 0x00e949 (   59721):             self._inbound_nodes = inbound_nodes or []
+偏移 0x00e980 (   59776):     class KerasTensor:
+偏移 0x00e997 (   59799):         def __init__(self, history=None, value=None):
+偏移 0x00e9cd (   59853):             self._pre_serialization_keras_history = history
+偏移 0x00ea09 (   59913):             self.value = value
+偏移 0x00ea29 (   59945):     def unpack_singleton(x):
+偏移 0x00ea46 (   59974):         if isinstance(x, list) and len(x) == 1:
+偏移 0x00ea76 (   60022):             return x[0]
+偏移 0x00ea8e (   60046):         return x
+偏移 0x00eaa0 (   60064):     def map_structure(fn, obj):
+偏移 0x00eac0 (   60096):         if isinstance(obj, list):
+偏移 0x00eae2 (   60130):             return [map_structure(fn, x) for x in obj]
+偏移 0x00eb19 (   60185):         if isinstance(obj, tuple):
+偏移 0x00eb3c (   60220):             return tuple(map_structure(fn, x) for x in obj)
+偏移 0x00eb78 (   60280):         if isinstance(obj, dict):
+偏移 0x00eb9a (   60314):             return {k: map_structure(fn, v) for k, v in obj.items()}
+偏移 0x00ebdf (   60383):         return fn(obj)
+偏移 0x00ebf7 (   60407):     def deserialize_keras_object(obj):
+偏移 0x00ec1e (   60446):         if isinstance(obj, dict):
+偏移 0x00ec40 (   60480):             if obj.get("__type__") == "KerasTensor":
+偏移 0x00ec75 (   60533):                 return KerasTensor(
+偏移 0x00ec99 (   60569):                     history=obj.get("history"),
+偏移 0x00ecc9 (   60617):                     value=obj.get("value"),
+偏移 0x00ecf5 (   60661):                 )
+偏移 0x00ed07 (   60679):             return {k: deserialize_keras_object(v) for k, v in obj.items()}
+偏移 0x00ed53 (   60755):         if isinstance(obj, list):
+偏移 0x00ed75 (   60789):             return [deserialize_keras_object(v) for v in obj]
+偏移 0x00edb3 (   60851):         if isinstance(obj, tuple):
+偏移 0x00edd6 (   60886):             return tuple(deserialize_keras_object(v) for v in obj)
+偏移 0x00ee19 (   60953):         return obj
+偏移 0x00ee2d (   60973):     def deserialize_node(node_data, created_layers):
+偏移 0x00ee62 (   61026):         if not node_data:
+偏移 0x00ee7c (   61052):             return [], {}
+偏移 0x00ee97 (   61079):         if isinstance(node_data, list):
+偏移 0x00eebf (   61119):             input_tensors = []
+偏移 0x00eede (   61150):             final_kwargs = {}
+偏移 0x00eefc (   61180):             for input_data in node_data:
+偏移 0x00ef25 (   61221):                 if len(input_data) not in (3, 4):
+偏移 0x00ef57 (   61271):                     raise ValueError(
+偏移 0x00ef7d (   61309):                         "Cannot deserialize the model (invalid config data?)"
+偏移 0x00efcb (   61387):                     )
+偏移 0x00efe1 (   61409):                 inbound_layer_name = input_data[0]
+偏移 0x00f014 (   61460):                 inbound_node_index = input_data[1]
+偏移 0x00f047 (   61511):                 inbound_tensor_index = input_data[2]
+偏移 0x00f07c (   61564):                 kwargs = input_data[3] if len(input_data) == 4 else {}
+偏移 0x00f0c3 (   61635):                 final_kwargs = kwargs
+偏移 0x00f0e9 (   61673):                 
+偏移 0x00f0fa (   61690):                 if inbound_layer_name not in created_layers:
+偏移 0x00f137 (   61751):                     raise ValueError(f"Unknown layer: {inbound_layer_name}")
+偏移 0x00f184 (   61828):                 
+偏移 0x00f195 (   61845):                 inbound_layer = created_layers[inbound_layer_name]
+偏移 0x00f1d8 (   61912):                 if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00f224 (   61988):                     raise IndexError(
+偏移 0x00f24a (   62026):                         f"Layer node index out of bounds for layer '{inbound_layer_name}'. "
+偏移 0x00f2a7 (   62119):                         f"Requested index {inbound_node_index} but only "
+偏移 0x00f2f1 (   62193):                         f"{len(inbound_layer._inbound_nodes)} nodes exist."
+偏移 0x00f33d (   62269):                     )
+偏移 0x00f353 (   62291):                 inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+偏移 0x00f3a3 (   62371):                 input_tensors.append(
+偏移 0x00f3c9 (   62409):                     inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00f40f (   62479):                 )
+偏移 0x00f421 (   62497):             return [unpack_singleton(input_tensors)], final_kwargs
+偏移 0x00f465 (   62565):         args = deserialize_keras_object(node_data.get("args", []))
+偏移 0x00f4a8 (   62632):         kwargs = deserialize_keras_object(node_data.get("kwargs", {}))
+偏移 0x00f4f0 (   62704):         def convert_revived_tensor(x):
+偏移 0x00f517 (   62743):             if isinstance(x, KerasTensor):
+偏移 0x00f542 (   62786):                 history = x._pre_serialization_keras_history
+偏移 0x00f57f (   62847):                 if history is None:
+偏移 0x00f5a3 (   62883):                     return x
+偏移 0x00f5c0 (   62912):                 layer_name = history[0]
+偏移 0x00f5e8 (   62952):                 if layer_name not in created_layers:
+偏移 0x00f61d (   63005):                     raise ValueError(f"Unknown layer: {layer_name}")
+偏移 0x00f662 (   63074):                 layer = created_layers[layer_name]
+偏移 0x00f695 (   63125):                 inbound_node_index = history[1]
+偏移 0x00f6c5 (   63173):                 inbound_tensor_index = history[2]
+偏移 0x00f6f7 (   63223):                 if len(layer._inbound_nodes) <= inbound_node_index:
+偏移 0x00f73b (   63291):                     raise IndexError(
+偏移 0x00f761 (   63329):                         f"Layer node index out of bounds for layer '{layer_name}'. "
+偏移 0x00f7b6 (   63414):                         f"Requested index {inbound_node_index} but only "
+偏移 0x00f800 (   63488):                         f"{len(layer._inbound_nodes)} nodes exist."
+偏移 0x00f844 (   63556):                     )
+偏移 0x00f85a (   63578):                 inbound_node = layer._inbound_nodes[inbound_node_index]
+偏移 0x00f8a2 (   63650):                 return inbound_node.output_tensors[inbound_tensor_index]
+偏移 0x00f8eb (   63723):             return x
+偏移 0x00f901 (   63745):         args = map_structure(convert_revived_tensor, args)
+偏移 0x00f93c (   63804):         kwargs = map_structure(convert_revived_tensor, kwargs)
+偏移 0x00f97b (   63867):         return args, kwargs
+偏移 0x00f998 (   63896):     def build_created_layers(config):
+偏移 0x00f9be (   63934):         created_layers = {}
+偏移 0x00f9da (   63962):         for layer_name, node_outputs_list in config.items():
+偏移 0x00fa17 (   64023):             inbound_nodes = []
+偏移 0x00fa36 (   64054):             for outputs in node_outputs_list:
+偏移 0x00fa64 (   64100):                 inbound_nodes.append(FakeNode(outputs))
+偏移 0x00fa9c (   64156):             created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+偏移 0x00faea (   64234):         return created_layers
+偏移 0x00fb09 (   64265):     try:
+偏移 0x00fb12 (   64274):         input_data = input().strip()
+偏移 0x00fb37 (   64311):         data = json.loads(input_data)
+偏移 0x00fb5d (   64349):         created_layers = build_created_layers(data["created_layers"])
+偏移 0x00fba3 (   64419):         node_data = data["node_data"]
+偏移 0x00fbc9 (   64457):         result = deserialize_node(node_data, created_layers)
+偏移 0x00fc06 (   64518):         print(json.dumps({
+偏移 0x00fc21 (   64545):             "success": True,
+偏移 0x00fc3e (   64574):             "result": str(result),  # Convert to string for JSON serialization
+偏移 0x00fc8d (   64653):         }))
+偏移 0x00fc99 (   64665):     except json.JSONDecodeError:
+偏移 0x00fcba (   64698):         print(json.dumps({
+偏移 0x00fcd5 (   64725):             "success": False,
+偏移 0x00fcf3 (   64755):             "error_type": "JSONDecodeError",
+偏移 0x00fd20 (   64800):             "error_message": "Invalid JSON input"
+偏移 0x00fd52 (   64850):         }))
+偏移 0x00fd5e (   64862):     except Exception as e:
+偏移 0x00fd79 (   64889):         print(json.dumps({
+偏移 0x00fd94 (   64916):             "success": False,
+偏移 0x00fdb2 (   64946):             "error_type": type(e).__name__,
+偏移 0x00fdde (   64990):             "error_message": str(e)
+偏移 0x00fe02 (   65026):         }))
+偏移 0x00fe0f (   65039): if __name__ == "__main__":
+偏移 0x00fe2a (   65066):     main()
+偏移 0x00fe39 (   65081): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 8 个字符串
+  长度   5: 9 个字符串
+  长度   7: 2 个字符串
+  长度   8: 14 个字符串
+  长度   9: 9 个字符串
+  长度  10: 16 个字符串
+  长度  11: 31 个字符串
+  长度  12: 2 个字符串
+  长度  13: 5 个字符串
+  长度  14: 1 个字符串
+  长度  15: 9 个字符串
+  长度  16: 39 个字符串
+  长度  17: 23 个字符串
+  长度  18: 13 个字符串
+  长度  19: 12 个字符串
+  长度  20: 31 个字符串
+  长度  21: 38 个字符串
+  长度  22: 26 个字符串
+  长度  23: 13 个字符串
+  长度  24: 5 个字符串
+  长度  25: 24 个字符串
+  长度  26: 32 个字符串
+  长度  27: 35 个字符串
+  长度  28: 49 个字符串
+  长度  29: 43 个字符串
+  长度  30: 34 个字符串
+  长度  31: 12 个字符串
+  长度  32: 3 个字符串
+  长度  33: 58 个字符串
+  长度  34: 23 个字符串
+  长度  35: 23 个字符串
+  长度  36: 17 个字符串
+  长度  37: 89 个字符串
+  长度  38: 26 个字符串
+  长度  39: 20 个字符串
+  长度  40: 12 个字符串
+  长度  41: 6 个字符串
+  长度  42: 15 个字符串
+  长度  43: 33 个字符串
+  长度  44: 2 个字符串
+  长度  45: 11 个字符串
+  长度  47: 34 个字符串
+  长度  48: 11 个字符串
+  长度  49: 25 个字符串
+  长度  50: 30 个字符串
+  长度  52: 39 个字符串
+  长度  53: 33 个字符串
+  长度  54: 15 个字符串
+  长度  55: 12 个字符串
+  长度  56: 1 个字符串
+  长度  57: 1 个字符串
+  长度  58: 21 个字符串
+  长度  59: 39 个字符串
+  长度  60: 44 个字符串
+  长度  61: 14 个字符串
+  长度  62: 25 个字符串
+  长度  63: 2 个字符串
+  长度  64: 3 个字符串
+  长度  65: 1 个字符串
+  长度  66: 34 个字符串
+  长度  67: 14 个字符串
+  长度  68: 32 个字符串
+  长度  69: 25 个字符串
+  长度  70: 19 个字符串
+  长度  71: 11 个字符串
+  长度  72: 7 个字符串
+  长度  73: 8 个字符串
+  长度  74: 2 个字符串
+  长度  75: 25 个字符串
+  长度  76: 9 个字符串
+  长度  77: 22 个字符串
+  长度  78: 3 个字符串
+  长度  79: 11 个字符串
+  长度  80: 4 个字符串
+  长度  82: 6 个字符串
+  长度  83: 3 个字符串
+  长度  84: 1 个字符串
+  长度  86: 1 个字符串
+  长度  88: 1 个字符串
+  长度  90: 5 个字符串
+  长度  92: 1 个字符串
+  长度  95: 1 个字符串
+  长度 100: 1 个字符串
+  长度 102: 1 个字符串
+  长度 106: 1 个字符串
+  长度 107: 1 个字符串
+  长度 110: 1 个字符串
+  长度 117: 1 个字符串
+  长度 122: 1 个字符串
+  长度 147: 2 个字符串
+  长度 153: 2 个字符串
+  长度 154: 1 个字符串
+  长度 155: 1 个字符串
+  长度 160: 1 个字符串
+  长度 171: 1 个字符串
+  长度 187: 1 个字符串
+
+最长字符串 (长度 187):
+  偏移: 0x000173
+  内容: Core Goal: When deserialize_node accesses _inbound_nodes of a layer during deserialization, if inbound_node_index is out of bounds, an IndexError should be thrown instead of a ValueError.
+
+包含关键词的字符串:
+
+  关键词 'main' (25 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    def main():
+    ... 还有 15 个
+
+  关键词 'func' (11 个):
+    difftrust.core.function
+    Function
+    keras/src/models/functional.py
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    def correct_function(test_input):
+    ... 还有 1 个
+
+  关键词 'error' (99 个):
+    From Keras (Merged Fix): Use IndexError instead of ValueError in deserialize_node.
+    Core Goal: When deserialize_node accesses _inbound_nodes of a layer during deserialization, if inbound_node_index is out of bounds, an IndexError should be thrown instead of a ValueError.
+    If the length of `input_data` is invalid, throw a `ValueError`
+    If the length of `_inbound_nodes` for the layer corresponding to `created_layers[inbound_layer_name]` is insufficient to access `inbound_node_index`, throw an `IndexError`
+    If the layer referenced in the tensor history exists, but its `_inbound_nodes` length is insufficient to access `inbound_node_index`, throw an `IndexError`
+    If the layer does not exist, throw a `ValueError("Unknown layer:")` ...) Test Objectives
+    Verify that an IndexError is thrown when the inbound node index goes out of bounds.
+    Verify that a ValueError is thrown when the length of the invalid legacy input is invalid.
+    If the index does not exist, an `IndexError` should be thrown.
+                        raise ValueError(
+    ... 还有 89 个
+
+  关键词 'string' (3 个):
+                "result": str(result),  # Convert to string for JSON serialization
+                "result": str(result),  # Convert to string for JSON serialization
+                "result": str(result),  # Convert to string for JSON serialization
+
+  关键词 'data' (196 个):
+    In `deserialize_node(node_data, created_layers)`:
+    If `node_data` is empty, return `([], {})`
+    If `node_data` is a legacy list:
+    Iterate through each `input_data`
+    If the length of `input_data` is invalid, throw a `ValueError`
+    If `node_data` is a dictionary in the new format:
+        def deserialize_node(node_data, created_layers):
+            if not node_data:
+            if isinstance(node_data, list):
+                for input_data in node_data:
+    ... 还有 186 个
+
+  关键词 'code' (6 个):
+    Corresponding Test Code Semantics
+    code
+        except json.JSONDecodeError:
+                "error_type": "JSONDecodeError",
+        except json.JSONDecodeError:
+                "error_type": "JSONDecodeError",
+
+  关键词 'task' (2 个):
+    task_id
+    Task_093

@@ -1,0 +1,168 @@
+from typing import List, Tuple
+import heapq
+
+def VictoriousColoring(test_cases: List[Tuple[int, List[Tuple[int, int, int]], List[int]]]) -> List[int]:
+    """
+    处理所有测试用例，返回每个查询的答案列表。
+
+    参数:
+        test_cases: 每个测试用例是一个元组 (n, edges, queries)
+            n: 顶点数
+            edges: 边列表，每条边为 (u, v, w)，顶点编号从1开始
+            queries: 查询列表，每个查询为一个整数 l
+
+    返回:
+        一个列表，包含所有测试用例的所有查询答案，按顺序排列。
+    """
+    INF = 10**18
+    all_answers = []
+
+    class Slope:
+        def __init__(self):
+            self.que = []  # 最小堆，元素为 (lx, sl)
+            heapq.heappush(self.que, (INF, 0))
+
+        def chmax(self, offset: int):
+            # 如果当前最小值已经 <= offset，则无需操作
+            if self.que[0][0] <= offset:
+                return
+
+            pos = self.que[0][0]
+            val = 0
+
+            # 合并满足条件的线段
+            while self.que[0][0] < INF:
+                p_lx, p_sl = heapq.heappop(self.que)
+                if self.que[0][0] < INF:
+                    q_lx, q_sl = self.que[0]
+                    if p_sl * (q_lx - p_lx) + val <= q_lx - offset:
+                        heapq.heappop(self.que)
+                        heapq.heappush(self.que, (q_lx, q_sl + p_sl))
+                        val += p_sl * (q_lx - pos)
+                        pos = q_lx
+                        continue
+                heapq.heappush(self.que, (p_lx, p_sl))
+                break
+
+            # 调整最后一段
+            if self.que[0][0] < INF:
+                lx, sl = heapq.heappop(self.que)
+                sl -= 1
+                f = (pos - offset - val) // sl
+                md = (pos - offset - val) % sl
+                if md:
+                    heapq.heappush(self.que, (lx + f + 1, md))
+                    heapq.heappush(self.que, (lx + f, sl - md))
+                else:
+                    heapq.heappush(self.que, (lx + f, sl))
+
+            # 插入新线段
+            heapq.heappush(self.que, (offset, 1))
+
+        @staticmethod
+        def merge(a, b):
+            # 将b合并到a中，保持a的堆较大以提高效率
+            if len(a.que) < len(b.que):
+                a, b = b, a
+            while b.que:
+                item = heapq.heappop(b.que)
+                if item[0] == INF:
+                    continue
+                heapq.heappush(a.que, item)
+            return a
+
+    # 并查集（简化版）
+    class DSU:
+        def __init__(self, n):
+            self.parent = list(range(n))
+            self.rank = [1] * n
+
+        def find(self, x):
+            while self.parent[x] != x:
+                self.parent[x] = self.parent[self.parent[x]]
+                x = self.parent[x]
+            return x
+
+        def union(self, x, y):
+            xr, yr = self.find(x), self.find(y)
+            if xr == yr:
+                return xr
+            if self.rank[xr] < self.rank[yr]:
+                xr, yr = yr, xr
+            self.parent[yr] = xr
+            self.rank[xr] += self.rank[yr]
+            return xr
+
+    for n, edges, queries in test_cases:
+        # 计算每个顶点的 H 值（相邻边权重和）
+        H = [0] * n
+        for u, v, w in edges:
+            u -= 1
+            v -= 1
+            H[u] += w
+            H[v] += w
+
+        # 按边权降序排序
+        edges_sorted = sorted(edges, key=lambda e: e[2], reverse=True)
+
+        dsu = DSU(n)
+        wt = [Slope() for _ in range(n)]
+
+        # 初始化每个顶点的 Slope
+        for i in range(n):
+            wt[i].chmax(H[i])
+
+        # 处理每条边
+        for u, v, w in edges_sorted:
+            u -= 1
+            v -= 1
+            ru = dsu.find(u)
+            rv = dsu.find(v)
+            if ru == rv:
+                continue
+            # 合并两个连通块
+            new_root = dsu.union(ru, rv)
+            other = rv if new_root == ru else ru
+            # 合并 Slope
+            wt[new_root] = Slope.merge(wt[ru], wt[rv])
+            # 更新 H 值
+            H[new_root] = H[ru] + H[rv] - 2 * w
+            # 对新的 Slope 进行 chmax 操作
+            wt[new_root].chmax(H[new_root])
+
+        # 提取最终连通块（根为0所在连通块）的 Slope 数据
+        root = dsu.find(0)
+        que = wt[root].que
+
+        pos = [0]
+        val = [0]
+        slope = [0]
+
+        # 构建分段线性函数
+        temp = []
+        while que:
+            item = heapq.heappop(que)
+            if item[0] == INF:
+                continue
+            temp.append(item)
+        for lx, sl in temp:
+            val.append(val[-1] + slope[-1] * (lx - pos[-1]))
+            pos.append(lx)
+            slope.append(slope[-1] + sl)
+
+        # 处理查询
+        for l in queries:
+            # 二分查找 l 所在区间
+            idx = 0
+            lo, hi = 0, len(pos) - 1
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                if pos[mid] <= l:
+                    idx = mid
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            ans = val[idx] + slope[idx] * (l - pos[idx])
+            all_answers.append(ans)
+
+    return all_answers

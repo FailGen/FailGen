@@ -1,0 +1,112 @@
+def correct_function(test_input):
+    import copy
+    import pickle
+    import tempfile
+    import os
+
+    class DTypePolicy:
+        def __new__(cls, name):
+            if not isinstance(name, str):
+                raise TypeError(
+                    "'name' must be a string, such as 'mixed_float16'. "
+                    f"Received: name={name} (of type {type(name)})"
+                )
+            # 模拟原逻辑：直接构造对应子类
+            if cls is DTypePolicy:
+                if name.startswith("int8"):
+                    return super().__new__(QuantizedDTypePolicy)
+                return super().__new__(FloatDTypePolicy)
+            return super().__new__(cls)
+
+        def __init__(self, name):
+            self._name = name
+            self._compute_dtype = "float32"
+            self._variable_dtype = "float32"
+
+        @property
+        def variable_dtype(self):
+            return self._variable_dtype
+
+        @property
+        def compute_dtype(self):
+            return self._compute_dtype
+
+        @property
+        def name(self):
+            return self._name
+
+        def get_config(self):
+            return {"name": self.name}
+
+        @classmethod
+        def from_config(cls, config):
+            return cls(**config)
+
+        def __repr__(self):
+            return f'<{self.__class__.__name__} "{self._name}">'
+
+    class FloatDTypePolicy(DTypePolicy):
+        def __init__(self, name):
+            super().__init__(name)
+            if name == "mixed_float16":
+                self._compute_dtype = "float16"
+                self._variable_dtype = "float32"
+            elif name == "mixed_bfloat16":
+                self._compute_dtype = "bfloat16"
+                self._variable_dtype = "float32"
+            else:
+                self._compute_dtype = name
+                self._variable_dtype = name
+
+    class QuantizedDTypePolicy(DTypePolicy):
+        def __init__(self, name):
+            super().__init__(name)
+            self._compute_dtype = name
+            self._variable_dtype = name
+
+    results = []
+    policy = DTypePolicy("mixed_float16")
+
+    if test_input == "deepcopy":
+        copied_policy = copy.deepcopy(policy)
+        results.append(repr(copied_policy))
+
+    elif test_input == "copy":
+        copied_policy = copy.copy(policy)
+        results.append(repr(copied_policy))
+
+    elif test_input == "pickle":
+        with tempfile.TemporaryDirectory() as temp_dir:
+            file_path = os.path.join(temp_dir, "policy.pickle")
+            with open(file_path, "wb") as f:
+                pickle.dump(policy, f)
+            with open(file_path, "rb") as f:
+                copied_policy = pickle.load(f)
+            results.append(repr(copied_policy))
+
+    elif test_input == "all":
+        copied_policy = copy.deepcopy(policy)
+        results.append("deepcopy: " + repr(copied_policy))
+
+        copied_policy = copy.copy(policy)
+        results.append("copy: " + repr(copied_policy))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            file_path = os.path.join(temp_dir, "policy.pickle")
+            with open(file_path, "wb") as f:
+                pickle.dump(policy, f)
+            with open(file_path, "rb") as f:
+                copied_policy = pickle.load(f)
+            results.append("pickle: " + repr(copied_policy))
+    else:
+        return (
+            "Unsupported input. Please use one of: "
+            "deepcopy, copy, pickle, all"
+        )
+
+    return "\n".join(results)
+
+
+if __name__ == "__main__":
+    test_input = input()  # 可输入：deepcopy / copy / pickle / all
+    print(correct_function(test_input))

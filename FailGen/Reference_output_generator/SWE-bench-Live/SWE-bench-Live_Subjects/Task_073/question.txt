@@ -1,0 +1,178 @@
+Requirements Document:
+
+Background
+This requirement stems from Visitor inheritance #3581. The core objective is for the Visitor class, when searching for registered visitor functions for a given object, to not only search for visitors registered on the object's own type but also continue searching along the parent class chain (MRO) of that object's type.
+
+Thus, when a class C inherits from B, even if only a visitor is registered for B, accessing an instance of C should still find B's visitor.
+
+Requirements Description
+
+Visitor supports registration via decorators:
+
+Access functions for a specific type: `@VisitorSubclass.register(SomeClass)`
+
+Access functions for a specific attribute of a type: `@VisitorSubclass.register_attr(SomeClass, "attr")`
+
+Access functions for multiple attributes of a type: `@VisitorSubclass.register_attrs(...)`
+
+When calling `visit(obj)`:
+
+The visitor registry should be searched first in the order of "accessor subclass itself → parent accessor class";
+
+For each accessor class, the search should then proceed in the order of "object's own type → parent class type";
+
+That is, visitor inheritance and inheritance of the visited object's type are supported.
+
+The access order remains consistent with existing logic:
+
+If the object has a registered type visitor, it is called first;
+
+If it returns `False`, subsequent default traversal stops;
+
+If it returns `None` and `defaultStop=True`, it also stops;
+
+Otherwise, it continues to be dispatched to `visitObject` / `visitList` / `visitDict` / `visitLeaf` by default.
+
+`visitObject` Behavior: Iterates through all non-private properties in the object (property names do not begin with an underscore);
+If a property-level visitor exists, it is called first;
+If the property visitor returns `False`, or `None` and `defaultStop=True`, the default recursion is skipped;
+Otherwise, `visitAttr` is called recursively to access the property value.
+
+`enum.Enum` instances are not expanded by object, but should be treated as leaf nodes.
+
+When accessing a dictionary, only `values()` is accessed, not the key.
+
+When accessing a list, each element is accessed sequentially.
+
+Regarding visitor inheritance priority:
+
+Current logical choice:
+
+Prioritize "registration in more specific visitor subclasses"
+
+Then consider "registration of more specific object types in the parent visitor class"
+
+That is:
+
+"visitor class level takes precedence over more specific matching at the object type level."
+
+This is the behavior confirmed and accepted after discussion in this PR.
+
+Test Case Description
+
+Given the following classes:
+
+A: Contains properties such as integer, list, dictionary, private attribute, enumeration, and integer;
+
+B: Contains the property a = A();
+
+C(B): Inherits from B, without adding any new content.
+
+Given TestVisitor(Visitor):
+
+Register type visitor for A, recording "A";
+
+Register property visitor for A.e, recording "e" and its corresponding enumeration value, and preventing recursion;
+
+Register type visitor for B, recording "B", and return False after calling visitObject(obj);
+
+Register property visitor for B.a, recording "B a".
+
+Override visitLeaf to record the leaf value.
+
+Expected:
+
+When accessing B(), the result is
+
+["B", "B a", "A", 1, 2, 3, 5, 7, "e", E.E2, 10]
+
+When defaultStop=True and B() is accessed again, the result is
+
+["B", "B a"]
+
+Accessing C() should produce the exact same result as accessing B(), proving that visitor supports object inheritance lookup.
+
+Cleaned version of test code
+
+from fontTools.misc.visitor import Visitor
+import enum
+importpytest
+
+
+class E(enum.Enum): 
+E1 = 1 
+E2 = 2 
+E3 = 3
+
+
+class A: 
+def __init__(self): 
+self.a = 1 
+self.b = [2, 3] 
+self.c = {4: 5, 6: 7} 
+self._d = 8 
+self.e = E.E2 
+self.f = 10
+
+
+class B: 
+def __init__(self): 
+self.a = A()
+
+
+class C(B): 
+pass
+
+
+class TestVisitor(Visitor): 
+def __init__(self): 
+self.value = [] 
+
+def _add(self, s): 
+self.value.append(s) 
+
+def visitLeaf(self, obj): 
+self._add(obj) super().visitLeaf(obj)
+
+
+@TestVisitor.register(A)
+def visit(self, obj): 
+self._add("A")
+
+
+@TestVisitor.register_attrs([(A, "e")])
+def visit(self, obj, attr, value): 
+self._add(attr) 
+self._add(value) 
+return False
+
+
+@TestVisitor.register(B)
+def visit(self, obj): 
+self._add("B") 
+self.visitObject(obj) 
+return False
+
+
+@TestVisitor.register_attr(B, "a")
+def visit(self, obj, attr, value): 
+self._add("B a")
+
+
+class VisitorTest(object): 
+def test_visitor(self): 
+b = B() 
+visitor = TestVisitor() 
+visitor.visit(b) 
+assert visitor.value == ["B", "B a", "A", 1, 2, 3, 5, 7, "e", E.E2, 10] 
+
+visitor.value = [] 
+visitor.defaultStop = True 
+visitor.visit(b) 
+assert visitor.value == ["B", "B a"] 
+
+def test_visitor_inheritance(self): 
+b = C() # Should behave just like a B() 
+visitor = TestVisitor() 
+visitor.visit(b) 
+assert visitor.value == ["B", "B a", "A", 1, 2, 3, 5, 7, "e", E.E2, 10]

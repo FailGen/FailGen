@@ -1,0 +1,192 @@
+import sys
+import math
+
+input = sys.stdin.readline
+
+
+class Segt:
+    __slots__ = ("N", "mn0", "mn1", "ad")
+
+    def __init__(self):
+        self.N = 0
+        self.mn0 = []
+        self.mn1 = []
+        self.ad = []
+
+    def init(self, n):
+        self.N = n
+        sz = 4 * (n + 1)
+        self.mn0 = [0] * sz
+        self.mn1 = [0] * sz
+        self.ad = [0] * sz
+        self.build(1, 0, n)
+
+    def build(self, p, l, r):
+        self.mn0[p] = -r
+        self.mn1[p] = -r
+        self.ad[p] = 0
+        if l == r:
+            return
+        mid = (l + r) >> 1
+        self.build(p << 1, l, mid)
+        self.build(p << 1 | 1, mid + 1, r)
+        self.psu(p)
+
+    def adt(self, p, k):
+        self.mn0[p] += k
+        self.ad[p] += k
+
+    def psd(self, p):
+        v = self.ad[p]
+        if v:
+            lc = p << 1
+            rc = lc | 1
+            self.adt(lc, v)
+            self.adt(rc, v)
+            self.ad[p] = 0
+
+    def psu(self, p):
+        lc = p << 1
+        rc = lc | 1
+        if self.mn0[lc] < self.mn0[rc] or (self.mn0[lc] == self.mn0[rc] and self.mn1[lc] < self.mn1[rc]):
+            self.mn0[p] = self.mn0[lc]
+            self.mn1[p] = self.mn1[lc]
+        else:
+            self.mn0[p] = self.mn0[rc]
+            self.mn1[p] = self.mn1[rc]
+
+    def add(self, ul, ur, z, l, r, p):
+        if ul > ur:
+            return
+        if ul <= l and r <= ur:
+            self.adt(p, z)
+            return
+        mid = (l + r) >> 1
+        self.psd(p)
+        if ul <= mid:
+            self.add(ul, ur, z, l, mid, p << 1)
+        if mid < ur:
+            self.add(ul, ur, z, mid + 1, r, p << 1 | 1)
+        self.psu(p)
+
+    def qmn(self, ul, ur, l, r, p):
+        if ul <= l and r <= ur:
+            return self.mn0[p], self.mn1[p]
+        mid = (l + r) >> 1
+        self.psd(p)
+        if ur <= mid:
+            return self.qmn(ul, ur, l, mid, p << 1)
+        if mid < ul:
+            return self.qmn(ul, ur, mid + 1, r, p << 1 | 1)
+        a0, a1 = self.qmn(ul, ur, l, mid, p << 1)
+        b0, b1 = self.qmn(ul, ur, mid + 1, r, p << 1 | 1)
+        if a0 < b0 or (a0 == b0 and a1 < b1):
+            return a0, a1
+        return b0, b1
+
+    def fd(self, ul, ur, z, l, r, p):
+        if ul > ur:
+            return -1
+        if r < ul or l > ur:
+            return -1
+        if self.mn0[p] > z:
+            return -1
+        if l == r:
+            return l
+        mid = (l + r) >> 1
+        self.psd(p)
+        o = -1
+        if ul <= mid:
+            o = self.fd(ul, ur, z, l, mid, p << 1)
+        if o != -1:
+            return o
+        if mid < ur:
+            return self.fd(ul, ur, z, mid + 1, r, p << 1 | 1)
+        return -1
+
+
+T = Segt()
+
+
+def solve():
+    data = input().split()
+    while not data:
+        data = input().split()
+    n, m, K = map(int, data)
+
+    rev = n > m
+
+    if rev:
+        n, m = m, n
+        b = list(map(int, input().split()))
+        b = [n + m + 1 - x for x in b]
+        a = list(map(int, input().split()))
+        a = [n + m + 1 - x for x in a]
+    else:
+        a = list(map(int, input().split()))
+        b = list(map(int, input().split()))
+
+    g = math.gcd(n, m)
+    h = m // g
+
+    # in_arr 大小只需 h
+    in_arr = [False] * h
+
+    def add_pos(x, z):
+        T.add(x + 1, 3 * h, z, 0, 3 * h, 1)
+        T.add(x + h + 1, 3 * h, z, 0, 3 * h, 1)
+        T.add(x + 2 * h + 1, 3 * h, z, 0, 3 * h, 1)
+
+    for o in range(g):
+        w = []
+
+        p = o
+        for i in range(h):
+            w.append((b[p], i, 0))
+            in_arr[i] = False
+            if p < n and p < K:
+                w.append((a[p], i, 1))
+            p = (p + n) % m
+
+        T.init(3 * h)
+        w.sort(reverse=True)
+
+        for val, x, typ in w:
+            add_pos(x, 1)
+            if typ:
+                in_arr[x] = True
+
+            e0, e1 = T.qmn(x, x + h, 0, 3 * h, 1)
+            y = (-e1) % h
+            z = T.fd(x + 1 + h, x + 1 + 2 * h, e0, 0, 3 * h, 1)
+
+            l = (o + y * n) % m
+            r = (z - 1) % h
+
+            if in_arr[y] and (z < 0 or l + ((r + h - y) % h) * n >= K):
+                a[l] = val
+                add_pos(y, -1)
+                in_arr[y] = False
+            else:
+                b[(o + r * n) % m] = val
+
+    out = []
+    if rev:
+        out.append(" ".join(str(n + m + 1 - x) for x in b))
+        out.append(" ".join(str(n + m + 1 - x) for x in a))
+    else:
+        out.append(" ".join(map(str, a)))
+        out.append(" ".join(map(str, b)))
+    return out
+
+
+def main():
+    t = int(input())
+    ans = []
+    for _ in range(t):
+        ans.extend(solve())
+    sys.stdout.write("\n".join(ans))
+
+
+if __name__ == "__main__":
+    main()

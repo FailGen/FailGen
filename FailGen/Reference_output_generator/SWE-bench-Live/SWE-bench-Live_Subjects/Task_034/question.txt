@@ -1,0 +1,140 @@
+Requirements Document:
+
+Background: This fix originates from PR #7293 and aims to address a crash issue when printing circuit diagrams with controlled MatrixGate.
+
+Specifically, previously, when MatrixGate was a 0-qubit gate (e.g., a 1×1 matrix) and then passed through controlled(), a TypeError would be triggered during ASCII/Unicode circuit diagram rendering.
+
+The corrected behavior is as follows:
+
+For 0-qubit MatrixGates, `_circuit_diagram_info_` no longer forcibly generates diagram info;
+
+Instead, it returns `NotImplemented`, leaving it to the fallback rendering logic;
+
+This allows controlled 1x1 MatrixGates to display correctly, for example:
+
+0: ───C[[0.+1.j]]───
+Requirement Description
+The following logic needs to be organized into an independently runnable function, independent of other functions in the project:
+
+Generate diagram symbols for the input gate information;
+
+When the number of qubits `n_qubits` == 0, return `NotImplemented`;
+
+When a name exists:
+
+Single-bit gates are displayed as `[name]`
+Multi-bit gates are displayed as `[name[1], name[2], ...]`
+
+When no name exists:
+
+The first circuit symbol displays the main matrix symbol
+
+The remaining circuit symbols display `#2`, `#3`, ...
+
+Corresponding Test Scenarios
+
+The key tests from the PR and related existing tests are as follows:
+
+controlled 1x1 MatrixGate The circuit diagram no longer reports errors and displays correctly:
+
+def test_controlled_1x1_matrixgate_diagram_error():
+
+q = cirq.LineQubit(0)
+
+g = cirq.MatrixGate(np.array([[1j]])).controlled()
+
+c = cirq.Circuit(g(q))
+
+assert str(c) == "0: ───C[[0.+1.j]]───"
+
+Named single-bit MatrixGate diagram:
+
+def test_named_single_qubit_diagram():
+
+a = cirq.NamedQubit('a')
+
+b = cirq.NamedQubit('b')
+
+m = np.array([[1, 1j], [1j, 1]]) * np.sqrt(0.5)
+
+c = cirq.Circuit(cirq.MatrixGate(m, name='Foo').on(a), cirq.CZ(a, b)) 
+
+expected_horizontal = """
+a: ───Foo───@─── 
+│
+b: ─────────@─── 
+""".strip() 
+assert expected_horizontal == c.to_text_diagram().strip() 
+
+expected_vertical = """
+a b
+│ │
+Foo │
+│ │
+@───@
+│ │ 
+""".strip() 
+assert expected_vertical == c.to_text_diagram(transpose=True).strip()
+Named two-bit MatrixGate diagram:
+
+def test_named_two_qubit_diagram(): 
+a = cirq.NamedQubit('a') 
+b = cirq.NamedQubit('b') 
+c = cirq.NamedQubit('c') 
+c = cirq.Circuit( cirq.MatrixGate(cirq.unitary(cirq.CZ), name='Foo').on(a, b), 
+cirq.MatrixGate(cirq.unitary(cirq.CZ), name='Bar').on(c, a), 
+) 
+
+expected_horizontal = """
+a: ───Foo[1]───Bar[2]─── 
+│ │
+b: ───Foo[2]───┼──────── 
+│
+c: ───────────Bar[1]─── 
+""".strip() 
+assert expected_horizontal == c.to_text_diagram().strip() 
+
+expected_vertical = """
+a b c
+│ │ │
+Foo[1]─Foo[2] │
+│ │ │
+Bar[2]─┼──────Bar[1]
+│ │ │ 
+""".strip() 
+assert expected_vertical == c.to_text_diagram(transpose=True).strip() The core logic needs to be refined. The original correct implementation logic is as follows:
+
+def _circuit_diagram_info_(
+self, args: 'cirq.CircuitDiagramInfoArgs'
+
+) -> 'cirq.CircuitDiagramInfo':
+
+n_qubits = len(self._qid_shape)
+
+# No diagram for zero-qubit gates; let fallback handle it
+
+if n_qubits == 0:
+
+return NotImplemented
+
+if self._name is not None:
+
+symbols = (
+[self._name] if n_qubits == 1 else [f'{self._name}[{i+1}]' for i in range(n_qubits)]
+
+)
+return protocols.CircuitDiagramInfo(wire_symbols=symbols)
+
+main = `_matrix_to_diagram_symbol(self._matrix, args)`
+
+`rest = [f'#{i+1}' for i in range(1, n_qubits)]`
+
+`return protocols.CircuitDiagramInfo(wire_symbols=[main, *rest])`
+
+Requirements for this independent implementation:
+
+* Do not depend on cirq.
+* Do not depend on internal project protocol classes.
+* Write a directly executable function.
+* Input is recommended to use simple strings or JSON format for easy manual debugging.
+* Output should directly return a list of wire symbols, or return the string "NotImplemented" indicating a fallback.

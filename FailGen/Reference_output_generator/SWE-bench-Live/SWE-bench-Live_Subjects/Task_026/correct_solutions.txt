@@ -1,0 +1,182 @@
+def correct_function(test_input):
+    import json
+    import shlex
+
+    # -----------------------------
+    # 简化版工具函数与数据结构
+    # -----------------------------
+    def auto_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686"],
+            "windows": ["AMD64", "x86"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+
+    def all_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+            "windows": ["AMD64", "x86", "ARM64"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+
+    def parse_arch_config(archs_config_str, platform):
+        # 修复点：空字符串或 None 都视为未提供，返回 auto_archs
+        if archs_config_str is None or str(archs_config_str).strip() == "":
+            return auto_archs(platform)
+
+        s = str(archs_config_str).strip()
+        if s == "auto":
+            return auto_archs(platform)
+        if s == "all":
+            return all_archs(platform)
+
+        return s.split()
+
+    def reader_get_archs(config_value, ignore_empty=False):
+        if config_value is None:
+            return None
+        if ignore_empty and str(config_value).strip() == "":
+            return None
+        return config_value
+
+    def resolve_cascade(base_pair, override_pair):
+        """
+        简化版 _resolve_cascade，只实现题目给的测试场景：
+        base:     "value=a1 base=b1"
+        override: "value=override"
+        结果:     "value=override base=b1"
+        """
+        base_value, _base_rule = base_pair
+        override_value, _override_rule = override_pair
+
+        def parse_kv_string(s):
+            result = {}
+            if not s:
+                return result
+            for token in shlex.split(s):
+                if "=" in token:
+                    k, v = token.split("=", 1)
+                    result[k] = v
+            return result
+
+        base_dict = parse_kv_string(base_value)
+        override_dict = parse_kv_string(override_value)
+
+        merged = dict(base_dict)
+        merged.update(override_dict)
+
+        ordered_keys = []
+        for k in list(base_dict.keys()) + list(override_dict.keys()):
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+
+        return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+
+    # -----------------------------
+    # 解析输入
+    # 约定输入为 JSON，示例见 main 中 test_input 注释
+    # -----------------------------
+    data = json.loads(test_input)
+    platform = data.get("platform", "linux")
+
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+
+    # -----------------------------
+    # 单独整理后的核心函数
+    # 对应原 correct code 中 globals 的关键逻辑
+    # -----------------------------
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+
+        # 关键修复点：ignore_empty=True
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True,
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+
+    # -----------------------------
+    # 执行不同测试场景
+    # -----------------------------
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        return {
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }
+
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        return {
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }
+
+    return compute_global_options()
+
+
+if __name__ == "__main__":
+    # 这里请你给出几个测试输入方便我手工调试
+    test_input = input()
+    print(correct_function(test_input))
+
+    # 可参考以下输入手工测试：
+    #
+    # 1. 验证空 CIBW_ARCHS 被忽略，回退到 auto_archs(platform)
+    # {"platform":"linux","env":{"CIBW_ARCHS":""},"args":{},"reader":{},"run_test":"test_empty_archs_platform"}
+    #
+    # 2. 直接查看 globals 计算结果
+    # {"platform":"linux","env":{"CIBW_ARCHS":""},"args":{"package_dir":".","output_dir":"wheelhouse"},"reader":{},"run_test":"globals"}
+    #
+    # 3. 指定非空 CIBW_ARCHS，应按配置解析
+    # {"platform":"linux","env":{"CIBW_ARCHS":"aarch64 x86_64"},"args":{},"reader":{},"run_test":"globals"}
+    #
+    # 4. 命令行 args.archs 优先于环境变量
+    # {"platform":"linux","env":{"CIBW_ARCHS":"aarch64"},"args":{"archs":"x86_64 i686"},"reader":{},"run_test":"globals"}
+    #
+    # 5. 测试字符串级联合并
+    # {"run_test":"test_resolve_cascade_merge_strings"}

@@ -1,0 +1,3650 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_091
+文件大小: 70539 字节
+提取的字符串数量: 1745
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+keras/src/models/functional.py
+signature
+None
+description
+Requirements Document:
+Background: Fix the issue where multiple output structure types are lost after deserializing (from_config) a Functional model.
+The original problem was: if the original model's outputs were lists, tuples, or dictionaries, the output type of the restored model after `Functional.from_config(model.get_config())` might no longer retain the original structure type when called.
+Goal: The deserialized Functional model must retain the original output structure type:
+If it was originally a list, the restored output will also be a list.
+If it was originally a tuple, the restored output will also be a tuple.
+If it was originally a dictionary, the restored output will also be a dictionary.
+Core Fix: In `functional_from_config`, when performing structured mapping on `config["input_layers"]` and `config["output_layers"]`:
+If the configuration structure is a dictionary, restore it to a dictionary.
+If the configuration structure is a tuple, restore it to a tuple.
+Otherwise, treat it as a list.
+In other words, not all nested structures can be uniformly restored to lists. Test Requirements: Test for each of the three output types:
+list
+tuple
+dict
+Test Scenario: Construct a dual-output Functional model:
+Input: Input(shape=(3,), batch_size=2, name="input")
+Intermediate layer: Dense(5)
+Output:
+output_a = Dense(4)(x)
+output_b = Dense(5)(x)
+Construct the model based on different parameters:
+list([output_a, output_b])
+tuple([output_a, output_b])
+{"a": output_a, "b": output_b}
+Then execute:
+model_restored = Functional.from_config(model.get_config())
+Verification Points: Execute the following on the deserialized model:
+Eager call: Pass in the actual numerical input
+Symbolic call: Pass in the new symbolic input
+And assert that the return value type is consistent with the original output type.
+Corresponding test code logic
+@parameterized.named_parameters( 
+("list", list), 
+("tuple", tuple), 
+("dict", dict),
+def test_restored_multi_output_type(self, out_type): 
+inputs = Input(shape=(3,), batch_size=2, name="input") 
+x = layers.Dense(5)(inputs) 
+output_a = layers.Dense(4)(x) 
+output_b = layers.Dense(5)(x) 
+if dict == out_type: 
+outputs = {"a": output_a, "b": output_b} 
+else: 
+outputs = out_type([output_a, output_b]) 
+model = Functional(inputs, outputs) 
+model_restored = Functional.from_config(model.get_config()) 
+# Eager call 
+in_val = np.random.random((2, 3)) 
+out_val = model_restored(in_val)
+self.assertIsInstance(out_val, out_type)
+# Symbolic call
+out_val = model_restored(Input(shape=(3,), batch_size=2))
+self.assertIsInstance(out_val, out_type)
+The local simplified test needs to cover the same three types of output structures and verify:
+The outputs structure type restored after deserialization is correct
+The structure type of the eager call result is correct
+The structure type of the symbolic call result is correct
+canonical_solution
+def correct_function(test_input):
+    import json
+    class Tensor:
+        def __init__(self, name, shape=None, value=None, symbolic=False):
+            self.name = name
+            self.shape = shape
+            self.value = value
+            self.symbolic = symbolic
+        def __repr__(self):
+            return (
+                f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+            )
+    class Functional:
+        def __init__(self, inputs, outputs, name="functional", trainable=True):
+            self.inputs = inputs
+            self.outputs = outputs
+            self.name = name
+            self.trainable = trainable
+        def get_config(self):
+            def encode_tensors(tensors):
+                if isinstance(tensors, Tensor):
+                    return {
+                        "__tensor__": True,
+                        "name": tensors.name,
+                        "shape": list(tensors.shape) if tensors.shape is not None else None,
+                    }
+                if isinstance(tensors, dict):
+                    return {k: encode_tensors(v) for k, v in tensors.items()}
+                if isinstance(tensors, tuple):
+                    return {
+                        "__type__": "tuple",
+                        "items": [encode_tensors(v) for v in tensors],
+                    }
+                if isinstance(tensors, list):
+                    return [encode_tensors(v) for v in tensors]
+                return tensors
+            return {
+                "name": self.name,
+                "trainable": self.trainable,
+                "input_layers": encode_tensors(self.inputs),
+                "output_layers": encode_tensors(self.outputs),
+            }
+        @classmethod
+        def from_config(cls, config):
+            return functional_from_config(cls, config)
+        def __call__(self, x):
+            symbolic = isinstance(x, Tensor)
+            def clone_structure(tensors):
+                if isinstance(tensors, Tensor):
+                    return Tensor(
+                        name=tensors.name,
+                        shape=tensors.shape,
+                        value=None if symbolic else "fake_numeric_output",
+                        symbolic=symbolic,
+                    )
+                if isinstance(tensors, dict):
+                    return {k: clone_structure(v) for k, v in tensors.items()}
+                if isinstance(tensors, tuple):
+                    return tuple([clone_structure(v) for v in tensors])
+                if isinstance(tensors, list):
+                    return [clone_structure(v) for v in tensors]
+                return tensors
+            return clone_structure(self.outputs)
+    def functional_from_config(cls, config, custom_objects=None):
+        name = config.get("name")
+        trainable = config.get("trainable")
+        def get_tensor(tensor_config):
+            return Tensor(
+                name=tensor_config["name"],
+                shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+                symbolic=True,
+            )
+        def map_tensors(tensors):
+            if isinstance(tensors, dict):
+                if tensors.get("__tensor__") is True:
+                    return get_tensor(tensors)
+                if tensors.get("__type__") == "tuple":
+                    return tuple([map_tensors(v) for v in tensors["items"]])
+                return {k: map_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([map_tensors(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [map_tensors(v) for v in tensors]
+            return tensors
+        input_tensors = map_tensors(config["input_layers"])
+        output_tensors = map_tensors(config["output_layers"])
+        if isinstance(input_tensors, list) and len(input_tensors) == 1:
+            input_tensors = input_tensors[0]
+        if isinstance(output_tensors, list) and len(output_tensors) == 1:
+            output_tensors = output_tensors[0]
+        return cls(
+            inputs=input_tensors,
+            outputs=output_tensors,
+            name=name,
+            trainable=trainable,
+        )
+    def build_model(out_type):
+        inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+        output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+        output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+        if out_type == "dict":
+            outputs = {"a": output_a, "b": output_b}
+        elif out_type == "tuple":
+            outputs = (output_a, output_b)
+        else:
+            outputs = [output_a, output_b]
+        return Functional(inputs, outputs)
+    def run_single_test(out_type):
+        model = build_model(out_type)
+        config = model.get_config()
+        model_restored = Functional.from_config(config)
+        eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+        eager_out = model_restored(eager_input)
+        symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+        symbolic_out = model_restored(symbolic_input)
+        return {
+            "case": out_type,
+            "config_output_type": type(config["output_layers"]).__name__,
+            "restored_outputs_type": type(model_restored.outputs).__name__,
+            "eager_output_type": type(eager_out).__name__,
+            "symbolic_output_type": type(symbolic_out).__name__,
+            "pass": (
+                type(model_restored.outputs).__name__ == out_type
+                and type(eager_out).__name__ == out_type
+                and type(symbolic_out).__name__ == out_type
+            ),
+        }
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        try:
+            parsed = json.loads(test_input)
+            test_input = parsed
+        except Exception:
+            pass
+    if test_input == "all":
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+    if test_input in ("list", "tuple", "dict"):
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+    return {
+        "manual_test_inputs": ["list", "tuple", "dict", "all"],
+        "usage": "请输入 list / tuple / dict / all 进行调试",
+ list / tuple / dict / all 
+    }
+if __name__ == "__main__":
+    test_input = input()  # 可手工输入：list
+list
+                          # 可手工输入：tuple
+tuple
+                          # 可手工输入：dict
+dict
+                          # 可手工输入：all
+    print(correct_function(test_input))
+task_id
+Task_091
+test_cases
+list
+tuple
+dict
+imports
+constraints
+additional_information
+code
+import json
+class Tensor:
+    def __init__(self, name, shape=None, value=None, symbolic=False):
+        self.name = name
+        self.shape = shape
+        self.value = value
+        self.symbolic = symbolic
+    def __repr__(self):
+        return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+class Functional:
+    def __init__(self, inputs, outputs, name="functional", trainable=True):
+        self.inputs = inputs
+        self.outputs = outputs
+        self.name = name
+        self.trainable = trainable
+    def get_config(self):
+        def encode_tensors(tensors):
+            if isinstance(tensors, Tensor):
+                return {
+                    "__tensor__": True,
+                    "name": tensors.name,
+                    "shape": list(tensors.shape) if tensors.shape is not None else None,
+                }
+            if isinstance(tensors, dict):
+                return {k: encode_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return {
+                    "__type__": "tuple",
+                    "items": [encode_tensors(v) for v in tensors],
+                }
+            if isinstance(tensors, list):
+                return [encode_tensors(v) for v in tensors]
+            return tensors
+        return {
+            "name": self.name,
+            "trainable": self.trainable,
+            "input_layers": encode_tensors(self.inputs),
+            "output_layers": encode_tensors(self.outputs),
+        }
+    @classmethod
+    def from_config(cls, config):
+        return functional_from_config(cls, config)
+    def __call__(self, x):
+        symbolic = isinstance(x, Tensor)
+        def clone_structure(tensors):
+            if isinstance(tensors, Tensor):
+                return Tensor(
+                    name=tensors.name,
+                    shape=tensors.shape,
+                    value=None if symbolic else "fake_numeric_output",
+                    symbolic=symbolic,
+                )
+            if isinstance(tensors, dict):
+                return {k: clone_structure(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([clone_structure(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [clone_structure(v) for v in tensors]
+            return tensors
+        return clone_structure(self.outputs)
+def functional_from_config(cls, config, custom_objects=None):
+    name = config.get("name")
+    trainable = config.get("trainable")
+    def get_tensor(tensor_config):
+        return Tensor(
+            name=tensor_config["name"],
+            shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+            symbolic=True,
+        )
+    def map_tensors(tensors):
+        if isinstance(tensors, dict):
+            if tensors.get("__tensor__") is True:
+                return get_tensor(tensors)
+            if tensors.get("__type__") == "tuple":
+                return tuple([map_tensors(v) for v in tensors["items"]])
+            return {k: map_tensors(v) for k, v in tensors.items()}
+        if isinstance(tensors, list):
+            return [map_tensors(v) for v in tensors]
+        return tensors
+    input_tensors = map_tensors(config["input_layers"])
+    output_tensors = map_tensors(config["output_layers"])
+    if isinstance(input_tensors, list) and len(input_tensors) == 1:
+        input_tensors = input_tensors[0]
+    if isinstance(output_tensors, list) and len(output_tensors) == 1:
+        output_tensors = output_tensors[0]
+    return cls(
+        inputs=input_tensors,
+        outputs=output_tensors,
+        name=name,
+        trainable=trainable,
+    )
+def build_model(out_type):
+    inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+    output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+    output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+    if out_type == "dict":
+        outputs = {"a": output_a, "b": output_b}
+    elif out_type == "tuple":
+        outputs = (output_a, output_b)
+    else:
+        outputs = [output_a, output_b]
+    return Functional(inputs, outputs)
+def run_single_test(out_type):
+    model = build_model(out_type)
+    config = model.get_config()
+    model_restored = Functional.from_config(config)
+    eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    eager_out = model_restored(eager_input)
+    symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+    symbolic_out = model_restored(symbolic_input)
+    return {
+        "case": out_type,
+        "config_output_type": type(config["output_layers"]).__name__,
+        "restored_outputs_type": type(model_restored.outputs).__name__,
+        "eager_output_type": type(eager_out).__name__,
+        "symbolic_output_type": type(symbolic_out).__name__,
+        "pass": (
+            type(model_restored.outputs).__name__ == out_type
+            and type(eager_out).__name__ == out_type
+            and type(symbolic_out).__name__ == out_type
+        ),
+    }
+def correct_function(test_input):
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        try:
+            parsed = json.loads(test_input)
+            test_input = parsed
+        except Exception:
+            pass
+    if test_input == "all":
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+    if test_input in ("list", "tuple", "dict"):
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+    return {
+        "manual_test_inputs": ["list", "tuple", "dict", "all"],
+        "usage": "Please input list / tuple / dict / all for testing",
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(json.dumps(correct_function(test_input), indent=2))
+import json
+class Tensor:
+    def __init__(self, name, shape=None, value=None, symbolic=False):
+        self.name = name
+        self.shape = shape
+        self.value = value
+        self.symbolic = symbolic
+    def __repr__(self):
+        return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+class Functional:
+    def __init__(self, inputs, outputs, name="functional", trainable=True):
+        self.inputs = inputs
+        self.outputs = outputs
+        self.name = name
+        self.trainable = trainable
+    def get_config(self):
+        def encode_tensors(tensors):
+            if isinstance(tensors, Tensor):
+                return {
+                    "__tensor__": True,
+                    "name": tensors.name,
+                    "shape": list(tensors.shape) if tensors.shape is not None else None,
+                }
+            if isinstance(tensors, dict):
+                return {k: encode_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return {
+                    "__type__": "tuple",
+                    "items": [encode_tensors(v) for v in tensors],
+                }
+            if isinstance(tensors, list):
+                return [encode_tensors(v) for v in tensors]
+            return tensors
+        return {
+            "name": self.name,
+            "trainable": self.trainable,
+            "input_layers": encode_tensors(self.inputs),
+            "output_layers": encode_tensors(self.outputs),
+        }
+    @classmethod
+    def from_config(cls, config):
+        def get_tensor(tensor_config):
+            return Tensor(
+                name=tensor_config["name"],
+                shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+                symbolic=True,
+            )
+        def map_tensors(tensors):
+            if isinstance(tensors, dict):
+                if tensors.get("__tensor__") is True:
+                    return get_tensor(tensors)
+                if tensors.get("__type__") == "tuple":
+                    return tuple([map_tensors(v) for v in tensors["items"]])
+                return {k: map_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, list):
+                return [map_tensors(v) for v in tensors]
+            return tensors
+        input_tensors = map_tensors(config["input_layers"])
+        output_tensors = map_tensors(config["output_layers"])
+        if isinstance(input_tensors, list) and len(input_tensors) == 1:
+            input_tensors = input_tensors[0]
+        if isinstance(output_tensors, list) and len(output_tensors) == 1:
+            output_tensors = output_tensors[0]
+        return cls(
+            inputs=input_tensors,
+            outputs=output_tensors,
+            name=config["name"],
+            trainable=config["trainable"],
+        )
+    def __call__(self, x):
+        symbolic = isinstance(x, Tensor)
+        def clone_structure(tensors):
+            if isinstance(tensors, Tensor):
+                return Tensor(
+                    name=tensors.name,
+                    shape=tensors.shape,
+                    value=None if symbolic else "fake_numeric_output",
+                    symbolic=symbolic,
+                )
+            if isinstance(tensors, dict):
+                return {k: clone_structure(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([clone_structure(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [clone_structure(v) for v in tensors]
+            return tensors
+        return clone_structure(self.outputs)
+def build_model(out_type):
+    inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+    output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+    output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+    if out_type == "dict":
+        outputs = {"a": output_a, "b": output_b}
+    elif out_type == "tuple":
+        outputs = (output_a, output_b)
+    else:
+        outputs = [output_a, output_b]
+    return Functional(inputs, outputs)
+def run_single_test(out_type):
+    model = build_model(out_type)
+    config = model.get_config()
+    model_restored = Functional.from_config(config)
+    eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    eager_out = model_restored(eager_input)
+    symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+    symbolic_out = model_restored(symbolic_input)
+    return {
+        "case": out_type,
+        "config_output_type": type(config["output_layers"]).__name__,
+        "restored_outputs_type": type(model_restored.outputs).__name__,
+        "eager_output_type": type(eager_out).__name__,
+        "symbolic_output_type": type(symbolic_out).__name__,
+        "pass": (
+            type(model_restored.outputs).__name__.lower() == out_type
+            and type(eager_out).__name__.lower() == out_type
+            and type(symbolic_out).__name__.lower() == out_type
+        ),
+    }
+def main():
+    test_input = input().strip()
+    
+    if test_input == "all":
+        results = {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+        print(json.dumps(results, indent=2))
+    elif test_input in ("list", "tuple", "dict"):
+        result = {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+        print(json.dumps(result, indent=2))
+    else:
+        print(json.dumps({
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "usage": "Please enter one of: list / tuple / dict / all",
+        }, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+class Tensor:
+    def __init__(self, name, shape=None, value=None, symbolic=False):
+        self.name = name
+        self.shape = shape
+        self.value = value
+        self.symbolic = symbolic
+    def __repr__(self):
+        return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+class Functional:
+    def __init__(self, inputs, outputs, name="functional", trainable=True):
+        self.inputs = inputs
+        self.outputs = outputs
+        self.name = name
+        self.trainable = trainable
+    def get_config(self):
+        def encode_tensors(tensors):
+            if isinstance(tensors, Tensor):
+                return {
+                    "__tensor__": True,
+                    "name": tensors.name,
+                    "shape": list(tensors.shape) if tensors.shape is not None else None,
+                }
+            if isinstance(tensors, dict):
+                return {k: encode_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return {
+                    "__type__": "tuple",
+                    "items": [encode_tensors(v) for v in tensors],
+                }
+            if isinstance(tensors, list):
+                return [encode_tensors(v) for v in tensors]
+            return tensors
+        return {
+            "name": self.name,
+            "trainable": self.trainable,
+            "input_layers": encode_tensors(self.inputs),
+            "output_layers": encode_tensors(self.outputs),
+        }
+    @classmethod
+    def from_config(cls, config):
+        return functional_from_config(cls, config)
+    def __call__(self, x):
+        symbolic = isinstance(x, Tensor)
+        def clone_structure(tensors):
+            if isinstance(tensors, Tensor):
+                return Tensor(
+                    name=tensors.name,
+                    shape=tensors.shape,
+                    value=None if symbolic else "fake_numeric_output",
+                    symbolic=symbolic,
+                )
+            if isinstance(tensors, dict):
+                return {k: clone_structure(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([clone_structure(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [clone_structure(v) for v in tensors]
+            return tensors
+        return clone_structure(self.outputs)
+def functional_from_config(cls, config, custom_objects=None):
+    name = config.get("name")
+    trainable = config.get("trainable")
+    def get_tensor(tensor_config):
+        return Tensor(
+            name=tensor_config["name"],
+            shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+            symbolic=True,
+        )
+    def map_tensors(tensors):
+        if isinstance(tensors, dict):
+            if tensors.get("__tensor__") is True:
+                return get_tensor(tensors)
+            if tensors.get("__type__") == "tuple":
+                return tuple([map_tensors(v) for v in tensors["items"]])
+            return {k: map_tensors(v) for k, v in tensors.items()}
+        if isinstance(tensors, list):
+            return [map_tensors(v) for v in tensors]
+        return tensors
+    input_tensors = map_tensors(config["input_layers"])
+    output_tensors = map_tensors(config["output_layers"])
+    if isinstance(input_tensors, list) and len(input_tensors) == 1:
+        input_tensors = input_tensors[0]
+    if isinstance(output_tensors, list) and len(output_tensors) == 1:
+        output_tensors = output_tensors[0]
+    return cls(
+        inputs=input_tensors,
+        outputs=output_tensors,
+        name=name,
+        trainable=trainable,
+    )
+def build_model(out_type):
+    inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+    output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+    output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+    if out_type == "dict":
+        outputs = {"a": output_a, "b": output_b}
+    elif out_type == "tuple":
+        outputs = (output_a, output_b)
+    else:
+        outputs = [output_a, output_b]
+    return Functional(inputs, outputs)
+def run_single_test(out_type):
+    model = build_model(out_type)
+    config = model.get_config()
+    model_restored = Functional.from_config(config)
+    eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    eager_out = model_restored(eager_input)
+    symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+    symbolic_out = model_restored(symbolic_input)
+    return {
+        "case": out_type,
+        "config_output_type": type(config["output_layers"]).__name__,
+        "restored_outputs_type": type(model_restored.outputs).__name__,
+        "eager_output_type": type(eager_out).__name__,
+        "symbolic_output_type": type(symbolic_out).__name__,
+        "pass": (
+            type(model_restored.outputs).__name__ == out_type
+            and type(eager_out).__name__ == out_type
+            and type(symbolic_out).__name__ == out_type
+        ),
+    }
+def correct_function(test_input):
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        try:
+            parsed = json.loads(test_input)
+            test_input = parsed
+        except Exception:
+            pass
+    if test_input == "all":
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+    if test_input in ("list", "tuple", "dict"):
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+    return {
+        "manual_test_inputs": ["list", "tuple", "dict", "all"],
+        "usage": "请输入 list / tuple / dict / all 进行调试",
+ list / tuple / dict / all 
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(json.dumps(correct_function(test_input), indent=2))
+import json
+class Tensor:
+    def __init__(self, name, shape=None, value=None, symbolic=False):
+        self.name = name
+        self.shape = shape
+        self.value = value
+        self.symbolic = symbolic
+    def __repr__(self):
+        return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+class Functional:
+    def __init__(self, inputs, outputs, name="functional", trainable=True):
+        self.inputs = inputs
+        self.outputs = outputs
+        self.name = name
+        self.trainable = trainable
+    def get_config(self):
+        def encode_tensors(tensors):
+            if isinstance(tensors, Tensor):
+                return {
+                    "__tensor__": True,
+                    "name": tensors.name,
+                    "shape": list(tensors.shape) if tensors.shape is not None else None,
+                }
+            if isinstance(tensors, dict):
+                return {k: encode_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return {
+                    "__type__": "tuple",
+                    "items": [encode_tensors(v) for v in tensors],
+                }
+            if isinstance(tensors, list):
+                return [encode_tensors(v) for v in tensors]
+            return tensors
+        return {
+            "name": self.name,
+            "trainable": self.trainable,
+            "input_layers": encode_tensors(self.inputs),
+            "output_layers": encode_tensors(self.outputs),
+        }
+    @classmethod
+    def from_config(cls, config):
+        return functional_from_config(cls, config)
+    def __call__(self, x):
+        symbolic = isinstance(x, Tensor)
+        def clone_structure(tensors):
+            if isinstance(tensors, Tensor):
+                return Tensor(
+                    name=tensors.name,
+                    shape=tensors.shape,
+                    value=None if symbolic else "fake_numeric_output",
+                    symbolic=symbolic,
+                )
+            if isinstance(tensors, dict):
+                return {k: clone_structure(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([clone_structure(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [clone_structure(v) for v in tensors]
+            return tensors
+        return clone_structure(self.outputs)
+def functional_from_config(cls, config, custom_objects=None):
+    name = config.get("name")
+    trainable = config.get("trainable")
+    def get_tensor(tensor_config):
+        return Tensor(
+            name=tensor_config["name"],
+            shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+            symbolic=True,
+        )
+    def map_tensors(tensors):
+        if isinstance(tensors, dict):
+            if tensors.get("__tensor__") is True:
+                return get_tensor(tensors)
+            if tensors.get("__type__") == "tuple":
+                return tuple([map_tensors(v) for v in tensors["items"]])
+            return {k: map_tensors(v) for k, v in tensors.items()}
+        if isinstance(tensors, list):
+            return [map_tensors(v) for v in tensors]
+        return tensors
+    input_tensors = map_tensors(config["input_layers"])
+    output_tensors = map_tensors(config["output_layers"])
+    if isinstance(input_tensors, list) and len(input_tensors) == 1:
+        input_tensors = input_tensors[0]
+    if isinstance(output_tensors, list) and len(output_tensors) == 1:
+        output_tensors = output_tensors[0]
+    return cls(
+        inputs=input_tensors,
+        outputs=output_tensors,
+        name=name,
+        trainable=trainable,
+    )
+def build_model(out_type):
+    inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+    output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+    output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+    if out_type == "dict":
+        outputs = {"a": output_a, "b": output_b}
+    elif out_type == "tuple":
+        outputs = (output_a, output_b)
+    else:
+        outputs = [output_a, output_b]
+    return Functional(inputs, outputs)
+def run_single_test(out_type):
+    model = build_model(out_type)
+    config = model.get_config()
+    model_restored = Functional.from_config(config)
+    eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    eager_out = model_restored(eager_input)
+    symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+    symbolic_out = model_restored(symbolic_input)
+    return {
+        "case": out_type,
+        "config_output_type": type(config["output_layers"]).__name__,
+        "restored_outputs_type": type(model_restored.outputs).__name__,
+        "eager_output_type": type(eager_out).__name__,
+        "symbolic_output_type": type(symbolic_out).__name__,
+        "pass": (
+            type(model_restored.outputs).__name__ == out_type
+            and type(eager_out).__name__ == out_type
+            and type(symbolic_out).__name__ == out_type
+        ),
+    }
+def correct_function(test_input):
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        try:
+            parsed = json.loads(test_input)
+            test_input = parsed
+        except Exception:
+            pass
+    if test_input == "all":
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+    if test_input in ("list", "tuple", "dict"):
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+    return {
+        "manual_test_inputs": ["list", "tuple", "dict", "all"],
+        "usage": "请输入 list / tuple / dict / all 进行调试",
+ list / tuple / dict / all 
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(json.dumps(correct_function(test_input), indent=2))
+import json
+class Tensor:
+    def __init__(self, name, shape=None, value=None, symbolic=False):
+        self.name = name
+        self.shape = shape
+        self.value = value
+        self.symbolic = symbolic
+    def __repr__(self):
+        return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+class Functional:
+    def __init__(self, inputs, outputs, name="functional", trainable=True):
+        self.inputs = inputs
+        self.outputs = outputs
+        self.name = name
+        self.trainable = trainable
+    def get_config(self):
+        def encode_tensors(tensors):
+            if isinstance(tensors, Tensor):
+                return {
+                    "__tensor__": True,
+                    "name": tensors.name,
+                    "shape": list(tensors.shape) if tensors.shape is not None else None,
+                }
+            if isinstance(tensors, dict):
+                return {k: encode_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return {
+                    "__type__": "tuple",
+                    "items": [encode_tensors(v) for v in tensors],
+                }
+            if isinstance(tensors, list):
+                return [encode_tensors(v) for v in tensors]
+            return tensors
+        return {
+            "name": self.name,
+            "trainable": self.trainable,
+            "input_layers": encode_tensors(self.inputs),
+            "output_layers": encode_tensors(self.outputs),
+        }
+    @classmethod
+    def from_config(cls, config):
+        return functional_from_config(cls, config)
+    def __call__(self, x):
+        symbolic = isinstance(x, Tensor)
+        def clone_structure(tensors):
+            if isinstance(tensors, Tensor):
+                return Tensor(
+                    name=tensors.name,
+                    shape=tensors.shape,
+                    value=None if symbolic else "fake_numeric_output",
+                    symbolic=symbolic,
+                )
+            if isinstance(tensors, dict):
+                return {k: clone_structure(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([clone_structure(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [clone_structure(v) for v in tensors]
+            return tensors
+        return clone_structure(self.outputs)
+def functional_from_config(cls, config, custom_objects=None):
+    name = config.get("name")
+    trainable = config.get("trainable")
+    def get_tensor(tensor_config):
+        return Tensor(
+            name=tensor_config["name"],
+            shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+            symbolic=True,
+        )
+    def map_tensors(tensors):
+        if isinstance(tensors, dict):
+            if tensors.get("__tensor__") is True:
+                return get_tensor(tensors)
+            if tensors.get("__type__") == "tuple":
+                return tuple([map_tensors(v) for v in tensors["items"]])
+            return {k: map_tensors(v) for k, v in tensors.items()}
+        if isinstance(tensors, list):
+            return [map_tensors(v) for v in tensors]
+        return tensors
+    input_tensors = map_tensors(config["input_layers"])
+    output_tensors = map_tensors(config["output_layers"])
+    if isinstance(input_tensors, list) and len(input_tensors) == 1:
+        input_tensors = input_tensors[0]
+    if isinstance(output_tensors, list) and len(output_tensors) == 1:
+        output_tensors = output_tensors[0]
+    return cls(
+        inputs=input_tensors,
+        outputs=output_tensors,
+        name=name,
+        trainable=trainable,
+    )
+def build_model(out_type):
+    inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+    output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+    output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+    if out_type == "dict":
+        outputs = {"a": output_a, "b": output_b}
+    elif out_type == "tuple":
+        outputs = (output_a, output_b)
+    else:
+        outputs = [output_a, output_b]
+    return Functional(inputs, outputs)
+def run_single_test(out_type):
+    model = build_model(out_type)
+    config = model.get_config()
+    model_restored = Functional.from_config(config)
+    eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    eager_out = model_restored(eager_input)
+    symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+    symbolic_out = model_restored(symbolic_input)
+    return {
+        "case": out_type,
+        "config_output_type": type(config["output_layers"]).__name__,
+        "restored_outputs_type": type(model_restored.outputs).__name__,
+        "eager_output_type": type(eager_out).__name__,
+        "symbolic_output_type": type(symbolic_out).__name__,
+        "pass": (
+            type(model_restored.outputs).__name__ == out_type
+            and type(eager_out).__name__ == out_type
+            and type(symbolic_out).__name__ == out_type
+        ),
+    }
+def correct_function(test_input):
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        try:
+            parsed = json.loads(test_input)
+            test_input = parsed
+        except Exception:
+            pass
+    if test_input == "all":
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+    if test_input in ("list", "tuple", "dict"):
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+    return {
+        "manual_test_inputs": ["list", "tuple", "dict", "all"],
+        "usage": "请输入 list / tuple / dict / all 进行调试",
+ list / tuple / dict / all 
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(json.dumps(correct_function(test_input), indent=2))
+import json
+class Tensor:
+    def __init__(self, name, shape=None, value=None, symbolic=False):
+        self.name = name
+        self.shape = shape
+        self.value = value
+        self.symbolic = symbolic
+    def __repr__(self):
+        return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+class Functional:
+    def __init__(self, inputs, outputs, name="functional", trainable=True):
+        self.inputs = inputs
+        self.outputs = outputs
+        self.name = name
+        self.trainable = trainable
+    def get_config(self):
+        def encode_tensors(tensors):
+            if isinstance(tensors, Tensor):
+                return {
+                    "__tensor__": True,
+                    "name": tensors.name,
+                    "shape": list(tensors.shape) if tensors.shape is not None else None,
+                }
+            if isinstance(tensors, dict):
+                return {k: encode_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return {
+                    "__type__": "tuple",
+                    "items": [encode_tensors(v) for v in tensors],
+                }
+            if isinstance(tensors, list):
+                return [encode_tensors(v) for v in tensors]
+            return tensors
+        return {
+            "name": self.name,
+            "trainable": self.trainable,
+            "input_layers": encode_tensors(self.inputs),
+            "output_layers": encode_tensors(self.outputs),
+        }
+    @classmethod
+    def from_config(cls, config):
+        return functional_from_config(cls, config)
+    def __call__(self, x):
+        symbolic = isinstance(x, Tensor)
+        def clone_structure(tensors):
+            if isinstance(tensors, Tensor):
+                return Tensor(
+                    name=tensors.name,
+                    shape=tensors.shape,
+                    value=None if symbolic else "fake_numeric_output",
+                    symbolic=symbolic,
+                )
+            if isinstance(tensors, dict):
+                return {k: clone_structure(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([clone_structure(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [clone_structure(v) for v in tensors]
+            return tensors
+        return clone_structure(self.outputs)
+def functional_from_config(cls, config, custom_objects=None):
+    name = config.get("name")
+    trainable = config.get("trainable")
+    def get_tensor(tensor_config):
+        return Tensor(
+            name=tensor_config["name"],
+            shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+            symbolic=True,
+        )
+    def map_tensors(tensors):
+        if isinstance(tensors, dict):
+            if tensors.get("__tensor__") is True:
+                return get_tensor(tensors)
+            if tensors.get("__type__") == "tuple":
+                return tuple([map_tensors(v) for v in tensors["items"]])
+            return {k: map_tensors(v) for k, v in tensors.items()}
+        if isinstance(tensors, list):
+            return [map_tensors(v) for v in tensors]
+        return tensors
+    input_tensors = map_tensors(config["input_layers"])
+    output_tensors = map_tensors(config["output_layers"])
+    if isinstance(input_tensors, list) and len(input_tensors) == 1:
+        input_tensors = input_tensors[0]
+    if isinstance(output_tensors, list) and len(output_tensors) == 1:
+        output_tensors = output_tensors[0]
+    return cls(
+        inputs=input_tensors,
+        outputs=output_tensors,
+        name=name,
+        trainable=trainable,
+    )
+def build_model(out_type):
+    inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+    output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+    output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+    if out_type == "dict":
+        outputs = {"a": output_a, "b": output_b}
+    elif out_type == "tuple":
+        outputs = (output_a, output_b)
+    else:
+        outputs = [output_a, output_b]
+    return Functional(inputs, outputs)
+def run_single_test(out_type):
+    model = build_model(out_type)
+    config = model.get_config()
+    model_restored = Functional.from_config(config)
+    eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    eager_out = model_restored(eager_input)
+    symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+    symbolic_out = model_restored(symbolic_input)
+    return {
+        "case": out_type,
+        "config_output_type": type(config["output_layers"]).__name__,
+        "restored_outputs_type": type(model_restored.outputs).__name__,
+        "eager_output_type": type(eager_out).__name__,
+        "symbolic_output_type": type(symbolic_out).__name__,
+        "pass": (
+            type(model_restored.outputs).__name__ == out_type
+            and type(eager_out).__name__ == out_type
+            and type(symbolic_out).__name__ == out_type
+        ),
+    }
+def correct_function(test_input):
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        try:
+            parsed = json.loads(test_input)
+            test_input = parsed
+        except Exception:
+            pass
+    if test_input == "all":
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+    if test_input in ("list", "tuple", "dict"):
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+    return {
+        "manual_test_inputs": ["list", "tuple", "dict", "all"],
+        "usage": "请输入 list / tuple / dict / all 进行调试",
+ list / tuple / dict / all 
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(json.dumps(correct_function(test_input), indent=2))
+import json
+class Tensor:
+    def __init__(self, name, shape=None, value=None, symbolic=False):
+        self.name = name
+        self.shape = shape
+        self.value = value
+        self.symbolic = symbolic
+    def __repr__(self):
+        return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+class Functional:
+    def __init__(self, inputs, outputs, name="functional", trainable=True):
+        self.inputs = inputs
+        self.outputs = outputs
+        self.name = name
+        self.trainable = trainable
+    def get_config(self):
+        def encode_tensors(tensors):
+            if isinstance(tensors, Tensor):
+                return {
+                    "__tensor__": True,
+                    "name": tensors.name,
+                    "shape": list(tensors.shape) if tensors.shape is not None else None,
+                }
+            if isinstance(tensors, dict):
+                return {k: encode_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return {
+                    "__type__": "tuple",
+                    "items": [encode_tensors(v) for v in tensors],
+                }
+            if isinstance(tensors, list):
+                return [encode_tensors(v) for v in tensors]
+            return tensors
+        return {
+            "name": self.name,
+            "trainable": self.trainable,
+            "input_layers": encode_tensors(self.inputs),
+            "output_layers": encode_tensors(self.outputs),
+        }
+    @classmethod
+    def from_config(cls, config):
+        return functional_from_config(cls, config)
+    def __call__(self, x):
+        symbolic = isinstance(x, Tensor)
+        def clone_structure(tensors):
+            if isinstance(tensors, Tensor):
+                return Tensor(
+                    name=tensors.name,
+                    shape=tensors.shape,
+                    value=None if symbolic else "fake_numeric_output",
+                    symbolic=symbolic,
+                )
+            if isinstance(tensors, dict):
+                return {k: clone_structure(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([clone_structure(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [clone_structure(v) for v in tensors]
+            return tensors
+        return clone_structure(self.outputs)
+def functional_from_config(cls, config, custom_objects=None):
+    name = config.get("name")
+    trainable = config.get("trainable")
+    def get_tensor(tensor_config):
+        return Tensor(
+            name=tensor_config["name"],
+            shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+            symbolic=True,
+        )
+    def map_tensors(tensors):
+        if isinstance(tensors, dict):
+            if tensors.get("__tensor__") is True:
+                return get_tensor(tensors)
+            if tensors.get("__type__") == "tuple":
+                return tuple([map_tensors(v) for v in tensors["items"]])
+            return {k: map_tensors(v) for k, v in tensors.items()}
+        if isinstance(tensors, list):
+            return [map_tensors(v) for v in tensors]
+        return tensors
+    input_tensors = map_tensors(config["input_layers"])
+    output_tensors = map_tensors(config["output_layers"])
+    if isinstance(input_tensors, list) and len(input_tensors) == 1:
+        input_tensors = input_tensors[0]
+    if isinstance(output_tensors, list) and len(output_tensors) == 1:
+        output_tensors = output_tensors[0]
+    return cls(
+        inputs=input_tensors,
+        outputs=output_tensors,
+        name=name,
+        trainable=trainable,
+    )
+def build_model(out_type):
+    inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+    output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+    output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+    if out_type == "dict":
+        outputs = {"a": output_a, "b": output_b}
+    elif out_type == "tuple":
+        outputs = (output_a, output_b)
+    else:
+        outputs = [output_a, output_b]
+    return Functional(inputs, outputs)
+def run_single_test(out_type):
+    model = build_model(out_type)
+    config = model.get_config()
+    model_restored = Functional.from_config(config)
+    eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    eager_out = model_restored(eager_input)
+    symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+    symbolic_out = model_restored(symbolic_input)
+    return {
+        "case": out_type,
+        "config_output_type": type(config["output_layers"]).__name__,
+        "restored_outputs_type": type(model_restored.outputs).__name__,
+        "eager_output_type": type(eager_out).__name__,
+        "symbolic_output_type": type(symbolic_out).__name__,
+        "pass": (
+            type(model_restored.outputs).__name__ == out_type
+            and type(eager_out).__name__ == out_type
+            and type(symbolic_out).__name__ == out_type
+        ),
+    }
+def correct_function(test_input):
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        try:
+            parsed = json.loads(test_input)
+            test_input = parsed
+        except Exception:
+            pass
+    if test_input == "all":
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+    if test_input in ("list", "tuple", "dict"):
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+    return {
+        "manual_test_inputs": ["list", "tuple", "dict", "all"],
+        "usage": "请输入 list / tuple / dict / all 进行调试",
+ list / tuple / dict / all 
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(json.dumps(correct_function(test_input), indent=2))
+import json
+class Tensor:
+    def __init__(self, name, shape=None, value=None, symbolic=False):
+        self.name = name
+        self.shape = shape
+        self.value = value
+        self.symbolic = symbolic
+    def __repr__(self):
+        return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+class Functional:
+    def __init__(self, inputs, outputs, name="functional", trainable=True):
+        self.inputs = inputs
+        self.outputs = outputs
+        self.name = name
+        self.trainable = trainable
+    def get_config(self):
+        def encode_tensors(tensors):
+            if isinstance(tensors, Tensor):
+                return {
+                    "__tensor__": True,
+                    "name": tensors.name,
+                    "shape": list(tensors.shape) if tensors.shape is not None else None,
+                }
+            if isinstance(tensors, dict):
+                return {k: encode_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return {
+                    "__type__": "tuple",
+                    "items": [encode_tensors(v) for v in tensors],
+                }
+            if isinstance(tensors, list):
+                return [encode_tensors(v) for v in tensors]
+            return tensors
+        return {
+            "name": self.name,
+            "trainable": self.trainable,
+            "input_layers": encode_tensors(self.inputs),
+            "output_layers": encode_tensors(self.outputs),
+        }
+    @classmethod
+    def from_config(cls, config):
+        def get_tensor(tensor_config):
+            return Tensor(
+                name=tensor_config["name"],
+                shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+                symbolic=True,
+            )
+        def map_tensors(tensors):
+            if isinstance(tensors, dict):
+                if tensors.get("__tensor__") is True:
+                    return get_tensor(tensors)
+                if tensors.get("__type__") == "tuple":
+                    return tuple([map_tensors(v) for v in tensors["items"]])
+                return {k: map_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, list):
+                return [map_tensors(v) for v in tensors]
+            return tensors
+        input_tensors = map_tensors(config["input_layers"])
+        output_tensors = map_tensors(config["output_layers"])
+        if isinstance(input_tensors, list) and len(input_tensors) == 1:
+            input_tensors = input_tensors[0]
+        if isinstance(output_tensors, list) and len(output_tensors) == 1:
+            output_tensors = output_tensors[0]
+        return cls(
+            inputs=input_tensors,
+            outputs=output_tensors,
+            name=config["name"],
+            trainable=config["trainable"],
+        )
+    def __call__(self, x):
+        symbolic = isinstance(x, Tensor)
+        def clone_structure(tensors):
+            if isinstance(tensors, Tensor):
+                return Tensor(
+                    name=tensors.name,
+                    shape=tensors.shape,
+                    value=None if symbolic else "fake_numeric_output",
+                    symbolic=symbolic,
+                )
+            if isinstance(tensors, dict):
+                return {k: clone_structure(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([clone_structure(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [clone_structure(v) for v in tensors]
+            return tensors
+        return clone_structure(self.outputs)
+def build_model(out_type):
+    inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+    output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+    output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+    if out_type == "dict":
+        outputs = {"a": output_a, "b": output_b}
+    elif out_type == "tuple":
+        outputs = (output_a, output_b)
+    else:
+        outputs = [output_a, output_b]
+    return Functional(inputs, outputs)
+def run_single_test(out_type):
+    model = build_model(out_type)
+    config = model.get_config()
+    model_restored = Functional.from_config(config)
+    eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    eager_out = model_restored(eager_input)
+    symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+    symbolic_out = model_restored(symbolic_input)
+    return {
+        "case": out_type,
+        "config_output_type": type(config["output_layers"]).__name__,
+        "restored_outputs_type": type(model_restored.outputs).__name__,
+        "eager_output_type": type(eager_out).__name__,
+        "symbolic_output_type": type(symbolic_out).__name__,
+        "pass": (
+            type(model_restored.outputs).__name__.lower() == out_type
+            and type(eager_out).__name__.lower() == out_type
+            and type(symbolic_out).__name__.lower() == out_type
+        ),
+    }
+def main():
+    test_input = input().strip()
+    
+    if test_input == "all":
+        results = {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+        print(json.dumps(results, indent=2))
+    elif test_input in ("list", "tuple", "dict"):
+        result = {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+        print(json.dumps(result, indent=2))
+    else:
+        print(json.dumps({
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "usage": "Please enter list / tuple / dict / all for testing",
+        }, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+class Tensor:
+    def __init__(self, name, shape=None, value=None, symbolic=False):
+        self.name = name
+        self.shape = shape
+        self.value = value
+        self.symbolic = symbolic
+    def __repr__(self):
+        return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+class Functional:
+    def __init__(self, inputs, outputs, name="functional", trainable=True):
+        self.inputs = inputs
+        self.outputs = outputs
+        self.name = name
+        self.trainable = trainable
+    def get_config(self):
+        def encode_tensors(tensors):
+            if isinstance(tensors, Tensor):
+                return {
+                    "__tensor__": True,
+                    "name": tensors.name,
+                    "shape": list(tensors.shape) if tensors.shape is not None else None,
+                }
+            if isinstance(tensors, dict):
+                return {k: encode_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return {
+                    "__type__": "tuple",
+                    "items": [encode_tensors(v) for v in tensors],
+                }
+            if isinstance(tensors, list):
+                return [encode_tensors(v) for v in tensors]
+            return tensors
+        return {
+            "name": self.name,
+            "trainable": self.trainable,
+            "input_layers": encode_tensors(self.inputs),
+            "output_layers": encode_tensors(self.outputs),
+        }
+    @classmethod
+    def from_config(cls, config):
+        return functional_from_config(cls, config)
+    def __call__(self, x):
+        symbolic = isinstance(x, Tensor)
+        def clone_structure(tensors):
+            if isinstance(tensors, Tensor):
+                return Tensor(
+                    name=tensors.name,
+                    shape=tensors.shape,
+                    value=None if symbolic else "fake_numeric_output",
+                    symbolic=symbolic,
+                )
+            if isinstance(tensors, dict):
+                return {k: clone_structure(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([clone_structure(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [clone_structure(v) for v in tensors]
+            return tensors
+        return clone_structure(self.outputs)
+def functional_from_config(cls, config, custom_objects=None):
+    name = config.get("name")
+    trainable = config.get("trainable")
+    def get_tensor(tensor_config):
+        return Tensor(
+            name=tensor_config["name"],
+            shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+            symbolic=True,
+        )
+    def map_tensors(tensors):
+        if isinstance(tensors, dict):
+            if tensors.get("__tensor__") is True:
+                return get_tensor(tensors)
+            if tensors.get("__type__") == "tuple":
+                return tuple([map_tensors(v) for v in tensors["items"]])
+            return {k: map_tensors(v) for k, v in tensors.items()}
+        if isinstance(tensors, list):
+            return [map_tensors(v) for v in tensors]
+        return tensors
+    input_tensors = map_tensors(config["input_layers"])
+    output_tensors = map_tensors(config["output_layers"])
+    if isinstance(input_tensors, list) and len(input_tensors) == 1:
+        input_tensors = input_tensors[0]
+    if isinstance(output_tensors, list) and len(output_tensors) == 1:
+        output_tensors = output_tensors[0]
+    return cls(
+        inputs=input_tensors,
+        outputs=output_tensors,
+        name=name,
+        trainable=trainable,
+    )
+def build_model(out_type):
+    inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+    output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+    output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+    if out_type == "dict":
+        outputs = {"a": output_a, "b": output_b}
+    elif out_type == "tuple":
+        outputs = (output_a, output_b)
+    else:
+        outputs = [output_a, output_b]
+    return Functional(inputs, outputs)
+def run_single_test(out_type):
+    model = build_model(out_type)
+    config = model.get_config()
+    model_restored = Functional.from_config(config)
+    eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    eager_out = model_restored(eager_input)
+    symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+    symbolic_out = model_restored(symbolic_input)
+    return {
+        "case": out_type,
+        "config_output_type": type(config["output_layers"]).__name__,
+        "restored_outputs_type": type(model_restored.outputs).__name__,
+        "eager_output_type": type(eager_out).__name__,
+        "symbolic_output_type": type(symbolic_out).__name__,
+        "pass": (
+            type(model_restored.outputs).__name__ == out_type
+            and type(eager_out).__name__ == out_type
+            and type(symbolic_out).__name__ == out_type
+        ),
+    }
+def correct_function(test_input):
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        try:
+            parsed = json.loads(test_input)
+            test_input = parsed
+        except Exception:
+            pass
+    if test_input == "all":
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+    if test_input in ("list", "tuple", "dict"):
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+    return {
+        "manual_test_inputs": ["list", "tuple", "dict", "all"],
+        "usage": "请输入 list / tuple / dict / all 进行调试",
+ list / tuple / dict / all 
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(json.dumps(correct_function(test_input), indent=2))
+import json
+class Tensor:
+    def __init__(self, name, shape=None, value=None, symbolic=False):
+        self.name = name
+        self.shape = shape
+        self.value = value
+        self.symbolic = symbolic
+    def __repr__(self):
+        return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+class Functional:
+    def __init__(self, inputs, outputs, name="functional", trainable=True):
+        self.inputs = inputs
+        self.outputs = outputs
+        self.name = name
+        self.trainable = trainable
+    def get_config(self):
+        def encode_tensors(tensors):
+            if isinstance(tensors, Tensor):
+                return {
+                    "__tensor__": True,
+                    "name": tensors.name,
+                    "shape": list(tensors.shape) if tensors.shape is not None else None,
+                }
+            if isinstance(tensors, dict):
+                return {k: encode_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return {
+                    "__type__": "tuple",
+                    "items": [encode_tensors(v) for v in tensors],
+                }
+            if isinstance(tensors, list):
+                return [encode_tensors(v) for v in tensors]
+            return tensors
+        return {
+            "name": self.name,
+            "trainable": self.trainable,
+            "input_layers": encode_tensors(self.inputs),
+            "output_layers": encode_tensors(self.outputs),
+        }
+    @classmethod
+    def from_config(cls, config):
+        return functional_from_config(cls, config)
+    def __call__(self, x):
+        symbolic = isinstance(x, Tensor)
+        def clone_structure(tensors):
+            if isinstance(tensors, Tensor):
+                return Tensor(
+                    name=tensors.name,
+                    shape=tensors.shape,
+                    value=None if symbolic else "fake_numeric_output",
+                    symbolic=symbolic,
+                )
+            if isinstance(tensors, dict):
+                return {k: clone_structure(v) for k, v in tensors.items()}
+            if isinstance(tensors, tuple):
+                return tuple([clone_structure(v) for v in tensors])
+            if isinstance(tensors, list):
+                return [clone_structure(v) for v in tensors]
+            return tensors
+        return clone_structure(self.outputs)
+def functional_from_config(cls, config, custom_objects=None):
+    name = config.get("name")
+    trainable = config.get("trainable")
+    def get_tensor(tensor_config):
+        return Tensor(
+            name=tensor_config["name"],
+            shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+            symbolic=True,
+        )
+    def map_tensors(tensors):
+        if isinstance(tensors, dict):
+            if tensors.get("__tensor__") is True:
+                return get_tensor(tensors)
+            if tensors.get("__type__") == "tuple":
+                return tuple([map_tensors(v) for v in tensors["items"]])
+            return {k: map_tensors(v) for k, v in tensors.items()}
+        if isinstance(tensors, list):
+            return [map_tensors(v) for v in tensors]
+        return tensors
+    input_tensors = map_tensors(config["input_layers"])
+    output_tensors = map_tensors(config["output_layers"])
+    if isinstance(input_tensors, list) and len(input_tensors) == 1:
+        input_tensors = input_tensors[0]
+    if isinstance(output_tensors, list) and len(output_tensors) == 1:
+        output_tensors = output_tensors[0]
+    return cls(
+        inputs=input_tensors,
+        outputs=output_tensors,
+        name=name,
+        trainable=trainable,
+    )
+def build_model(out_type):
+    inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+    output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+    output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+    if out_type == "dict":
+        outputs = {"a": output_a, "b": output_b}
+    elif out_type == "tuple":
+        outputs = (output_a, output_b)
+    else:
+        outputs = [output_a, output_b]
+    return Functional(inputs, outputs)
+def run_single_test(out_type):
+    model = build_model(out_type)
+    config = model.get_config()
+    model_restored = Functional.from_config(config)
+    eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    eager_out = model_restored(eager_input)
+    symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+    symbolic_out = model_restored(symbolic_input)
+    return {
+        "case": out_type,
+        "config_output_type": type(config["output_layers"]).__name__,
+        "restored_outputs_type": type(model_restored.outputs).__name__,
+        "eager_output_type": type(eager_out).__name__,
+        "symbolic_output_type": type(symbolic_out).__name__,
+        "pass": (
+            type(model_restored.outputs).__name__ == out_type
+            and type(eager_out).__name__ == out_type
+            and type(symbolic_out).__name__ == out_type
+        ),
+    }
+def correct_function(test_input):
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        try:
+            parsed = json.loads(test_input)
+            test_input = parsed
+        except Exception:
+            pass
+    if test_input == "all":
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+    if test_input in ("list", "tuple", "dict"):
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+    return {
+        "manual_test_inputs": ["list", "tuple", "dict", "all"],
+        "usage": "请输入 list / tuple / dict / all 进行调试",
+ list / tuple / dict / all 
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(json.dumps(correct_function(test_input), indent=2))
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): keras/src/models/functional.py
+偏移 0x0000a3 (     163): signature
+偏移 0x0000af (     175): None
+偏移 0x0000b6 (     182): description
+偏移 0x0000c7 (     199): Requirements Document:
+偏移 0x0000df (     223): Background: Fix the issue where multiple output structure types are lost after deserializing (from_config) a Functional model.
+偏移 0x00015f (     351): The original problem was: if the original model's outputs were lists, tuples, or dictionaries, the output type of the restored model after `Functional.from_config(model.get_config())` might no longer retain the original structure type when called.
+偏移 0x000258 (     600): Goal: The deserialized Functional model must retain the original output structure type:
+偏移 0x0002b1 (     689): If it was originally a list, the restored output will also be a list.
+偏移 0x0002f8 (     760): If it was originally a tuple, the restored output will also be a tuple.
+偏移 0x000341 (     833): If it was originally a dictionary, the restored output will also be a dictionary.
+偏移 0x000394 (     916): Core Fix: In `functional_from_config`, when performing structured mapping on `config["input_layers"]` and `config["output_layers"]`:
+偏移 0x00041a (    1050): If the configuration structure is a dictionary, restore it to a dictionary.
+偏移 0x000467 (    1127): If the configuration structure is a tuple, restore it to a tuple.
+偏移 0x0004aa (    1194): Otherwise, treat it as a list.
+偏移 0x0004ca (    1226): In other words, not all nested structures can be uniformly restored to lists. Test Requirements: Test for each of the three output types:
+偏移 0x000555 (    1365): list
+偏移 0x00055a (    1370): tuple
+偏移 0x000560 (    1376): dict
+偏移 0x000565 (    1381): Test Scenario: Construct a dual-output Functional model:
+偏移 0x00059f (    1439): Input: Input(shape=(3,), batch_size=2, name="input")
+偏移 0x0005d4 (    1492): Intermediate layer: Dense(5)
+偏移 0x0005f1 (    1521): Output:
+偏移 0x0005f9 (    1529): output_a = Dense(4)(x)
+偏移 0x000610 (    1552): output_b = Dense(5)(x)
+偏移 0x000627 (    1575): Construct the model based on different parameters:
+偏移 0x00065b (    1627): list([output_a, output_b])
+偏移 0x000676 (    1654): tuple([output_a, output_b])
+偏移 0x000692 (    1682): {"a": output_a, "b": output_b}
+偏移 0x0006b1 (    1713): Then execute:
+偏移 0x0006c0 (    1728): model_restored = Functional.from_config(model.get_config())
+偏移 0x0006fc (    1788): Verification Points: Execute the following on the deserialized model:
+偏移 0x000743 (    1859): Eager call: Pass in the actual numerical input
+偏移 0x000772 (    1906): Symbolic call: Pass in the new symbolic input
+偏移 0x0007a0 (    1952): And assert that the return value type is consistent with the original output type.
+偏移 0x0007f4 (    2036): Corresponding test code logic
+偏移 0x000813 (    2067): @parameterized.named_parameters( 
+偏移 0x000835 (    2101): ("list", list), 
+偏移 0x000846 (    2118): ("tuple", tuple), 
+偏移 0x000859 (    2137): ("dict", dict),
+偏移 0x00086b (    2155): def test_restored_multi_output_type(self, out_type): 
+偏移 0x0008a1 (    2209): inputs = Input(shape=(3,), batch_size=2, name="input") 
+偏移 0x0008d9 (    2265): x = layers.Dense(5)(inputs) 
+偏移 0x0008f6 (    2294): output_a = layers.Dense(4)(x) 
+偏移 0x000915 (    2325): output_b = layers.Dense(5)(x) 
+偏移 0x000934 (    2356): if dict == out_type: 
+偏移 0x00094a (    2378): outputs = {"a": output_a, "b": output_b} 
+偏移 0x000974 (    2420): else: 
+偏移 0x00097b (    2427): outputs = out_type([output_a, output_b]) 
+偏移 0x0009a5 (    2469): model = Functional(inputs, outputs) 
+偏移 0x0009ca (    2506): model_restored = Functional.from_config(model.get_config()) 
+偏移 0x000a08 (    2568): # Eager call 
+偏移 0x000a16 (    2582): in_val = np.random.random((2, 3)) 
+偏移 0x000a39 (    2617): out_val = model_restored(in_val)
+偏移 0x000a5b (    2651): self.assertIsInstance(out_val, out_type)
+偏移 0x000a85 (    2693): # Symbolic call
+偏移 0x000a96 (    2710): out_val = model_restored(Input(shape=(3,), batch_size=2))
+偏移 0x000ad1 (    2769): self.assertIsInstance(out_val, out_type)
+偏移 0x000afb (    2811): The local simplified test needs to cover the same three types of output structures and verify:
+偏移 0x000b5b (    2907): The outputs structure type restored after deserialization is correct
+偏移 0x000ba1 (    2977): The structure type of the eager call result is correct
+偏移 0x000bd9 (    3033): The structure type of the symbolic call result is correct
+偏移 0x000c15 (    3093): canonical_solution
+偏移 0x000c2d (    3117): def correct_function(test_input):
+偏移 0x000c4f (    3151):     import json
+偏移 0x000c60 (    3168):     class Tensor:
+偏移 0x000c72 (    3186):         def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x000cbc (    3260):             self.name = name
+偏移 0x000cd9 (    3289):             self.shape = shape
+偏移 0x000cf8 (    3320):             self.value = value
+偏移 0x000d17 (    3351):             self.symbolic = symbolic
+偏移 0x000d3d (    3389):         def __repr__(self):
+偏移 0x000d59 (    3417):             return (
+偏移 0x000d6e (    3438):                 f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x000dc8 (    3528):             )
+偏移 0x000dd7 (    3543):     class Functional:
+偏移 0x000ded (    3565):         def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x000e3d (    3645):             self.inputs = inputs
+偏移 0x000e5e (    3678):             self.outputs = outputs
+偏移 0x000e81 (    3713):             self.name = name
+偏移 0x000e9e (    3742):             self.trainable = trainable
+偏移 0x000ec6 (    3782):         def get_config(self):
+偏移 0x000ee4 (    3812):             def encode_tensors(tensors):
+偏移 0x000f0d (    3853):                 if isinstance(tensors, Tensor):
+偏移 0x000f3d (    3901):                     return {
+偏移 0x000f5a (    3930):                         "__tensor__": True,
+偏移 0x000f86 (    3974):                         "name": tensors.name,
+偏移 0x000fb4 (    4020):                         "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x001011 (    4113):                     }
+偏移 0x001027 (    4135):                 if isinstance(tensors, dict):
+偏移 0x001055 (    4181):                     return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x0010a3 (    4259):                 if isinstance(tensors, tuple):
+偏移 0x0010d2 (    4306):                     return {
+偏移 0x0010ef (    4335):                         "__type__": "tuple",
+偏移 0x00111c (    4380):                         "items": [encode_tensors(v) for v in tensors],
+偏移 0x001163 (    4451):                     }
+偏移 0x001179 (    4473):                 if isinstance(tensors, list):
+偏移 0x0011a7 (    4519):                     return [encode_tensors(v) for v in tensors]
+偏移 0x0011e7 (    4583):                 return tensors
+偏移 0x001207 (    4615):             return {
+偏移 0x00121c (    4636):                 "name": self.name,
+偏移 0x00123f (    4671):                 "trainable": self.trainable,
+偏移 0x00126c (    4716):                 "input_layers": encode_tensors(self.inputs),
+偏移 0x0012a9 (    4777):                 "output_layers": encode_tensors(self.outputs),
+偏移 0x0012e8 (    4840):             }
+偏移 0x0012f7 (    4855):         @classmethod
+偏移 0x00130c (    4876):         def from_config(cls, config):
+偏移 0x001332 (    4914):             return functional_from_config(cls, config)
+偏移 0x00136a (    4970):         def __call__(self, x):
+偏移 0x001389 (    5001):             symbolic = isinstance(x, Tensor)
+偏移 0x0013b7 (    5047):             def clone_structure(tensors):
+偏移 0x0013e1 (    5089):                 if isinstance(tensors, Tensor):
+偏移 0x001411 (    5137):                     return Tensor(
+偏移 0x001434 (    5172):                         name=tensors.name,
+偏移 0x00145f (    5215):                         shape=tensors.shape,
+偏移 0x00148c (    5260):                         value=None if symbolic else "fake_numeric_output",
+偏移 0x0014d7 (    5335):                         symbolic=symbolic,
+偏移 0x001502 (    5378):                     )
+偏移 0x001518 (    5400):                 if isinstance(tensors, dict):
+偏移 0x001546 (    5446):                     return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x001595 (    5525):                 if isinstance(tensors, tuple):
+偏移 0x0015c4 (    5572):                     return tuple([clone_structure(v) for v in tensors])
+偏移 0x00160c (    5644):                 if isinstance(tensors, list):
+偏移 0x00163a (    5690):                     return [clone_structure(v) for v in tensors]
+偏移 0x00167b (    5755):                 return tensors
+偏移 0x00169b (    5787):             return clone_structure(self.outputs)
+偏移 0x0016cd (    5837):     def functional_from_config(cls, config, custom_objects=None):
+偏移 0x00170f (    5903):         name = config.get("name")
+偏移 0x001731 (    5937):         trainable = config.get("trainable")
+偏移 0x00175e (    5982):         def get_tensor(tensor_config):
+偏移 0x001785 (    6021):             return Tensor(
+偏移 0x0017a0 (    6048):                 name=tensor_config["name"],
+偏移 0x0017cc (    6092):                 shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x001831 (    6193):                 symbolic=True,
+偏移 0x001850 (    6224):             )
+偏移 0x00185f (    6239):         def map_tensors(tensors):
+偏移 0x001881 (    6273):             if isinstance(tensors, dict):
+偏移 0x0018ab (    6315):                 if tensors.get("__tensor__") is True:
+偏移 0x0018e1 (    6369):                     return get_tensor(tensors)
+偏移 0x001910 (    6416):                 if tensors.get("__type__") == "tuple":
+偏移 0x001947 (    6471):                     return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x001994 (    6548):                 return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x0019db (    6619):             if isinstance(tensors, tuple):
+偏移 0x001a06 (    6662):                 return tuple([map_tensors(v) for v in tensors])
+偏移 0x001a46 (    6726):             if isinstance(tensors, list):
+偏移 0x001a70 (    6768):                 return [map_tensors(v) for v in tensors]
+偏移 0x001aa9 (    6825):             return tensors
+偏移 0x001ac5 (    6853):         input_tensors = map_tensors(config["input_layers"])
+偏移 0x001b01 (    6913):         output_tensors = map_tensors(config["output_layers"])
+偏移 0x001b40 (    6976):         if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x001b88 (    7048):             input_tensors = input_tensors[0]
+偏移 0x001bb5 (    7093):         if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x001bff (    7167):             output_tensors = output_tensors[0]
+偏移 0x001c2f (    7215):         return cls(
+偏移 0x001c43 (    7235):             inputs=input_tensors,
+偏移 0x001c65 (    7269):             outputs=output_tensors,
+偏移 0x001c89 (    7305):             name=name,
+偏移 0x001ca0 (    7328):             trainable=trainable,
+偏移 0x001cc1 (    7361):         )
+偏移 0x001ccc (    7372):     def build_model(out_type):
+偏移 0x001ceb (    7403):         inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x001d2e (    7470):         output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x001d76 (    7542):         output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x001dbf (    7615):         if out_type == "dict":
+偏移 0x001dde (    7646):             outputs = {"a": output_a, "b": output_b}
+偏移 0x001e13 (    7699):         elif out_type == "tuple":
+偏移 0x001e35 (    7733):             outputs = (output_a, output_b)
+偏移 0x001e60 (    7776):         else:
+偏移 0x001e6e (    7790):             outputs = [output_a, output_b]
+偏移 0x001e9a (    7834):         return Functional(inputs, outputs)
+偏移 0x001ec6 (    7878):     def run_single_test(out_type):
+偏移 0x001ee9 (    7913):         model = build_model(out_type)
+偏移 0x001f0f (    7951):         config = model.get_config()
+偏移 0x001f33 (    7987):         model_restored = Functional.from_config(config)
+偏移 0x001f6c (    8044):         eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x001fa5 (    8101):         eager_out = model_restored(eager_input)
+偏移 0x001fd6 (    8150):         symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x002025 (    8229):         symbolic_out = model_restored(symbolic_input)
+偏移 0x00205c (    8284):         return {
+偏移 0x00206d (    8301):             "case": out_type,
+偏移 0x00208b (    8331):             "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x0020d5 (    8405):             "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x002121 (    8481):             "eager_output_type": type(eager_out).__name__,
+偏移 0x00215c (    8540):             "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x00219d (    8605):             "pass": (
+偏移 0x0021b3 (    8627):                 type(model_restored.outputs).__name__ == out_type
+偏移 0x0021f5 (    8693):                 and type(eager_out).__name__ == out_type
+偏移 0x00222e (    8750):                 and type(symbolic_out).__name__ == out_type
+偏移 0x00226a (    8810):             ),
+偏移 0x002279 (    8825):         }
+偏移 0x002284 (    8836):     if isinstance(test_input, str):
+偏移 0x0022a8 (    8872):         test_input = test_input.strip()
+偏移 0x0022d0 (    8912):         try:
+偏移 0x0022dd (    8925):             parsed = json.loads(test_input)
+偏移 0x002309 (    8969):             test_input = parsed
+偏移 0x002329 (    9001):         except Exception:
+偏移 0x002343 (    9027):             pass
+偏移 0x002355 (    9045):     if test_input == "all":
+偏移 0x002371 (    9073):         return {
+偏移 0x002382 (    9090):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x0023c6 (    9158):             "results": [
+偏移 0x0023df (    9183):                 run_single_test("list"),
+偏移 0x002408 (    9224):                 run_single_test("tuple"),
+偏移 0x002432 (    9266):                 run_single_test("dict"),
+偏移 0x00245b (    9307):             ],
+偏移 0x00246a (    9322):         }
+偏移 0x002475 (    9333):     if test_input in ("list", "tuple", "dict"):
+偏移 0x0024a5 (    9381):         return {
+偏移 0x0024b6 (    9398):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x0024fa (    9466):             "result": run_single_test(test_input),
+偏移 0x00252d (    9517):         }
+偏移 0x002538 (    9528):     return {
+偏移 0x002545 (    9541):         "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x002585 (    9605):         "usage": "请输入 list / tuple / dict / all 进行调试",
+偏移 0x0025a0 (    9632):  list / tuple / dict / all 
+偏移 0x0025ca (    9674):     }
+偏移 0x0025d2 (    9682): if __name__ == "__main__":
+偏移 0x0025ed (    9709):     test_input = input()  # 可手工输入：list
+偏移 0x00261b (    9755): list
+偏移 0x002620 (    9760):                           # 可手工输入：tuple
+偏移 0x00264e (    9806): tuple
+偏移 0x002654 (    9812):                           # 可手工输入：dict
+偏移 0x002682 (    9858): dict
+偏移 0x002687 (    9863):                           # 可手工输入：all
+偏移 0x0026b9 (    9913):     print(correct_function(test_input))
+偏移 0x0026e3 (    9955): task_id
+偏移 0x0026ed (    9965): Task_091
+偏移 0x0026f8 (    9976): test_cases
+偏移 0x00270a (    9994): list
+偏移 0x002714 (   10004): tuple
+偏移 0x00271f (   10015): dict
+偏移 0x002731 (   10033): imports
+偏移 0x00273c (   10044): constraints
+偏移 0x00274b (   10059): additional_information
+偏移 0x002767 (   10087): code
+偏移 0x002771 (   10097): import json
+偏移 0x00277e (   10110): class Tensor:
+偏移 0x00278c (   10124):     def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x0027d2 (   10194):         self.name = name
+偏移 0x0027eb (   10219):         self.shape = shape
+偏移 0x002806 (   10246):         self.value = value
+偏移 0x002821 (   10273):         self.symbolic = symbolic
+偏移 0x002843 (   10307):     def __repr__(self):
+偏移 0x00285b (   10331):         return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x0028b5 (   10421): class Functional:
+偏移 0x0028c7 (   10439):     def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x002913 (   10515):         self.inputs = inputs
+偏移 0x002930 (   10544):         self.outputs = outputs
+偏移 0x00294f (   10575):         self.name = name
+偏移 0x002968 (   10600):         self.trainable = trainable
+偏移 0x00298c (   10636):     def get_config(self):
+偏移 0x0029a6 (   10662):         def encode_tensors(tensors):
+偏移 0x0029cb (   10699):             if isinstance(tensors, Tensor):
+偏移 0x0029f7 (   10743):                 return {
+偏移 0x002a10 (   10768):                     "__tensor__": True,
+偏移 0x002a38 (   10808):                     "name": tensors.name,
+偏移 0x002a62 (   10850):                     "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x002abb (   10939):                 }
+偏移 0x002acd (   10957):             if isinstance(tensors, dict):
+偏移 0x002af7 (   10999):                 return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x002b41 (   11073):             if isinstance(tensors, tuple):
+偏移 0x002b6c (   11116):                 return {
+偏移 0x002b85 (   11141):                     "__type__": "tuple",
+偏移 0x002bae (   11182):                     "items": [encode_tensors(v) for v in tensors],
+偏移 0x002bf1 (   11249):                 }
+偏移 0x002c03 (   11267):             if isinstance(tensors, list):
+偏移 0x002c2d (   11309):                 return [encode_tensors(v) for v in tensors]
+偏移 0x002c69 (   11369):             return tensors
+偏移 0x002c85 (   11397):         return {
+偏移 0x002c96 (   11414):             "name": self.name,
+偏移 0x002cb5 (   11445):             "trainable": self.trainable,
+偏移 0x002cde (   11486):             "input_layers": encode_tensors(self.inputs),
+偏移 0x002d17 (   11543):             "output_layers": encode_tensors(self.outputs),
+偏移 0x002d52 (   11602):         }
+偏移 0x002d5d (   11613):     @classmethod
+偏移 0x002d6e (   11630):     def from_config(cls, config):
+偏移 0x002d90 (   11664):         return functional_from_config(cls, config)
+偏移 0x002dc4 (   11716):     def __call__(self, x):
+偏移 0x002ddf (   11743):         symbolic = isinstance(x, Tensor)
+偏移 0x002e09 (   11785):         def clone_structure(tensors):
+偏移 0x002e2f (   11823):             if isinstance(tensors, Tensor):
+偏移 0x002e5b (   11867):                 return Tensor(
+偏移 0x002e7a (   11898):                     name=tensors.name,
+偏移 0x002ea1 (   11937):                     shape=tensors.shape,
+偏移 0x002eca (   11978):                     value=None if symbolic else "fake_numeric_output",
+偏移 0x002f11 (   12049):                     symbolic=symbolic,
+偏移 0x002f38 (   12088):                 )
+偏移 0x002f4a (   12106):             if isinstance(tensors, dict):
+偏移 0x002f74 (   12148):                 return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x002fbf (   12223):             if isinstance(tensors, tuple):
+偏移 0x002fea (   12266):                 return tuple([clone_structure(v) for v in tensors])
+偏移 0x00302e (   12334):             if isinstance(tensors, list):
+偏移 0x003058 (   12376):                 return [clone_structure(v) for v in tensors]
+偏移 0x003095 (   12437):             return tensors
+偏移 0x0030b1 (   12465):         return clone_structure(self.outputs)
+偏移 0x0030df (   12511): def functional_from_config(cls, config, custom_objects=None):
+偏移 0x00311d (   12573):     name = config.get("name")
+偏移 0x00313b (   12603):     trainable = config.get("trainable")
+偏移 0x003164 (   12644):     def get_tensor(tensor_config):
+偏移 0x003187 (   12679):         return Tensor(
+偏移 0x00319e (   12702):             name=tensor_config["name"],
+偏移 0x0031c6 (   12742):             shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x003227 (   12839):             symbolic=True,
+偏移 0x003242 (   12866):         )
+偏移 0x00324d (   12877):     def map_tensors(tensors):
+偏移 0x00326b (   12907):         if isinstance(tensors, dict):
+偏移 0x003291 (   12945):             if tensors.get("__tensor__") is True:
+偏移 0x0032c3 (   12995):                 return get_tensor(tensors)
+偏移 0x0032ee (   13038):             if tensors.get("__type__") == "tuple":
+偏移 0x003321 (   13089):                 return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x00336a (   13162):             return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x0033ad (   13229):         if isinstance(tensors, list):
+偏移 0x0033d3 (   13267):             return [map_tensors(v) for v in tensors]
+偏移 0x003408 (   13320):         return tensors
+偏移 0x003420 (   13344):     input_tensors = map_tensors(config["input_layers"])
+偏移 0x003458 (   13400):     output_tensors = map_tensors(config["output_layers"])
+偏移 0x003493 (   13459):     if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x0034d7 (   13527):         input_tensors = input_tensors[0]
+偏移 0x003500 (   13568):     if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x003546 (   13638):         output_tensors = output_tensors[0]
+偏移 0x003572 (   13682):     return cls(
+偏移 0x003582 (   13698):         inputs=input_tensors,
+偏移 0x0035a0 (   13728):         outputs=output_tensors,
+偏移 0x0035c0 (   13760):         name=name,
+偏移 0x0035d3 (   13779):         trainable=trainable,
+偏移 0x0035f0 (   13808):     )
+偏移 0x0035f7 (   13815): def build_model(out_type):
+偏移 0x003612 (   13842):     inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x003651 (   13905):     output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x003695 (   13973):     output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x0036da (   14042):     if out_type == "dict":
+偏移 0x0036f5 (   14069):         outputs = {"a": output_a, "b": output_b}
+偏移 0x003726 (   14118):     elif out_type == "tuple":
+偏移 0x003744 (   14148):         outputs = (output_a, output_b)
+偏移 0x00376b (   14187):     else:
+偏移 0x003775 (   14197):         outputs = [output_a, output_b]
+偏移 0x00379d (   14237):     return Functional(inputs, outputs)
+偏移 0x0037c5 (   14277): def run_single_test(out_type):
+偏移 0x0037e4 (   14308):     model = build_model(out_type)
+偏移 0x003806 (   14342):     config = model.get_config()
+偏移 0x003826 (   14374):     model_restored = Functional.from_config(config)
+偏移 0x00385b (   14427):     eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x003890 (   14480):     eager_out = model_restored(eager_input)
+偏移 0x0038bd (   14525):     symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x003908 (   14600):     symbolic_out = model_restored(symbolic_input)
+偏移 0x00393b (   14651):     return {
+偏移 0x003948 (   14664):         "case": out_type,
+偏移 0x003962 (   14690):         "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x0039a8 (   14760):         "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x0039f0 (   14832):         "eager_output_type": type(eager_out).__name__,
+偏移 0x003a27 (   14887):         "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x003a64 (   14948):         "pass": (
+偏移 0x003a76 (   14966):             type(model_restored.outputs).__name__ == out_type
+偏移 0x003ab4 (   15028):             and type(eager_out).__name__ == out_type
+偏移 0x003ae9 (   15081):             and type(symbolic_out).__name__ == out_type
+偏移 0x003b21 (   15137):         ),
+偏移 0x003b2c (   15148):     }
+偏移 0x003b33 (   15155): def correct_function(test_input):
+偏移 0x003b55 (   15189):     if isinstance(test_input, str):
+偏移 0x003b79 (   15225):         test_input = test_input.strip()
+偏移 0x003ba1 (   15265):         try:
+偏移 0x003bae (   15278):             parsed = json.loads(test_input)
+偏移 0x003bda (   15322):             test_input = parsed
+偏移 0x003bfa (   15354):         except Exception:
+偏移 0x003c14 (   15380):             pass
+偏移 0x003c26 (   15398):     if test_input == "all":
+偏移 0x003c42 (   15426):         return {
+偏移 0x003c53 (   15443):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x003c97 (   15511):             "results": [
+偏移 0x003cb0 (   15536):                 run_single_test("list"),
+偏移 0x003cd9 (   15577):                 run_single_test("tuple"),
+偏移 0x003d03 (   15619):                 run_single_test("dict"),
+偏移 0x003d2c (   15660):             ],
+偏移 0x003d3b (   15675):         }
+偏移 0x003d46 (   15686):     if test_input in ("list", "tuple", "dict"):
+偏移 0x003d76 (   15734):         return {
+偏移 0x003d87 (   15751):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x003dcb (   15819):             "result": run_single_test(test_input),
+偏移 0x003dfe (   15870):         }
+偏移 0x003e09 (   15881):     return {
+偏移 0x003e16 (   15894):         "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x003e56 (   15958):         "usage": "Please input list / tuple / dict / all for testing",
+偏移 0x003e9d (   16029):     }
+偏移 0x003ea4 (   16036): if __name__ == "__main__":
+偏移 0x003ebf (   16063):     test_input = input()
+偏移 0x003ed8 (   16088):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x003f2f (   16175): import json
+偏移 0x003f3c (   16188): class Tensor:
+偏移 0x003f4a (   16202):     def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x003f90 (   16272):         self.name = name
+偏移 0x003fa9 (   16297):         self.shape = shape
+偏移 0x003fc4 (   16324):         self.value = value
+偏移 0x003fdf (   16351):         self.symbolic = symbolic
+偏移 0x004001 (   16385):     def __repr__(self):
+偏移 0x004019 (   16409):         return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x004073 (   16499): class Functional:
+偏移 0x004085 (   16517):     def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x0040d1 (   16593):         self.inputs = inputs
+偏移 0x0040ee (   16622):         self.outputs = outputs
+偏移 0x00410d (   16653):         self.name = name
+偏移 0x004126 (   16678):         self.trainable = trainable
+偏移 0x00414a (   16714):     def get_config(self):
+偏移 0x004164 (   16740):         def encode_tensors(tensors):
+偏移 0x004189 (   16777):             if isinstance(tensors, Tensor):
+偏移 0x0041b5 (   16821):                 return {
+偏移 0x0041ce (   16846):                     "__tensor__": True,
+偏移 0x0041f6 (   16886):                     "name": tensors.name,
+偏移 0x004220 (   16928):                     "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x004279 (   17017):                 }
+偏移 0x00428b (   17035):             if isinstance(tensors, dict):
+偏移 0x0042b5 (   17077):                 return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x0042ff (   17151):             if isinstance(tensors, tuple):
+偏移 0x00432a (   17194):                 return {
+偏移 0x004343 (   17219):                     "__type__": "tuple",
+偏移 0x00436c (   17260):                     "items": [encode_tensors(v) for v in tensors],
+偏移 0x0043af (   17327):                 }
+偏移 0x0043c1 (   17345):             if isinstance(tensors, list):
+偏移 0x0043eb (   17387):                 return [encode_tensors(v) for v in tensors]
+偏移 0x004427 (   17447):             return tensors
+偏移 0x004443 (   17475):         return {
+偏移 0x004454 (   17492):             "name": self.name,
+偏移 0x004473 (   17523):             "trainable": self.trainable,
+偏移 0x00449c (   17564):             "input_layers": encode_tensors(self.inputs),
+偏移 0x0044d5 (   17621):             "output_layers": encode_tensors(self.outputs),
+偏移 0x004510 (   17680):         }
+偏移 0x00451b (   17691):     @classmethod
+偏移 0x00452c (   17708):     def from_config(cls, config):
+偏移 0x00454e (   17742):         def get_tensor(tensor_config):
+偏移 0x004575 (   17781):             return Tensor(
+偏移 0x004590 (   17808):                 name=tensor_config["name"],
+偏移 0x0045bc (   17852):                 shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x004621 (   17953):                 symbolic=True,
+偏移 0x004640 (   17984):             )
+偏移 0x00464f (   17999):         def map_tensors(tensors):
+偏移 0x004671 (   18033):             if isinstance(tensors, dict):
+偏移 0x00469b (   18075):                 if tensors.get("__tensor__") is True:
+偏移 0x0046d1 (   18129):                     return get_tensor(tensors)
+偏移 0x004700 (   18176):                 if tensors.get("__type__") == "tuple":
+偏移 0x004737 (   18231):                     return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x004784 (   18308):                 return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x0047cb (   18379):             if isinstance(tensors, list):
+偏移 0x0047f5 (   18421):                 return [map_tensors(v) for v in tensors]
+偏移 0x00482e (   18478):             return tensors
+偏移 0x00484a (   18506):         input_tensors = map_tensors(config["input_layers"])
+偏移 0x004886 (   18566):         output_tensors = map_tensors(config["output_layers"])
+偏移 0x0048c5 (   18629):         if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x00490d (   18701):             input_tensors = input_tensors[0]
+偏移 0x00493a (   18746):         if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x004984 (   18820):             output_tensors = output_tensors[0]
+偏移 0x0049b4 (   18868):         return cls(
+偏移 0x0049c8 (   18888):             inputs=input_tensors,
+偏移 0x0049ea (   18922):             outputs=output_tensors,
+偏移 0x004a0e (   18958):             name=config["name"],
+偏移 0x004a2f (   18991):             trainable=config["trainable"],
+偏移 0x004a5a (   19034):         )
+偏移 0x004a65 (   19045):     def __call__(self, x):
+偏移 0x004a80 (   19072):         symbolic = isinstance(x, Tensor)
+偏移 0x004aaa (   19114):         def clone_structure(tensors):
+偏移 0x004ad0 (   19152):             if isinstance(tensors, Tensor):
+偏移 0x004afc (   19196):                 return Tensor(
+偏移 0x004b1b (   19227):                     name=tensors.name,
+偏移 0x004b42 (   19266):                     shape=tensors.shape,
+偏移 0x004b6b (   19307):                     value=None if symbolic else "fake_numeric_output",
+偏移 0x004bb2 (   19378):                     symbolic=symbolic,
+偏移 0x004bd9 (   19417):                 )
+偏移 0x004beb (   19435):             if isinstance(tensors, dict):
+偏移 0x004c15 (   19477):                 return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x004c60 (   19552):             if isinstance(tensors, tuple):
+偏移 0x004c8b (   19595):                 return tuple([clone_structure(v) for v in tensors])
+偏移 0x004ccf (   19663):             if isinstance(tensors, list):
+偏移 0x004cf9 (   19705):                 return [clone_structure(v) for v in tensors]
+偏移 0x004d36 (   19766):             return tensors
+偏移 0x004d52 (   19794):         return clone_structure(self.outputs)
+偏移 0x004d80 (   19840): def build_model(out_type):
+偏移 0x004d9b (   19867):     inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x004dda (   19930):     output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x004e1e (   19998):     output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x004e63 (   20067):     if out_type == "dict":
+偏移 0x004e7e (   20094):         outputs = {"a": output_a, "b": output_b}
+偏移 0x004eaf (   20143):     elif out_type == "tuple":
+偏移 0x004ecd (   20173):         outputs = (output_a, output_b)
+偏移 0x004ef4 (   20212):     else:
+偏移 0x004efe (   20222):         outputs = [output_a, output_b]
+偏移 0x004f26 (   20262):     return Functional(inputs, outputs)
+偏移 0x004f4e (   20302): def run_single_test(out_type):
+偏移 0x004f6d (   20333):     model = build_model(out_type)
+偏移 0x004f8f (   20367):     config = model.get_config()
+偏移 0x004faf (   20399):     model_restored = Functional.from_config(config)
+偏移 0x004fe4 (   20452):     eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x005019 (   20505):     eager_out = model_restored(eager_input)
+偏移 0x005046 (   20550):     symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x005091 (   20625):     symbolic_out = model_restored(symbolic_input)
+偏移 0x0050c4 (   20676):     return {
+偏移 0x0050d1 (   20689):         "case": out_type,
+偏移 0x0050eb (   20715):         "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x005131 (   20785):         "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x005179 (   20857):         "eager_output_type": type(eager_out).__name__,
+偏移 0x0051b0 (   20912):         "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x0051ed (   20973):         "pass": (
+偏移 0x0051ff (   20991):             type(model_restored.outputs).__name__.lower() == out_type
+偏移 0x005245 (   21061):             and type(eager_out).__name__.lower() == out_type
+偏移 0x005282 (   21122):             and type(symbolic_out).__name__.lower() == out_type
+偏移 0x0052c2 (   21186):         ),
+偏移 0x0052cd (   21197):     }
+偏移 0x0052d4 (   21204): def main():
+偏移 0x0052e0 (   21216):     test_input = input().strip()
+偏移 0x005301 (   21249):     
+偏移 0x005306 (   21254):     if test_input == "all":
+偏移 0x005322 (   21282):         results = {
+偏移 0x005336 (   21302):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00537a (   21370):             "results": [
+偏移 0x005393 (   21395):                 run_single_test("list"),
+偏移 0x0053bc (   21436):                 run_single_test("tuple"),
+偏移 0x0053e6 (   21478):                 run_single_test("dict"),
+偏移 0x00540f (   21519):             ],
+偏移 0x00541e (   21534):         }
+偏移 0x005428 (   21544):         print(json.dumps(results, indent=2))
+偏移 0x005455 (   21589):     elif test_input in ("list", "tuple", "dict"):
+偏移 0x005487 (   21639):         result = {
+偏移 0x00549a (   21658):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x0054de (   21726):             "result": run_single_test(test_input),
+偏移 0x005511 (   21777):         }
+偏移 0x00551b (   21787):         print(json.dumps(result, indent=2))
+偏移 0x005547 (   21831):     else:
+偏移 0x005551 (   21841):         print(json.dumps({
+偏移 0x00556c (   21868):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x0055b0 (   21936):             "usage": "Please enter one of: list / tuple / dict / all",
+偏移 0x0055f7 (   22007):         }, indent=2))
+偏移 0x00560e (   22030): if __name__ == "__main__":
+偏移 0x005629 (   22057):     main()
+偏移 0x00564d (   22093): import json
+偏移 0x00565a (   22106): class Tensor:
+偏移 0x005668 (   22120):     def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x0056ae (   22190):         self.name = name
+偏移 0x0056c7 (   22215):         self.shape = shape
+偏移 0x0056e2 (   22242):         self.value = value
+偏移 0x0056fd (   22269):         self.symbolic = symbolic
+偏移 0x00571f (   22303):     def __repr__(self):
+偏移 0x005737 (   22327):         return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x005791 (   22417): class Functional:
+偏移 0x0057a3 (   22435):     def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x0057ef (   22511):         self.inputs = inputs
+偏移 0x00580c (   22540):         self.outputs = outputs
+偏移 0x00582b (   22571):         self.name = name
+偏移 0x005844 (   22596):         self.trainable = trainable
+偏移 0x005868 (   22632):     def get_config(self):
+偏移 0x005882 (   22658):         def encode_tensors(tensors):
+偏移 0x0058a7 (   22695):             if isinstance(tensors, Tensor):
+偏移 0x0058d3 (   22739):                 return {
+偏移 0x0058ec (   22764):                     "__tensor__": True,
+偏移 0x005914 (   22804):                     "name": tensors.name,
+偏移 0x00593e (   22846):                     "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x005997 (   22935):                 }
+偏移 0x0059a9 (   22953):             if isinstance(tensors, dict):
+偏移 0x0059d3 (   22995):                 return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x005a1d (   23069):             if isinstance(tensors, tuple):
+偏移 0x005a48 (   23112):                 return {
+偏移 0x005a61 (   23137):                     "__type__": "tuple",
+偏移 0x005a8a (   23178):                     "items": [encode_tensors(v) for v in tensors],
+偏移 0x005acd (   23245):                 }
+偏移 0x005adf (   23263):             if isinstance(tensors, list):
+偏移 0x005b09 (   23305):                 return [encode_tensors(v) for v in tensors]
+偏移 0x005b45 (   23365):             return tensors
+偏移 0x005b61 (   23393):         return {
+偏移 0x005b72 (   23410):             "name": self.name,
+偏移 0x005b91 (   23441):             "trainable": self.trainable,
+偏移 0x005bba (   23482):             "input_layers": encode_tensors(self.inputs),
+偏移 0x005bf3 (   23539):             "output_layers": encode_tensors(self.outputs),
+偏移 0x005c2e (   23598):         }
+偏移 0x005c39 (   23609):     @classmethod
+偏移 0x005c4a (   23626):     def from_config(cls, config):
+偏移 0x005c6c (   23660):         return functional_from_config(cls, config)
+偏移 0x005ca0 (   23712):     def __call__(self, x):
+偏移 0x005cbb (   23739):         symbolic = isinstance(x, Tensor)
+偏移 0x005ce5 (   23781):         def clone_structure(tensors):
+偏移 0x005d0b (   23819):             if isinstance(tensors, Tensor):
+偏移 0x005d37 (   23863):                 return Tensor(
+偏移 0x005d56 (   23894):                     name=tensors.name,
+偏移 0x005d7d (   23933):                     shape=tensors.shape,
+偏移 0x005da6 (   23974):                     value=None if symbolic else "fake_numeric_output",
+偏移 0x005ded (   24045):                     symbolic=symbolic,
+偏移 0x005e14 (   24084):                 )
+偏移 0x005e26 (   24102):             if isinstance(tensors, dict):
+偏移 0x005e50 (   24144):                 return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x005e9b (   24219):             if isinstance(tensors, tuple):
+偏移 0x005ec6 (   24262):                 return tuple([clone_structure(v) for v in tensors])
+偏移 0x005f0a (   24330):             if isinstance(tensors, list):
+偏移 0x005f34 (   24372):                 return [clone_structure(v) for v in tensors]
+偏移 0x005f71 (   24433):             return tensors
+偏移 0x005f8d (   24461):         return clone_structure(self.outputs)
+偏移 0x005fbb (   24507): def functional_from_config(cls, config, custom_objects=None):
+偏移 0x005ff9 (   24569):     name = config.get("name")
+偏移 0x006017 (   24599):     trainable = config.get("trainable")
+偏移 0x006040 (   24640):     def get_tensor(tensor_config):
+偏移 0x006063 (   24675):         return Tensor(
+偏移 0x00607a (   24698):             name=tensor_config["name"],
+偏移 0x0060a2 (   24738):             shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x006103 (   24835):             symbolic=True,
+偏移 0x00611e (   24862):         )
+偏移 0x006129 (   24873):     def map_tensors(tensors):
+偏移 0x006147 (   24903):         if isinstance(tensors, dict):
+偏移 0x00616d (   24941):             if tensors.get("__tensor__") is True:
+偏移 0x00619f (   24991):                 return get_tensor(tensors)
+偏移 0x0061ca (   25034):             if tensors.get("__type__") == "tuple":
+偏移 0x0061fd (   25085):                 return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x006246 (   25158):             return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x006289 (   25225):         if isinstance(tensors, list):
+偏移 0x0062af (   25263):             return [map_tensors(v) for v in tensors]
+偏移 0x0062e4 (   25316):         return tensors
+偏移 0x0062fc (   25340):     input_tensors = map_tensors(config["input_layers"])
+偏移 0x006334 (   25396):     output_tensors = map_tensors(config["output_layers"])
+偏移 0x00636f (   25455):     if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x0063b3 (   25523):         input_tensors = input_tensors[0]
+偏移 0x0063dc (   25564):     if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x006422 (   25634):         output_tensors = output_tensors[0]
+偏移 0x00644e (   25678):     return cls(
+偏移 0x00645e (   25694):         inputs=input_tensors,
+偏移 0x00647c (   25724):         outputs=output_tensors,
+偏移 0x00649c (   25756):         name=name,
+偏移 0x0064af (   25775):         trainable=trainable,
+偏移 0x0064cc (   25804):     )
+偏移 0x0064d3 (   25811): def build_model(out_type):
+偏移 0x0064ee (   25838):     inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x00652d (   25901):     output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x006571 (   25969):     output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x0065b6 (   26038):     if out_type == "dict":
+偏移 0x0065d1 (   26065):         outputs = {"a": output_a, "b": output_b}
+偏移 0x006602 (   26114):     elif out_type == "tuple":
+偏移 0x006620 (   26144):         outputs = (output_a, output_b)
+偏移 0x006647 (   26183):     else:
+偏移 0x006651 (   26193):         outputs = [output_a, output_b]
+偏移 0x006679 (   26233):     return Functional(inputs, outputs)
+偏移 0x0066a1 (   26273): def run_single_test(out_type):
+偏移 0x0066c0 (   26304):     model = build_model(out_type)
+偏移 0x0066e2 (   26338):     config = model.get_config()
+偏移 0x006702 (   26370):     model_restored = Functional.from_config(config)
+偏移 0x006737 (   26423):     eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x00676c (   26476):     eager_out = model_restored(eager_input)
+偏移 0x006799 (   26521):     symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x0067e4 (   26596):     symbolic_out = model_restored(symbolic_input)
+偏移 0x006817 (   26647):     return {
+偏移 0x006824 (   26660):         "case": out_type,
+偏移 0x00683e (   26686):         "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x006884 (   26756):         "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x0068cc (   26828):         "eager_output_type": type(eager_out).__name__,
+偏移 0x006903 (   26883):         "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x006940 (   26944):         "pass": (
+偏移 0x006952 (   26962):             type(model_restored.outputs).__name__ == out_type
+偏移 0x006990 (   27024):             and type(eager_out).__name__ == out_type
+偏移 0x0069c5 (   27077):             and type(symbolic_out).__name__ == out_type
+偏移 0x0069fd (   27133):         ),
+偏移 0x006a08 (   27144):     }
+偏移 0x006a0f (   27151): def correct_function(test_input):
+偏移 0x006a31 (   27185):     if isinstance(test_input, str):
+偏移 0x006a55 (   27221):         test_input = test_input.strip()
+偏移 0x006a7d (   27261):         try:
+偏移 0x006a8a (   27274):             parsed = json.loads(test_input)
+偏移 0x006ab6 (   27318):             test_input = parsed
+偏移 0x006ad6 (   27350):         except Exception:
+偏移 0x006af0 (   27376):             pass
+偏移 0x006b02 (   27394):     if test_input == "all":
+偏移 0x006b1e (   27422):         return {
+偏移 0x006b2f (   27439):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x006b73 (   27507):             "results": [
+偏移 0x006b8c (   27532):                 run_single_test("list"),
+偏移 0x006bb5 (   27573):                 run_single_test("tuple"),
+偏移 0x006bdf (   27615):                 run_single_test("dict"),
+偏移 0x006c08 (   27656):             ],
+偏移 0x006c17 (   27671):         }
+偏移 0x006c22 (   27682):     if test_input in ("list", "tuple", "dict"):
+偏移 0x006c52 (   27730):         return {
+偏移 0x006c63 (   27747):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x006ca7 (   27815):             "result": run_single_test(test_input),
+偏移 0x006cda (   27866):         }
+偏移 0x006ce5 (   27877):     return {
+偏移 0x006cf2 (   27890):         "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x006d32 (   27954):         "usage": "请输入 list / tuple / dict / all 进行调试",
+偏移 0x006d4d (   27981):  list / tuple / dict / all 
+偏移 0x006d77 (   28023):     }
+偏移 0x006d7e (   28030): if __name__ == "__main__":
+偏移 0x006d99 (   28057):     test_input = input()
+偏移 0x006db2 (   28082):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x006e09 (   28169): import json
+偏移 0x006e16 (   28182): class Tensor:
+偏移 0x006e24 (   28196):     def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x006e6a (   28266):         self.name = name
+偏移 0x006e83 (   28291):         self.shape = shape
+偏移 0x006e9e (   28318):         self.value = value
+偏移 0x006eb9 (   28345):         self.symbolic = symbolic
+偏移 0x006edb (   28379):     def __repr__(self):
+偏移 0x006ef3 (   28403):         return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x006f4d (   28493): class Functional:
+偏移 0x006f5f (   28511):     def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x006fab (   28587):         self.inputs = inputs
+偏移 0x006fc8 (   28616):         self.outputs = outputs
+偏移 0x006fe7 (   28647):         self.name = name
+偏移 0x007000 (   28672):         self.trainable = trainable
+偏移 0x007024 (   28708):     def get_config(self):
+偏移 0x00703e (   28734):         def encode_tensors(tensors):
+偏移 0x007063 (   28771):             if isinstance(tensors, Tensor):
+偏移 0x00708f (   28815):                 return {
+偏移 0x0070a8 (   28840):                     "__tensor__": True,
+偏移 0x0070d0 (   28880):                     "name": tensors.name,
+偏移 0x0070fa (   28922):                     "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x007153 (   29011):                 }
+偏移 0x007165 (   29029):             if isinstance(tensors, dict):
+偏移 0x00718f (   29071):                 return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x0071d9 (   29145):             if isinstance(tensors, tuple):
+偏移 0x007204 (   29188):                 return {
+偏移 0x00721d (   29213):                     "__type__": "tuple",
+偏移 0x007246 (   29254):                     "items": [encode_tensors(v) for v in tensors],
+偏移 0x007289 (   29321):                 }
+偏移 0x00729b (   29339):             if isinstance(tensors, list):
+偏移 0x0072c5 (   29381):                 return [encode_tensors(v) for v in tensors]
+偏移 0x007301 (   29441):             return tensors
+偏移 0x00731d (   29469):         return {
+偏移 0x00732e (   29486):             "name": self.name,
+偏移 0x00734d (   29517):             "trainable": self.trainable,
+偏移 0x007376 (   29558):             "input_layers": encode_tensors(self.inputs),
+偏移 0x0073af (   29615):             "output_layers": encode_tensors(self.outputs),
+偏移 0x0073ea (   29674):         }
+偏移 0x0073f5 (   29685):     @classmethod
+偏移 0x007406 (   29702):     def from_config(cls, config):
+偏移 0x007428 (   29736):         return functional_from_config(cls, config)
+偏移 0x00745c (   29788):     def __call__(self, x):
+偏移 0x007477 (   29815):         symbolic = isinstance(x, Tensor)
+偏移 0x0074a1 (   29857):         def clone_structure(tensors):
+偏移 0x0074c7 (   29895):             if isinstance(tensors, Tensor):
+偏移 0x0074f3 (   29939):                 return Tensor(
+偏移 0x007512 (   29970):                     name=tensors.name,
+偏移 0x007539 (   30009):                     shape=tensors.shape,
+偏移 0x007562 (   30050):                     value=None if symbolic else "fake_numeric_output",
+偏移 0x0075a9 (   30121):                     symbolic=symbolic,
+偏移 0x0075d0 (   30160):                 )
+偏移 0x0075e2 (   30178):             if isinstance(tensors, dict):
+偏移 0x00760c (   30220):                 return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x007657 (   30295):             if isinstance(tensors, tuple):
+偏移 0x007682 (   30338):                 return tuple([clone_structure(v) for v in tensors])
+偏移 0x0076c6 (   30406):             if isinstance(tensors, list):
+偏移 0x0076f0 (   30448):                 return [clone_structure(v) for v in tensors]
+偏移 0x00772d (   30509):             return tensors
+偏移 0x007749 (   30537):         return clone_structure(self.outputs)
+偏移 0x007777 (   30583): def functional_from_config(cls, config, custom_objects=None):
+偏移 0x0077b5 (   30645):     name = config.get("name")
+偏移 0x0077d3 (   30675):     trainable = config.get("trainable")
+偏移 0x0077fc (   30716):     def get_tensor(tensor_config):
+偏移 0x00781f (   30751):         return Tensor(
+偏移 0x007836 (   30774):             name=tensor_config["name"],
+偏移 0x00785e (   30814):             shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x0078bf (   30911):             symbolic=True,
+偏移 0x0078da (   30938):         )
+偏移 0x0078e5 (   30949):     def map_tensors(tensors):
+偏移 0x007903 (   30979):         if isinstance(tensors, dict):
+偏移 0x007929 (   31017):             if tensors.get("__tensor__") is True:
+偏移 0x00795b (   31067):                 return get_tensor(tensors)
+偏移 0x007986 (   31110):             if tensors.get("__type__") == "tuple":
+偏移 0x0079b9 (   31161):                 return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x007a02 (   31234):             return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x007a45 (   31301):         if isinstance(tensors, list):
+偏移 0x007a6b (   31339):             return [map_tensors(v) for v in tensors]
+偏移 0x007aa0 (   31392):         return tensors
+偏移 0x007ab8 (   31416):     input_tensors = map_tensors(config["input_layers"])
+偏移 0x007af0 (   31472):     output_tensors = map_tensors(config["output_layers"])
+偏移 0x007b2b (   31531):     if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x007b6f (   31599):         input_tensors = input_tensors[0]
+偏移 0x007b98 (   31640):     if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x007bde (   31710):         output_tensors = output_tensors[0]
+偏移 0x007c0a (   31754):     return cls(
+偏移 0x007c1a (   31770):         inputs=input_tensors,
+偏移 0x007c38 (   31800):         outputs=output_tensors,
+偏移 0x007c58 (   31832):         name=name,
+偏移 0x007c6b (   31851):         trainable=trainable,
+偏移 0x007c88 (   31880):     )
+偏移 0x007c8f (   31887): def build_model(out_type):
+偏移 0x007caa (   31914):     inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x007ce9 (   31977):     output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x007d2d (   32045):     output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x007d72 (   32114):     if out_type == "dict":
+偏移 0x007d8d (   32141):         outputs = {"a": output_a, "b": output_b}
+偏移 0x007dbe (   32190):     elif out_type == "tuple":
+偏移 0x007ddc (   32220):         outputs = (output_a, output_b)
+偏移 0x007e03 (   32259):     else:
+偏移 0x007e0d (   32269):         outputs = [output_a, output_b]
+偏移 0x007e35 (   32309):     return Functional(inputs, outputs)
+偏移 0x007e5d (   32349): def run_single_test(out_type):
+偏移 0x007e7c (   32380):     model = build_model(out_type)
+偏移 0x007e9e (   32414):     config = model.get_config()
+偏移 0x007ebe (   32446):     model_restored = Functional.from_config(config)
+偏移 0x007ef3 (   32499):     eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x007f28 (   32552):     eager_out = model_restored(eager_input)
+偏移 0x007f55 (   32597):     symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x007fa0 (   32672):     symbolic_out = model_restored(symbolic_input)
+偏移 0x007fd3 (   32723):     return {
+偏移 0x007fe0 (   32736):         "case": out_type,
+偏移 0x007ffa (   32762):         "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x008040 (   32832):         "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x008088 (   32904):         "eager_output_type": type(eager_out).__name__,
+偏移 0x0080bf (   32959):         "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x0080fc (   33020):         "pass": (
+偏移 0x00810e (   33038):             type(model_restored.outputs).__name__ == out_type
+偏移 0x00814c (   33100):             and type(eager_out).__name__ == out_type
+偏移 0x008181 (   33153):             and type(symbolic_out).__name__ == out_type
+偏移 0x0081b9 (   33209):         ),
+偏移 0x0081c4 (   33220):     }
+偏移 0x0081cb (   33227): def correct_function(test_input):
+偏移 0x0081ed (   33261):     if isinstance(test_input, str):
+偏移 0x008211 (   33297):         test_input = test_input.strip()
+偏移 0x008239 (   33337):         try:
+偏移 0x008246 (   33350):             parsed = json.loads(test_input)
+偏移 0x008272 (   33394):             test_input = parsed
+偏移 0x008292 (   33426):         except Exception:
+偏移 0x0082ac (   33452):             pass
+偏移 0x0082be (   33470):     if test_input == "all":
+偏移 0x0082da (   33498):         return {
+偏移 0x0082eb (   33515):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00832f (   33583):             "results": [
+偏移 0x008348 (   33608):                 run_single_test("list"),
+偏移 0x008371 (   33649):                 run_single_test("tuple"),
+偏移 0x00839b (   33691):                 run_single_test("dict"),
+偏移 0x0083c4 (   33732):             ],
+偏移 0x0083d3 (   33747):         }
+偏移 0x0083de (   33758):     if test_input in ("list", "tuple", "dict"):
+偏移 0x00840e (   33806):         return {
+偏移 0x00841f (   33823):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x008463 (   33891):             "result": run_single_test(test_input),
+偏移 0x008496 (   33942):         }
+偏移 0x0084a1 (   33953):     return {
+偏移 0x0084ae (   33966):         "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x0084ee (   34030):         "usage": "请输入 list / tuple / dict / all 进行调试",
+偏移 0x008509 (   34057):  list / tuple / dict / all 
+偏移 0x008533 (   34099):     }
+偏移 0x00853a (   34106): if __name__ == "__main__":
+偏移 0x008555 (   34133):     test_input = input()
+偏移 0x00856e (   34158):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x0085c5 (   34245): import json
+偏移 0x0085d2 (   34258): class Tensor:
+偏移 0x0085e0 (   34272):     def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x008626 (   34342):         self.name = name
+偏移 0x00863f (   34367):         self.shape = shape
+偏移 0x00865a (   34394):         self.value = value
+偏移 0x008675 (   34421):         self.symbolic = symbolic
+偏移 0x008697 (   34455):     def __repr__(self):
+偏移 0x0086af (   34479):         return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x008709 (   34569): class Functional:
+偏移 0x00871b (   34587):     def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x008767 (   34663):         self.inputs = inputs
+偏移 0x008784 (   34692):         self.outputs = outputs
+偏移 0x0087a3 (   34723):         self.name = name
+偏移 0x0087bc (   34748):         self.trainable = trainable
+偏移 0x0087e0 (   34784):     def get_config(self):
+偏移 0x0087fa (   34810):         def encode_tensors(tensors):
+偏移 0x00881f (   34847):             if isinstance(tensors, Tensor):
+偏移 0x00884b (   34891):                 return {
+偏移 0x008864 (   34916):                     "__tensor__": True,
+偏移 0x00888c (   34956):                     "name": tensors.name,
+偏移 0x0088b6 (   34998):                     "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x00890f (   35087):                 }
+偏移 0x008921 (   35105):             if isinstance(tensors, dict):
+偏移 0x00894b (   35147):                 return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x008995 (   35221):             if isinstance(tensors, tuple):
+偏移 0x0089c0 (   35264):                 return {
+偏移 0x0089d9 (   35289):                     "__type__": "tuple",
+偏移 0x008a02 (   35330):                     "items": [encode_tensors(v) for v in tensors],
+偏移 0x008a45 (   35397):                 }
+偏移 0x008a57 (   35415):             if isinstance(tensors, list):
+偏移 0x008a81 (   35457):                 return [encode_tensors(v) for v in tensors]
+偏移 0x008abd (   35517):             return tensors
+偏移 0x008ad9 (   35545):         return {
+偏移 0x008aea (   35562):             "name": self.name,
+偏移 0x008b09 (   35593):             "trainable": self.trainable,
+偏移 0x008b32 (   35634):             "input_layers": encode_tensors(self.inputs),
+偏移 0x008b6b (   35691):             "output_layers": encode_tensors(self.outputs),
+偏移 0x008ba6 (   35750):         }
+偏移 0x008bb1 (   35761):     @classmethod
+偏移 0x008bc2 (   35778):     def from_config(cls, config):
+偏移 0x008be4 (   35812):         return functional_from_config(cls, config)
+偏移 0x008c18 (   35864):     def __call__(self, x):
+偏移 0x008c33 (   35891):         symbolic = isinstance(x, Tensor)
+偏移 0x008c5d (   35933):         def clone_structure(tensors):
+偏移 0x008c83 (   35971):             if isinstance(tensors, Tensor):
+偏移 0x008caf (   36015):                 return Tensor(
+偏移 0x008cce (   36046):                     name=tensors.name,
+偏移 0x008cf5 (   36085):                     shape=tensors.shape,
+偏移 0x008d1e (   36126):                     value=None if symbolic else "fake_numeric_output",
+偏移 0x008d65 (   36197):                     symbolic=symbolic,
+偏移 0x008d8c (   36236):                 )
+偏移 0x008d9e (   36254):             if isinstance(tensors, dict):
+偏移 0x008dc8 (   36296):                 return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x008e13 (   36371):             if isinstance(tensors, tuple):
+偏移 0x008e3e (   36414):                 return tuple([clone_structure(v) for v in tensors])
+偏移 0x008e82 (   36482):             if isinstance(tensors, list):
+偏移 0x008eac (   36524):                 return [clone_structure(v) for v in tensors]
+偏移 0x008ee9 (   36585):             return tensors
+偏移 0x008f05 (   36613):         return clone_structure(self.outputs)
+偏移 0x008f33 (   36659): def functional_from_config(cls, config, custom_objects=None):
+偏移 0x008f71 (   36721):     name = config.get("name")
+偏移 0x008f8f (   36751):     trainable = config.get("trainable")
+偏移 0x008fb8 (   36792):     def get_tensor(tensor_config):
+偏移 0x008fdb (   36827):         return Tensor(
+偏移 0x008ff2 (   36850):             name=tensor_config["name"],
+偏移 0x00901a (   36890):             shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x00907b (   36987):             symbolic=True,
+偏移 0x009096 (   37014):         )
+偏移 0x0090a1 (   37025):     def map_tensors(tensors):
+偏移 0x0090bf (   37055):         if isinstance(tensors, dict):
+偏移 0x0090e5 (   37093):             if tensors.get("__tensor__") is True:
+偏移 0x009117 (   37143):                 return get_tensor(tensors)
+偏移 0x009142 (   37186):             if tensors.get("__type__") == "tuple":
+偏移 0x009175 (   37237):                 return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x0091be (   37310):             return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x009201 (   37377):         if isinstance(tensors, list):
+偏移 0x009227 (   37415):             return [map_tensors(v) for v in tensors]
+偏移 0x00925c (   37468):         return tensors
+偏移 0x009274 (   37492):     input_tensors = map_tensors(config["input_layers"])
+偏移 0x0092ac (   37548):     output_tensors = map_tensors(config["output_layers"])
+偏移 0x0092e7 (   37607):     if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x00932b (   37675):         input_tensors = input_tensors[0]
+偏移 0x009354 (   37716):     if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x00939a (   37786):         output_tensors = output_tensors[0]
+偏移 0x0093c6 (   37830):     return cls(
+偏移 0x0093d6 (   37846):         inputs=input_tensors,
+偏移 0x0093f4 (   37876):         outputs=output_tensors,
+偏移 0x009414 (   37908):         name=name,
+偏移 0x009427 (   37927):         trainable=trainable,
+偏移 0x009444 (   37956):     )
+偏移 0x00944b (   37963): def build_model(out_type):
+偏移 0x009466 (   37990):     inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x0094a5 (   38053):     output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x0094e9 (   38121):     output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x00952e (   38190):     if out_type == "dict":
+偏移 0x009549 (   38217):         outputs = {"a": output_a, "b": output_b}
+偏移 0x00957a (   38266):     elif out_type == "tuple":
+偏移 0x009598 (   38296):         outputs = (output_a, output_b)
+偏移 0x0095bf (   38335):     else:
+偏移 0x0095c9 (   38345):         outputs = [output_a, output_b]
+偏移 0x0095f1 (   38385):     return Functional(inputs, outputs)
+偏移 0x009619 (   38425): def run_single_test(out_type):
+偏移 0x009638 (   38456):     model = build_model(out_type)
+偏移 0x00965a (   38490):     config = model.get_config()
+偏移 0x00967a (   38522):     model_restored = Functional.from_config(config)
+偏移 0x0096af (   38575):     eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x0096e4 (   38628):     eager_out = model_restored(eager_input)
+偏移 0x009711 (   38673):     symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x00975c (   38748):     symbolic_out = model_restored(symbolic_input)
+偏移 0x00978f (   38799):     return {
+偏移 0x00979c (   38812):         "case": out_type,
+偏移 0x0097b6 (   38838):         "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x0097fc (   38908):         "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x009844 (   38980):         "eager_output_type": type(eager_out).__name__,
+偏移 0x00987b (   39035):         "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x0098b8 (   39096):         "pass": (
+偏移 0x0098ca (   39114):             type(model_restored.outputs).__name__ == out_type
+偏移 0x009908 (   39176):             and type(eager_out).__name__ == out_type
+偏移 0x00993d (   39229):             and type(symbolic_out).__name__ == out_type
+偏移 0x009975 (   39285):         ),
+偏移 0x009980 (   39296):     }
+偏移 0x009987 (   39303): def correct_function(test_input):
+偏移 0x0099a9 (   39337):     if isinstance(test_input, str):
+偏移 0x0099cd (   39373):         test_input = test_input.strip()
+偏移 0x0099f5 (   39413):         try:
+偏移 0x009a02 (   39426):             parsed = json.loads(test_input)
+偏移 0x009a2e (   39470):             test_input = parsed
+偏移 0x009a4e (   39502):         except Exception:
+偏移 0x009a68 (   39528):             pass
+偏移 0x009a7a (   39546):     if test_input == "all":
+偏移 0x009a96 (   39574):         return {
+偏移 0x009aa7 (   39591):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x009aeb (   39659):             "results": [
+偏移 0x009b04 (   39684):                 run_single_test("list"),
+偏移 0x009b2d (   39725):                 run_single_test("tuple"),
+偏移 0x009b57 (   39767):                 run_single_test("dict"),
+偏移 0x009b80 (   39808):             ],
+偏移 0x009b8f (   39823):         }
+偏移 0x009b9a (   39834):     if test_input in ("list", "tuple", "dict"):
+偏移 0x009bca (   39882):         return {
+偏移 0x009bdb (   39899):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x009c1f (   39967):             "result": run_single_test(test_input),
+偏移 0x009c52 (   40018):         }
+偏移 0x009c5d (   40029):     return {
+偏移 0x009c6a (   40042):         "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x009caa (   40106):         "usage": "请输入 list / tuple / dict / all 进行调试",
+偏移 0x009cc5 (   40133):  list / tuple / dict / all 
+偏移 0x009cef (   40175):     }
+偏移 0x009cf6 (   40182): if __name__ == "__main__":
+偏移 0x009d11 (   40209):     test_input = input()
+偏移 0x009d2a (   40234):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x009d81 (   40321): import json
+偏移 0x009d8e (   40334): class Tensor:
+偏移 0x009d9c (   40348):     def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x009de2 (   40418):         self.name = name
+偏移 0x009dfb (   40443):         self.shape = shape
+偏移 0x009e16 (   40470):         self.value = value
+偏移 0x009e31 (   40497):         self.symbolic = symbolic
+偏移 0x009e53 (   40531):     def __repr__(self):
+偏移 0x009e6b (   40555):         return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x009ec5 (   40645): class Functional:
+偏移 0x009ed7 (   40663):     def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x009f23 (   40739):         self.inputs = inputs
+偏移 0x009f40 (   40768):         self.outputs = outputs
+偏移 0x009f5f (   40799):         self.name = name
+偏移 0x009f78 (   40824):         self.trainable = trainable
+偏移 0x009f9c (   40860):     def get_config(self):
+偏移 0x009fb6 (   40886):         def encode_tensors(tensors):
+偏移 0x009fdb (   40923):             if isinstance(tensors, Tensor):
+偏移 0x00a007 (   40967):                 return {
+偏移 0x00a020 (   40992):                     "__tensor__": True,
+偏移 0x00a048 (   41032):                     "name": tensors.name,
+偏移 0x00a072 (   41074):                     "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x00a0cb (   41163):                 }
+偏移 0x00a0dd (   41181):             if isinstance(tensors, dict):
+偏移 0x00a107 (   41223):                 return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x00a151 (   41297):             if isinstance(tensors, tuple):
+偏移 0x00a17c (   41340):                 return {
+偏移 0x00a195 (   41365):                     "__type__": "tuple",
+偏移 0x00a1be (   41406):                     "items": [encode_tensors(v) for v in tensors],
+偏移 0x00a201 (   41473):                 }
+偏移 0x00a213 (   41491):             if isinstance(tensors, list):
+偏移 0x00a23d (   41533):                 return [encode_tensors(v) for v in tensors]
+偏移 0x00a279 (   41593):             return tensors
+偏移 0x00a295 (   41621):         return {
+偏移 0x00a2a6 (   41638):             "name": self.name,
+偏移 0x00a2c5 (   41669):             "trainable": self.trainable,
+偏移 0x00a2ee (   41710):             "input_layers": encode_tensors(self.inputs),
+偏移 0x00a327 (   41767):             "output_layers": encode_tensors(self.outputs),
+偏移 0x00a362 (   41826):         }
+偏移 0x00a36d (   41837):     @classmethod
+偏移 0x00a37e (   41854):     def from_config(cls, config):
+偏移 0x00a3a0 (   41888):         return functional_from_config(cls, config)
+偏移 0x00a3d4 (   41940):     def __call__(self, x):
+偏移 0x00a3ef (   41967):         symbolic = isinstance(x, Tensor)
+偏移 0x00a419 (   42009):         def clone_structure(tensors):
+偏移 0x00a43f (   42047):             if isinstance(tensors, Tensor):
+偏移 0x00a46b (   42091):                 return Tensor(
+偏移 0x00a48a (   42122):                     name=tensors.name,
+偏移 0x00a4b1 (   42161):                     shape=tensors.shape,
+偏移 0x00a4da (   42202):                     value=None if symbolic else "fake_numeric_output",
+偏移 0x00a521 (   42273):                     symbolic=symbolic,
+偏移 0x00a548 (   42312):                 )
+偏移 0x00a55a (   42330):             if isinstance(tensors, dict):
+偏移 0x00a584 (   42372):                 return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x00a5cf (   42447):             if isinstance(tensors, tuple):
+偏移 0x00a5fa (   42490):                 return tuple([clone_structure(v) for v in tensors])
+偏移 0x00a63e (   42558):             if isinstance(tensors, list):
+偏移 0x00a668 (   42600):                 return [clone_structure(v) for v in tensors]
+偏移 0x00a6a5 (   42661):             return tensors
+偏移 0x00a6c1 (   42689):         return clone_structure(self.outputs)
+偏移 0x00a6ef (   42735): def functional_from_config(cls, config, custom_objects=None):
+偏移 0x00a72d (   42797):     name = config.get("name")
+偏移 0x00a74b (   42827):     trainable = config.get("trainable")
+偏移 0x00a774 (   42868):     def get_tensor(tensor_config):
+偏移 0x00a797 (   42903):         return Tensor(
+偏移 0x00a7ae (   42926):             name=tensor_config["name"],
+偏移 0x00a7d6 (   42966):             shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x00a837 (   43063):             symbolic=True,
+偏移 0x00a852 (   43090):         )
+偏移 0x00a85d (   43101):     def map_tensors(tensors):
+偏移 0x00a87b (   43131):         if isinstance(tensors, dict):
+偏移 0x00a8a1 (   43169):             if tensors.get("__tensor__") is True:
+偏移 0x00a8d3 (   43219):                 return get_tensor(tensors)
+偏移 0x00a8fe (   43262):             if tensors.get("__type__") == "tuple":
+偏移 0x00a931 (   43313):                 return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x00a97a (   43386):             return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x00a9bd (   43453):         if isinstance(tensors, list):
+偏移 0x00a9e3 (   43491):             return [map_tensors(v) for v in tensors]
+偏移 0x00aa18 (   43544):         return tensors
+偏移 0x00aa30 (   43568):     input_tensors = map_tensors(config["input_layers"])
+偏移 0x00aa68 (   43624):     output_tensors = map_tensors(config["output_layers"])
+偏移 0x00aaa3 (   43683):     if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x00aae7 (   43751):         input_tensors = input_tensors[0]
+偏移 0x00ab10 (   43792):     if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x00ab56 (   43862):         output_tensors = output_tensors[0]
+偏移 0x00ab82 (   43906):     return cls(
+偏移 0x00ab92 (   43922):         inputs=input_tensors,
+偏移 0x00abb0 (   43952):         outputs=output_tensors,
+偏移 0x00abd0 (   43984):         name=name,
+偏移 0x00abe3 (   44003):         trainable=trainable,
+偏移 0x00ac00 (   44032):     )
+偏移 0x00ac07 (   44039): def build_model(out_type):
+偏移 0x00ac22 (   44066):     inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x00ac61 (   44129):     output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x00aca5 (   44197):     output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x00acea (   44266):     if out_type == "dict":
+偏移 0x00ad05 (   44293):         outputs = {"a": output_a, "b": output_b}
+偏移 0x00ad36 (   44342):     elif out_type == "tuple":
+偏移 0x00ad54 (   44372):         outputs = (output_a, output_b)
+偏移 0x00ad7b (   44411):     else:
+偏移 0x00ad85 (   44421):         outputs = [output_a, output_b]
+偏移 0x00adad (   44461):     return Functional(inputs, outputs)
+偏移 0x00add5 (   44501): def run_single_test(out_type):
+偏移 0x00adf4 (   44532):     model = build_model(out_type)
+偏移 0x00ae16 (   44566):     config = model.get_config()
+偏移 0x00ae36 (   44598):     model_restored = Functional.from_config(config)
+偏移 0x00ae6b (   44651):     eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x00aea0 (   44704):     eager_out = model_restored(eager_input)
+偏移 0x00aecd (   44749):     symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x00af18 (   44824):     symbolic_out = model_restored(symbolic_input)
+偏移 0x00af4b (   44875):     return {
+偏移 0x00af58 (   44888):         "case": out_type,
+偏移 0x00af72 (   44914):         "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x00afb8 (   44984):         "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x00b000 (   45056):         "eager_output_type": type(eager_out).__name__,
+偏移 0x00b037 (   45111):         "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x00b074 (   45172):         "pass": (
+偏移 0x00b086 (   45190):             type(model_restored.outputs).__name__ == out_type
+偏移 0x00b0c4 (   45252):             and type(eager_out).__name__ == out_type
+偏移 0x00b0f9 (   45305):             and type(symbolic_out).__name__ == out_type
+偏移 0x00b131 (   45361):         ),
+偏移 0x00b13c (   45372):     }
+偏移 0x00b143 (   45379): def correct_function(test_input):
+偏移 0x00b165 (   45413):     if isinstance(test_input, str):
+偏移 0x00b189 (   45449):         test_input = test_input.strip()
+偏移 0x00b1b1 (   45489):         try:
+偏移 0x00b1be (   45502):             parsed = json.loads(test_input)
+偏移 0x00b1ea (   45546):             test_input = parsed
+偏移 0x00b20a (   45578):         except Exception:
+偏移 0x00b224 (   45604):             pass
+偏移 0x00b236 (   45622):     if test_input == "all":
+偏移 0x00b252 (   45650):         return {
+偏移 0x00b263 (   45667):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00b2a7 (   45735):             "results": [
+偏移 0x00b2c0 (   45760):                 run_single_test("list"),
+偏移 0x00b2e9 (   45801):                 run_single_test("tuple"),
+偏移 0x00b313 (   45843):                 run_single_test("dict"),
+偏移 0x00b33c (   45884):             ],
+偏移 0x00b34b (   45899):         }
+偏移 0x00b356 (   45910):     if test_input in ("list", "tuple", "dict"):
+偏移 0x00b386 (   45958):         return {
+偏移 0x00b397 (   45975):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00b3db (   46043):             "result": run_single_test(test_input),
+偏移 0x00b40e (   46094):         }
+偏移 0x00b419 (   46105):     return {
+偏移 0x00b426 (   46118):         "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00b466 (   46182):         "usage": "请输入 list / tuple / dict / all 进行调试",
+偏移 0x00b481 (   46209):  list / tuple / dict / all 
+偏移 0x00b4ab (   46251):     }
+偏移 0x00b4b2 (   46258): if __name__ == "__main__":
+偏移 0x00b4cd (   46285):     test_input = input()
+偏移 0x00b4e6 (   46310):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x00b53d (   46397): import json
+偏移 0x00b54a (   46410): class Tensor:
+偏移 0x00b558 (   46424):     def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x00b59e (   46494):         self.name = name
+偏移 0x00b5b7 (   46519):         self.shape = shape
+偏移 0x00b5d2 (   46546):         self.value = value
+偏移 0x00b5ed (   46573):         self.symbolic = symbolic
+偏移 0x00b60f (   46607):     def __repr__(self):
+偏移 0x00b627 (   46631):         return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x00b681 (   46721): class Functional:
+偏移 0x00b693 (   46739):     def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x00b6df (   46815):         self.inputs = inputs
+偏移 0x00b6fc (   46844):         self.outputs = outputs
+偏移 0x00b71b (   46875):         self.name = name
+偏移 0x00b734 (   46900):         self.trainable = trainable
+偏移 0x00b758 (   46936):     def get_config(self):
+偏移 0x00b772 (   46962):         def encode_tensors(tensors):
+偏移 0x00b797 (   46999):             if isinstance(tensors, Tensor):
+偏移 0x00b7c3 (   47043):                 return {
+偏移 0x00b7dc (   47068):                     "__tensor__": True,
+偏移 0x00b804 (   47108):                     "name": tensors.name,
+偏移 0x00b82e (   47150):                     "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x00b887 (   47239):                 }
+偏移 0x00b899 (   47257):             if isinstance(tensors, dict):
+偏移 0x00b8c3 (   47299):                 return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x00b90d (   47373):             if isinstance(tensors, tuple):
+偏移 0x00b938 (   47416):                 return {
+偏移 0x00b951 (   47441):                     "__type__": "tuple",
+偏移 0x00b97a (   47482):                     "items": [encode_tensors(v) for v in tensors],
+偏移 0x00b9bd (   47549):                 }
+偏移 0x00b9cf (   47567):             if isinstance(tensors, list):
+偏移 0x00b9f9 (   47609):                 return [encode_tensors(v) for v in tensors]
+偏移 0x00ba35 (   47669):             return tensors
+偏移 0x00ba51 (   47697):         return {
+偏移 0x00ba62 (   47714):             "name": self.name,
+偏移 0x00ba81 (   47745):             "trainable": self.trainable,
+偏移 0x00baaa (   47786):             "input_layers": encode_tensors(self.inputs),
+偏移 0x00bae3 (   47843):             "output_layers": encode_tensors(self.outputs),
+偏移 0x00bb1e (   47902):         }
+偏移 0x00bb29 (   47913):     @classmethod
+偏移 0x00bb3a (   47930):     def from_config(cls, config):
+偏移 0x00bb5c (   47964):         return functional_from_config(cls, config)
+偏移 0x00bb90 (   48016):     def __call__(self, x):
+偏移 0x00bbab (   48043):         symbolic = isinstance(x, Tensor)
+偏移 0x00bbd5 (   48085):         def clone_structure(tensors):
+偏移 0x00bbfb (   48123):             if isinstance(tensors, Tensor):
+偏移 0x00bc27 (   48167):                 return Tensor(
+偏移 0x00bc46 (   48198):                     name=tensors.name,
+偏移 0x00bc6d (   48237):                     shape=tensors.shape,
+偏移 0x00bc96 (   48278):                     value=None if symbolic else "fake_numeric_output",
+偏移 0x00bcdd (   48349):                     symbolic=symbolic,
+偏移 0x00bd04 (   48388):                 )
+偏移 0x00bd16 (   48406):             if isinstance(tensors, dict):
+偏移 0x00bd40 (   48448):                 return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x00bd8b (   48523):             if isinstance(tensors, tuple):
+偏移 0x00bdb6 (   48566):                 return tuple([clone_structure(v) for v in tensors])
+偏移 0x00bdfa (   48634):             if isinstance(tensors, list):
+偏移 0x00be24 (   48676):                 return [clone_structure(v) for v in tensors]
+偏移 0x00be61 (   48737):             return tensors
+偏移 0x00be7d (   48765):         return clone_structure(self.outputs)
+偏移 0x00beab (   48811): def functional_from_config(cls, config, custom_objects=None):
+偏移 0x00bee9 (   48873):     name = config.get("name")
+偏移 0x00bf07 (   48903):     trainable = config.get("trainable")
+偏移 0x00bf30 (   48944):     def get_tensor(tensor_config):
+偏移 0x00bf53 (   48979):         return Tensor(
+偏移 0x00bf6a (   49002):             name=tensor_config["name"],
+偏移 0x00bf92 (   49042):             shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x00bff3 (   49139):             symbolic=True,
+偏移 0x00c00e (   49166):         )
+偏移 0x00c019 (   49177):     def map_tensors(tensors):
+偏移 0x00c037 (   49207):         if isinstance(tensors, dict):
+偏移 0x00c05d (   49245):             if tensors.get("__tensor__") is True:
+偏移 0x00c08f (   49295):                 return get_tensor(tensors)
+偏移 0x00c0ba (   49338):             if tensors.get("__type__") == "tuple":
+偏移 0x00c0ed (   49389):                 return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x00c136 (   49462):             return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x00c179 (   49529):         if isinstance(tensors, list):
+偏移 0x00c19f (   49567):             return [map_tensors(v) for v in tensors]
+偏移 0x00c1d4 (   49620):         return tensors
+偏移 0x00c1ec (   49644):     input_tensors = map_tensors(config["input_layers"])
+偏移 0x00c224 (   49700):     output_tensors = map_tensors(config["output_layers"])
+偏移 0x00c25f (   49759):     if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x00c2a3 (   49827):         input_tensors = input_tensors[0]
+偏移 0x00c2cc (   49868):     if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x00c312 (   49938):         output_tensors = output_tensors[0]
+偏移 0x00c33e (   49982):     return cls(
+偏移 0x00c34e (   49998):         inputs=input_tensors,
+偏移 0x00c36c (   50028):         outputs=output_tensors,
+偏移 0x00c38c (   50060):         name=name,
+偏移 0x00c39f (   50079):         trainable=trainable,
+偏移 0x00c3bc (   50108):     )
+偏移 0x00c3c3 (   50115): def build_model(out_type):
+偏移 0x00c3de (   50142):     inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x00c41d (   50205):     output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x00c461 (   50273):     output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x00c4a6 (   50342):     if out_type == "dict":
+偏移 0x00c4c1 (   50369):         outputs = {"a": output_a, "b": output_b}
+偏移 0x00c4f2 (   50418):     elif out_type == "tuple":
+偏移 0x00c510 (   50448):         outputs = (output_a, output_b)
+偏移 0x00c537 (   50487):     else:
+偏移 0x00c541 (   50497):         outputs = [output_a, output_b]
+偏移 0x00c569 (   50537):     return Functional(inputs, outputs)
+偏移 0x00c591 (   50577): def run_single_test(out_type):
+偏移 0x00c5b0 (   50608):     model = build_model(out_type)
+偏移 0x00c5d2 (   50642):     config = model.get_config()
+偏移 0x00c5f2 (   50674):     model_restored = Functional.from_config(config)
+偏移 0x00c627 (   50727):     eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x00c65c (   50780):     eager_out = model_restored(eager_input)
+偏移 0x00c689 (   50825):     symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x00c6d4 (   50900):     symbolic_out = model_restored(symbolic_input)
+偏移 0x00c707 (   50951):     return {
+偏移 0x00c714 (   50964):         "case": out_type,
+偏移 0x00c72e (   50990):         "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x00c774 (   51060):         "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x00c7bc (   51132):         "eager_output_type": type(eager_out).__name__,
+偏移 0x00c7f3 (   51187):         "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x00c830 (   51248):         "pass": (
+偏移 0x00c842 (   51266):             type(model_restored.outputs).__name__ == out_type
+偏移 0x00c880 (   51328):             and type(eager_out).__name__ == out_type
+偏移 0x00c8b5 (   51381):             and type(symbolic_out).__name__ == out_type
+偏移 0x00c8ed (   51437):         ),
+偏移 0x00c8f8 (   51448):     }
+偏移 0x00c8ff (   51455): def correct_function(test_input):
+偏移 0x00c921 (   51489):     if isinstance(test_input, str):
+偏移 0x00c945 (   51525):         test_input = test_input.strip()
+偏移 0x00c96d (   51565):         try:
+偏移 0x00c97a (   51578):             parsed = json.loads(test_input)
+偏移 0x00c9a6 (   51622):             test_input = parsed
+偏移 0x00c9c6 (   51654):         except Exception:
+偏移 0x00c9e0 (   51680):             pass
+偏移 0x00c9f2 (   51698):     if test_input == "all":
+偏移 0x00ca0e (   51726):         return {
+偏移 0x00ca1f (   51743):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00ca63 (   51811):             "results": [
+偏移 0x00ca7c (   51836):                 run_single_test("list"),
+偏移 0x00caa5 (   51877):                 run_single_test("tuple"),
+偏移 0x00cacf (   51919):                 run_single_test("dict"),
+偏移 0x00caf8 (   51960):             ],
+偏移 0x00cb07 (   51975):         }
+偏移 0x00cb12 (   51986):     if test_input in ("list", "tuple", "dict"):
+偏移 0x00cb42 (   52034):         return {
+偏移 0x00cb53 (   52051):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00cb97 (   52119):             "result": run_single_test(test_input),
+偏移 0x00cbca (   52170):         }
+偏移 0x00cbd5 (   52181):     return {
+偏移 0x00cbe2 (   52194):         "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00cc22 (   52258):         "usage": "请输入 list / tuple / dict / all 进行调试",
+偏移 0x00cc3d (   52285):  list / tuple / dict / all 
+偏移 0x00cc67 (   52327):     }
+偏移 0x00cc6e (   52334): if __name__ == "__main__":
+偏移 0x00cc89 (   52361):     test_input = input()
+偏移 0x00cca2 (   52386):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x00ccf9 (   52473): import json
+偏移 0x00cd06 (   52486): class Tensor:
+偏移 0x00cd14 (   52500):     def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x00cd5a (   52570):         self.name = name
+偏移 0x00cd73 (   52595):         self.shape = shape
+偏移 0x00cd8e (   52622):         self.value = value
+偏移 0x00cda9 (   52649):         self.symbolic = symbolic
+偏移 0x00cdcb (   52683):     def __repr__(self):
+偏移 0x00cde3 (   52707):         return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x00ce3d (   52797): class Functional:
+偏移 0x00ce4f (   52815):     def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x00ce9b (   52891):         self.inputs = inputs
+偏移 0x00ceb8 (   52920):         self.outputs = outputs
+偏移 0x00ced7 (   52951):         self.name = name
+偏移 0x00cef0 (   52976):         self.trainable = trainable
+偏移 0x00cf14 (   53012):     def get_config(self):
+偏移 0x00cf2e (   53038):         def encode_tensors(tensors):
+偏移 0x00cf53 (   53075):             if isinstance(tensors, Tensor):
+偏移 0x00cf7f (   53119):                 return {
+偏移 0x00cf98 (   53144):                     "__tensor__": True,
+偏移 0x00cfc0 (   53184):                     "name": tensors.name,
+偏移 0x00cfea (   53226):                     "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x00d043 (   53315):                 }
+偏移 0x00d055 (   53333):             if isinstance(tensors, dict):
+偏移 0x00d07f (   53375):                 return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x00d0c9 (   53449):             if isinstance(tensors, tuple):
+偏移 0x00d0f4 (   53492):                 return {
+偏移 0x00d10d (   53517):                     "__type__": "tuple",
+偏移 0x00d136 (   53558):                     "items": [encode_tensors(v) for v in tensors],
+偏移 0x00d179 (   53625):                 }
+偏移 0x00d18b (   53643):             if isinstance(tensors, list):
+偏移 0x00d1b5 (   53685):                 return [encode_tensors(v) for v in tensors]
+偏移 0x00d1f1 (   53745):             return tensors
+偏移 0x00d20d (   53773):         return {
+偏移 0x00d21e (   53790):             "name": self.name,
+偏移 0x00d23d (   53821):             "trainable": self.trainable,
+偏移 0x00d266 (   53862):             "input_layers": encode_tensors(self.inputs),
+偏移 0x00d29f (   53919):             "output_layers": encode_tensors(self.outputs),
+偏移 0x00d2da (   53978):         }
+偏移 0x00d2e5 (   53989):     @classmethod
+偏移 0x00d2f6 (   54006):     def from_config(cls, config):
+偏移 0x00d318 (   54040):         def get_tensor(tensor_config):
+偏移 0x00d33f (   54079):             return Tensor(
+偏移 0x00d35a (   54106):                 name=tensor_config["name"],
+偏移 0x00d386 (   54150):                 shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x00d3eb (   54251):                 symbolic=True,
+偏移 0x00d40a (   54282):             )
+偏移 0x00d419 (   54297):         def map_tensors(tensors):
+偏移 0x00d43b (   54331):             if isinstance(tensors, dict):
+偏移 0x00d465 (   54373):                 if tensors.get("__tensor__") is True:
+偏移 0x00d49b (   54427):                     return get_tensor(tensors)
+偏移 0x00d4ca (   54474):                 if tensors.get("__type__") == "tuple":
+偏移 0x00d501 (   54529):                     return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x00d54e (   54606):                 return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x00d595 (   54677):             if isinstance(tensors, list):
+偏移 0x00d5bf (   54719):                 return [map_tensors(v) for v in tensors]
+偏移 0x00d5f8 (   54776):             return tensors
+偏移 0x00d614 (   54804):         input_tensors = map_tensors(config["input_layers"])
+偏移 0x00d650 (   54864):         output_tensors = map_tensors(config["output_layers"])
+偏移 0x00d68f (   54927):         if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x00d6d7 (   54999):             input_tensors = input_tensors[0]
+偏移 0x00d704 (   55044):         if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x00d74e (   55118):             output_tensors = output_tensors[0]
+偏移 0x00d77e (   55166):         return cls(
+偏移 0x00d792 (   55186):             inputs=input_tensors,
+偏移 0x00d7b4 (   55220):             outputs=output_tensors,
+偏移 0x00d7d8 (   55256):             name=config["name"],
+偏移 0x00d7f9 (   55289):             trainable=config["trainable"],
+偏移 0x00d824 (   55332):         )
+偏移 0x00d82f (   55343):     def __call__(self, x):
+偏移 0x00d84a (   55370):         symbolic = isinstance(x, Tensor)
+偏移 0x00d874 (   55412):         def clone_structure(tensors):
+偏移 0x00d89a (   55450):             if isinstance(tensors, Tensor):
+偏移 0x00d8c6 (   55494):                 return Tensor(
+偏移 0x00d8e5 (   55525):                     name=tensors.name,
+偏移 0x00d90c (   55564):                     shape=tensors.shape,
+偏移 0x00d935 (   55605):                     value=None if symbolic else "fake_numeric_output",
+偏移 0x00d97c (   55676):                     symbolic=symbolic,
+偏移 0x00d9a3 (   55715):                 )
+偏移 0x00d9b5 (   55733):             if isinstance(tensors, dict):
+偏移 0x00d9df (   55775):                 return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x00da2a (   55850):             if isinstance(tensors, tuple):
+偏移 0x00da55 (   55893):                 return tuple([clone_structure(v) for v in tensors])
+偏移 0x00da99 (   55961):             if isinstance(tensors, list):
+偏移 0x00dac3 (   56003):                 return [clone_structure(v) for v in tensors]
+偏移 0x00db00 (   56064):             return tensors
+偏移 0x00db1c (   56092):         return clone_structure(self.outputs)
+偏移 0x00db4a (   56138): def build_model(out_type):
+偏移 0x00db65 (   56165):     inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x00dba4 (   56228):     output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x00dbe8 (   56296):     output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x00dc2d (   56365):     if out_type == "dict":
+偏移 0x00dc48 (   56392):         outputs = {"a": output_a, "b": output_b}
+偏移 0x00dc79 (   56441):     elif out_type == "tuple":
+偏移 0x00dc97 (   56471):         outputs = (output_a, output_b)
+偏移 0x00dcbe (   56510):     else:
+偏移 0x00dcc8 (   56520):         outputs = [output_a, output_b]
+偏移 0x00dcf0 (   56560):     return Functional(inputs, outputs)
+偏移 0x00dd18 (   56600): def run_single_test(out_type):
+偏移 0x00dd37 (   56631):     model = build_model(out_type)
+偏移 0x00dd59 (   56665):     config = model.get_config()
+偏移 0x00dd79 (   56697):     model_restored = Functional.from_config(config)
+偏移 0x00ddae (   56750):     eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x00dde3 (   56803):     eager_out = model_restored(eager_input)
+偏移 0x00de10 (   56848):     symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x00de5b (   56923):     symbolic_out = model_restored(symbolic_input)
+偏移 0x00de8e (   56974):     return {
+偏移 0x00de9b (   56987):         "case": out_type,
+偏移 0x00deb5 (   57013):         "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x00defb (   57083):         "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x00df43 (   57155):         "eager_output_type": type(eager_out).__name__,
+偏移 0x00df7a (   57210):         "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x00dfb7 (   57271):         "pass": (
+偏移 0x00dfc9 (   57289):             type(model_restored.outputs).__name__.lower() == out_type
+偏移 0x00e00f (   57359):             and type(eager_out).__name__.lower() == out_type
+偏移 0x00e04c (   57420):             and type(symbolic_out).__name__.lower() == out_type
+偏移 0x00e08c (   57484):         ),
+偏移 0x00e097 (   57495):     }
+偏移 0x00e09e (   57502): def main():
+偏移 0x00e0aa (   57514):     test_input = input().strip()
+偏移 0x00e0cb (   57547):     
+偏移 0x00e0d0 (   57552):     if test_input == "all":
+偏移 0x00e0ec (   57580):         results = {
+偏移 0x00e100 (   57600):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00e144 (   57668):             "results": [
+偏移 0x00e15d (   57693):                 run_single_test("list"),
+偏移 0x00e186 (   57734):                 run_single_test("tuple"),
+偏移 0x00e1b0 (   57776):                 run_single_test("dict"),
+偏移 0x00e1d9 (   57817):             ],
+偏移 0x00e1e8 (   57832):         }
+偏移 0x00e1f2 (   57842):         print(json.dumps(results, indent=2))
+偏移 0x00e21f (   57887):     elif test_input in ("list", "tuple", "dict"):
+偏移 0x00e251 (   57937):         result = {
+偏移 0x00e264 (   57956):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00e2a8 (   58024):             "result": run_single_test(test_input),
+偏移 0x00e2db (   58075):         }
+偏移 0x00e2e5 (   58085):         print(json.dumps(result, indent=2))
+偏移 0x00e311 (   58129):     else:
+偏移 0x00e31b (   58139):         print(json.dumps({
+偏移 0x00e336 (   58166):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00e37a (   58234):             "usage": "Please enter list / tuple / dict / all for testing",
+偏移 0x00e3c5 (   58309):         }, indent=2))
+偏移 0x00e3dc (   58332): if __name__ == "__main__":
+偏移 0x00e3f7 (   58359):     main()
+偏移 0x00e41b (   58395): import json
+偏移 0x00e428 (   58408): class Tensor:
+偏移 0x00e436 (   58422):     def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x00e47c (   58492):         self.name = name
+偏移 0x00e495 (   58517):         self.shape = shape
+偏移 0x00e4b0 (   58544):         self.value = value
+偏移 0x00e4cb (   58571):         self.symbolic = symbolic
+偏移 0x00e4ed (   58605):     def __repr__(self):
+偏移 0x00e505 (   58629):         return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x00e55f (   58719): class Functional:
+偏移 0x00e571 (   58737):     def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x00e5bd (   58813):         self.inputs = inputs
+偏移 0x00e5da (   58842):         self.outputs = outputs
+偏移 0x00e5f9 (   58873):         self.name = name
+偏移 0x00e612 (   58898):         self.trainable = trainable
+偏移 0x00e636 (   58934):     def get_config(self):
+偏移 0x00e650 (   58960):         def encode_tensors(tensors):
+偏移 0x00e675 (   58997):             if isinstance(tensors, Tensor):
+偏移 0x00e6a1 (   59041):                 return {
+偏移 0x00e6ba (   59066):                     "__tensor__": True,
+偏移 0x00e6e2 (   59106):                     "name": tensors.name,
+偏移 0x00e70c (   59148):                     "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x00e765 (   59237):                 }
+偏移 0x00e777 (   59255):             if isinstance(tensors, dict):
+偏移 0x00e7a1 (   59297):                 return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x00e7eb (   59371):             if isinstance(tensors, tuple):
+偏移 0x00e816 (   59414):                 return {
+偏移 0x00e82f (   59439):                     "__type__": "tuple",
+偏移 0x00e858 (   59480):                     "items": [encode_tensors(v) for v in tensors],
+偏移 0x00e89b (   59547):                 }
+偏移 0x00e8ad (   59565):             if isinstance(tensors, list):
+偏移 0x00e8d7 (   59607):                 return [encode_tensors(v) for v in tensors]
+偏移 0x00e913 (   59667):             return tensors
+偏移 0x00e92f (   59695):         return {
+偏移 0x00e940 (   59712):             "name": self.name,
+偏移 0x00e95f (   59743):             "trainable": self.trainable,
+偏移 0x00e988 (   59784):             "input_layers": encode_tensors(self.inputs),
+偏移 0x00e9c1 (   59841):             "output_layers": encode_tensors(self.outputs),
+偏移 0x00e9fc (   59900):         }
+偏移 0x00ea07 (   59911):     @classmethod
+偏移 0x00ea18 (   59928):     def from_config(cls, config):
+偏移 0x00ea3a (   59962):         return functional_from_config(cls, config)
+偏移 0x00ea6e (   60014):     def __call__(self, x):
+偏移 0x00ea89 (   60041):         symbolic = isinstance(x, Tensor)
+偏移 0x00eab3 (   60083):         def clone_structure(tensors):
+偏移 0x00ead9 (   60121):             if isinstance(tensors, Tensor):
+偏移 0x00eb05 (   60165):                 return Tensor(
+偏移 0x00eb24 (   60196):                     name=tensors.name,
+偏移 0x00eb4b (   60235):                     shape=tensors.shape,
+偏移 0x00eb74 (   60276):                     value=None if symbolic else "fake_numeric_output",
+偏移 0x00ebbb (   60347):                     symbolic=symbolic,
+偏移 0x00ebe2 (   60386):                 )
+偏移 0x00ebf4 (   60404):             if isinstance(tensors, dict):
+偏移 0x00ec1e (   60446):                 return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x00ec69 (   60521):             if isinstance(tensors, tuple):
+偏移 0x00ec94 (   60564):                 return tuple([clone_structure(v) for v in tensors])
+偏移 0x00ecd8 (   60632):             if isinstance(tensors, list):
+偏移 0x00ed02 (   60674):                 return [clone_structure(v) for v in tensors]
+偏移 0x00ed3f (   60735):             return tensors
+偏移 0x00ed5b (   60763):         return clone_structure(self.outputs)
+偏移 0x00ed89 (   60809): def functional_from_config(cls, config, custom_objects=None):
+偏移 0x00edc7 (   60871):     name = config.get("name")
+偏移 0x00ede5 (   60901):     trainable = config.get("trainable")
+偏移 0x00ee0e (   60942):     def get_tensor(tensor_config):
+偏移 0x00ee31 (   60977):         return Tensor(
+偏移 0x00ee48 (   61000):             name=tensor_config["name"],
+偏移 0x00ee70 (   61040):             shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x00eed1 (   61137):             symbolic=True,
+偏移 0x00eeec (   61164):         )
+偏移 0x00eef7 (   61175):     def map_tensors(tensors):
+偏移 0x00ef15 (   61205):         if isinstance(tensors, dict):
+偏移 0x00ef3b (   61243):             if tensors.get("__tensor__") is True:
+偏移 0x00ef6d (   61293):                 return get_tensor(tensors)
+偏移 0x00ef98 (   61336):             if tensors.get("__type__") == "tuple":
+偏移 0x00efcb (   61387):                 return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x00f014 (   61460):             return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x00f057 (   61527):         if isinstance(tensors, list):
+偏移 0x00f07d (   61565):             return [map_tensors(v) for v in tensors]
+偏移 0x00f0b2 (   61618):         return tensors
+偏移 0x00f0ca (   61642):     input_tensors = map_tensors(config["input_layers"])
+偏移 0x00f102 (   61698):     output_tensors = map_tensors(config["output_layers"])
+偏移 0x00f13d (   61757):     if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x00f181 (   61825):         input_tensors = input_tensors[0]
+偏移 0x00f1aa (   61866):     if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x00f1f0 (   61936):         output_tensors = output_tensors[0]
+偏移 0x00f21c (   61980):     return cls(
+偏移 0x00f22c (   61996):         inputs=input_tensors,
+偏移 0x00f24a (   62026):         outputs=output_tensors,
+偏移 0x00f26a (   62058):         name=name,
+偏移 0x00f27d (   62077):         trainable=trainable,
+偏移 0x00f29a (   62106):     )
+偏移 0x00f2a1 (   62113): def build_model(out_type):
+偏移 0x00f2bc (   62140):     inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x00f2fb (   62203):     output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x00f33f (   62271):     output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x00f384 (   62340):     if out_type == "dict":
+偏移 0x00f39f (   62367):         outputs = {"a": output_a, "b": output_b}
+偏移 0x00f3d0 (   62416):     elif out_type == "tuple":
+偏移 0x00f3ee (   62446):         outputs = (output_a, output_b)
+偏移 0x00f415 (   62485):     else:
+偏移 0x00f41f (   62495):         outputs = [output_a, output_b]
+偏移 0x00f447 (   62535):     return Functional(inputs, outputs)
+偏移 0x00f46f (   62575): def run_single_test(out_type):
+偏移 0x00f48e (   62606):     model = build_model(out_type)
+偏移 0x00f4b0 (   62640):     config = model.get_config()
+偏移 0x00f4d0 (   62672):     model_restored = Functional.from_config(config)
+偏移 0x00f505 (   62725):     eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x00f53a (   62778):     eager_out = model_restored(eager_input)
+偏移 0x00f567 (   62823):     symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x00f5b2 (   62898):     symbolic_out = model_restored(symbolic_input)
+偏移 0x00f5e5 (   62949):     return {
+偏移 0x00f5f2 (   62962):         "case": out_type,
+偏移 0x00f60c (   62988):         "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x00f652 (   63058):         "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x00f69a (   63130):         "eager_output_type": type(eager_out).__name__,
+偏移 0x00f6d1 (   63185):         "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x00f70e (   63246):         "pass": (
+偏移 0x00f720 (   63264):             type(model_restored.outputs).__name__ == out_type
+偏移 0x00f75e (   63326):             and type(eager_out).__name__ == out_type
+偏移 0x00f793 (   63379):             and type(symbolic_out).__name__ == out_type
+偏移 0x00f7cb (   63435):         ),
+偏移 0x00f7d6 (   63446):     }
+偏移 0x00f7dd (   63453): def correct_function(test_input):
+偏移 0x00f7ff (   63487):     if isinstance(test_input, str):
+偏移 0x00f823 (   63523):         test_input = test_input.strip()
+偏移 0x00f84b (   63563):         try:
+偏移 0x00f858 (   63576):             parsed = json.loads(test_input)
+偏移 0x00f884 (   63620):             test_input = parsed
+偏移 0x00f8a4 (   63652):         except Exception:
+偏移 0x00f8be (   63678):             pass
+偏移 0x00f8d0 (   63696):     if test_input == "all":
+偏移 0x00f8ec (   63724):         return {
+偏移 0x00f8fd (   63741):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00f941 (   63809):             "results": [
+偏移 0x00f95a (   63834):                 run_single_test("list"),
+偏移 0x00f983 (   63875):                 run_single_test("tuple"),
+偏移 0x00f9ad (   63917):                 run_single_test("dict"),
+偏移 0x00f9d6 (   63958):             ],
+偏移 0x00f9e5 (   63973):         }
+偏移 0x00f9f0 (   63984):     if test_input in ("list", "tuple", "dict"):
+偏移 0x00fa20 (   64032):         return {
+偏移 0x00fa31 (   64049):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00fa75 (   64117):             "result": run_single_test(test_input),
+偏移 0x00faa8 (   64168):         }
+偏移 0x00fab3 (   64179):     return {
+偏移 0x00fac0 (   64192):         "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x00fb00 (   64256):         "usage": "请输入 list / tuple / dict / all 进行调试",
+偏移 0x00fb1b (   64283):  list / tuple / dict / all 
+偏移 0x00fb45 (   64325):     }
+偏移 0x00fb4c (   64332): if __name__ == "__main__":
+偏移 0x00fb67 (   64359):     test_input = input()
+偏移 0x00fb80 (   64384):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x00fbd7 (   64471): import json
+偏移 0x00fbe4 (   64484): class Tensor:
+偏移 0x00fbf2 (   64498):     def __init__(self, name, shape=None, value=None, symbolic=False):
+偏移 0x00fc38 (   64568):         self.name = name
+偏移 0x00fc51 (   64593):         self.shape = shape
+偏移 0x00fc6c (   64620):         self.value = value
+偏移 0x00fc87 (   64647):         self.symbolic = symbolic
+偏移 0x00fca9 (   64681):     def __repr__(self):
+偏移 0x00fcc1 (   64705):         return f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+偏移 0x00fd1b (   64795): class Functional:
+偏移 0x00fd2d (   64813):     def __init__(self, inputs, outputs, name="functional", trainable=True):
+偏移 0x00fd79 (   64889):         self.inputs = inputs
+偏移 0x00fd96 (   64918):         self.outputs = outputs
+偏移 0x00fdb5 (   64949):         self.name = name
+偏移 0x00fdce (   64974):         self.trainable = trainable
+偏移 0x00fdf2 (   65010):     def get_config(self):
+偏移 0x00fe0c (   65036):         def encode_tensors(tensors):
+偏移 0x00fe31 (   65073):             if isinstance(tensors, Tensor):
+偏移 0x00fe5d (   65117):                 return {
+偏移 0x00fe76 (   65142):                     "__tensor__": True,
+偏移 0x00fe9e (   65182):                     "name": tensors.name,
+偏移 0x00fec8 (   65224):                     "shape": list(tensors.shape) if tensors.shape is not None else None,
+偏移 0x00ff21 (   65313):                 }
+偏移 0x00ff33 (   65331):             if isinstance(tensors, dict):
+偏移 0x00ff5d (   65373):                 return {k: encode_tensors(v) for k, v in tensors.items()}
+偏移 0x00ffa7 (   65447):             if isinstance(tensors, tuple):
+偏移 0x00ffd2 (   65490):                 return {
+偏移 0x00ffeb (   65515):                     "__type__": "tuple",
+偏移 0x010014 (   65556):                     "items": [encode_tensors(v) for v in tensors],
+偏移 0x010057 (   65623):                 }
+偏移 0x010069 (   65641):             if isinstance(tensors, list):
+偏移 0x010093 (   65683):                 return [encode_tensors(v) for v in tensors]
+偏移 0x0100cf (   65743):             return tensors
+偏移 0x0100eb (   65771):         return {
+偏移 0x0100fc (   65788):             "name": self.name,
+偏移 0x01011b (   65819):             "trainable": self.trainable,
+偏移 0x010144 (   65860):             "input_layers": encode_tensors(self.inputs),
+偏移 0x01017d (   65917):             "output_layers": encode_tensors(self.outputs),
+偏移 0x0101b8 (   65976):         }
+偏移 0x0101c3 (   65987):     @classmethod
+偏移 0x0101d4 (   66004):     def from_config(cls, config):
+偏移 0x0101f6 (   66038):         return functional_from_config(cls, config)
+偏移 0x01022a (   66090):     def __call__(self, x):
+偏移 0x010245 (   66117):         symbolic = isinstance(x, Tensor)
+偏移 0x01026f (   66159):         def clone_structure(tensors):
+偏移 0x010295 (   66197):             if isinstance(tensors, Tensor):
+偏移 0x0102c1 (   66241):                 return Tensor(
+偏移 0x0102e0 (   66272):                     name=tensors.name,
+偏移 0x010307 (   66311):                     shape=tensors.shape,
+偏移 0x010330 (   66352):                     value=None if symbolic else "fake_numeric_output",
+偏移 0x010377 (   66423):                     symbolic=symbolic,
+偏移 0x01039e (   66462):                 )
+偏移 0x0103b0 (   66480):             if isinstance(tensors, dict):
+偏移 0x0103da (   66522):                 return {k: clone_structure(v) for k, v in tensors.items()}
+偏移 0x010425 (   66597):             if isinstance(tensors, tuple):
+偏移 0x010450 (   66640):                 return tuple([clone_structure(v) for v in tensors])
+偏移 0x010494 (   66708):             if isinstance(tensors, list):
+偏移 0x0104be (   66750):                 return [clone_structure(v) for v in tensors]
+偏移 0x0104fb (   66811):             return tensors
+偏移 0x010517 (   66839):         return clone_structure(self.outputs)
+偏移 0x010545 (   66885): def functional_from_config(cls, config, custom_objects=None):
+偏移 0x010583 (   66947):     name = config.get("name")
+偏移 0x0105a1 (   66977):     trainable = config.get("trainable")
+偏移 0x0105ca (   67018):     def get_tensor(tensor_config):
+偏移 0x0105ed (   67053):         return Tensor(
+偏移 0x010604 (   67076):             name=tensor_config["name"],
+偏移 0x01062c (   67116):             shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+偏移 0x01068d (   67213):             symbolic=True,
+偏移 0x0106a8 (   67240):         )
+偏移 0x0106b3 (   67251):     def map_tensors(tensors):
+偏移 0x0106d1 (   67281):         if isinstance(tensors, dict):
+偏移 0x0106f7 (   67319):             if tensors.get("__tensor__") is True:
+偏移 0x010729 (   67369):                 return get_tensor(tensors)
+偏移 0x010754 (   67412):             if tensors.get("__type__") == "tuple":
+偏移 0x010787 (   67463):                 return tuple([map_tensors(v) for v in tensors["items"]])
+偏移 0x0107d0 (   67536):             return {k: map_tensors(v) for k, v in tensors.items()}
+偏移 0x010813 (   67603):         if isinstance(tensors, list):
+偏移 0x010839 (   67641):             return [map_tensors(v) for v in tensors]
+偏移 0x01086e (   67694):         return tensors
+偏移 0x010886 (   67718):     input_tensors = map_tensors(config["input_layers"])
+偏移 0x0108be (   67774):     output_tensors = map_tensors(config["output_layers"])
+偏移 0x0108f9 (   67833):     if isinstance(input_tensors, list) and len(input_tensors) == 1:
+偏移 0x01093d (   67901):         input_tensors = input_tensors[0]
+偏移 0x010966 (   67942):     if isinstance(output_tensors, list) and len(output_tensors) == 1:
+偏移 0x0109ac (   68012):         output_tensors = output_tensors[0]
+偏移 0x0109d8 (   68056):     return cls(
+偏移 0x0109e8 (   68072):         inputs=input_tensors,
+偏移 0x010a06 (   68102):         outputs=output_tensors,
+偏移 0x010a26 (   68134):         name=name,
+偏移 0x010a39 (   68153):         trainable=trainable,
+偏移 0x010a56 (   68182):     )
+偏移 0x010a5d (   68189): def build_model(out_type):
+偏移 0x010a78 (   68216):     inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+偏移 0x010ab7 (   68279):     output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+偏移 0x010afb (   68347):     output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+偏移 0x010b40 (   68416):     if out_type == "dict":
+偏移 0x010b5b (   68443):         outputs = {"a": output_a, "b": output_b}
+偏移 0x010b8c (   68492):     elif out_type == "tuple":
+偏移 0x010baa (   68522):         outputs = (output_a, output_b)
+偏移 0x010bd1 (   68561):     else:
+偏移 0x010bdb (   68571):         outputs = [output_a, output_b]
+偏移 0x010c03 (   68611):     return Functional(inputs, outputs)
+偏移 0x010c2b (   68651): def run_single_test(out_type):
+偏移 0x010c4a (   68682):     model = build_model(out_type)
+偏移 0x010c6c (   68716):     config = model.get_config()
+偏移 0x010c8c (   68748):     model_restored = Functional.from_config(config)
+偏移 0x010cc1 (   68801):     eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+偏移 0x010cf6 (   68854):     eager_out = model_restored(eager_input)
+偏移 0x010d23 (   68899):     symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+偏移 0x010d6e (   68974):     symbolic_out = model_restored(symbolic_input)
+偏移 0x010da1 (   69025):     return {
+偏移 0x010dae (   69038):         "case": out_type,
+偏移 0x010dc8 (   69064):         "config_output_type": type(config["output_layers"]).__name__,
+偏移 0x010e0e (   69134):         "restored_outputs_type": type(model_restored.outputs).__name__,
+偏移 0x010e56 (   69206):         "eager_output_type": type(eager_out).__name__,
+偏移 0x010e8d (   69261):         "symbolic_output_type": type(symbolic_out).__name__,
+偏移 0x010eca (   69322):         "pass": (
+偏移 0x010edc (   69340):             type(model_restored.outputs).__name__ == out_type
+偏移 0x010f1a (   69402):             and type(eager_out).__name__ == out_type
+偏移 0x010f4f (   69455):             and type(symbolic_out).__name__ == out_type
+偏移 0x010f87 (   69511):         ),
+偏移 0x010f92 (   69522):     }
+偏移 0x010f99 (   69529): def correct_function(test_input):
+偏移 0x010fbb (   69563):     if isinstance(test_input, str):
+偏移 0x010fdf (   69599):         test_input = test_input.strip()
+偏移 0x011007 (   69639):         try:
+偏移 0x011014 (   69652):             parsed = json.loads(test_input)
+偏移 0x011040 (   69696):             test_input = parsed
+偏移 0x011060 (   69728):         except Exception:
+偏移 0x01107a (   69754):             pass
+偏移 0x01108c (   69772):     if test_input == "all":
+偏移 0x0110a8 (   69800):         return {
+偏移 0x0110b9 (   69817):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x0110fd (   69885):             "results": [
+偏移 0x011116 (   69910):                 run_single_test("list"),
+偏移 0x01113f (   69951):                 run_single_test("tuple"),
+偏移 0x011169 (   69993):                 run_single_test("dict"),
+偏移 0x011192 (   70034):             ],
+偏移 0x0111a1 (   70049):         }
+偏移 0x0111ac (   70060):     if test_input in ("list", "tuple", "dict"):
+偏移 0x0111dc (   70108):         return {
+偏移 0x0111ed (   70125):             "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x011231 (   70193):             "result": run_single_test(test_input),
+偏移 0x011264 (   70244):         }
+偏移 0x01126f (   70255):     return {
+偏移 0x01127c (   70268):         "manual_test_inputs": ["list", "tuple", "dict", "all"],
+偏移 0x0112bc (   70332):         "usage": "请输入 list / tuple / dict / all 进行调试",
+偏移 0x0112d7 (   70359):  list / tuple / dict / all 
+偏移 0x011301 (   70401):     }
+偏移 0x011308 (   70408): if __name__ == "__main__":
+偏移 0x011323 (   70435):     test_input = input()
+偏移 0x01133c (   70460):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x011387 (   70535): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 13 个字符串
+  长度   5: 30 个字符串
+  长度   6: 1 个字符串
+  长度   7: 3 个字符串
+  长度   8: 2 个字符串
+  长度   9: 57 个字符串
+  长度  10: 13 个字符串
+  长度  11: 14 个字符串
+  长度  12: 28 个字符串
+  长度  13: 19 个字符串
+  长度  14: 12 个字符串
+  长度  15: 11 个字符串
+  长度  16: 49 个字符串
+  长度  17: 51 个字符串
+  长度  18: 12 个字符串
+  长度  19: 5 个字符串
+  长度  20: 3 个字符串
+  长度  21: 8 个字符串
+  长度  22: 21 个字符串
+  长度  23: 11 个字符串
+  长度  24: 59 个字符串
+  长度  25: 29 个字符串
+  长度  26: 98 个字符串
+  长度  27: 21 个字符串
+  长度  28: 25 个字符串
+  长度  29: 37 个字符串
+  长度  30: 55 个字符串
+  长度  31: 27 个字符串
+  长度  32: 17 个字符串
+  长度  33: 38 个字符串
+  长度  34: 23 个字符串
+  长度  35: 13 个字符串
+  长度  36: 12 个字符串
+  长度  37: 29 个字符串
+  长度  38: 56 个字符串
+  长度  39: 37 个字符串
+  长度  40: 73 个字符串
+  长度  41: 70 个字符串
+  长度  42: 44 个字符串
+  长度  43: 46 个字符串
+  长度  44: 19 个字符串
+  长度  45: 6 个字符串
+  长度  46: 9 个字符串
+  长度  47: 12 个字符串
+  长度  48: 11 个字符串
+  长度  49: 20 个字符串
+  长度  50: 28 个字符串
+  长度  51: 10 个字符串
+  长度  52: 28 个字符串
+  长度  53: 5 个字符串
+  长度  54: 23 个字符串
+  长度  55: 18 个字符串
+  长度  56: 16 个字符串
+  长度  57: 10 个字符串
+  长度  58: 11 个字符串
+  长度  59: 15 个字符串
+  长度  60: 24 个字符串
+  长度  61: 27 个字符串
+  长度  62: 11 个字符串
+  长度  63: 13 个字符串
+  长度  64: 2 个字符串
+  长度  65: 3 个字符串
+  长度  66: 19 个字符串
+  长度  67: 62 个字符串
+  长度  68: 1 个字符串
+  长度  69: 32 个字符串
+  长度  70: 16 个字符串
+  长度  71: 17 个字符串
+  长度  72: 8 个字符串
+  长度  73: 15 个字符串
+  长度  74: 22 个字符串
+  长度  75: 12 个字符串
+  长度  76: 3 个字符串
+  长度  77: 1 个字符串
+  长度  78: 2 个字符串
+  长度  79: 1 个字符串
+  长度  81: 1 个字符串
+  长度  82: 1 个字符串
+  长度  87: 1 个字符串
+  长度  88: 20 个字符串
+  长度  89: 1 个字符串
+  长度  92: 1 个字符串
+  长度  94: 1 个字符串
+  长度  96: 8 个字符串
+  长度 100: 3 个字符串
+  长度 126: 1 个字符串
+  长度 132: 1 个字符串
+  长度 137: 1 个字符串
+  长度 247: 1 个字符串
+
+最长字符串 (长度 247):
+  偏移: 0x00015f
+  内容: The original problem was: if the original model's outputs were lists, tuples, or dictionaries, the output type of the restored model after `Functional.from_config(model.get_config())` might no longer ...
+
+包含关键词的字符串:
+
+  关键词 'main' (15 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 5 个
+
+  关键词 'func' (91 个):
+    difftrust.core.function
+    Function
+    keras/src/models/functional.py
+    Background: Fix the issue where multiple output structure types are lost after deserializing (from_config) a Functional model.
+    The original problem was: if the original model's outputs were lists, tuples, or dictionaries, the output type of the restored model after `Functional.from_config(model.get_config())` might no longer retain the original structure type when called.
+    Goal: The deserialized Functional model must retain the original output structure type:
+    Core Fix: In `functional_from_config`, when performing structured mapping on `config["input_layers"]` and `config["output_layers"]`:
+    Test Scenario: Construct a dual-output Functional model:
+    model_restored = Functional.from_config(model.get_config())
+    model = Functional(inputs, outputs) 
+    ... 还有 81 个
+
+  关键词 'code' (68 个):
+    Corresponding test code logic
+                def encode_tensors(tensors):
+                        return {k: encode_tensors(v) for k, v in tensors.items()}
+                            "items": [encode_tensors(v) for v in tensors],
+                        return [encode_tensors(v) for v in tensors]
+                    "input_layers": encode_tensors(self.inputs),
+                    "output_layers": encode_tensors(self.outputs),
+    code
+            def encode_tensors(tensors):
+                    return {k: encode_tensors(v) for k, v in tensors.items()}
+    ... 还有 58 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_091

@@ -1,0 +1,3546 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_048
+文件大小: 68526 字节
+提取的字符串数量: 1671
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+'src/cfnlint/rules/parameters/Default.py
+signature
+None
+description
+Requirements Document:
+Requirement Background
+From PR #3931: Make default value a string
+Core Issue: When validating the default values ​​of CloudFormation Parameters, some constraints (especially AllowedPattern, MinLength, and MaxLength) should treat their default values ​​as strings, not just primitive types.
+of CloudFormation Parameters, some constraints (especially AllowedPattern, MinLength, and MaxLength) should treat their default values 
+as strings, not just primitive types.
+For example:
+Type: String and Default: 112233445566. Although YAML might parse it as a number, semantically, it should be treated as the string "112233445566" for length validation.
+In scenarios like Type: List<String> / CommaDelimitedList, the default value also needs to be correctly split or converted to a string before validation.
+Functional Requirements:
+Perform default value constraint validation for each parameter under Parameters in the CloudFormation template, supporting the following rules:
+AllowedPattern: The default value should match a regular expression.
+MinValue: The default value should be greater than or equal to the minimum value.
+MaxValue: The default value should be less than or equal to the maximum value.
+AllowedValues: The default value should be in the allowed value list.
+MinLength: The default value length should be greater than or equal to the minimum length.
+MaxLength: The default value length should be less than or equal to the maximum length.
+Key Implementation Requirements:
+When validating AllowedPattern, default values ​​should be uniformly converted to strings before matching.
+should be uniformly converted to strings before matching.
+When validating MinLength/MaxLength, default values ​​should be uniformly converted to strings before calculating the length.
+should be uniformly converted to strings before calculating the length.
+For list parameters such as CommaDelimitedList/List<String>/List<Number>/AWS-specific List types:
+If Default exists, each element should be split by a comma and validated individually.
+If any element after splitting does not meet the constraint, an error should be returned.
+If it is a list parameter and errors are found during item-by-item validation, the overall default value compatibility processing logic should still be retained.
+If the regular expression itself is invalid, do not throw an exception or interrupt the validation; simply ignore the regular expression validation.
+Input: The input is a CloudFormation YAML template string.
+Output: The output is a list of validation results.
+If no error occurs, return an empty list []. If an error occurs, return a value like:
+Parameters/MyParam/Default: Default should be allowed by AllowedPattern
+Parameters/MyParam/Default: Default should have a length below or equal to MaxLength
+Test Code Coverage Scenarios
+At least the following template parameters should be covered:
+String + AllowedPattern
+Number + MinValue
+Number + MaxValue
+String + AllowedValues
+String + MinLength
+String + MaxLength
+String type but default value is a number; treat it as a string when validating length.
+CommaDelimitedList Default value split validation
+CommaDelimitedList Default value split validation with spaces
+List<String> When the default value is False, treat it as a string.
+Test Input Example
+The following test template can be used for validation:
+CentralAccountId
+Type: String
+Default: 112233445566
+MinLength: 12
+MaxLength: 12 Should pass because the default value should be treated as the string "112233445566". Processing, length 12
+CDLAllowedPatternWithSpaceInDefault
+Default: one, two
+After splitting, it becomes ["one", "two"] Each item needs to be validated for AllowedPattern and AllowedValues.
+canonical_solution
+def correct_function(test_input):
+    import re
+    try:
+        import yaml
+    except ImportError:
+        return ["Missing dependency: pyyaml"]
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+    def check_allowed_pattern(allowed_value, allowed_pattern, path):
+        message = "Default should be allowed by AllowedPattern"
+        try:
+            if re.match(allowed_pattern, str(allowed_value)) is None:
+                return [rule_match(path, message)]
+        except re.error:
+            return []
+        return []
+    def check_min_value(allowed_value, min_value, path):
+        message = "Default should be equal to or higher than MinValue"
+        if isinstance(allowed_value, int) and isinstance(min_value, int):
+            if allowed_value < min_value:
+                return [rule_match(path, message)]
+        return []
+    def check_max_value(allowed_value, max_value, path):
+        message = "Default should be less than or equal to MaxValue"
+        if isinstance(allowed_value, int) and isinstance(max_value, int):
+            if allowed_value > max_value:
+                return [rule_match(path, message)]
+        return []
+    def check_allowed_values(allowed_value, allowed_values, path):
+        message = "Default should be a value within AllowedValues"
+        if allowed_value not in allowed_values:
+            return [rule_match(path, message)]
+        return []
+    def check_min_length(allowed_value, min_length, path):
+        message = "Default should have a length above or equal to MinLength"
+        value = allowed_value if isinstance(allowed_value, str) else str(allowed_value)
+        if isinstance(min_length, int):
+            if len(value) < min_length:
+                return [rule_match(path, message)]
+        return []
+    def check_max_length(allowed_value, max_length, path):
+        message = "Default should have a length below or equal to MaxLength"
+        value = allowed_value if isinstance(allowed_value, str) else str(allowed_value)
+        if isinstance(max_length, int):
+            if len(value) > max_length:
+                return [rule_match(path, message)]
+        return []
+    def match_default_value(paramname, paramvalue, default_value):
+        matches = []
+        if default_value is not None:
+            path = ["Parameters", paramname, "Default"]
+            allowed_pattern = paramvalue.get("AllowedPattern")
+            if allowed_pattern:
+                matches.extend(
+                    check_allowed_pattern(default_value, allowed_pattern, path)
+                )
+            min_value = paramvalue.get("MinValue")
+            if min_value:
+                matches.extend(check_min_value(default_value, min_value, path))
+            max_value = paramvalue.get("MaxValue")
+            if max_value is not None:
+                matches.extend(check_max_value(default_value, max_value, path))
+            allowed_values = paramvalue.get("AllowedValues")
+            if allowed_values:
+                matches.extend(
+                    check_allowed_values(default_value, allowed_values, path)
+                )
+            min_length = paramvalue.get("MinLength")
+            if min_length is not None:
+                matches.extend(check_min_length(default_value, min_length, path))
+            max_length = paramvalue.get("MaxLength")
+            if max_length is not None:
+                matches.extend(check_max_length(default_value, max_length, path))
+        return matches
+    def is_list(paramvalue):
+        return paramvalue.get("Type") in VALID_PARAMETER_TYPES_LIST
+    try:
+        template = yaml.safe_load(test_input)
+    except Exception as e:
+        return [f"YAML parse error: {e}"]
+    if not isinstance(template, dict):
+        return ["Template must be a YAML mapping"]
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        return ["Parameters section must be a mapping"]
+    matches = []
+    for paramname, paramvalue in parameters.items():
+        if not isinstance(paramvalue, dict):
+            continue
+        param_cdl_matches = []
+        param_matches = []
+        default_value = paramvalue.get("Default")
+        if default_value is not None and is_list(paramvalue):
+            comma_delimited_default_values = [
+                x.strip() for x in str(default_value).split(",")
+            ]
+            for value in comma_delimited_default_values:
+                param_cdl_matches.extend(
+                    match_default_value(paramname, paramvalue, value)
+                )
+        if param_cdl_matches or not is_list(paramvalue):
+            param_matches.extend(
+                match_default_value(paramname, paramvalue, default_value)
+            )
+        if param_matches:
+            matches.extend(param_matches)
+            matches.extend(param_cdl_matches)
+    return matches
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+    # 可手工调试的测试输入示例1（应返回 []）
+    sample_pass = """---
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  myAllowedPattern:
+    Type: String
+    Default: vpc
+    AllowedPattern: "^[a-zA-Z0-9]*$"
+  myMinValue:
+    Type: Number
+    Default: 1
+    MinValue: 1
+  myMaxValue:
+    Type: Number
+    Default: 1
+    MaxValue: 1
+  myAllowedValue:
+    Type: String
+    Default: us-east-1a
+    AllowedValues:
+      - us-east-1a
+      - us-east-1b
+      - us-east-1c
+  myMinLength:
+    Type: String
+    Default: abc
+    MinLength: 3
+  myMaxLength:
+    Type: String
+    Default: abc
+    MaxLength: 3
+  ArtifactoryDbAdmin:
+    AllowedPattern: "[a-z0-9]{6,16}+"
+    ConstraintDescription: Alphanumeric string between 6 and 12 characters.
+    Description: Remote PostGreSQL database's master user account.
+    Type: String
+    Default: abcdef
+  CentralAccountId:
+    Default: 112233445566
+    MaxLength: 12
+    MinLength: 12
+    Type: String
+  CDLAllowedPattern:
+    AllowedPattern: "[a-z]*$"
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: three,four
+  CDLAllowedPatternWithSpaceInDefault:
+    AllowedPattern: "[a-z]*$"
+    AllowedValues:
+      - one
+      - two
+      - three
+      - four
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: one, two
+  CDLAllowedValues:
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: three,four
+    AllowedValues:
+      - one
+      - two
+      - three
+      - four
+  CDLAllowedValuesWithSpaceInDefault:
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: one, two
+    AllowedValues:
+      - one
+      - two
+      - three
+      - four
+  CDLWithoutDefault:
+    Type: CommaDelimitedList
+  StringList:
+    Type: List<String>
+    Default: False
+Resources: {}
+    # 可手工调试的测试输入示例2（应返回若干错误）
+    sample_fail = """---
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  BadPattern:
+    Type: String
+    Default: vpc-1
+    AllowedPattern: "^[a-zA-Z0-9]*$"
+  BadMin:
+    Type: Number
+    Default: 0
+    MinValue: 1
+  BadMax:
+    Type: Number
+    Default: 2
+    MaxValue: 1
+  BadAllowedValue:
+    Type: String
+    Default: us-east-1d
+    AllowedValues:
+      - us-east-1a
+      - us-east-1b
+      - us-east-1c
+  BadMinLength:
+    Type: String
+    Default: ab
+    MinLength: 3
+  BadMaxLength:
+    Type: String
+    Default: abcd
+    MaxLength: 3
+  BadCentralAccountId:
+    Default: 1234
+    MaxLength: 12
+    MinLength: 12
+    Type: String
+Resources: {}
+    # 可手工调试的测试输入示例3（验证“默认值按字符串处理”）
+    sample_string_default = """---
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  CentralAccountId:
+    Default: 112233445566
+    MaxLength: 12
+    MinLength: 12
+    Type: String
+Resources: {}
+    # 使用方式示例：
+    # print(correct_function(sample_pass))
+    # print(correct_function(sample_fail))
+    # print(correct_function(sample_string_default))
+task_id
+Task_048
+test_cases
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  CentralAccountId:
+    Default: 112233445566
+    MaxLength: 12
+    MinLength: 12
+    Type: String
+Resources: {}
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  BadPattern:
+    Type: String
+    Default: vpc-1
+    AllowedPattern: "^[a-zA-Z0-9]*$"
+  BadMin:
+    Type: Number
+    Default: 0
+    MinValue: 1
+  BadMax:
+    Type: Number
+    Default: 2
+    MaxValue: 1
+  BadAllowedValue:
+    Type: String
+    Default: us-east-1d
+    AllowedValues:
+      - us-east-1a
+      - us-east-1b
+      - us-east-1c
+  BadMinLength:
+    Type: String
+    Default: ab
+    MinLength: 3
+  BadMaxLength:
+    Type: String
+    Default: abcd
+    MaxLength: 3
+  BadCentralAccountId:
+    Default: 1234
+    MaxLength: 12
+    MinLength: 12
+    Type: String
+Resources: {}
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  myAllowedPattern:
+    Type: String
+    Default: vpc
+    AllowedPattern: "^[a-zA-Z0-9]*$"
+  myMinValue:
+    Type: Number
+    Default: 1
+    MinValue: 1
+  myMaxValue:
+    Type: Number
+    Default: 1
+    MaxValue: 1
+  myAllowedValue:
+    Type: String
+    Default: us-east-1a
+    AllowedValues:
+      - us-east-1a
+      - us-east-1b
+      - us-east-1c
+  myMinLength:
+    Type: String
+    Default: abc
+    MinLength: 3
+  myMaxLength:
+    Type: String
+    Default: abc
+    MaxLength: 3
+  ArtifactoryDbAdmin:
+    AllowedPattern: "[a-z0-9]{6,16}+"
+    ConstraintDescription: Alphanumeric string between 6 and 12 characters.
+    Description: Remote PostGreSQL database's master user account.
+    Type: String
+    Default: abcdef
+  CentralAccountId:
+    Default: 112233445566
+    MaxLength: 12
+    MinLength: 12
+    Type: String
+  CDLAllowedPattern:
+    AllowedPattern: "[a-z]*$"
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: three,four
+  CDLAllowedPatternWithSpaceInDefault:
+    AllowedPattern: "[a-z]*$"
+    AllowedValues:
+      - one
+      - two
+      - three
+      - four
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: one, two
+  CDLAllowedValues:
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: three,four
+    AllowedValues:
+      - one
+      - two
+      - three
+      - four
+  CDLAllowedValuesWithSpaceInDefault:
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: one, two
+    AllowedValues:
+      - one
+      - two
+      - three
+      - four
+  CDLWithoutDefault:
+    Type: CommaDelimitedList
+  StringList:
+    Type: List<String>
+    Default: False
+Resources: {}
+imports
+constraints
+additional_information
+code
+import re
+import yaml
+def validate_cloudformation_template(template_str):
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+    def check_allowed_pattern(value, pattern, path):
+        try:
+            if not re.match(pattern, str(value)):
+                return [rule_match(path, "Default should be allowed by AllowedPattern")]
+        except re.error:
+            pass
+        return []
+    def check_min_value(value, min_val, path):
+        if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+            if value < min_val:
+                return [rule_match(path, "Default should be equal to or higher than MinValue")]
+        return []
+    def check_max_value(value, max_val, path):
+        if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+            if value > max_val:
+                return [rule_match(path, "Default should be less than or equal to MaxValue")]
+        return []
+    def check_allowed_values(value, allowed, path):
+        if value not in allowed:
+            return [rule_match(path, "Default should be a value within AllowedValues")]
+        return []
+    def check_min_length(value, min_len, path):
+        str_value = str(value)
+        if isinstance(min_len, int) and len(str_value) < min_len:
+            return [rule_match(path, "Default should have a length above or equal to MinLength")]
+        return []
+    def check_max_length(value, max_len, path):
+        str_value = str(value)
+        if isinstance(max_len, int) and len(str_value) > max_len:
+            return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+        return []
+    def validate_parameter(param_name, param_data):
+        errors = []
+        default_value = param_data.get("Default")
+        if default_value is None:
+            return errors
+        param_type = param_data.get("Type", "")
+        is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+        if is_list_type:
+            # Handle list types by splitting and validating each element
+            items = [item.strip() for item in str(default_value).split(",")]
+            for idx, item in enumerate(items):
+                path = ["Parameters", param_name, "Default", f"Item{idx+1}"]
+                if "AllowedPattern" in param_data:
+                    errors.extend(check_allowed_pattern(item, param_data["AllowedPattern"], path))
+                if "AllowedValues" in param_data:
+                    errors.extend(check_allowed_values(item, param_data["AllowedValues"], path))
+                if "MinLength" in param_data:
+                    errors.extend(check_min_length(item, param_data["MinLength"], path))
+                if "MaxLength" in param_data:
+                    errors.extend(check_max_length(item, param_data["MaxLength"], path))
+        else:
+            # Handle non-list types
+            path = ["Parameters", param_name, "Default"]
+            if "AllowedPattern" in param_data:
+                errors.extend(check_allowed_pattern(default_value, param_data["AllowedPattern"], path))
+            if "MinValue" in param_data:
+                errors.extend(check_min_value(default_value, param_data["MinValue"], path))
+            if "MaxValue" in param_data:
+                errors.extend(check_max_value(default_value, param_data["MaxValue"], path))
+            if "AllowedValues" in param_data:
+                errors.extend(check_allowed_values(default_value, param_data["AllowedValues"], path))
+            if "MinLength" in param_data:
+                errors.extend(check_min_length(default_value, param_data["MinLength"], path))
+            if "MaxLength" in param_data:
+                errors.extend(check_max_length(default_value, param_data["MaxLength"], path))
+        return errors
+    try:
+        template = yaml.safe_load(template_str)
+    except yaml.YAMLError as e:
+        return [f"YAML parse error: {str(e)}"]
+    if not isinstance(template, dict):
+        return ["Template must be a YAML mapping"]
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        return ["Parameters section must be a mapping"]
+    all_errors = []
+    for param_name, param_data in parameters.items():
+        if isinstance(param_data, dict):
+            all_errors.extend(validate_parameter(param_name, param_data))
+    return all_errors
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    results = validate_cloudformation_template(input_data)
+    for result in results:
+        print(result)
+import re
+import yaml
+def validate_cloudformation_template(template_str):
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+    def check_allowed_pattern(value, pattern, path):
+        try:
+            if not re.match(pattern, str(value)):
+                return [rule_match(path, "Default should be allowed by AllowedPattern")]
+        except re.error:
+            pass
+        return []
+    def check_min_value(value, min_val, path):
+        if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+            if value < min_val:
+                return [rule_match(path, "Default should be equal to or higher than MinValue")]
+        return []
+    def check_max_value(value, max_val, path):
+        if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+            if value > max_val:
+                return [rule_match(path, "Default should be less than or equal to MaxValue")]
+        return []
+    def check_allowed_values(value, allowed, path):
+        if value not in allowed:
+            return [rule_match(path, "Default should be a value within AllowedValues")]
+        return []
+    def check_min_length(value, min_len, path):
+        str_value = str(value)
+        if isinstance(min_len, int) and len(str_value) < min_len:
+            return [rule_match(path, "Default should have a length above or equal to MinLength")]
+        return []
+    def check_max_length(value, max_len, path):
+        str_value = str(value)
+        if isinstance(max_len, int) and len(str_value) > max_len:
+            return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+        return []
+    def validate_parameter(param_name, param_def):
+        errors = []
+        default_value = param_def.get("Default")
+        if default_value is None:
+            return errors
+        param_type = param_def.get("Type", "")
+        is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+        if is_list_type:
+            items = [item.strip() for item in str(default_value).split(",")]
+            for item in items:
+                path = ["Parameters", param_name, "Default"]
+                errors.extend(validate_value(item, param_def, path))
+        else:
+            path = ["Parameters", param_name, "Default"]
+            errors.extend(validate_value(default_value, param_def, path))
+        return errors
+    def validate_value(value, param_def, path):
+        errors = []
+        
+        if "AllowedPattern" in param_def:
+            errors.extend(check_allowed_pattern(value, param_def["AllowedPattern"], path))
+        
+        if "MinValue" in param_def:
+            errors.extend(check_min_value(value, param_def["MinValue"], path))
+        
+        if "MaxValue" in param_def:
+            errors.extend(check_max_value(value, param_def["MaxValue"], path))
+        
+        if "AllowedValues" in param_def:
+            errors.extend(check_allowed_values(value, param_def["AllowedValues"], path))
+        
+        if "MinLength" in param_def:
+            errors.extend(check_min_length(value, param_def["MinLength"], path))
+        
+        if "MaxLength" in param_def:
+            errors.extend(check_max_length(value, param_def["MaxLength"], path))
+        
+        return errors
+    try:
+        template = yaml.safe_load(template_str)
+    except yaml.YAMLError as e:
+        return [f"YAML parse error: {e}"]
+    if not isinstance(template, dict):
+        return ["Template must be a YAML mapping"]
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        return ["Parameters section must be a mapping"]
+    errors = []
+    for param_name, param_def in parameters.items():
+        if isinstance(param_def, dict):
+            errors.extend(validate_parameter(param_name, param_def))
+    return errors
+if __name__ == "__main__":
+    try:
+        template_input = input()
+        results = validate_cloudformation_template(template_input)
+        for result in results:
+            print(result)
+    except Exception as e:
+        print(f"Error processing template: {e}")
+h!XR
+import re
+import yaml
+def main():
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+    def check_allowed_pattern(value, pattern, path):
+        try:
+            if not re.match(pattern, str(value)):
+                return [rule_match(path, "Default should be allowed by AllowedPattern")]
+        except re.error:
+            pass
+        return []
+    def check_min_value(value, min_val, path):
+        if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+            if value < min_val:
+                return [rule_match(path, "Default should be equal to or higher than MinValue")]
+        return []
+    def check_max_value(value, max_val, path):
+        if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+            if value > max_val:
+                return [rule_match(path, "Default should be less than or equal to MaxValue")]
+        return []
+    def check_allowed_values(value, allowed, path):
+        if value not in allowed:
+            return [rule_match(path, "Default should be a value within AllowedValues")]
+        return []
+    def check_min_length(value, min_len, path):
+        str_value = str(value)
+        if isinstance(min_len, int) and len(str_value) < min_len:
+            return [rule_match(path, "Default should have a length above or equal to MinLength")]
+        return []
+    def check_max_length(value, max_len, path):
+        str_value = str(value)
+        if isinstance(max_len, int) and len(str_value) > max_len:
+            return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+        return []
+    def validate_parameter(param_name, param_def):
+        errors = []
+        default_value = param_def.get("Default")
+        if default_value is None:
+            return errors
+        param_type = param_def.get("Type", "")
+        is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+        if is_list_type:
+            items = [item.strip() for item in str(default_value).split(",")]
+            for item in items:
+                path = ["Parameters", param_name, "Default"]
+                if "AllowedPattern" in param_def:
+                    errors.extend(check_allowed_pattern(item, param_def["AllowedPattern"], path))
+                if "AllowedValues" in param_def:
+                    errors.extend(check_allowed_values(item, param_def["AllowedValues"], path))
+                if "MinLength" in param_def:
+                    errors.extend(check_min_length(item, param_def["MinLength"], path))
+                if "MaxLength" in param_def:
+                    errors.extend(check_max_length(item, param_def["MaxLength"], path))
+        else:
+            path = ["Parameters", param_name, "Default"]
+            if "AllowedPattern" in param_def:
+                errors.extend(check_allowed_pattern(default_value, param_def["AllowedPattern"], path))
+            if "MinValue" in param_def:
+                errors.extend(check_min_value(default_value, param_def["MinValue"], path))
+            if "MaxValue" in param_def:
+                errors.extend(check_max_value(default_value, param_def["MaxValue"], path))
+            if "AllowedValues" in param_def:
+                errors.extend(check_allowed_values(default_value, param_def["AllowedValues"], path))
+            if "MinLength" in param_def:
+                errors.extend(check_min_length(default_value, param_def["MinLength"], path))
+            if "MaxLength" in param_def:
+                errors.extend(check_max_length(default_value, param_def["MaxLength"], path))
+        return errors
+    try:
+        template = yaml.safe_load(input())
+    except yaml.YAMLError as e:
+        print(f"YAML parse error: {e}")
+        return
+    except Exception as e:
+        print(f"Error: {e}")
+        return
+    if not isinstance(template, dict):
+        print("Template must be a YAML mapping")
+        return
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        print("Parameters section must be a mapping")
+        return
+    all_errors = []
+    for param_name, param_def in parameters.items():
+        if isinstance(param_def, dict):
+            all_errors.extend(validate_parameter(param_name, param_def))
+    print(all_errors)
+if __name__ == "__main__":
+    main()
+import re
+import yaml
+def validate_cloudformation_template(template_str):
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+    def check_allowed_pattern(value, pattern, path):
+        try:
+            if not re.match(pattern, str(value)):
+                return [rule_match(path, "Default should be allowed by AllowedPattern")]
+        except re.error:
+            pass
+        return []
+    def check_min_value(value, min_val, path):
+        if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+            if value < min_val:
+                return [rule_match(path, "Default should be equal to or higher than MinValue")]
+        return []
+    def check_max_value(value, max_val, path):
+        if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+            if value > max_val:
+                return [rule_match(path, "Default should be less than or equal to MaxValue")]
+        return []
+    def check_allowed_values(value, allowed, path):
+        if value not in allowed:
+            return [rule_match(path, "Default should be a value within AllowedValues")]
+        return []
+    def check_min_length(value, min_len, path):
+        str_value = str(value)
+        if isinstance(min_len, int) and len(str_value) < min_len:
+            return [rule_match(path, "Default should have a length above or equal to MinLength")]
+        return []
+    def check_max_length(value, max_len, path):
+        str_value = str(value)
+        if isinstance(max_len, int) and len(str_value) > max_len:
+            return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+        return []
+    def validate_parameter(param_name, param_def):
+        errors = []
+        default_value = param_def.get("Default")
+        if default_value is None:
+            return errors
+        param_type = param_def.get("Type", "")
+        is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+        if is_list_type:
+            # Handle list types by splitting and validating each element
+            items = [item.strip() for item in str(default_value).split(",")]
+            for item in items:
+                path = ["Parameters", param_name, "Default"]
+                if "AllowedPattern" in param_def:
+                    errors.extend(check_allowed_pattern(item, param_def["AllowedPattern"], path))
+                if "AllowedValues" in param_def:
+                    errors.extend(check_allowed_values(item, param_def["AllowedValues"], path))
+                if "MinLength" in param_def:
+                    errors.extend(check_min_length(item, param_def["MinLength"], path))
+                if "MaxLength" in param_def:
+                    errors.extend(check_max_length(item, param_def["MaxLength"], path))
+        else:
+            # Handle non-list types
+            path = ["Parameters", param_name, "Default"]
+            if "AllowedPattern" in param_def:
+                errors.extend(check_allowed_pattern(default_value, param_def["AllowedPattern"], path))
+            if "MinValue" in param_def:
+                errors.extend(check_min_value(default_value, param_def["MinValue"], path))
+            if "MaxValue" in param_def:
+                errors.extend(check_max_value(default_value, param_def["MaxValue"], path))
+            if "AllowedValues" in param_def:
+                errors.extend(check_allowed_values(default_value, param_def["AllowedValues"], path))
+            if "MinLength" in param_def:
+                errors.extend(check_min_length(default_value, param_def["MinLength"], path))
+            if "MaxLength" in param_def:
+                errors.extend(check_max_length(default_value, param_def["MaxLength"], path))
+        return errors
+    try:
+        template = yaml.safe_load(template_str)
+    except yaml.YAMLError as e:
+        return [f"YAML parse error: {str(e)}"]
+    if not isinstance(template, dict):
+        return ["Template must be a YAML mapping"]
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        return ["Parameters section must be a mapping"]
+    errors = []
+    for param_name, param_def in parameters.items():
+        if isinstance(param_def, dict):
+            errors.extend(validate_parameter(param_name, param_def))
+    return errors
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    results = validate_cloudformation_template(input_data)
+    for result in results:
+        print(result)
+import re
+import yaml
+def validate_cloudformation_template(template_str):
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+    def check_allowed_pattern(value, pattern, path):
+        try:
+            if not re.match(pattern, str(value)):
+                return [rule_match(path, "Default should be allowed by AllowedPattern")]
+        except re.error:
+            pass
+        return []
+    def check_min_value(value, min_val, path):
+        if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+            if value < min_val:
+                return [rule_match(path, "Default should be equal to or higher than MinValue")]
+        return []
+    def check_max_value(value, max_val, path):
+        if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+            if value > max_val:
+                return [rule_match(path, "Default should be less than or equal to MaxValue")]
+        return []
+    def check_allowed_values(value, allowed_values, path):
+        if value not in allowed_values:
+            return [rule_match(path, "Default should be a value within AllowedValues")]
+        return []
+    def check_min_length(value, min_len, path):
+        str_value = str(value)
+        if isinstance(min_len, int) and len(str_value) < min_len:
+            return [rule_match(path, "Default should have a length above or equal to MinLength")]
+        return []
+    def check_max_length(value, max_len, path):
+        str_value = str(value)
+        if isinstance(max_len, int) and len(str_value) > max_len:
+            return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+        return []
+    def validate_parameter(param_name, param_def):
+        errors = []
+        default_value = param_def.get("Default")
+        if default_value is None:
+            return errors
+        param_type = param_def.get("Type", "")
+        is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+        if is_list_type:
+            # Handle list types by splitting and validating each element
+            items = [item.strip() for item in str(default_value).split(",")]
+            for item in items:
+                path = ["Parameters", param_name, "Default"]
+                if "AllowedPattern" in param_def:
+                    errors.extend(check_allowed_pattern(item, param_def["AllowedPattern"], path))
+                if "AllowedValues" in param_def:
+                    errors.extend(check_allowed_values(item, param_def["AllowedValues"], path))
+                if "MinLength" in param_def:
+                    errors.extend(check_min_length(item, param_def["MinLength"], path))
+                if "MaxLength" in param_def:
+                    errors.extend(check_max_length(item, param_def["MaxLength"], path))
+        else:
+            # Handle non-list types
+            path = ["Parameters", param_name, "Default"]
+            if "AllowedPattern" in param_def:
+                errors.extend(check_allowed_pattern(default_value, param_def["AllowedPattern"], path))
+            if "MinValue" in param_def:
+                errors.extend(check_min_value(default_value, param_def["MinValue"], path))
+            if "MaxValue" in param_def:
+                errors.extend(check_max_value(default_value, param_def["MaxValue"], path))
+            if "AllowedValues" in param_def:
+                errors.extend(check_allowed_values(default_value, param_def["AllowedValues"], path))
+            if "MinLength" in param_def:
+                errors.extend(check_min_length(default_value, param_def["MinLength"], path))
+            if "MaxLength" in param_def:
+                errors.extend(check_max_length(default_value, param_def["MaxLength"], path))
+        return errors
+    try:
+        template = yaml.safe_load(template_str)
+    except yaml.YAMLError as e:
+        return [f"YAML parse error: {str(e)}"]
+    if not isinstance(template, dict):
+        return ["Template must be a YAML mapping"]
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        return ["Parameters section must be a mapping"]
+    errors = []
+    for param_name, param_def in parameters.items():
+        if isinstance(param_def, dict):
+            errors.extend(validate_parameter(param_name, param_def))
+    return errors
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    results = validate_cloudformation_template(input_data)
+    for result in results:
+        print(result)
+import re
+import sys
+import yaml
+def validate_cloudformation_template(template_str):
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+    def check_allowed_pattern(value, pattern, path):
+        try:
+            if not re.match(pattern, str(value)):
+                return [rule_match(path, "Default should be allowed by AllowedPattern")]
+        except re.error:
+            pass
+        return []
+    def check_min_value(value, min_val, path):
+        if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+            if value < min_val:
+                return [rule_match(path, "Default should be equal to or higher than MinValue")]
+        return []
+    def check_max_value(value, max_val, path):
+        if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+            if value > max_val:
+                return [rule_match(path, "Default should be less than or equal to MaxValue")]
+        return []
+    def check_allowed_values(value, allowed_values, path):
+        if value not in allowed_values:
+            return [rule_match(path, "Default should be a value within AllowedValues")]
+        return []
+    def check_min_length(value, min_len, path):
+        str_value = str(value)
+        if isinstance(min_len, int) and len(str_value) < min_len:
+            return [rule_match(path, "Default should have a length above or equal to MinLength")]
+        return []
+    def check_max_length(value, max_len, path):
+        str_value = str(value)
+        if isinstance(max_len, int) and len(str_value) > max_len:
+            return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+        return []
+    def validate_parameter(param_name, param_def):
+        errors = []
+        default_value = param_def.get("Default")
+        if default_value is None:
+            return errors
+        param_type = param_def.get("Type", "")
+        is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+        if is_list_type:
+            # Handle list types by splitting and validating each element
+            items = [item.strip() for item in str(default_value).split(",")]
+            for idx, item in enumerate(items):
+                item_path = ["Parameters", param_name, "Default", f"Item{idx+1}"]
+                errors.extend(validate_value(item, param_def, item_path))
+        else:
+            # Handle non-list types
+            path = ["Parameters", param_name, "Default"]
+            errors.extend(validate_value(default_value, param_def, path))
+        return errors
+    def validate_value(value, param_def, path):
+        errors = []
+        
+        if "AllowedPattern" in param_def:
+            errors.extend(check_allowed_pattern(value, param_def["AllowedPattern"], path))
+        
+        if "MinValue" in param_def:
+            errors.extend(check_min_value(value, param_def["MinValue"], path))
+        
+        if "MaxValue" in param_def:
+            errors.extend(check_max_value(value, param_def["MaxValue"], path))
+        
+        if "AllowedValues" in param_def:
+            errors.extend(check_allowed_values(value, param_def["AllowedValues"], path))
+        
+        if "MinLength" in param_def:
+            errors.extend(check_min_length(value, param_def["MinLength"], path))
+        
+        if "MaxLength" in param_def:
+            errors.extend(check_max_length(value, param_def["MaxLength"], path))
+        
+        return errors
+    try:
+        template = yaml.safe_load(template_str)
+    except yaml.YAMLError as e:
+        return [f"YAML parse error: {e}"]
+    if not isinstance(template, dict):
+        return ["Template must be a YAML mapping"]
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        return ["Parameters section must be a mapping"]
+    all_errors = []
+    for param_name, param_def in parameters.items():
+        if isinstance(param_def, dict):
+            all_errors.extend(validate_parameter(param_name, param_def))
+    return all_errors
+if __name__ == "__main__":
+    input_data = sys.stdin.read()
+    results = validate_cloudformation_template(input_data)
+    for result in results:
+        print(result)
+import re
+import yaml
+def validate_cloudformation_parameters():
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+    def check_allowed_pattern(value, pattern, path):
+        try:
+            if not re.match(pattern, str(value)):
+                return [rule_match(path, "Default should be allowed by AllowedPattern")]
+        except re.error:
+            pass
+        return []
+    def check_min_value(value, min_val, path):
+        if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+            if value < min_val:
+                return [rule_match(path, "Default should be equal to or higher than MinValue")]
+        return []
+    def check_max_value(value, max_val, path):
+        if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+            if value > max_val:
+                return [rule_match(path, "Default should be less than or equal to MaxValue")]
+        return []
+    def check_allowed_values(value, allowed, path):
+        if value not in allowed:
+            return [rule_match(path, "Default should be a value within AllowedValues")]
+        return []
+    def check_min_length(value, min_len, path):
+        str_value = str(value)
+        if isinstance(min_len, int) and len(str_value) < min_len:
+            return [rule_match(path, "Default should have a length above or equal to MinLength")]
+        return []
+    def check_max_length(value, max_len, path):
+        str_value = str(value)
+        if isinstance(max_len, int) and len(str_value) > max_len:
+            return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+        return []
+    def validate_parameter(param_name, param_def):
+        errors = []
+        default_value = param_def.get("Default")
+        if default_value is None:
+            return errors
+        param_type = param_def.get("Type", "")
+        is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+        def validate_single_value(value, path):
+            local_errors = []
+            
+            if "AllowedPattern" in param_def:
+                local_errors.extend(check_allowed_pattern(value, param_def["AllowedPattern"], path))
+            
+            if "MinValue" in param_def:
+                local_errors.extend(check_min_value(value, param_def["MinValue"], path))
+            
+            if "MaxValue" in param_def:
+                local_errors.extend(check_max_value(value, param_def["MaxValue"], path))
+            
+            if "AllowedValues" in param_def:
+                local_errors.extend(check_allowed_values(value, param_def["AllowedValues"], path))
+            
+            if "MinLength" in param_def:
+                local_errors.extend(check_min_length(value, param_def["MinLength"], path))
+            
+            if "MaxLength" in param_def:
+                local_errors.extend(check_max_length(value, param_def["MaxLength"], path))
+            
+            return local_errors
+        base_path = ["Parameters", param_name, "Default"]
+        
+        if is_list_type:
+            if isinstance(default_value, str):
+                items = [item.strip() for item in default_value.split(",")]
+                for idx, item in enumerate(items):
+                    item_path = base_path + [f"Item{idx}"]
+                    errors.extend(validate_single_value(item, item_path))
+            else:
+                errors.extend(validate_single_value(default_value, base_path))
+        else:
+            errors.extend(validate_single_value(default_value, base_path))
+        return errors
+    try:
+        template = yaml.safe_load(input())
+    except yaml.YAMLError as e:
+        return [f"YAML parse error: {e}"]
+    if not isinstance(template, dict):
+        return ["Template must be a YAML mapping"]
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        return ["Parameters section must be a mapping"]
+    all_errors = []
+    for param_name, param_def in parameters.items():
+        if isinstance(param_def, dict):
+            all_errors.extend(validate_parameter(param_name, param_def))
+    return all_errors
+if __name__ == "__main__":
+    errors = validate_cloudformation_parameters()
+    print(errors)
+import re
+import yaml
+def validate_cloudformation_parameters():
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+    def check_allowed_pattern(value, pattern, path):
+        try:
+            if not re.match(pattern, str(value)):
+                return [rule_match(path, "Default should be allowed by AllowedPattern")]
+        except re.error:
+            pass
+        return []
+    def check_min_value(value, min_val, path):
+        if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+            if value < min_val:
+                return [rule_match(path, "Default should be equal to or higher than MinValue")]
+        return []
+    def check_max_value(value, max_val, path):
+        if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+            if value > max_val:
+                return [rule_match(path, "Default should be less than or equal to MaxValue")]
+        return []
+    def check_allowed_values(value, allowed_values, path):
+        if value not in allowed_values:
+            return [rule_match(path, "Default should be a value within AllowedValues")]
+        return []
+    def check_min_length(value, min_len, path):
+        str_value = str(value)
+        if isinstance(min_len, int) and len(str_value) < min_len:
+            return [rule_match(path, "Default should have a length above or equal to MinLength")]
+        return []
+    def check_max_length(value, max_len, path):
+        str_value = str(value)
+        if isinstance(max_len, int) and len(str_value) > max_len:
+            return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+        return []
+    def validate_parameter(param_name, param_def):
+        errors = []
+        default_value = param_def.get("Default")
+        if default_value is None:
+            return errors
+        param_type = param_def.get("Type", "")
+        is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+        if is_list_type:
+            # Handle list types by splitting and validating each item
+            items = [item.strip() for item in str(default_value).split(",")]
+            for item in items:
+                path = ["Parameters", param_name, "Default"]
+                if "AllowedPattern" in param_def:
+                    errors.extend(check_allowed_pattern(item, param_def["AllowedPattern"], path))
+                if "AllowedValues" in param_def:
+                    errors.extend(check_allowed_values(item, param_def["AllowedValues"], path))
+                if "MinLength" in param_def:
+                    errors.extend(check_min_length(item, param_def["MinLength"], path))
+                if "MaxLength" in param_def:
+                    errors.extend(check_max_length(item, param_def["MaxLength"], path))
+        else:
+            # Handle non-list types
+            path = ["Parameters", param_name, "Default"]
+            if "AllowedPattern" in param_def:
+                errors.extend(check_allowed_pattern(default_value, param_def["AllowedPattern"], path))
+            if "MinValue" in param_def:
+                errors.extend(check_min_value(default_value, param_def["MinValue"], path))
+            if "MaxValue" in param_def:
+                errors.extend(check_max_value(default_value, param_def["MaxValue"], path))
+            if "AllowedValues" in param_def:
+                errors.extend(check_allowed_values(default_value, param_def["AllowedValues"], path))
+            if "MinLength" in param_def:
+                errors.extend(check_min_length(default_value, param_def["MinLength"], path))
+            if "MaxLength" in param_def:
+                errors.extend(check_max_length(default_value, param_def["MaxLength"], path))
+        return errors
+    try:
+        # Read input from stdin
+        yaml_input = input()
+        
+        # Parse the YAML
+        template = yaml.safe_load(yaml_input)
+        if not isinstance(template, dict):
+            return ["Invalid CloudFormation template: not a dictionary"]
+            
+        parameters = template.get("Parameters", {})
+        if not isinstance(parameters, dict):
+            return ["Invalid Parameters section: not a dictionary"]
+        errors = []
+        for param_name, param_def in parameters.items():
+            if isinstance(param_def, dict):
+                errors.extend(validate_parameter(param_name, param_def))
+        return errors
+    except yaml.YAMLError as e:
+        return [f"YAML parsing error: {str(e)}"]
+    except Exception as e:
+        return [f"Unexpected error: {str(e)}"]
+if __name__ == "__main__":
+    results = validate_cloudformation_parameters()
+    for result in results:
+        print(result)
+h!Xk
+import re
+import sys
+try:
+    import yaml
+except ImportError:
+    print("Missing dependency: pyyaml")
+    sys.exit(1)
+VALID_PARAMETER_TYPES_LIST = {
+    "CommaDelimitedList",
+    "List<Number>",
+    "List<String>",
+    "AWS::EC2::AvailabilityZone::Name",
+    "AWS::EC2::Image::Id",
+    "AWS::EC2::Instance::Id",
+    "AWS::EC2::KeyPair::KeyName",
+    "AWS::EC2::SecurityGroup::GroupName",
+    "AWS::EC2::SecurityGroup::Id",
+    "AWS::EC2::Subnet::Id",
+    "AWS::EC2::Volume::Id",
+    "AWS::EC2::VPC::Id",
+    "AWS::Route53::HostedZone::Id",
+    "List<AWS::EC2::AvailabilityZone::Name>",
+    "List<AWS::EC2::Image::Id>",
+    "List<AWS::EC2::Instance::Id>",
+    "List<AWS::EC2::SecurityGroup::GroupName>",
+    "List<AWS::EC2::SecurityGroup::Id>",
+    "List<AWS::EC2::Subnet::Id>",
+    "List<AWS::EC2::Volume::Id>",
+    "List<AWS::EC2::VPC::Id>",
+    "List<AWS::Route53::HostedZone::Id>",
+def rule_match(path, message):
+    return f"{'/'.join(path)}: {message}"
+def check_allowed_pattern(value, pattern, path):
+    try:
+        if re.fullmatch(pattern, str(value)) is None:
+            return [rule_match(path, "Default should be allowed by AllowedPattern")]
+    except re.error:
+        pass
+    return []
+def check_min_value(value, min_val, path):
+    if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+        if value < min_val:
+            return [rule_match(path, "Default should be equal to or higher than MinValue")]
+    return []
+def check_max_value(value, max_val, path):
+    if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+        if value > max_val:
+            return [rule_match(path, "Default should be less than or equal to MaxValue")]
+    return []
+def check_allowed_values(value, allowed, path):
+    if value not in allowed:
+        return [rule_match(path, "Default should be a value within AllowedValues")]
+    return []
+def check_min_length(value, min_len, path):
+    str_value = str(value)
+    if isinstance(min_len, int) and len(str_value) < min_len:
+        return [rule_match(path, "Default should have a length above or equal to MinLength")]
+    return []
+def check_max_length(value, max_len, path):
+    str_value = str(value)
+    if isinstance(max_len, int) and len(str_value) > max_len:
+        return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+    return []
+def validate_parameter(param_name, param_def):
+    errors = []
+    default_value = param_def.get("Default")
+    if default_value is None:
+        return errors
+    
+    param_type = param_def.get("Type", "")
+    is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+    
+    path = ["Parameters", param_name, "Default"]
+    
+    if is_list_type:
+        items = [item.strip() for item in str(default_value).split(",")]
+        for item in items:
+            errors.extend(validate_value(item, param_def, path))
+    else:
+        errors.extend(validate_value(default_value, param_def, path))
+    
+    return errors
+def validate_value(value, param_def, path):
+    errors = []
+    
+    if "AllowedPattern" in param_def:
+        errors.extend(check_allowed_pattern(value, param_def["AllowedPattern"], path))
+    
+    if "MinValue" in param_def:
+        errors.extend(check_min_value(value, param_def["MinValue"], path))
+    
+    if "MaxValue" in param_def:
+        errors.extend(check_max_value(value, param_def["MaxValue"], path))
+    
+    if "AllowedValues" in param_def:
+        errors.extend(check_allowed_values(value, param_def["AllowedValues"], path))
+    
+    if "MinLength" in param_def:
+        errors.extend(check_min_length(value, param_def["MinLength"], path))
+    
+    if "MaxLength" in param_def:
+        errors.extend(check_max_length(value, param_def["MaxLength"], path))
+    
+    return errors
+def main():
+    try:
+        template = yaml.safe_load(sys.stdin)
+    except yaml.YAMLError as e:
+        print(f"YAML parse error: {e}")
+        return
+    
+    if not isinstance(template, dict):
+        print("Template must be a YAML mapping")
+        return
+    
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        print("Parameters section must be a mapping")
+        return
+    
+    errors = []
+    for param_name, param_def in parameters.items():
+        if isinstance(param_def, dict):
+            errors.extend(validate_parameter(param_name, param_def))
+    
+    print(errors)
+if __name__ == "__main__":
+    main()
+import re
+import yaml
+def validate_cloudformation_template(template_str):
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+    def check_allowed_pattern(value, pattern, path):
+        try:
+            if not re.match(pattern, str(value)):
+                return [rule_match(path, "Default should be allowed by AllowedPattern")]
+        except re.error:
+            pass
+        return []
+    def check_min_value(value, min_val, path):
+        if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+            if value < min_val:
+                return [rule_match(path, "Default should be equal to or higher than MinValue")]
+        return []
+    def check_max_value(value, max_val, path):
+        if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+            if value > max_val:
+                return [rule_match(path, "Default should be less than or equal to MaxValue")]
+        return []
+    def check_allowed_values(value, allowed_values, path):
+        if value not in allowed_values:
+            return [rule_match(path, "Default should be a value within AllowedValues")]
+        return []
+    def check_min_length(value, min_len, path):
+        str_value = str(value)
+        if isinstance(min_len, int) and len(str_value) < min_len:
+            return [rule_match(path, "Default should have a length above or equal to MinLength")]
+        return []
+    def check_max_length(value, max_len, path):
+        str_value = str(value)
+        if isinstance(max_len, int) and len(str_value) > max_len:
+            return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+        return []
+    def validate_parameter(param_name, param_def):
+        errors = []
+        default_value = param_def.get("Default")
+        
+        if default_value is None:
+            return errors
+        param_type = param_def.get("Type", "")
+        is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+        if is_list_type:
+            # Handle list types by splitting and validating each element
+            items = [item.strip() for item in str(default_value).split(",")]
+            for idx, item in enumerate(items):
+                item_path = ["Parameters", param_name, "Default", f"Item{idx+1}"]
+                
+                if "AllowedPattern" in param_def:
+                    errors.extend(check_allowed_pattern(item, param_def["AllowedPattern"], item_path))
+                
+                if "AllowedValues" in param_def:
+                    errors.extend(check_allowed_values(item, param_def["AllowedValues"], item_path))
+                
+                if "MinLength" in param_def:
+                    errors.extend(check_min_length(item, param_def["MinLength"], item_path))
+                
+                if "MaxLength" in param_def:
+                    errors.extend(check_max_length(item, param_def["MaxLength"], item_path))
+        else:
+            # Handle non-list types
+            path = ["Parameters", param_name, "Default"]
+            
+            if "AllowedPattern" in param_def:
+                errors.extend(check_allowed_pattern(default_value, param_def["AllowedPattern"], path))
+            
+            if "MinValue" in param_def:
+                errors.extend(check_min_value(default_value, param_def["MinValue"], path))
+            
+            if "MaxValue" in param_def:
+                errors.extend(check_max_value(default_value, param_def["MaxValue"], path))
+            
+            if "AllowedValues" in param_def:
+                errors.extend(check_allowed_values(default_value, param_def["AllowedValues"], path))
+            
+            if "MinLength" in param_def:
+                errors.extend(check_min_length(default_value, param_def["MinLength"], path))
+            
+            if "MaxLength" in param_def:
+                errors.extend(check_max_length(default_value, param_def["MaxLength"], path))
+        return errors
+    try:
+        template = yaml.safe_load(template_str)
+    except yaml.YAMLError as e:
+        return [f"YAML parse error: {str(e)}"]
+    if not isinstance(template, dict):
+        return ["Template must be a YAML mapping"]
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        return ["Parameters section must be a mapping"]
+    all_errors = []
+    for param_name, param_def in parameters.items():
+        if isinstance(param_def, dict):
+            all_errors.extend(validate_parameter(param_name, param_def))
+    return all_errors
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    results = validate_cloudformation_template(input_data)
+    for result in results:
+        print(result)
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): 'src/cfnlint/rules/parameters/Default.py
+偏移 0x0000ac (     172): signature
+偏移 0x0000b8 (     184): None
+偏移 0x0000bf (     191): description
+偏移 0x0000d0 (     208): Requirements Document:
+偏移 0x0000e8 (     232): Requirement Background
+偏移 0x0000ff (     255): From PR #3931: Make default value a string
+偏移 0x00012a (     298): Core Issue: When validating the default values ​​of CloudFormation Parameters, some constraints (especially AllowedPattern, MinLength, and MaxLength) should treat their default values ​​as strings, not just primitive types.
+偏移 0x00015f (     351): of CloudFormation Parameters, some constraints (especially AllowedPattern, MinLength, and MaxLength) should treat their default values 
+偏移 0x0001ec (     492): as strings, not just primitive types.
+偏移 0x000213 (     531): For example:
+偏移 0x000220 (     544): Type: String and Default: 112233445566. Although YAML might parse it as a number, semantically, it should be treated as the string "112233445566" for length validation.
+偏移 0x0002ca (     714): In scenarios like Type: List<String> / CommaDelimitedList, the default value also needs to be correctly split or converted to a string before validation.
+偏移 0x000365 (     869): Functional Requirements:
+偏移 0x00037f (     895): Perform default value constraint validation for each parameter under Parameters in the CloudFormation template, supporting the following rules:
+偏移 0x000410 (    1040): AllowedPattern: The default value should match a regular expression.
+偏移 0x000456 (    1110): MinValue: The default value should be greater than or equal to the minimum value.
+偏移 0x0004a9 (    1193): MaxValue: The default value should be less than or equal to the maximum value.
+偏移 0x0004f9 (    1273): AllowedValues: The default value should be in the allowed value list.
+偏移 0x000540 (    1344): MinLength: The default value length should be greater than or equal to the minimum length.
+偏移 0x00059c (    1436): MaxLength: The default value length should be less than or equal to the maximum length.
+偏移 0x0005f5 (    1525): Key Implementation Requirements:
+偏移 0x000617 (    1559): When validating AllowedPattern, default values ​​should be uniformly converted to strings before matching.
+偏移 0x00064c (    1612): should be uniformly converted to strings before matching.
+偏移 0x000687 (    1671): When validating MinLength/MaxLength, default values ​​should be uniformly converted to strings before calculating the length.
+偏移 0x0006c1 (    1729): should be uniformly converted to strings before calculating the length.
+偏移 0x00070a (    1802): For list parameters such as CommaDelimitedList/List<String>/List<Number>/AWS-specific List types:
+偏移 0x00076d (    1901): If Default exists, each element should be split by a comma and validated individually.
+偏移 0x0007c5 (    1989): If any element after splitting does not meet the constraint, an error should be returned.
+偏移 0x000820 (    2080): If it is a list parameter and errors are found during item-by-item validation, the overall default value compatibility processing logic should still be retained.
+偏移 0x0008c3 (    2243): If the regular expression itself is invalid, do not throw an exception or interrupt the validation; simply ignore the regular expression validation.
+偏移 0x000959 (    2393): Input: The input is a CloudFormation YAML template string.
+偏移 0x000995 (    2453): Output: The output is a list of validation results.
+偏移 0x0009ca (    2506): If no error occurs, return an empty list []. If an error occurs, return a value like:
+偏移 0x000a20 (    2592): Parameters/MyParam/Default: Default should be allowed by AllowedPattern
+偏移 0x000a68 (    2664): Parameters/MyParam/Default: Default should have a length below or equal to MaxLength
+偏移 0x000abd (    2749): Test Code Coverage Scenarios
+偏移 0x000ada (    2778): At least the following template parameters should be covered:
+偏移 0x000b18 (    2840): String + AllowedPattern
+偏移 0x000b30 (    2864): Number + MinValue
+偏移 0x000b42 (    2882): Number + MaxValue
+偏移 0x000b54 (    2900): String + AllowedValues
+偏移 0x000b6b (    2923): String + MinLength
+偏移 0x000b7e (    2942): String + MaxLength
+偏移 0x000b91 (    2961): String type but default value is a number; treat it as a string when validating length.
+偏移 0x000be9 (    3049): CommaDelimitedList Default value split validation
+偏移 0x000c1b (    3099): CommaDelimitedList Default value split validation with spaces
+偏移 0x000c59 (    3161): List<String> When the default value is False, treat it as a string.
+偏移 0x000c9d (    3229): Test Input Example
+偏移 0x000cb0 (    3248): The following test template can be used for validation:
+偏移 0x000ce8 (    3304): CentralAccountId
+偏移 0x000cf9 (    3321): Type: String
+偏移 0x000d06 (    3334): Default: 112233445566
+偏移 0x000d1c (    3356): MinLength: 12
+偏移 0x000d2a (    3370): MaxLength: 12 Should pass because the default value should be treated as the string "112233445566". Processing, length 12
+偏移 0x000da4 (    3492): CDLAllowedPatternWithSpaceInDefault
+偏移 0x000dc8 (    3528): Default: one, two
+偏移 0x000dda (    3546): After splitting, it becomes ["one", "two"] Each item needs to be validated for AllowedPattern and AllowedValues.
+偏移 0x000e4d (    3661): canonical_solution
+偏移 0x000e65 (    3685): def correct_function(test_input):
+偏移 0x000e87 (    3719):     import re
+偏移 0x000e96 (    3734):     try:
+偏移 0x000e9f (    3743):         import yaml
+偏移 0x000eb3 (    3763):     except ImportError:
+偏移 0x000ecb (    3787):         return ["Missing dependency: pyyaml"]
+偏移 0x000efa (    3834):     VALID_PARAMETER_TYPES_LIST = {
+偏移 0x000f1d (    3869):         "CommaDelimitedList",
+偏移 0x000f3b (    3899):         "List<Number>",
+偏移 0x000f53 (    3923):         "List<String>",
+偏移 0x000f6b (    3947):         "AWS::EC2::AvailabilityZone::Name",
+偏移 0x000f97 (    3991):         "AWS::EC2::Image::Id",
+偏移 0x000fb6 (    4022):         "AWS::EC2::Instance::Id",
+偏移 0x000fd8 (    4056):         "AWS::EC2::KeyPair::KeyName",
+偏移 0x000ffe (    4094):         "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x00102c (    4140):         "AWS::EC2::SecurityGroup::Id",
+偏移 0x001053 (    4179):         "AWS::EC2::Subnet::Id",
+偏移 0x001073 (    4211):         "AWS::EC2::Volume::Id",
+偏移 0x001093 (    4243):         "AWS::EC2::VPC::Id",
+偏移 0x0010b0 (    4272):         "AWS::Route53::HostedZone::Id",
+偏移 0x0010d8 (    4312):         "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x00110a (    4362):         "List<AWS::EC2::Image::Id>",
+偏移 0x00112f (    4399):         "List<AWS::EC2::Instance::Id>",
+偏移 0x001157 (    4439):         "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x00118b (    4491):         "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x0011b8 (    4536):         "List<AWS::EC2::Subnet::Id>",
+偏移 0x0011de (    4574):         "List<AWS::EC2::Volume::Id>",
+偏移 0x001204 (    4612):         "List<AWS::EC2::VPC::Id>",
+偏移 0x001227 (    4647):         "List<AWS::Route53::HostedZone::Id>",
+偏移 0x001255 (    4693):     }
+偏移 0x00125c (    4700):     def rule_match(path, message):
+偏移 0x00127f (    4735):         return f"{'/'.join(path)}: {message}"
+偏移 0x0012ae (    4782):     def check_allowed_pattern(allowed_value, allowed_pattern, path):
+偏移 0x0012f3 (    4851):         message = "Default should be allowed by AllowedPattern"
+偏移 0x001333 (    4915):         try:
+偏移 0x001340 (    4928):             if re.match(allowed_pattern, str(allowed_value)) is None:
+偏移 0x001386 (    4998):                 return [rule_match(path, message)]
+偏移 0x0013b9 (    5049):         except re.error:
+偏移 0x0013d2 (    5074):             return []
+偏移 0x0013e8 (    5096):         return []
+偏移 0x0013fb (    5115):     def check_min_value(allowed_value, min_value, path):
+偏移 0x001434 (    5172):         message = "Default should be equal to or higher than MinValue"
+偏移 0x00147b (    5243):         if isinstance(allowed_value, int) and isinstance(min_value, int):
+偏移 0x0014c5 (    5317):             if allowed_value < min_value:
+偏移 0x0014ef (    5359):                 return [rule_match(path, message)]
+偏移 0x001522 (    5410):         return []
+偏移 0x001535 (    5429):     def check_max_value(allowed_value, max_value, path):
+偏移 0x00156e (    5486):         message = "Default should be less than or equal to MaxValue"
+偏移 0x0015b3 (    5555):         if isinstance(allowed_value, int) and isinstance(max_value, int):
+偏移 0x0015fd (    5629):             if allowed_value > max_value:
+偏移 0x001627 (    5671):                 return [rule_match(path, message)]
+偏移 0x00165a (    5722):         return []
+偏移 0x00166d (    5741):     def check_allowed_values(allowed_value, allowed_values, path):
+偏移 0x0016b0 (    5808):         message = "Default should be a value within AllowedValues"
+偏移 0x0016f3 (    5875):         if allowed_value not in allowed_values:
+偏移 0x001723 (    5923):             return [rule_match(path, message)]
+偏移 0x001752 (    5970):         return []
+偏移 0x001765 (    5989):     def check_min_length(allowed_value, min_length, path):
+偏移 0x0017a0 (    6048):         message = "Default should have a length above or equal to MinLength"
+偏移 0x0017ed (    6125):         value = allowed_value if isinstance(allowed_value, str) else str(allowed_value)
+偏移 0x001845 (    6213):         if isinstance(min_length, int):
+偏移 0x00186d (    6253):             if len(value) < min_length:
+偏移 0x001895 (    6293):                 return [rule_match(path, message)]
+偏移 0x0018c8 (    6344):         return []
+偏移 0x0018db (    6363):     def check_max_length(allowed_value, max_length, path):
+偏移 0x001916 (    6422):         message = "Default should have a length below or equal to MaxLength"
+偏移 0x001963 (    6499):         value = allowed_value if isinstance(allowed_value, str) else str(allowed_value)
+偏移 0x0019bb (    6587):         if isinstance(max_length, int):
+偏移 0x0019e3 (    6627):             if len(value) > max_length:
+偏移 0x001a0b (    6667):                 return [rule_match(path, message)]
+偏移 0x001a3e (    6718):         return []
+偏移 0x001a51 (    6737):     def match_default_value(paramname, paramvalue, default_value):
+偏移 0x001a94 (    6804):         matches = []
+偏移 0x001aaa (    6826):         if default_value is not None:
+偏移 0x001ad0 (    6864):             path = ["Parameters", paramname, "Default"]
+偏移 0x001b09 (    6921):             allowed_pattern = paramvalue.get("AllowedPattern")
+偏移 0x001b48 (    6984):             if allowed_pattern:
+偏移 0x001b68 (    7016):                 matches.extend(
+偏移 0x001b88 (    7048):                     check_allowed_pattern(default_value, allowed_pattern, path)
+偏移 0x001bd8 (    7128):                 )
+偏移 0x001beb (    7147):             min_value = paramvalue.get("MinValue")
+偏移 0x001c1e (    7198):             if min_value:
+偏移 0x001c38 (    7224):                 matches.extend(check_min_value(default_value, min_value, path))
+偏移 0x001c89 (    7305):             max_value = paramvalue.get("MaxValue")
+偏移 0x001cbc (    7356):             if max_value is not None:
+偏移 0x001ce2 (    7394):                 matches.extend(check_max_value(default_value, max_value, path))
+偏移 0x001d33 (    7475):             allowed_values = paramvalue.get("AllowedValues")
+偏移 0x001d70 (    7536):             if allowed_values:
+偏移 0x001d8f (    7567):                 matches.extend(
+偏移 0x001daf (    7599):                     check_allowed_values(default_value, allowed_values, path)
+偏移 0x001dfd (    7677):                 )
+偏移 0x001e10 (    7696):             min_length = paramvalue.get("MinLength")
+偏移 0x001e45 (    7749):             if min_length is not None:
+偏移 0x001e6c (    7788):                 matches.extend(check_min_length(default_value, min_length, path))
+偏移 0x001ebf (    7871):             max_length = paramvalue.get("MaxLength")
+偏移 0x001ef4 (    7924):             if max_length is not None:
+偏移 0x001f1b (    7963):                 matches.extend(check_max_length(default_value, max_length, path))
+偏移 0x001f6e (    8046):         return matches
+偏移 0x001f86 (    8070):     def is_list(paramvalue):
+偏移 0x001fa3 (    8099):         return paramvalue.get("Type") in VALID_PARAMETER_TYPES_LIST
+偏移 0x001fe8 (    8168):     try:
+偏移 0x001ff1 (    8177):         template = yaml.safe_load(test_input)
+偏移 0x00201f (    8223):     except Exception as e:
+偏移 0x00203a (    8250):         return [f"YAML parse error: {e}"]
+偏移 0x002065 (    8293):     if not isinstance(template, dict):
+偏移 0x00208c (    8332):         return ["Template must be a YAML mapping"]
+偏移 0x0020c0 (    8384):     parameters = template.get("Parameters", {})
+偏移 0x0020f0 (    8432):     if not isinstance(parameters, dict):
+偏移 0x002119 (    8473):         return ["Parameters section must be a mapping"]
+偏移 0x002152 (    8530):     matches = []
+偏移 0x002164 (    8548):     for paramname, paramvalue in parameters.items():
+偏移 0x002199 (    8601):         if not isinstance(paramvalue, dict):
+偏移 0x0021c6 (    8646):             continue
+偏移 0x0021dc (    8668):         param_cdl_matches = []
+偏移 0x0021fb (    8699):         param_matches = []
+偏移 0x002216 (    8726):         default_value = paramvalue.get("Default")
+偏移 0x002249 (    8777):         if default_value is not None and is_list(paramvalue):
+偏移 0x002287 (    8839):             comma_delimited_default_values = [
+偏移 0x0022b6 (    8886):                 x.strip() for x in str(default_value).split(",")
+偏移 0x0022f7 (    8951):             ]
+偏移 0x002305 (    8965):             for value in comma_delimited_default_values:
+偏移 0x00233e (    9022):                 param_cdl_matches.extend(
+偏移 0x002368 (    9064):                     match_default_value(paramname, paramvalue, value)
+偏移 0x0023ae (    9134):                 )
+偏移 0x0023c1 (    9153):         if param_cdl_matches or not is_list(paramvalue):
+偏移 0x0023fa (    9210):             param_matches.extend(
+偏移 0x00241c (    9244):                 match_default_value(paramname, paramvalue, default_value)
+偏移 0x002466 (    9318):             )
+偏移 0x002475 (    9333):         if param_matches:
+偏移 0x00248f (    9359):             matches.extend(param_matches)
+偏移 0x0024b9 (    9401):             matches.extend(param_cdl_matches)
+偏移 0x0024e8 (    9448):     return matches
+偏移 0x0024fd (    9469): if __name__ == "__main__":
+偏移 0x002518 (    9496):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x00256e (    9582):     print(correct_function(test_input))
+偏移 0x002597 (    9623):     # 可手工调试的测试输入示例1（应返回 []）
+偏移 0x0025d5 (    9685):     sample_pass = """---
+偏移 0x0025ee (    9710): AWSTemplateFormatVersion: "2010-09-09"
+偏移 0x002615 (    9749): Parameters:
+偏移 0x002621 (    9761):   myAllowedPattern:
+偏移 0x002635 (    9781):     Type: String
+偏移 0x002646 (    9798):     Default: vpc
+偏移 0x002657 (    9815):     AllowedPattern: "^[a-zA-Z0-9]*$"
+偏移 0x00267c (    9852):   myMinValue:
+偏移 0x00268a (    9866):     Type: Number
+偏移 0x00269b (    9883):     Default: 1
+偏移 0x0026aa (    9898):     MinValue: 1
+偏移 0x0026ba (    9914):   myMaxValue:
+偏移 0x0026c8 (    9928):     Type: Number
+偏移 0x0026d9 (    9945):     Default: 1
+偏移 0x0026e8 (    9960):     MaxValue: 1
+偏移 0x0026f8 (    9976):   myAllowedValue:
+偏移 0x00270a (    9994):     Type: String
+偏移 0x00271b (   10011):     Default: us-east-1a
+偏移 0x002733 (   10035):     AllowedValues:
+偏移 0x002746 (   10054):       - us-east-1a
+偏移 0x002759 (   10073):       - us-east-1b
+偏移 0x00276c (   10092):       - us-east-1c
+偏移 0x00277f (   10111):   myMinLength:
+偏移 0x00278e (   10126):     Type: String
+偏移 0x00279f (   10143):     Default: abc
+偏移 0x0027b0 (   10160):     MinLength: 3
+偏移 0x0027c1 (   10177):   myMaxLength:
+偏移 0x0027d0 (   10192):     Type: String
+偏移 0x0027e1 (   10209):     Default: abc
+偏移 0x0027f2 (   10226):     MaxLength: 3
+偏移 0x002803 (   10243):   ArtifactoryDbAdmin:
+偏移 0x002819 (   10265):     AllowedPattern: "[a-z0-9]{6,16}+"
+偏移 0x00283f (   10303):     ConstraintDescription: Alphanumeric string between 6 and 12 characters.
+偏移 0x00288b (   10379):     Description: Remote PostGreSQL database's master user account.
+偏移 0x0028ce (   10446):     Type: String
+偏移 0x0028df (   10463):     Default: abcdef
+偏移 0x0028f3 (   10483):   CentralAccountId:
+偏移 0x002907 (   10503):     Default: 112233445566
+偏移 0x002921 (   10529):     MaxLength: 12
+偏移 0x002933 (   10547):     MinLength: 12
+偏移 0x002945 (   10565):     Type: String
+偏移 0x002956 (   10582):   CDLAllowedPattern:
+偏移 0x00296b (   10603):     AllowedPattern: "[a-z]*$"
+偏移 0x002989 (   10633):     ConstraintDescription: Alphanumeric string of any length.
+偏移 0x0029c7 (   10695):     Description: test value using comma delimited list.
+偏移 0x0029ff (   10751):     Type: CommaDelimitedList
+偏移 0x002a1c (   10780):     Default: three,four
+偏移 0x002a34 (   10804):   CDLAllowedPatternWithSpaceInDefault:
+偏移 0x002a5b (   10843):     AllowedPattern: "[a-z]*$"
+偏移 0x002a79 (   10873):     AllowedValues:
+偏移 0x002a8c (   10892):       - one
+偏移 0x002a98 (   10904):       - two
+偏移 0x002aa4 (   10916):       - three
+偏移 0x002ab2 (   10930):       - four
+偏移 0x002abf (   10943):     ConstraintDescription: Alphanumeric string of any length.
+偏移 0x002afd (   11005):     Description: test value using comma delimited list.
+偏移 0x002b35 (   11061):     Type: CommaDelimitedList
+偏移 0x002b52 (   11090):     Default: one, two
+偏移 0x002b68 (   11112):   CDLAllowedValues:
+偏移 0x002b7c (   11132):     ConstraintDescription: Alphanumeric string of any length.
+偏移 0x002bba (   11194):     Description: test value using comma delimited list.
+偏移 0x002bf2 (   11250):     Type: CommaDelimitedList
+偏移 0x002c0f (   11279):     Default: three,four
+偏移 0x002c27 (   11303):     AllowedValues:
+偏移 0x002c3a (   11322):       - one
+偏移 0x002c46 (   11334):       - two
+偏移 0x002c52 (   11346):       - three
+偏移 0x002c60 (   11360):       - four
+偏移 0x002c6d (   11373):   CDLAllowedValuesWithSpaceInDefault:
+偏移 0x002c93 (   11411):     ConstraintDescription: Alphanumeric string of any length.
+偏移 0x002cd1 (   11473):     Description: test value using comma delimited list.
+偏移 0x002d09 (   11529):     Type: CommaDelimitedList
+偏移 0x002d26 (   11558):     Default: one, two
+偏移 0x002d3c (   11580):     AllowedValues:
+偏移 0x002d4f (   11599):       - one
+偏移 0x002d5b (   11611):       - two
+偏移 0x002d67 (   11623):       - three
+偏移 0x002d75 (   11637):       - four
+偏移 0x002d82 (   11650):   CDLWithoutDefault:
+偏移 0x002d97 (   11671):     Type: CommaDelimitedList
+偏移 0x002db4 (   11700):   StringList:
+偏移 0x002dc2 (   11714):     Type: List<String>
+偏移 0x002dd9 (   11737):     Default: False
+偏移 0x002dec (   11756): Resources: {}
+偏移 0x002dff (   11775):     # 可手工调试的测试输入示例2（应返回若干错误）
+偏移 0x002e46 (   11846):     sample_fail = """---
+偏移 0x002e5f (   11871): AWSTemplateFormatVersion: "2010-09-09"
+偏移 0x002e86 (   11910): Parameters:
+偏移 0x002e92 (   11922):   BadPattern:
+偏移 0x002ea0 (   11936):     Type: String
+偏移 0x002eb1 (   11953):     Default: vpc-1
+偏移 0x002ec4 (   11972):     AllowedPattern: "^[a-zA-Z0-9]*$"
+偏移 0x002ee9 (   12009):   BadMin:
+偏移 0x002ef3 (   12019):     Type: Number
+偏移 0x002f04 (   12036):     Default: 0
+偏移 0x002f13 (   12051):     MinValue: 1
+偏移 0x002f23 (   12067):   BadMax:
+偏移 0x002f2d (   12077):     Type: Number
+偏移 0x002f3e (   12094):     Default: 2
+偏移 0x002f4d (   12109):     MaxValue: 1
+偏移 0x002f5d (   12125):   BadAllowedValue:
+偏移 0x002f70 (   12144):     Type: String
+偏移 0x002f81 (   12161):     Default: us-east-1d
+偏移 0x002f99 (   12185):     AllowedValues:
+偏移 0x002fac (   12204):       - us-east-1a
+偏移 0x002fbf (   12223):       - us-east-1b
+偏移 0x002fd2 (   12242):       - us-east-1c
+偏移 0x002fe5 (   12261):   BadMinLength:
+偏移 0x002ff5 (   12277):     Type: String
+偏移 0x003006 (   12294):     Default: ab
+偏移 0x003016 (   12310):     MinLength: 3
+偏移 0x003027 (   12327):   BadMaxLength:
+偏移 0x003037 (   12343):     Type: String
+偏移 0x003048 (   12360):     Default: abcd
+偏移 0x00305a (   12378):     MaxLength: 3
+偏移 0x00306b (   12395):   BadCentralAccountId:
+偏移 0x003082 (   12418):     Default: 1234
+偏移 0x003094 (   12436):     MaxLength: 12
+偏移 0x0030a6 (   12454):     MinLength: 12
+偏移 0x0030b8 (   12472):     Type: String
+偏移 0x0030c9 (   12489): Resources: {}
+偏移 0x0030dc (   12508):     # 可手工调试的测试输入示例3（验证“默认值按字符串处理”）
+偏移 0x003135 (   12597):     sample_string_default = """---
+偏移 0x003158 (   12632): AWSTemplateFormatVersion: "2010-09-09"
+偏移 0x00317f (   12671): Parameters:
+偏移 0x00318b (   12683):   CentralAccountId:
+偏移 0x00319f (   12703):     Default: 112233445566
+偏移 0x0031b9 (   12729):     MaxLength: 12
+偏移 0x0031cb (   12747):     MinLength: 12
+偏移 0x0031dd (   12765):     Type: String
+偏移 0x0031ee (   12782): Resources: {}
+偏移 0x003201 (   12801):     # 使用方式示例：
+偏移 0x00321d (   12829):     # print(correct_function(sample_pass))
+偏移 0x003248 (   12872):     # print(correct_function(sample_fail))
+偏移 0x003273 (   12915):     # print(correct_function(sample_string_default))
+偏移 0x0032aa (   12970): task_id
+偏移 0x0032b4 (   12980): Task_048
+偏移 0x0032bf (   12991): test_cases
+偏移 0x0032d5 (   13013): AWSTemplateFormatVersion: "2010-09-09"
+偏移 0x0032fc (   13052): Parameters:
+偏移 0x003308 (   13064):   CentralAccountId:
+偏移 0x00331c (   13084):     Default: 112233445566
+偏移 0x003336 (   13110):     MaxLength: 12
+偏移 0x003348 (   13128):     MinLength: 12
+偏移 0x00335a (   13146):     Type: String
+偏移 0x00336b (   13163): Resources: {}
+偏移 0x003385 (   13189): AWSTemplateFormatVersion: "2010-09-09"
+偏移 0x0033ac (   13228): Parameters:
+偏移 0x0033b8 (   13240):   BadPattern:
+偏移 0x0033c6 (   13254):     Type: String
+偏移 0x0033d7 (   13271):     Default: vpc-1
+偏移 0x0033ea (   13290):     AllowedPattern: "^[a-zA-Z0-9]*$"
+偏移 0x00340f (   13327):   BadMin:
+偏移 0x003419 (   13337):     Type: Number
+偏移 0x00342a (   13354):     Default: 0
+偏移 0x003439 (   13369):     MinValue: 1
+偏移 0x003449 (   13385):   BadMax:
+偏移 0x003453 (   13395):     Type: Number
+偏移 0x003464 (   13412):     Default: 2
+偏移 0x003473 (   13427):     MaxValue: 1
+偏移 0x003483 (   13443):   BadAllowedValue:
+偏移 0x003496 (   13462):     Type: String
+偏移 0x0034a7 (   13479):     Default: us-east-1d
+偏移 0x0034bf (   13503):     AllowedValues:
+偏移 0x0034d2 (   13522):       - us-east-1a
+偏移 0x0034e5 (   13541):       - us-east-1b
+偏移 0x0034f8 (   13560):       - us-east-1c
+偏移 0x00350b (   13579):   BadMinLength:
+偏移 0x00351b (   13595):     Type: String
+偏移 0x00352c (   13612):     Default: ab
+偏移 0x00353c (   13628):     MinLength: 3
+偏移 0x00354d (   13645):   BadMaxLength:
+偏移 0x00355d (   13661):     Type: String
+偏移 0x00356e (   13678):     Default: abcd
+偏移 0x003580 (   13696):     MaxLength: 3
+偏移 0x003591 (   13713):   BadCentralAccountId:
+偏移 0x0035a8 (   13736):     Default: 1234
+偏移 0x0035ba (   13754):     MaxLength: 12
+偏移 0x0035cc (   13772):     MinLength: 12
+偏移 0x0035de (   13790):     Type: String
+偏移 0x0035ef (   13807): Resources: {}
+偏移 0x003609 (   13833): AWSTemplateFormatVersion: "2010-09-09"
+偏移 0x003630 (   13872): Parameters:
+偏移 0x00363c (   13884):   myAllowedPattern:
+偏移 0x003650 (   13904):     Type: String
+偏移 0x003661 (   13921):     Default: vpc
+偏移 0x003672 (   13938):     AllowedPattern: "^[a-zA-Z0-9]*$"
+偏移 0x003697 (   13975):   myMinValue:
+偏移 0x0036a5 (   13989):     Type: Number
+偏移 0x0036b6 (   14006):     Default: 1
+偏移 0x0036c5 (   14021):     MinValue: 1
+偏移 0x0036d5 (   14037):   myMaxValue:
+偏移 0x0036e3 (   14051):     Type: Number
+偏移 0x0036f4 (   14068):     Default: 1
+偏移 0x003703 (   14083):     MaxValue: 1
+偏移 0x003713 (   14099):   myAllowedValue:
+偏移 0x003725 (   14117):     Type: String
+偏移 0x003736 (   14134):     Default: us-east-1a
+偏移 0x00374e (   14158):     AllowedValues:
+偏移 0x003761 (   14177):       - us-east-1a
+偏移 0x003774 (   14196):       - us-east-1b
+偏移 0x003787 (   14215):       - us-east-1c
+偏移 0x00379a (   14234):   myMinLength:
+偏移 0x0037a9 (   14249):     Type: String
+偏移 0x0037ba (   14266):     Default: abc
+偏移 0x0037cb (   14283):     MinLength: 3
+偏移 0x0037dc (   14300):   myMaxLength:
+偏移 0x0037eb (   14315):     Type: String
+偏移 0x0037fc (   14332):     Default: abc
+偏移 0x00380d (   14349):     MaxLength: 3
+偏移 0x00381e (   14366):   ArtifactoryDbAdmin:
+偏移 0x003834 (   14388):     AllowedPattern: "[a-z0-9]{6,16}+"
+偏移 0x00385a (   14426):     ConstraintDescription: Alphanumeric string between 6 and 12 characters.
+偏移 0x0038a6 (   14502):     Description: Remote PostGreSQL database's master user account.
+偏移 0x0038e9 (   14569):     Type: String
+偏移 0x0038fa (   14586):     Default: abcdef
+偏移 0x00390e (   14606):   CentralAccountId:
+偏移 0x003922 (   14626):     Default: 112233445566
+偏移 0x00393c (   14652):     MaxLength: 12
+偏移 0x00394e (   14670):     MinLength: 12
+偏移 0x003960 (   14688):     Type: String
+偏移 0x003971 (   14705):   CDLAllowedPattern:
+偏移 0x003986 (   14726):     AllowedPattern: "[a-z]*$"
+偏移 0x0039a4 (   14756):     ConstraintDescription: Alphanumeric string of any length.
+偏移 0x0039e2 (   14818):     Description: test value using comma delimited list.
+偏移 0x003a1a (   14874):     Type: CommaDelimitedList
+偏移 0x003a37 (   14903):     Default: three,four
+偏移 0x003a4f (   14927):   CDLAllowedPatternWithSpaceInDefault:
+偏移 0x003a76 (   14966):     AllowedPattern: "[a-z]*$"
+偏移 0x003a94 (   14996):     AllowedValues:
+偏移 0x003aa7 (   15015):       - one
+偏移 0x003ab3 (   15027):       - two
+偏移 0x003abf (   15039):       - three
+偏移 0x003acd (   15053):       - four
+偏移 0x003ada (   15066):     ConstraintDescription: Alphanumeric string of any length.
+偏移 0x003b18 (   15128):     Description: test value using comma delimited list.
+偏移 0x003b50 (   15184):     Type: CommaDelimitedList
+偏移 0x003b6d (   15213):     Default: one, two
+偏移 0x003b83 (   15235):   CDLAllowedValues:
+偏移 0x003b97 (   15255):     ConstraintDescription: Alphanumeric string of any length.
+偏移 0x003bd5 (   15317):     Description: test value using comma delimited list.
+偏移 0x003c0d (   15373):     Type: CommaDelimitedList
+偏移 0x003c2a (   15402):     Default: three,four
+偏移 0x003c42 (   15426):     AllowedValues:
+偏移 0x003c55 (   15445):       - one
+偏移 0x003c61 (   15457):       - two
+偏移 0x003c6d (   15469):       - three
+偏移 0x003c7b (   15483):       - four
+偏移 0x003c88 (   15496):   CDLAllowedValuesWithSpaceInDefault:
+偏移 0x003cae (   15534):     ConstraintDescription: Alphanumeric string of any length.
+偏移 0x003cec (   15596):     Description: test value using comma delimited list.
+偏移 0x003d24 (   15652):     Type: CommaDelimitedList
+偏移 0x003d41 (   15681):     Default: one, two
+偏移 0x003d57 (   15703):     AllowedValues:
+偏移 0x003d6a (   15722):       - one
+偏移 0x003d76 (   15734):       - two
+偏移 0x003d82 (   15746):       - three
+偏移 0x003d90 (   15760):       - four
+偏移 0x003d9d (   15773):   CDLWithoutDefault:
+偏移 0x003db2 (   15794):     Type: CommaDelimitedList
+偏移 0x003dcf (   15823):   StringList:
+偏移 0x003ddd (   15837):     Type: List<String>
+偏移 0x003df4 (   15860):     Default: False
+偏移 0x003e07 (   15879): Resources: {}
+偏移 0x003e19 (   15897): imports
+偏移 0x003e24 (   15908): constraints
+偏移 0x003e33 (   15923): additional_information
+偏移 0x003e4f (   15951): code
+偏移 0x003e59 (   15961): import re
+偏移 0x003e63 (   15971): import yaml
+偏移 0x003e70 (   15984): def validate_cloudformation_template(template_str):
+偏移 0x003ea4 (   16036):     VALID_PARAMETER_TYPES_LIST = {
+偏移 0x003ec7 (   16071):         "CommaDelimitedList",
+偏移 0x003ee5 (   16101):         "List<Number>",
+偏移 0x003efd (   16125):         "List<String>",
+偏移 0x003f15 (   16149):         "AWS::EC2::AvailabilityZone::Name",
+偏移 0x003f41 (   16193):         "AWS::EC2::Image::Id",
+偏移 0x003f60 (   16224):         "AWS::EC2::Instance::Id",
+偏移 0x003f82 (   16258):         "AWS::EC2::KeyPair::KeyName",
+偏移 0x003fa8 (   16296):         "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x003fd6 (   16342):         "AWS::EC2::SecurityGroup::Id",
+偏移 0x003ffd (   16381):         "AWS::EC2::Subnet::Id",
+偏移 0x00401d (   16413):         "AWS::EC2::Volume::Id",
+偏移 0x00403d (   16445):         "AWS::EC2::VPC::Id",
+偏移 0x00405a (   16474):         "AWS::Route53::HostedZone::Id",
+偏移 0x004082 (   16514):         "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x0040b4 (   16564):         "List<AWS::EC2::Image::Id>",
+偏移 0x0040d9 (   16601):         "List<AWS::EC2::Instance::Id>",
+偏移 0x004101 (   16641):         "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x004135 (   16693):         "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x004162 (   16738):         "List<AWS::EC2::Subnet::Id>",
+偏移 0x004188 (   16776):         "List<AWS::EC2::Volume::Id>",
+偏移 0x0041ae (   16814):         "List<AWS::EC2::VPC::Id>",
+偏移 0x0041d1 (   16849):         "List<AWS::Route53::HostedZone::Id>",
+偏移 0x0041ff (   16895):     }
+偏移 0x004206 (   16902):     def rule_match(path, message):
+偏移 0x004229 (   16937):         return f"{'/'.join(path)}: {message}"
+偏移 0x004258 (   16984):     def check_allowed_pattern(value, pattern, path):
+偏移 0x00428d (   17037):         try:
+偏移 0x00429a (   17050):             if not re.match(pattern, str(value)):
+偏移 0x0042cc (   17100):                 return [rule_match(path, "Default should be allowed by AllowedPattern")]
+偏移 0x004325 (   17189):         except re.error:
+偏移 0x00433e (   17214):             pass
+偏移 0x00434f (   17231):         return []
+偏移 0x004362 (   17250):     def check_min_value(value, min_val, path):
+偏移 0x004391 (   17297):         if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+偏移 0x0043e3 (   17379):             if value < min_val:
+偏移 0x004403 (   17411):                 return [rule_match(path, "Default should be equal to or higher than MinValue")]
+偏移 0x004463 (   17507):         return []
+偏移 0x004476 (   17526):     def check_max_value(value, max_val, path):
+偏移 0x0044a5 (   17573):         if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+偏移 0x0044f7 (   17655):             if value > max_val:
+偏移 0x004517 (   17687):                 return [rule_match(path, "Default should be less than or equal to MaxValue")]
+偏移 0x004575 (   17781):         return []
+偏移 0x004588 (   17800):     def check_allowed_values(value, allowed, path):
+偏移 0x0045bc (   17852):         if value not in allowed:
+偏移 0x0045dd (   17885):             return [rule_match(path, "Default should be a value within AllowedValues")]
+偏移 0x004635 (   17973):         return []
+偏移 0x004648 (   17992):     def check_min_length(value, min_len, path):
+偏移 0x004678 (   18040):         str_value = str(value)
+偏移 0x004697 (   18071):         if isinstance(min_len, int) and len(str_value) < min_len:
+偏移 0x0046d9 (   18137):             return [rule_match(path, "Default should have a length above or equal to MinLength")]
+偏移 0x00473b (   18235):         return []
+偏移 0x00474e (   18254):     def check_max_length(value, max_len, path):
+偏移 0x00477e (   18302):         str_value = str(value)
+偏移 0x00479d (   18333):         if isinstance(max_len, int) and len(str_value) > max_len:
+偏移 0x0047df (   18399):             return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+偏移 0x004841 (   18497):         return []
+偏移 0x004854 (   18516):     def validate_parameter(param_name, param_data):
+偏移 0x004888 (   18568):         errors = []
+偏移 0x00489c (   18588):         default_value = param_data.get("Default")
+偏移 0x0048ce (   18638):         if default_value is None:
+偏移 0x0048f0 (   18672):             return errors
+偏移 0x00490b (   18699):         param_type = param_data.get("Type", "")
+偏移 0x00493b (   18747):         is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+偏移 0x00497c (   18812):         if is_list_type:
+偏移 0x004995 (   18837):             # Handle list types by splitting and validating each element
+偏移 0x0049de (   18910):             items = [item.strip() for item in str(default_value).split(",")]
+偏移 0x004a2b (   18987):             for idx, item in enumerate(items):
+偏移 0x004a5a (   19034):                 path = ["Parameters", param_name, "Default", f"Item{idx+1}"]
+偏移 0x004aa7 (   19111):                 if "AllowedPattern" in param_data:
+偏移 0x004ada (   19162):                     errors.extend(check_allowed_pattern(item, param_data["AllowedPattern"], path))
+偏移 0x004b3d (   19261):                 if "AllowedValues" in param_data:
+偏移 0x004b6f (   19311):                     errors.extend(check_allowed_values(item, param_data["AllowedValues"], path))
+偏移 0x004bd0 (   19408):                 if "MinLength" in param_data:
+偏移 0x004bfe (   19454):                     errors.extend(check_min_length(item, param_data["MinLength"], path))
+偏移 0x004c57 (   19543):                 if "MaxLength" in param_data:
+偏移 0x004c85 (   19589):                     errors.extend(check_max_length(item, param_data["MaxLength"], path))
+偏移 0x004cde (   19678):         else:
+偏移 0x004cec (   19692):             # Handle non-list types
+偏移 0x004d10 (   19728):             path = ["Parameters", param_name, "Default"]
+偏移 0x004d49 (   19785):             if "AllowedPattern" in param_data:
+偏移 0x004d78 (   19832):                 errors.extend(check_allowed_pattern(default_value, param_data["AllowedPattern"], path))
+偏移 0x004de0 (   19936):             if "MinValue" in param_data:
+偏移 0x004e09 (   19977):                 errors.extend(check_min_value(default_value, param_data["MinValue"], path))
+偏移 0x004e65 (   20069):             if "MaxValue" in param_data:
+偏移 0x004e8e (   20110):                 errors.extend(check_max_value(default_value, param_data["MaxValue"], path))
+偏移 0x004eea (   20202):             if "AllowedValues" in param_data:
+偏移 0x004f18 (   20248):                 errors.extend(check_allowed_values(default_value, param_data["AllowedValues"], path))
+偏移 0x004f7e (   20350):             if "MinLength" in param_data:
+偏移 0x004fa8 (   20392):                 errors.extend(check_min_length(default_value, param_data["MinLength"], path))
+偏移 0x005006 (   20486):             if "MaxLength" in param_data:
+偏移 0x005030 (   20528):                 errors.extend(check_max_length(default_value, param_data["MaxLength"], path))
+偏移 0x00508f (   20623):         return errors
+偏移 0x0050a6 (   20646):     try:
+偏移 0x0050af (   20655):         template = yaml.safe_load(template_str)
+偏移 0x0050df (   20703):     except yaml.YAMLError as e:
+偏移 0x0050ff (   20735):         return [f"YAML parse error: {str(e)}"]
+偏移 0x00512f (   20783):     if not isinstance(template, dict):
+偏移 0x005156 (   20822):         return ["Template must be a YAML mapping"]
+偏移 0x00518a (   20874):     parameters = template.get("Parameters", {})
+偏移 0x0051ba (   20922):     if not isinstance(parameters, dict):
+偏移 0x0051e3 (   20963):         return ["Parameters section must be a mapping"]
+偏移 0x00521c (   21020):     all_errors = []
+偏移 0x005230 (   21040):     for param_name, param_data in parameters.items():
+偏移 0x005266 (   21094):         if isinstance(param_data, dict):
+偏移 0x00528f (   21135):             all_errors.extend(validate_parameter(param_name, param_data))
+偏移 0x0052da (   21210):     return all_errors
+偏移 0x0052f1 (   21233): if __name__ == "__main__":
+偏移 0x00530c (   21260):     import sys
+偏移 0x00531b (   21275):     input_data = sys.stdin.read()
+偏移 0x00533d (   21309):     results = validate_cloudformation_template(input_data)
+偏移 0x005378 (   21368):     for result in results:
+偏移 0x005393 (   21395):         print(result)
+偏移 0x0053c2 (   21442): import re
+偏移 0x0053cc (   21452): import yaml
+偏移 0x0053d9 (   21465): def validate_cloudformation_template(template_str):
+偏移 0x00540d (   21517):     VALID_PARAMETER_TYPES_LIST = {
+偏移 0x005430 (   21552):         "CommaDelimitedList",
+偏移 0x00544e (   21582):         "List<Number>",
+偏移 0x005466 (   21606):         "List<String>",
+偏移 0x00547e (   21630):         "AWS::EC2::AvailabilityZone::Name",
+偏移 0x0054aa (   21674):         "AWS::EC2::Image::Id",
+偏移 0x0054c9 (   21705):         "AWS::EC2::Instance::Id",
+偏移 0x0054eb (   21739):         "AWS::EC2::KeyPair::KeyName",
+偏移 0x005511 (   21777):         "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x00553f (   21823):         "AWS::EC2::SecurityGroup::Id",
+偏移 0x005566 (   21862):         "AWS::EC2::Subnet::Id",
+偏移 0x005586 (   21894):         "AWS::EC2::Volume::Id",
+偏移 0x0055a6 (   21926):         "AWS::EC2::VPC::Id",
+偏移 0x0055c3 (   21955):         "AWS::Route53::HostedZone::Id",
+偏移 0x0055eb (   21995):         "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x00561d (   22045):         "List<AWS::EC2::Image::Id>",
+偏移 0x005642 (   22082):         "List<AWS::EC2::Instance::Id>",
+偏移 0x00566a (   22122):         "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x00569e (   22174):         "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x0056cb (   22219):         "List<AWS::EC2::Subnet::Id>",
+偏移 0x0056f1 (   22257):         "List<AWS::EC2::Volume::Id>",
+偏移 0x005717 (   22295):         "List<AWS::EC2::VPC::Id>",
+偏移 0x00573a (   22330):         "List<AWS::Route53::HostedZone::Id>",
+偏移 0x005768 (   22376):     }
+偏移 0x00576f (   22383):     def rule_match(path, message):
+偏移 0x005792 (   22418):         return f"{'/'.join(path)}: {message}"
+偏移 0x0057c1 (   22465):     def check_allowed_pattern(value, pattern, path):
+偏移 0x0057f6 (   22518):         try:
+偏移 0x005803 (   22531):             if not re.match(pattern, str(value)):
+偏移 0x005835 (   22581):                 return [rule_match(path, "Default should be allowed by AllowedPattern")]
+偏移 0x00588e (   22670):         except re.error:
+偏移 0x0058a7 (   22695):             pass
+偏移 0x0058b8 (   22712):         return []
+偏移 0x0058cb (   22731):     def check_min_value(value, min_val, path):
+偏移 0x0058fa (   22778):         if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+偏移 0x00594c (   22860):             if value < min_val:
+偏移 0x00596c (   22892):                 return [rule_match(path, "Default should be equal to or higher than MinValue")]
+偏移 0x0059cc (   22988):         return []
+偏移 0x0059df (   23007):     def check_max_value(value, max_val, path):
+偏移 0x005a0e (   23054):         if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+偏移 0x005a60 (   23136):             if value > max_val:
+偏移 0x005a80 (   23168):                 return [rule_match(path, "Default should be less than or equal to MaxValue")]
+偏移 0x005ade (   23262):         return []
+偏移 0x005af1 (   23281):     def check_allowed_values(value, allowed, path):
+偏移 0x005b25 (   23333):         if value not in allowed:
+偏移 0x005b46 (   23366):             return [rule_match(path, "Default should be a value within AllowedValues")]
+偏移 0x005b9e (   23454):         return []
+偏移 0x005bb1 (   23473):     def check_min_length(value, min_len, path):
+偏移 0x005be1 (   23521):         str_value = str(value)
+偏移 0x005c00 (   23552):         if isinstance(min_len, int) and len(str_value) < min_len:
+偏移 0x005c42 (   23618):             return [rule_match(path, "Default should have a length above or equal to MinLength")]
+偏移 0x005ca4 (   23716):         return []
+偏移 0x005cb7 (   23735):     def check_max_length(value, max_len, path):
+偏移 0x005ce7 (   23783):         str_value = str(value)
+偏移 0x005d06 (   23814):         if isinstance(max_len, int) and len(str_value) > max_len:
+偏移 0x005d48 (   23880):             return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+偏移 0x005daa (   23978):         return []
+偏移 0x005dbd (   23997):     def validate_parameter(param_name, param_def):
+偏移 0x005df0 (   24048):         errors = []
+偏移 0x005e04 (   24068):         default_value = param_def.get("Default")
+偏移 0x005e35 (   24117):         if default_value is None:
+偏移 0x005e57 (   24151):             return errors
+偏移 0x005e72 (   24178):         param_type = param_def.get("Type", "")
+偏移 0x005ea1 (   24225):         is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+偏移 0x005ee2 (   24290):         if is_list_type:
+偏移 0x005efb (   24315):             items = [item.strip() for item in str(default_value).split(",")]
+偏移 0x005f48 (   24392):             for item in items:
+偏移 0x005f67 (   24423):                 path = ["Parameters", param_name, "Default"]
+偏移 0x005fa4 (   24484):                 errors.extend(validate_value(item, param_def, path))
+偏移 0x005fe9 (   24553):         else:
+偏移 0x005ff7 (   24567):             path = ["Parameters", param_name, "Default"]
+偏移 0x006030 (   24624):             errors.extend(validate_value(default_value, param_def, path))
+偏移 0x00607b (   24699):         return errors
+偏移 0x006092 (   24722):     def validate_value(value, param_def, path):
+偏移 0x0060c2 (   24770):         errors = []
+偏移 0x0060d6 (   24790):         
+偏移 0x0060df (   24799):         if "AllowedPattern" in param_def:
+偏移 0x006109 (   24841):             errors.extend(check_allowed_pattern(value, param_def["AllowedPattern"], path))
+偏移 0x006164 (   24932):         
+偏移 0x00616d (   24941):         if "MinValue" in param_def:
+偏移 0x006191 (   24977):             errors.extend(check_min_value(value, param_def["MinValue"], path))
+偏移 0x0061e0 (   25056):         
+偏移 0x0061e9 (   25065):         if "MaxValue" in param_def:
+偏移 0x00620d (   25101):             errors.extend(check_max_value(value, param_def["MaxValue"], path))
+偏移 0x00625c (   25180):         
+偏移 0x006265 (   25189):         if "AllowedValues" in param_def:
+偏移 0x00628e (   25230):             errors.extend(check_allowed_values(value, param_def["AllowedValues"], path))
+偏移 0x0062e7 (   25319):         
+偏移 0x0062f0 (   25328):         if "MinLength" in param_def:
+偏移 0x006315 (   25365):             errors.extend(check_min_length(value, param_def["MinLength"], path))
+偏移 0x006366 (   25446):         
+偏移 0x00636f (   25455):         if "MaxLength" in param_def:
+偏移 0x006394 (   25492):             errors.extend(check_max_length(value, param_def["MaxLength"], path))
+偏移 0x0063e5 (   25573):         
+偏移 0x0063ee (   25582):         return errors
+偏移 0x006405 (   25605):     try:
+偏移 0x00640e (   25614):         template = yaml.safe_load(template_str)
+偏移 0x00643e (   25662):     except yaml.YAMLError as e:
+偏移 0x00645e (   25694):         return [f"YAML parse error: {e}"]
+偏移 0x006489 (   25737):     if not isinstance(template, dict):
+偏移 0x0064b0 (   25776):         return ["Template must be a YAML mapping"]
+偏移 0x0064e4 (   25828):     parameters = template.get("Parameters", {})
+偏移 0x006514 (   25876):     if not isinstance(parameters, dict):
+偏移 0x00653d (   25917):         return ["Parameters section must be a mapping"]
+偏移 0x006576 (   25974):     errors = []
+偏移 0x006586 (   25990):     for param_name, param_def in parameters.items():
+偏移 0x0065bb (   26043):         if isinstance(param_def, dict):
+偏移 0x0065e3 (   26083):             errors.extend(validate_parameter(param_name, param_def))
+偏移 0x006629 (   26153):     return errors
+偏移 0x00663c (   26172): if __name__ == "__main__":
+偏移 0x006657 (   26199):     try:
+偏移 0x006660 (   26208):         template_input = input()
+偏移 0x006681 (   26241):         results = validate_cloudformation_template(template_input)
+偏移 0x0066c4 (   26308):         for result in results:
+偏移 0x0066e3 (   26339):             print(result)
+偏移 0x0066fd (   26365):     except Exception as e:
+偏移 0x006718 (   26392):         print(f"Error processing template: {e}")
+偏移 0x00675b (   26459): h!XR
+偏移 0x006762 (   26466): import re
+偏移 0x00676c (   26476): import yaml
+偏移 0x006779 (   26489): def main():
+偏移 0x006785 (   26501):     VALID_PARAMETER_TYPES_LIST = {
+偏移 0x0067a8 (   26536):         "CommaDelimitedList",
+偏移 0x0067c6 (   26566):         "List<Number>",
+偏移 0x0067de (   26590):         "List<String>",
+偏移 0x0067f6 (   26614):         "AWS::EC2::AvailabilityZone::Name",
+偏移 0x006822 (   26658):         "AWS::EC2::Image::Id",
+偏移 0x006841 (   26689):         "AWS::EC2::Instance::Id",
+偏移 0x006863 (   26723):         "AWS::EC2::KeyPair::KeyName",
+偏移 0x006889 (   26761):         "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x0068b7 (   26807):         "AWS::EC2::SecurityGroup::Id",
+偏移 0x0068de (   26846):         "AWS::EC2::Subnet::Id",
+偏移 0x0068fe (   26878):         "AWS::EC2::Volume::Id",
+偏移 0x00691e (   26910):         "AWS::EC2::VPC::Id",
+偏移 0x00693b (   26939):         "AWS::Route53::HostedZone::Id",
+偏移 0x006963 (   26979):         "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x006995 (   27029):         "List<AWS::EC2::Image::Id>",
+偏移 0x0069ba (   27066):         "List<AWS::EC2::Instance::Id>",
+偏移 0x0069e2 (   27106):         "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x006a16 (   27158):         "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x006a43 (   27203):         "List<AWS::EC2::Subnet::Id>",
+偏移 0x006a69 (   27241):         "List<AWS::EC2::Volume::Id>",
+偏移 0x006a8f (   27279):         "List<AWS::EC2::VPC::Id>",
+偏移 0x006ab2 (   27314):         "List<AWS::Route53::HostedZone::Id>",
+偏移 0x006ae0 (   27360):     }
+偏移 0x006ae7 (   27367):     def rule_match(path, message):
+偏移 0x006b0a (   27402):         return f"{'/'.join(path)}: {message}"
+偏移 0x006b39 (   27449):     def check_allowed_pattern(value, pattern, path):
+偏移 0x006b6e (   27502):         try:
+偏移 0x006b7b (   27515):             if not re.match(pattern, str(value)):
+偏移 0x006bad (   27565):                 return [rule_match(path, "Default should be allowed by AllowedPattern")]
+偏移 0x006c06 (   27654):         except re.error:
+偏移 0x006c1f (   27679):             pass
+偏移 0x006c30 (   27696):         return []
+偏移 0x006c43 (   27715):     def check_min_value(value, min_val, path):
+偏移 0x006c72 (   27762):         if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+偏移 0x006cc4 (   27844):             if value < min_val:
+偏移 0x006ce4 (   27876):                 return [rule_match(path, "Default should be equal to or higher than MinValue")]
+偏移 0x006d44 (   27972):         return []
+偏移 0x006d57 (   27991):     def check_max_value(value, max_val, path):
+偏移 0x006d86 (   28038):         if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+偏移 0x006dd8 (   28120):             if value > max_val:
+偏移 0x006df8 (   28152):                 return [rule_match(path, "Default should be less than or equal to MaxValue")]
+偏移 0x006e56 (   28246):         return []
+偏移 0x006e69 (   28265):     def check_allowed_values(value, allowed, path):
+偏移 0x006e9d (   28317):         if value not in allowed:
+偏移 0x006ebe (   28350):             return [rule_match(path, "Default should be a value within AllowedValues")]
+偏移 0x006f16 (   28438):         return []
+偏移 0x006f29 (   28457):     def check_min_length(value, min_len, path):
+偏移 0x006f59 (   28505):         str_value = str(value)
+偏移 0x006f78 (   28536):         if isinstance(min_len, int) and len(str_value) < min_len:
+偏移 0x006fba (   28602):             return [rule_match(path, "Default should have a length above or equal to MinLength")]
+偏移 0x00701c (   28700):         return []
+偏移 0x00702f (   28719):     def check_max_length(value, max_len, path):
+偏移 0x00705f (   28767):         str_value = str(value)
+偏移 0x00707e (   28798):         if isinstance(max_len, int) and len(str_value) > max_len:
+偏移 0x0070c0 (   28864):             return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+偏移 0x007122 (   28962):         return []
+偏移 0x007135 (   28981):     def validate_parameter(param_name, param_def):
+偏移 0x007168 (   29032):         errors = []
+偏移 0x00717c (   29052):         default_value = param_def.get("Default")
+偏移 0x0071ad (   29101):         if default_value is None:
+偏移 0x0071cf (   29135):             return errors
+偏移 0x0071ea (   29162):         param_type = param_def.get("Type", "")
+偏移 0x007219 (   29209):         is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+偏移 0x00725a (   29274):         if is_list_type:
+偏移 0x007273 (   29299):             items = [item.strip() for item in str(default_value).split(",")]
+偏移 0x0072c0 (   29376):             for item in items:
+偏移 0x0072df (   29407):                 path = ["Parameters", param_name, "Default"]
+偏移 0x00731c (   29468):                 if "AllowedPattern" in param_def:
+偏移 0x00734e (   29518):                     errors.extend(check_allowed_pattern(item, param_def["AllowedPattern"], path))
+偏移 0x0073b0 (   29616):                 if "AllowedValues" in param_def:
+偏移 0x0073e1 (   29665):                     errors.extend(check_allowed_values(item, param_def["AllowedValues"], path))
+偏移 0x007441 (   29761):                 if "MinLength" in param_def:
+偏移 0x00746e (   29806):                     errors.extend(check_min_length(item, param_def["MinLength"], path))
+偏移 0x0074c6 (   29894):                 if "MaxLength" in param_def:
+偏移 0x0074f3 (   29939):                     errors.extend(check_max_length(item, param_def["MaxLength"], path))
+偏移 0x00754b (   30027):         else:
+偏移 0x007559 (   30041):             path = ["Parameters", param_name, "Default"]
+偏移 0x007592 (   30098):             if "AllowedPattern" in param_def:
+偏移 0x0075c0 (   30144):                 errors.extend(check_allowed_pattern(default_value, param_def["AllowedPattern"], path))
+偏移 0x007627 (   30247):             if "MinValue" in param_def:
+偏移 0x00764f (   30287):                 errors.extend(check_min_value(default_value, param_def["MinValue"], path))
+偏移 0x0076aa (   30378):             if "MaxValue" in param_def:
+偏移 0x0076d2 (   30418):                 errors.extend(check_max_value(default_value, param_def["MaxValue"], path))
+偏移 0x00772d (   30509):             if "AllowedValues" in param_def:
+偏移 0x00775a (   30554):                 errors.extend(check_allowed_values(default_value, param_def["AllowedValues"], path))
+偏移 0x0077bf (   30655):             if "MinLength" in param_def:
+偏移 0x0077e8 (   30696):                 errors.extend(check_min_length(default_value, param_def["MinLength"], path))
+偏移 0x007845 (   30789):             if "MaxLength" in param_def:
+偏移 0x00786e (   30830):                 errors.extend(check_max_length(default_value, param_def["MaxLength"], path))
+偏移 0x0078cc (   30924):         return errors
+偏移 0x0078e3 (   30947):     try:
+偏移 0x0078ec (   30956):         template = yaml.safe_load(input())
+偏移 0x007917 (   30999):     except yaml.YAMLError as e:
+偏移 0x007937 (   31031):         print(f"YAML parse error: {e}")
+偏移 0x00795f (   31071):         return
+偏移 0x00796e (   31086):     except Exception as e:
+偏移 0x007989 (   31113):         print(f"Error: {e}")
+偏移 0x0079a6 (   31142):         return
+偏移 0x0079b6 (   31158):     if not isinstance(template, dict):
+偏移 0x0079dd (   31197):         print("Template must be a YAML mapping")
+偏移 0x007a0e (   31246):         return
+偏移 0x007a1e (   31262):     parameters = template.get("Parameters", {})
+偏移 0x007a4e (   31310):     if not isinstance(parameters, dict):
+偏移 0x007a77 (   31351):         print("Parameters section must be a mapping")
+偏移 0x007aad (   31405):         return
+偏移 0x007abd (   31421):     all_errors = []
+偏移 0x007ad1 (   31441):     for param_name, param_def in parameters.items():
+偏移 0x007b06 (   31494):         if isinstance(param_def, dict):
+偏移 0x007b2e (   31534):             all_errors.extend(validate_parameter(param_name, param_def))
+偏移 0x007b78 (   31608):     print(all_errors)
+偏移 0x007b8f (   31631): if __name__ == "__main__":
+偏移 0x007baa (   31658):     main()
+偏移 0x007bce (   31694): import re
+偏移 0x007bd8 (   31704): import yaml
+偏移 0x007be5 (   31717): def validate_cloudformation_template(template_str):
+偏移 0x007c19 (   31769):     VALID_PARAMETER_TYPES_LIST = {
+偏移 0x007c3c (   31804):         "CommaDelimitedList",
+偏移 0x007c5a (   31834):         "List<Number>",
+偏移 0x007c72 (   31858):         "List<String>",
+偏移 0x007c8a (   31882):         "AWS::EC2::AvailabilityZone::Name",
+偏移 0x007cb6 (   31926):         "AWS::EC2::Image::Id",
+偏移 0x007cd5 (   31957):         "AWS::EC2::Instance::Id",
+偏移 0x007cf7 (   31991):         "AWS::EC2::KeyPair::KeyName",
+偏移 0x007d1d (   32029):         "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x007d4b (   32075):         "AWS::EC2::SecurityGroup::Id",
+偏移 0x007d72 (   32114):         "AWS::EC2::Subnet::Id",
+偏移 0x007d92 (   32146):         "AWS::EC2::Volume::Id",
+偏移 0x007db2 (   32178):         "AWS::EC2::VPC::Id",
+偏移 0x007dcf (   32207):         "AWS::Route53::HostedZone::Id",
+偏移 0x007df7 (   32247):         "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x007e29 (   32297):         "List<AWS::EC2::Image::Id>",
+偏移 0x007e4e (   32334):         "List<AWS::EC2::Instance::Id>",
+偏移 0x007e76 (   32374):         "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x007eaa (   32426):         "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x007ed7 (   32471):         "List<AWS::EC2::Subnet::Id>",
+偏移 0x007efd (   32509):         "List<AWS::EC2::Volume::Id>",
+偏移 0x007f23 (   32547):         "List<AWS::EC2::VPC::Id>",
+偏移 0x007f46 (   32582):         "List<AWS::Route53::HostedZone::Id>",
+偏移 0x007f74 (   32628):     }
+偏移 0x007f7b (   32635):     def rule_match(path, message):
+偏移 0x007f9e (   32670):         return f"{'/'.join(path)}: {message}"
+偏移 0x007fcd (   32717):     def check_allowed_pattern(value, pattern, path):
+偏移 0x008002 (   32770):         try:
+偏移 0x00800f (   32783):             if not re.match(pattern, str(value)):
+偏移 0x008041 (   32833):                 return [rule_match(path, "Default should be allowed by AllowedPattern")]
+偏移 0x00809a (   32922):         except re.error:
+偏移 0x0080b3 (   32947):             pass
+偏移 0x0080c4 (   32964):         return []
+偏移 0x0080d7 (   32983):     def check_min_value(value, min_val, path):
+偏移 0x008106 (   33030):         if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+偏移 0x008158 (   33112):             if value < min_val:
+偏移 0x008178 (   33144):                 return [rule_match(path, "Default should be equal to or higher than MinValue")]
+偏移 0x0081d8 (   33240):         return []
+偏移 0x0081eb (   33259):     def check_max_value(value, max_val, path):
+偏移 0x00821a (   33306):         if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+偏移 0x00826c (   33388):             if value > max_val:
+偏移 0x00828c (   33420):                 return [rule_match(path, "Default should be less than or equal to MaxValue")]
+偏移 0x0082ea (   33514):         return []
+偏移 0x0082fd (   33533):     def check_allowed_values(value, allowed, path):
+偏移 0x008331 (   33585):         if value not in allowed:
+偏移 0x008352 (   33618):             return [rule_match(path, "Default should be a value within AllowedValues")]
+偏移 0x0083aa (   33706):         return []
+偏移 0x0083bd (   33725):     def check_min_length(value, min_len, path):
+偏移 0x0083ed (   33773):         str_value = str(value)
+偏移 0x00840c (   33804):         if isinstance(min_len, int) and len(str_value) < min_len:
+偏移 0x00844e (   33870):             return [rule_match(path, "Default should have a length above or equal to MinLength")]
+偏移 0x0084b0 (   33968):         return []
+偏移 0x0084c3 (   33987):     def check_max_length(value, max_len, path):
+偏移 0x0084f3 (   34035):         str_value = str(value)
+偏移 0x008512 (   34066):         if isinstance(max_len, int) and len(str_value) > max_len:
+偏移 0x008554 (   34132):             return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+偏移 0x0085b6 (   34230):         return []
+偏移 0x0085c9 (   34249):     def validate_parameter(param_name, param_def):
+偏移 0x0085fc (   34300):         errors = []
+偏移 0x008610 (   34320):         default_value = param_def.get("Default")
+偏移 0x008641 (   34369):         if default_value is None:
+偏移 0x008663 (   34403):             return errors
+偏移 0x00867e (   34430):         param_type = param_def.get("Type", "")
+偏移 0x0086ad (   34477):         is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+偏移 0x0086ee (   34542):         if is_list_type:
+偏移 0x008707 (   34567):             # Handle list types by splitting and validating each element
+偏移 0x008750 (   34640):             items = [item.strip() for item in str(default_value).split(",")]
+偏移 0x00879d (   34717):             for item in items:
+偏移 0x0087bc (   34748):                 path = ["Parameters", param_name, "Default"]
+偏移 0x0087f9 (   34809):                 if "AllowedPattern" in param_def:
+偏移 0x00882b (   34859):                     errors.extend(check_allowed_pattern(item, param_def["AllowedPattern"], path))
+偏移 0x00888d (   34957):                 if "AllowedValues" in param_def:
+偏移 0x0088be (   35006):                     errors.extend(check_allowed_values(item, param_def["AllowedValues"], path))
+偏移 0x00891e (   35102):                 if "MinLength" in param_def:
+偏移 0x00894b (   35147):                     errors.extend(check_min_length(item, param_def["MinLength"], path))
+偏移 0x0089a3 (   35235):                 if "MaxLength" in param_def:
+偏移 0x0089d0 (   35280):                     errors.extend(check_max_length(item, param_def["MaxLength"], path))
+偏移 0x008a28 (   35368):         else:
+偏移 0x008a36 (   35382):             # Handle non-list types
+偏移 0x008a5a (   35418):             path = ["Parameters", param_name, "Default"]
+偏移 0x008a93 (   35475):             if "AllowedPattern" in param_def:
+偏移 0x008ac1 (   35521):                 errors.extend(check_allowed_pattern(default_value, param_def["AllowedPattern"], path))
+偏移 0x008b28 (   35624):             if "MinValue" in param_def:
+偏移 0x008b50 (   35664):                 errors.extend(check_min_value(default_value, param_def["MinValue"], path))
+偏移 0x008bab (   35755):             if "MaxValue" in param_def:
+偏移 0x008bd3 (   35795):                 errors.extend(check_max_value(default_value, param_def["MaxValue"], path))
+偏移 0x008c2e (   35886):             if "AllowedValues" in param_def:
+偏移 0x008c5b (   35931):                 errors.extend(check_allowed_values(default_value, param_def["AllowedValues"], path))
+偏移 0x008cc0 (   36032):             if "MinLength" in param_def:
+偏移 0x008ce9 (   36073):                 errors.extend(check_min_length(default_value, param_def["MinLength"], path))
+偏移 0x008d46 (   36166):             if "MaxLength" in param_def:
+偏移 0x008d6f (   36207):                 errors.extend(check_max_length(default_value, param_def["MaxLength"], path))
+偏移 0x008dcd (   36301):         return errors
+偏移 0x008de4 (   36324):     try:
+偏移 0x008ded (   36333):         template = yaml.safe_load(template_str)
+偏移 0x008e1d (   36381):     except yaml.YAMLError as e:
+偏移 0x008e3d (   36413):         return [f"YAML parse error: {str(e)}"]
+偏移 0x008e6d (   36461):     if not isinstance(template, dict):
+偏移 0x008e94 (   36500):         return ["Template must be a YAML mapping"]
+偏移 0x008ec8 (   36552):     parameters = template.get("Parameters", {})
+偏移 0x008ef8 (   36600):     if not isinstance(parameters, dict):
+偏移 0x008f21 (   36641):         return ["Parameters section must be a mapping"]
+偏移 0x008f5a (   36698):     errors = []
+偏移 0x008f6a (   36714):     for param_name, param_def in parameters.items():
+偏移 0x008f9f (   36767):         if isinstance(param_def, dict):
+偏移 0x008fc7 (   36807):             errors.extend(validate_parameter(param_name, param_def))
+偏移 0x00900d (   36877):     return errors
+偏移 0x009020 (   36896): if __name__ == "__main__":
+偏移 0x00903b (   36923):     import sys
+偏移 0x00904a (   36938):     input_data = sys.stdin.read()
+偏移 0x00906c (   36972):     results = validate_cloudformation_template(input_data)
+偏移 0x0090a7 (   37031):     for result in results:
+偏移 0x0090c2 (   37058):         print(result)
+偏移 0x0090f1 (   37105): import re
+偏移 0x0090fb (   37115): import yaml
+偏移 0x009108 (   37128): def validate_cloudformation_template(template_str):
+偏移 0x00913c (   37180):     VALID_PARAMETER_TYPES_LIST = {
+偏移 0x00915f (   37215):         "CommaDelimitedList",
+偏移 0x00917d (   37245):         "List<Number>",
+偏移 0x009195 (   37269):         "List<String>",
+偏移 0x0091ad (   37293):         "AWS::EC2::AvailabilityZone::Name",
+偏移 0x0091d9 (   37337):         "AWS::EC2::Image::Id",
+偏移 0x0091f8 (   37368):         "AWS::EC2::Instance::Id",
+偏移 0x00921a (   37402):         "AWS::EC2::KeyPair::KeyName",
+偏移 0x009240 (   37440):         "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x00926e (   37486):         "AWS::EC2::SecurityGroup::Id",
+偏移 0x009295 (   37525):         "AWS::EC2::Subnet::Id",
+偏移 0x0092b5 (   37557):         "AWS::EC2::Volume::Id",
+偏移 0x0092d5 (   37589):         "AWS::EC2::VPC::Id",
+偏移 0x0092f2 (   37618):         "AWS::Route53::HostedZone::Id",
+偏移 0x00931a (   37658):         "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x00934c (   37708):         "List<AWS::EC2::Image::Id>",
+偏移 0x009371 (   37745):         "List<AWS::EC2::Instance::Id>",
+偏移 0x009399 (   37785):         "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x0093cd (   37837):         "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x0093fa (   37882):         "List<AWS::EC2::Subnet::Id>",
+偏移 0x009420 (   37920):         "List<AWS::EC2::Volume::Id>",
+偏移 0x009446 (   37958):         "List<AWS::EC2::VPC::Id>",
+偏移 0x009469 (   37993):         "List<AWS::Route53::HostedZone::Id>",
+偏移 0x009497 (   38039):     }
+偏移 0x00949e (   38046):     def rule_match(path, message):
+偏移 0x0094c1 (   38081):         return f"{'/'.join(path)}: {message}"
+偏移 0x0094f0 (   38128):     def check_allowed_pattern(value, pattern, path):
+偏移 0x009525 (   38181):         try:
+偏移 0x009532 (   38194):             if not re.match(pattern, str(value)):
+偏移 0x009564 (   38244):                 return [rule_match(path, "Default should be allowed by AllowedPattern")]
+偏移 0x0095bd (   38333):         except re.error:
+偏移 0x0095d6 (   38358):             pass
+偏移 0x0095e7 (   38375):         return []
+偏移 0x0095fa (   38394):     def check_min_value(value, min_val, path):
+偏移 0x009629 (   38441):         if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+偏移 0x00967b (   38523):             if value < min_val:
+偏移 0x00969b (   38555):                 return [rule_match(path, "Default should be equal to or higher than MinValue")]
+偏移 0x0096fb (   38651):         return []
+偏移 0x00970e (   38670):     def check_max_value(value, max_val, path):
+偏移 0x00973d (   38717):         if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+偏移 0x00978f (   38799):             if value > max_val:
+偏移 0x0097af (   38831):                 return [rule_match(path, "Default should be less than or equal to MaxValue")]
+偏移 0x00980d (   38925):         return []
+偏移 0x009820 (   38944):     def check_allowed_values(value, allowed_values, path):
+偏移 0x00985b (   39003):         if value not in allowed_values:
+偏移 0x009883 (   39043):             return [rule_match(path, "Default should be a value within AllowedValues")]
+偏移 0x0098db (   39131):         return []
+偏移 0x0098ee (   39150):     def check_min_length(value, min_len, path):
+偏移 0x00991e (   39198):         str_value = str(value)
+偏移 0x00993d (   39229):         if isinstance(min_len, int) and len(str_value) < min_len:
+偏移 0x00997f (   39295):             return [rule_match(path, "Default should have a length above or equal to MinLength")]
+偏移 0x0099e1 (   39393):         return []
+偏移 0x0099f4 (   39412):     def check_max_length(value, max_len, path):
+偏移 0x009a24 (   39460):         str_value = str(value)
+偏移 0x009a43 (   39491):         if isinstance(max_len, int) and len(str_value) > max_len:
+偏移 0x009a85 (   39557):             return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+偏移 0x009ae7 (   39655):         return []
+偏移 0x009afa (   39674):     def validate_parameter(param_name, param_def):
+偏移 0x009b2d (   39725):         errors = []
+偏移 0x009b41 (   39745):         default_value = param_def.get("Default")
+偏移 0x009b72 (   39794):         if default_value is None:
+偏移 0x009b94 (   39828):             return errors
+偏移 0x009baf (   39855):         param_type = param_def.get("Type", "")
+偏移 0x009bde (   39902):         is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+偏移 0x009c1f (   39967):         if is_list_type:
+偏移 0x009c38 (   39992):             # Handle list types by splitting and validating each element
+偏移 0x009c81 (   40065):             items = [item.strip() for item in str(default_value).split(",")]
+偏移 0x009cce (   40142):             for item in items:
+偏移 0x009ced (   40173):                 path = ["Parameters", param_name, "Default"]
+偏移 0x009d2a (   40234):                 if "AllowedPattern" in param_def:
+偏移 0x009d5c (   40284):                     errors.extend(check_allowed_pattern(item, param_def["AllowedPattern"], path))
+偏移 0x009dbe (   40382):                 if "AllowedValues" in param_def:
+偏移 0x009def (   40431):                     errors.extend(check_allowed_values(item, param_def["AllowedValues"], path))
+偏移 0x009e4f (   40527):                 if "MinLength" in param_def:
+偏移 0x009e7c (   40572):                     errors.extend(check_min_length(item, param_def["MinLength"], path))
+偏移 0x009ed4 (   40660):                 if "MaxLength" in param_def:
+偏移 0x009f01 (   40705):                     errors.extend(check_max_length(item, param_def["MaxLength"], path))
+偏移 0x009f59 (   40793):         else:
+偏移 0x009f67 (   40807):             # Handle non-list types
+偏移 0x009f8b (   40843):             path = ["Parameters", param_name, "Default"]
+偏移 0x009fc4 (   40900):             if "AllowedPattern" in param_def:
+偏移 0x009ff2 (   40946):                 errors.extend(check_allowed_pattern(default_value, param_def["AllowedPattern"], path))
+偏移 0x00a059 (   41049):             if "MinValue" in param_def:
+偏移 0x00a081 (   41089):                 errors.extend(check_min_value(default_value, param_def["MinValue"], path))
+偏移 0x00a0dc (   41180):             if "MaxValue" in param_def:
+偏移 0x00a104 (   41220):                 errors.extend(check_max_value(default_value, param_def["MaxValue"], path))
+偏移 0x00a15f (   41311):             if "AllowedValues" in param_def:
+偏移 0x00a18c (   41356):                 errors.extend(check_allowed_values(default_value, param_def["AllowedValues"], path))
+偏移 0x00a1f1 (   41457):             if "MinLength" in param_def:
+偏移 0x00a21a (   41498):                 errors.extend(check_min_length(default_value, param_def["MinLength"], path))
+偏移 0x00a277 (   41591):             if "MaxLength" in param_def:
+偏移 0x00a2a0 (   41632):                 errors.extend(check_max_length(default_value, param_def["MaxLength"], path))
+偏移 0x00a2fe (   41726):         return errors
+偏移 0x00a315 (   41749):     try:
+偏移 0x00a31e (   41758):         template = yaml.safe_load(template_str)
+偏移 0x00a34e (   41806):     except yaml.YAMLError as e:
+偏移 0x00a36e (   41838):         return [f"YAML parse error: {str(e)}"]
+偏移 0x00a39e (   41886):     if not isinstance(template, dict):
+偏移 0x00a3c5 (   41925):         return ["Template must be a YAML mapping"]
+偏移 0x00a3f9 (   41977):     parameters = template.get("Parameters", {})
+偏移 0x00a429 (   42025):     if not isinstance(parameters, dict):
+偏移 0x00a452 (   42066):         return ["Parameters section must be a mapping"]
+偏移 0x00a48b (   42123):     errors = []
+偏移 0x00a49b (   42139):     for param_name, param_def in parameters.items():
+偏移 0x00a4d0 (   42192):         if isinstance(param_def, dict):
+偏移 0x00a4f8 (   42232):             errors.extend(validate_parameter(param_name, param_def))
+偏移 0x00a53e (   42302):     return errors
+偏移 0x00a551 (   42321): if __name__ == "__main__":
+偏移 0x00a56c (   42348):     import sys
+偏移 0x00a57b (   42363):     input_data = sys.stdin.read()
+偏移 0x00a59d (   42397):     results = validate_cloudformation_template(input_data)
+偏移 0x00a5d8 (   42456):     for result in results:
+偏移 0x00a5f3 (   42483):         print(result)
+偏移 0x00a622 (   42530): import re
+偏移 0x00a62c (   42540): import sys
+偏移 0x00a637 (   42551): import yaml
+偏移 0x00a644 (   42564): def validate_cloudformation_template(template_str):
+偏移 0x00a678 (   42616):     VALID_PARAMETER_TYPES_LIST = {
+偏移 0x00a69b (   42651):         "CommaDelimitedList",
+偏移 0x00a6b9 (   42681):         "List<Number>",
+偏移 0x00a6d1 (   42705):         "List<String>",
+偏移 0x00a6e9 (   42729):         "AWS::EC2::AvailabilityZone::Name",
+偏移 0x00a715 (   42773):         "AWS::EC2::Image::Id",
+偏移 0x00a734 (   42804):         "AWS::EC2::Instance::Id",
+偏移 0x00a756 (   42838):         "AWS::EC2::KeyPair::KeyName",
+偏移 0x00a77c (   42876):         "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x00a7aa (   42922):         "AWS::EC2::SecurityGroup::Id",
+偏移 0x00a7d1 (   42961):         "AWS::EC2::Subnet::Id",
+偏移 0x00a7f1 (   42993):         "AWS::EC2::Volume::Id",
+偏移 0x00a811 (   43025):         "AWS::EC2::VPC::Id",
+偏移 0x00a82e (   43054):         "AWS::Route53::HostedZone::Id",
+偏移 0x00a856 (   43094):         "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x00a888 (   43144):         "List<AWS::EC2::Image::Id>",
+偏移 0x00a8ad (   43181):         "List<AWS::EC2::Instance::Id>",
+偏移 0x00a8d5 (   43221):         "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x00a909 (   43273):         "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x00a936 (   43318):         "List<AWS::EC2::Subnet::Id>",
+偏移 0x00a95c (   43356):         "List<AWS::EC2::Volume::Id>",
+偏移 0x00a982 (   43394):         "List<AWS::EC2::VPC::Id>",
+偏移 0x00a9a5 (   43429):         "List<AWS::Route53::HostedZone::Id>",
+偏移 0x00a9d3 (   43475):     }
+偏移 0x00a9da (   43482):     def rule_match(path, message):
+偏移 0x00a9fd (   43517):         return f"{'/'.join(path)}: {message}"
+偏移 0x00aa2c (   43564):     def check_allowed_pattern(value, pattern, path):
+偏移 0x00aa61 (   43617):         try:
+偏移 0x00aa6e (   43630):             if not re.match(pattern, str(value)):
+偏移 0x00aaa0 (   43680):                 return [rule_match(path, "Default should be allowed by AllowedPattern")]
+偏移 0x00aaf9 (   43769):         except re.error:
+偏移 0x00ab12 (   43794):             pass
+偏移 0x00ab23 (   43811):         return []
+偏移 0x00ab36 (   43830):     def check_min_value(value, min_val, path):
+偏移 0x00ab65 (   43877):         if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+偏移 0x00abb7 (   43959):             if value < min_val:
+偏移 0x00abd7 (   43991):                 return [rule_match(path, "Default should be equal to or higher than MinValue")]
+偏移 0x00ac37 (   44087):         return []
+偏移 0x00ac4a (   44106):     def check_max_value(value, max_val, path):
+偏移 0x00ac79 (   44153):         if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+偏移 0x00accb (   44235):             if value > max_val:
+偏移 0x00aceb (   44267):                 return [rule_match(path, "Default should be less than or equal to MaxValue")]
+偏移 0x00ad49 (   44361):         return []
+偏移 0x00ad5c (   44380):     def check_allowed_values(value, allowed_values, path):
+偏移 0x00ad97 (   44439):         if value not in allowed_values:
+偏移 0x00adbf (   44479):             return [rule_match(path, "Default should be a value within AllowedValues")]
+偏移 0x00ae17 (   44567):         return []
+偏移 0x00ae2a (   44586):     def check_min_length(value, min_len, path):
+偏移 0x00ae5a (   44634):         str_value = str(value)
+偏移 0x00ae79 (   44665):         if isinstance(min_len, int) and len(str_value) < min_len:
+偏移 0x00aebb (   44731):             return [rule_match(path, "Default should have a length above or equal to MinLength")]
+偏移 0x00af1d (   44829):         return []
+偏移 0x00af30 (   44848):     def check_max_length(value, max_len, path):
+偏移 0x00af60 (   44896):         str_value = str(value)
+偏移 0x00af7f (   44927):         if isinstance(max_len, int) and len(str_value) > max_len:
+偏移 0x00afc1 (   44993):             return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+偏移 0x00b023 (   45091):         return []
+偏移 0x00b036 (   45110):     def validate_parameter(param_name, param_def):
+偏移 0x00b069 (   45161):         errors = []
+偏移 0x00b07d (   45181):         default_value = param_def.get("Default")
+偏移 0x00b0ae (   45230):         if default_value is None:
+偏移 0x00b0d0 (   45264):             return errors
+偏移 0x00b0eb (   45291):         param_type = param_def.get("Type", "")
+偏移 0x00b11a (   45338):         is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+偏移 0x00b15b (   45403):         if is_list_type:
+偏移 0x00b174 (   45428):             # Handle list types by splitting and validating each element
+偏移 0x00b1bd (   45501):             items = [item.strip() for item in str(default_value).split(",")]
+偏移 0x00b20a (   45578):             for idx, item in enumerate(items):
+偏移 0x00b239 (   45625):                 item_path = ["Parameters", param_name, "Default", f"Item{idx+1}"]
+偏移 0x00b28b (   45707):                 errors.extend(validate_value(item, param_def, item_path))
+偏移 0x00b2d5 (   45781):         else:
+偏移 0x00b2e3 (   45795):             # Handle non-list types
+偏移 0x00b307 (   45831):             path = ["Parameters", param_name, "Default"]
+偏移 0x00b340 (   45888):             errors.extend(validate_value(default_value, param_def, path))
+偏移 0x00b38b (   45963):         return errors
+偏移 0x00b3a2 (   45986):     def validate_value(value, param_def, path):
+偏移 0x00b3d2 (   46034):         errors = []
+偏移 0x00b3e6 (   46054):         
+偏移 0x00b3ef (   46063):         if "AllowedPattern" in param_def:
+偏移 0x00b419 (   46105):             errors.extend(check_allowed_pattern(value, param_def["AllowedPattern"], path))
+偏移 0x00b474 (   46196):         
+偏移 0x00b47d (   46205):         if "MinValue" in param_def:
+偏移 0x00b4a1 (   46241):             errors.extend(check_min_value(value, param_def["MinValue"], path))
+偏移 0x00b4f0 (   46320):         
+偏移 0x00b4f9 (   46329):         if "MaxValue" in param_def:
+偏移 0x00b51d (   46365):             errors.extend(check_max_value(value, param_def["MaxValue"], path))
+偏移 0x00b56c (   46444):         
+偏移 0x00b575 (   46453):         if "AllowedValues" in param_def:
+偏移 0x00b59e (   46494):             errors.extend(check_allowed_values(value, param_def["AllowedValues"], path))
+偏移 0x00b5f7 (   46583):         
+偏移 0x00b600 (   46592):         if "MinLength" in param_def:
+偏移 0x00b625 (   46629):             errors.extend(check_min_length(value, param_def["MinLength"], path))
+偏移 0x00b676 (   46710):         
+偏移 0x00b67f (   46719):         if "MaxLength" in param_def:
+偏移 0x00b6a4 (   46756):             errors.extend(check_max_length(value, param_def["MaxLength"], path))
+偏移 0x00b6f5 (   46837):         
+偏移 0x00b6fe (   46846):         return errors
+偏移 0x00b715 (   46869):     try:
+偏移 0x00b71e (   46878):         template = yaml.safe_load(template_str)
+偏移 0x00b74e (   46926):     except yaml.YAMLError as e:
+偏移 0x00b76e (   46958):         return [f"YAML parse error: {e}"]
+偏移 0x00b799 (   47001):     if not isinstance(template, dict):
+偏移 0x00b7c0 (   47040):         return ["Template must be a YAML mapping"]
+偏移 0x00b7f4 (   47092):     parameters = template.get("Parameters", {})
+偏移 0x00b824 (   47140):     if not isinstance(parameters, dict):
+偏移 0x00b84d (   47181):         return ["Parameters section must be a mapping"]
+偏移 0x00b886 (   47238):     all_errors = []
+偏移 0x00b89a (   47258):     for param_name, param_def in parameters.items():
+偏移 0x00b8cf (   47311):         if isinstance(param_def, dict):
+偏移 0x00b8f7 (   47351):             all_errors.extend(validate_parameter(param_name, param_def))
+偏移 0x00b941 (   47425):     return all_errors
+偏移 0x00b958 (   47448): if __name__ == "__main__":
+偏移 0x00b973 (   47475):     input_data = sys.stdin.read()
+偏移 0x00b995 (   47509):     results = validate_cloudformation_template(input_data)
+偏移 0x00b9d0 (   47568):     for result in results:
+偏移 0x00b9eb (   47595):         print(result)
+偏移 0x00ba1a (   47642): import re
+偏移 0x00ba24 (   47652): import yaml
+偏移 0x00ba31 (   47665): def validate_cloudformation_parameters():
+偏移 0x00ba5b (   47707):     VALID_PARAMETER_TYPES_LIST = {
+偏移 0x00ba7e (   47742):         "CommaDelimitedList",
+偏移 0x00ba9c (   47772):         "List<Number>",
+偏移 0x00bab4 (   47796):         "List<String>",
+偏移 0x00bacc (   47820):         "AWS::EC2::AvailabilityZone::Name",
+偏移 0x00baf8 (   47864):         "AWS::EC2::Image::Id",
+偏移 0x00bb17 (   47895):         "AWS::EC2::Instance::Id",
+偏移 0x00bb39 (   47929):         "AWS::EC2::KeyPair::KeyName",
+偏移 0x00bb5f (   47967):         "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x00bb8d (   48013):         "AWS::EC2::SecurityGroup::Id",
+偏移 0x00bbb4 (   48052):         "AWS::EC2::Subnet::Id",
+偏移 0x00bbd4 (   48084):         "AWS::EC2::Volume::Id",
+偏移 0x00bbf4 (   48116):         "AWS::EC2::VPC::Id",
+偏移 0x00bc11 (   48145):         "AWS::Route53::HostedZone::Id",
+偏移 0x00bc39 (   48185):         "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x00bc6b (   48235):         "List<AWS::EC2::Image::Id>",
+偏移 0x00bc90 (   48272):         "List<AWS::EC2::Instance::Id>",
+偏移 0x00bcb8 (   48312):         "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x00bcec (   48364):         "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x00bd19 (   48409):         "List<AWS::EC2::Subnet::Id>",
+偏移 0x00bd3f (   48447):         "List<AWS::EC2::Volume::Id>",
+偏移 0x00bd65 (   48485):         "List<AWS::EC2::VPC::Id>",
+偏移 0x00bd88 (   48520):         "List<AWS::Route53::HostedZone::Id>",
+偏移 0x00bdb6 (   48566):     }
+偏移 0x00bdbd (   48573):     def rule_match(path, message):
+偏移 0x00bde0 (   48608):         return f"{'/'.join(path)}: {message}"
+偏移 0x00be0f (   48655):     def check_allowed_pattern(value, pattern, path):
+偏移 0x00be44 (   48708):         try:
+偏移 0x00be51 (   48721):             if not re.match(pattern, str(value)):
+偏移 0x00be83 (   48771):                 return [rule_match(path, "Default should be allowed by AllowedPattern")]
+偏移 0x00bedc (   48860):         except re.error:
+偏移 0x00bef5 (   48885):             pass
+偏移 0x00bf06 (   48902):         return []
+偏移 0x00bf19 (   48921):     def check_min_value(value, min_val, path):
+偏移 0x00bf48 (   48968):         if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+偏移 0x00bf9a (   49050):             if value < min_val:
+偏移 0x00bfba (   49082):                 return [rule_match(path, "Default should be equal to or higher than MinValue")]
+偏移 0x00c01a (   49178):         return []
+偏移 0x00c02d (   49197):     def check_max_value(value, max_val, path):
+偏移 0x00c05c (   49244):         if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+偏移 0x00c0ae (   49326):             if value > max_val:
+偏移 0x00c0ce (   49358):                 return [rule_match(path, "Default should be less than or equal to MaxValue")]
+偏移 0x00c12c (   49452):         return []
+偏移 0x00c13f (   49471):     def check_allowed_values(value, allowed, path):
+偏移 0x00c173 (   49523):         if value not in allowed:
+偏移 0x00c194 (   49556):             return [rule_match(path, "Default should be a value within AllowedValues")]
+偏移 0x00c1ec (   49644):         return []
+偏移 0x00c1ff (   49663):     def check_min_length(value, min_len, path):
+偏移 0x00c22f (   49711):         str_value = str(value)
+偏移 0x00c24e (   49742):         if isinstance(min_len, int) and len(str_value) < min_len:
+偏移 0x00c290 (   49808):             return [rule_match(path, "Default should have a length above or equal to MinLength")]
+偏移 0x00c2f2 (   49906):         return []
+偏移 0x00c305 (   49925):     def check_max_length(value, max_len, path):
+偏移 0x00c335 (   49973):         str_value = str(value)
+偏移 0x00c354 (   50004):         if isinstance(max_len, int) and len(str_value) > max_len:
+偏移 0x00c396 (   50070):             return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+偏移 0x00c3f8 (   50168):         return []
+偏移 0x00c40b (   50187):     def validate_parameter(param_name, param_def):
+偏移 0x00c43e (   50238):         errors = []
+偏移 0x00c452 (   50258):         default_value = param_def.get("Default")
+偏移 0x00c483 (   50307):         if default_value is None:
+偏移 0x00c4a5 (   50341):             return errors
+偏移 0x00c4c0 (   50368):         param_type = param_def.get("Type", "")
+偏移 0x00c4ef (   50415):         is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+偏移 0x00c530 (   50480):         def validate_single_value(value, path):
+偏移 0x00c560 (   50528):             local_errors = []
+偏移 0x00c57e (   50558):             
+偏移 0x00c58b (   50571):             if "AllowedPattern" in param_def:
+偏移 0x00c5b9 (   50617):                 local_errors.extend(check_allowed_pattern(value, param_def["AllowedPattern"], path))
+偏移 0x00c61e (   50718):             
+偏移 0x00c62b (   50731):             if "MinValue" in param_def:
+偏移 0x00c653 (   50771):                 local_errors.extend(check_min_value(value, param_def["MinValue"], path))
+偏移 0x00c6ac (   50860):             
+偏移 0x00c6b9 (   50873):             if "MaxValue" in param_def:
+偏移 0x00c6e1 (   50913):                 local_errors.extend(check_max_value(value, param_def["MaxValue"], path))
+偏移 0x00c73a (   51002):             
+偏移 0x00c747 (   51015):             if "AllowedValues" in param_def:
+偏移 0x00c774 (   51060):                 local_errors.extend(check_allowed_values(value, param_def["AllowedValues"], path))
+偏移 0x00c7d7 (   51159):             
+偏移 0x00c7e4 (   51172):             if "MinLength" in param_def:
+偏移 0x00c80d (   51213):                 local_errors.extend(check_min_length(value, param_def["MinLength"], path))
+偏移 0x00c868 (   51304):             
+偏移 0x00c875 (   51317):             if "MaxLength" in param_def:
+偏移 0x00c89e (   51358):                 local_errors.extend(check_max_length(value, param_def["MaxLength"], path))
+偏移 0x00c8f9 (   51449):             
+偏移 0x00c906 (   51462):             return local_errors
+偏移 0x00c927 (   51495):         base_path = ["Parameters", param_name, "Default"]
+偏移 0x00c961 (   51553):         
+偏移 0x00c96a (   51562):         if is_list_type:
+偏移 0x00c983 (   51587):             if isinstance(default_value, str):
+偏移 0x00c9b2 (   51634):                 items = [item.strip() for item in default_value.split(",")]
+偏移 0x00c9fe (   51710):                 for idx, item in enumerate(items):
+偏移 0x00ca31 (   51761):                     item_path = base_path + [f"Item{idx}"]
+偏移 0x00ca6c (   51820):                     errors.extend(validate_single_value(item, item_path))
+偏移 0x00cab6 (   51894):             else:
+偏移 0x00cac8 (   51912):                 errors.extend(validate_single_value(default_value, base_path))
+偏移 0x00cb17 (   51991):         else:
+偏移 0x00cb25 (   52005):             errors.extend(validate_single_value(default_value, base_path))
+偏移 0x00cb71 (   52081):         return errors
+偏移 0x00cb88 (   52104):     try:
+偏移 0x00cb91 (   52113):         template = yaml.safe_load(input())
+偏移 0x00cbbc (   52156):     except yaml.YAMLError as e:
+偏移 0x00cbdc (   52188):         return [f"YAML parse error: {e}"]
+偏移 0x00cc07 (   52231):     if not isinstance(template, dict):
+偏移 0x00cc2e (   52270):         return ["Template must be a YAML mapping"]
+偏移 0x00cc62 (   52322):     parameters = template.get("Parameters", {})
+偏移 0x00cc92 (   52370):     if not isinstance(parameters, dict):
+偏移 0x00ccbb (   52411):         return ["Parameters section must be a mapping"]
+偏移 0x00ccf4 (   52468):     all_errors = []
+偏移 0x00cd08 (   52488):     for param_name, param_def in parameters.items():
+偏移 0x00cd3d (   52541):         if isinstance(param_def, dict):
+偏移 0x00cd65 (   52581):             all_errors.extend(validate_parameter(param_name, param_def))
+偏移 0x00cdaf (   52655):     return all_errors
+偏移 0x00cdc6 (   52678): if __name__ == "__main__":
+偏移 0x00cde1 (   52705):     errors = validate_cloudformation_parameters()
+偏移 0x00ce13 (   52755):     print(errors)
+偏移 0x00ce3e (   52798): import re
+偏移 0x00ce48 (   52808): import yaml
+偏移 0x00ce55 (   52821): def validate_cloudformation_parameters():
+偏移 0x00ce7f (   52863):     VALID_PARAMETER_TYPES_LIST = {
+偏移 0x00cea2 (   52898):         "CommaDelimitedList",
+偏移 0x00cec0 (   52928):         "List<Number>",
+偏移 0x00ced8 (   52952):         "List<String>",
+偏移 0x00cef0 (   52976):         "AWS::EC2::AvailabilityZone::Name",
+偏移 0x00cf1c (   53020):         "AWS::EC2::Image::Id",
+偏移 0x00cf3b (   53051):         "AWS::EC2::Instance::Id",
+偏移 0x00cf5d (   53085):         "AWS::EC2::KeyPair::KeyName",
+偏移 0x00cf83 (   53123):         "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x00cfb1 (   53169):         "AWS::EC2::SecurityGroup::Id",
+偏移 0x00cfd8 (   53208):         "AWS::EC2::Subnet::Id",
+偏移 0x00cff8 (   53240):         "AWS::EC2::Volume::Id",
+偏移 0x00d018 (   53272):         "AWS::EC2::VPC::Id",
+偏移 0x00d035 (   53301):         "AWS::Route53::HostedZone::Id",
+偏移 0x00d05d (   53341):         "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x00d08f (   53391):         "List<AWS::EC2::Image::Id>",
+偏移 0x00d0b4 (   53428):         "List<AWS::EC2::Instance::Id>",
+偏移 0x00d0dc (   53468):         "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x00d110 (   53520):         "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x00d13d (   53565):         "List<AWS::EC2::Subnet::Id>",
+偏移 0x00d163 (   53603):         "List<AWS::EC2::Volume::Id>",
+偏移 0x00d189 (   53641):         "List<AWS::EC2::VPC::Id>",
+偏移 0x00d1ac (   53676):         "List<AWS::Route53::HostedZone::Id>",
+偏移 0x00d1da (   53722):     }
+偏移 0x00d1e1 (   53729):     def rule_match(path, message):
+偏移 0x00d204 (   53764):         return f"{'/'.join(path)}: {message}"
+偏移 0x00d233 (   53811):     def check_allowed_pattern(value, pattern, path):
+偏移 0x00d268 (   53864):         try:
+偏移 0x00d275 (   53877):             if not re.match(pattern, str(value)):
+偏移 0x00d2a7 (   53927):                 return [rule_match(path, "Default should be allowed by AllowedPattern")]
+偏移 0x00d300 (   54016):         except re.error:
+偏移 0x00d319 (   54041):             pass
+偏移 0x00d32a (   54058):         return []
+偏移 0x00d33d (   54077):     def check_min_value(value, min_val, path):
+偏移 0x00d36c (   54124):         if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+偏移 0x00d3be (   54206):             if value < min_val:
+偏移 0x00d3de (   54238):                 return [rule_match(path, "Default should be equal to or higher than MinValue")]
+偏移 0x00d43e (   54334):         return []
+偏移 0x00d451 (   54353):     def check_max_value(value, max_val, path):
+偏移 0x00d480 (   54400):         if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+偏移 0x00d4d2 (   54482):             if value > max_val:
+偏移 0x00d4f2 (   54514):                 return [rule_match(path, "Default should be less than or equal to MaxValue")]
+偏移 0x00d550 (   54608):         return []
+偏移 0x00d563 (   54627):     def check_allowed_values(value, allowed_values, path):
+偏移 0x00d59e (   54686):         if value not in allowed_values:
+偏移 0x00d5c6 (   54726):             return [rule_match(path, "Default should be a value within AllowedValues")]
+偏移 0x00d61e (   54814):         return []
+偏移 0x00d631 (   54833):     def check_min_length(value, min_len, path):
+偏移 0x00d661 (   54881):         str_value = str(value)
+偏移 0x00d680 (   54912):         if isinstance(min_len, int) and len(str_value) < min_len:
+偏移 0x00d6c2 (   54978):             return [rule_match(path, "Default should have a length above or equal to MinLength")]
+偏移 0x00d724 (   55076):         return []
+偏移 0x00d737 (   55095):     def check_max_length(value, max_len, path):
+偏移 0x00d767 (   55143):         str_value = str(value)
+偏移 0x00d786 (   55174):         if isinstance(max_len, int) and len(str_value) > max_len:
+偏移 0x00d7c8 (   55240):             return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+偏移 0x00d82a (   55338):         return []
+偏移 0x00d83d (   55357):     def validate_parameter(param_name, param_def):
+偏移 0x00d870 (   55408):         errors = []
+偏移 0x00d884 (   55428):         default_value = param_def.get("Default")
+偏移 0x00d8b5 (   55477):         if default_value is None:
+偏移 0x00d8d7 (   55511):             return errors
+偏移 0x00d8f2 (   55538):         param_type = param_def.get("Type", "")
+偏移 0x00d921 (   55585):         is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+偏移 0x00d962 (   55650):         if is_list_type:
+偏移 0x00d97b (   55675):             # Handle list types by splitting and validating each item
+偏移 0x00d9c1 (   55745):             items = [item.strip() for item in str(default_value).split(",")]
+偏移 0x00da0e (   55822):             for item in items:
+偏移 0x00da2d (   55853):                 path = ["Parameters", param_name, "Default"]
+偏移 0x00da6a (   55914):                 if "AllowedPattern" in param_def:
+偏移 0x00da9c (   55964):                     errors.extend(check_allowed_pattern(item, param_def["AllowedPattern"], path))
+偏移 0x00dafe (   56062):                 if "AllowedValues" in param_def:
+偏移 0x00db2f (   56111):                     errors.extend(check_allowed_values(item, param_def["AllowedValues"], path))
+偏移 0x00db8f (   56207):                 if "MinLength" in param_def:
+偏移 0x00dbbc (   56252):                     errors.extend(check_min_length(item, param_def["MinLength"], path))
+偏移 0x00dc14 (   56340):                 if "MaxLength" in param_def:
+偏移 0x00dc41 (   56385):                     errors.extend(check_max_length(item, param_def["MaxLength"], path))
+偏移 0x00dc99 (   56473):         else:
+偏移 0x00dca7 (   56487):             # Handle non-list types
+偏移 0x00dccb (   56523):             path = ["Parameters", param_name, "Default"]
+偏移 0x00dd04 (   56580):             if "AllowedPattern" in param_def:
+偏移 0x00dd32 (   56626):                 errors.extend(check_allowed_pattern(default_value, param_def["AllowedPattern"], path))
+偏移 0x00dd99 (   56729):             if "MinValue" in param_def:
+偏移 0x00ddc1 (   56769):                 errors.extend(check_min_value(default_value, param_def["MinValue"], path))
+偏移 0x00de1c (   56860):             if "MaxValue" in param_def:
+偏移 0x00de44 (   56900):                 errors.extend(check_max_value(default_value, param_def["MaxValue"], path))
+偏移 0x00de9f (   56991):             if "AllowedValues" in param_def:
+偏移 0x00decc (   57036):                 errors.extend(check_allowed_values(default_value, param_def["AllowedValues"], path))
+偏移 0x00df31 (   57137):             if "MinLength" in param_def:
+偏移 0x00df5a (   57178):                 errors.extend(check_min_length(default_value, param_def["MinLength"], path))
+偏移 0x00dfb7 (   57271):             if "MaxLength" in param_def:
+偏移 0x00dfe0 (   57312):                 errors.extend(check_max_length(default_value, param_def["MaxLength"], path))
+偏移 0x00e03e (   57406):         return errors
+偏移 0x00e055 (   57429):     try:
+偏移 0x00e05e (   57438):         # Read input from stdin
+偏移 0x00e07e (   57470):         yaml_input = input()
+偏移 0x00e09b (   57499):         
+偏移 0x00e0a4 (   57508):         # Parse the YAML
+偏移 0x00e0bd (   57533):         template = yaml.safe_load(yaml_input)
+偏移 0x00e0eb (   57579):         if not isinstance(template, dict):
+偏移 0x00e116 (   57622):             return ["Invalid CloudFormation template: not a dictionary"]
+偏移 0x00e15f (   57695):             
+偏移 0x00e16c (   57708):         parameters = template.get("Parameters", {})
+偏移 0x00e1a0 (   57760):         if not isinstance(parameters, dict):
+偏移 0x00e1cd (   57805):             return ["Invalid Parameters section: not a dictionary"]
+偏移 0x00e212 (   57874):         errors = []
+偏移 0x00e226 (   57894):         for param_name, param_def in parameters.items():
+偏移 0x00e25f (   57951):             if isinstance(param_def, dict):
+偏移 0x00e28b (   57995):                 errors.extend(validate_parameter(param_name, param_def))
+偏移 0x00e2d5 (   58069):         return errors
+偏移 0x00e2ec (   58092):     except yaml.YAMLError as e:
+偏移 0x00e30c (   58124):         return [f"YAML parsing error: {str(e)}"]
+偏移 0x00e33d (   58173):     except Exception as e:
+偏移 0x00e358 (   58200):         return [f"Unexpected error: {str(e)}"]
+偏移 0x00e388 (   58248): if __name__ == "__main__":
+偏移 0x00e3a3 (   58275):     results = validate_cloudformation_parameters()
+偏移 0x00e3d6 (   58326):     for result in results:
+偏移 0x00e3f1 (   58353):         print(result)
+偏移 0x00e419 (   58393): h!Xk
+偏移 0x00e420 (   58400): import re
+偏移 0x00e42a (   58410): import sys
+偏移 0x00e435 (   58421): try:
+偏移 0x00e43a (   58426):     import yaml
+偏移 0x00e44a (   58442): except ImportError:
+偏移 0x00e45e (   58462):     print("Missing dependency: pyyaml")
+偏移 0x00e486 (   58502):     sys.exit(1)
+偏移 0x00e497 (   58519): VALID_PARAMETER_TYPES_LIST = {
+偏移 0x00e4b6 (   58550):     "CommaDelimitedList",
+偏移 0x00e4d0 (   58576):     "List<Number>",
+偏移 0x00e4e4 (   58596):     "List<String>",
+偏移 0x00e4f8 (   58616):     "AWS::EC2::AvailabilityZone::Name",
+偏移 0x00e520 (   58656):     "AWS::EC2::Image::Id",
+偏移 0x00e53b (   58683):     "AWS::EC2::Instance::Id",
+偏移 0x00e559 (   58713):     "AWS::EC2::KeyPair::KeyName",
+偏移 0x00e57b (   58747):     "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x00e5a5 (   58789):     "AWS::EC2::SecurityGroup::Id",
+偏移 0x00e5c8 (   58824):     "AWS::EC2::Subnet::Id",
+偏移 0x00e5e4 (   58852):     "AWS::EC2::Volume::Id",
+偏移 0x00e600 (   58880):     "AWS::EC2::VPC::Id",
+偏移 0x00e619 (   58905):     "AWS::Route53::HostedZone::Id",
+偏移 0x00e63d (   58941):     "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x00e66b (   58987):     "List<AWS::EC2::Image::Id>",
+偏移 0x00e68c (   59020):     "List<AWS::EC2::Instance::Id>",
+偏移 0x00e6b0 (   59056):     "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x00e6e0 (   59104):     "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x00e709 (   59145):     "List<AWS::EC2::Subnet::Id>",
+偏移 0x00e72b (   59179):     "List<AWS::EC2::Volume::Id>",
+偏移 0x00e74d (   59213):     "List<AWS::EC2::VPC::Id>",
+偏移 0x00e76c (   59244):     "List<AWS::Route53::HostedZone::Id>",
+偏移 0x00e799 (   59289): def rule_match(path, message):
+偏移 0x00e7b8 (   59320):     return f"{'/'.join(path)}: {message}"
+偏移 0x00e7e3 (   59363): def check_allowed_pattern(value, pattern, path):
+偏移 0x00e814 (   59412):     try:
+偏移 0x00e81d (   59421):         if re.fullmatch(pattern, str(value)) is None:
+偏移 0x00e853 (   59475):             return [rule_match(path, "Default should be allowed by AllowedPattern")]
+偏移 0x00e8a8 (   59560):     except re.error:
+偏移 0x00e8bd (   59581):         pass
+偏移 0x00e8ca (   59594):     return []
+偏移 0x00e8d9 (   59609): def check_min_value(value, min_val, path):
+偏移 0x00e904 (   59652):     if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+偏移 0x00e952 (   59730):         if value < min_val:
+偏移 0x00e96e (   59758):             return [rule_match(path, "Default should be equal to or higher than MinValue")]
+偏移 0x00e9ca (   59850):     return []
+偏移 0x00e9d9 (   59865): def check_max_value(value, max_val, path):
+偏移 0x00ea04 (   59908):     if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+偏移 0x00ea52 (   59986):         if value > max_val:
+偏移 0x00ea6e (   60014):             return [rule_match(path, "Default should be less than or equal to MaxValue")]
+偏移 0x00eac8 (   60104):     return []
+偏移 0x00ead7 (   60119): def check_allowed_values(value, allowed, path):
+偏移 0x00eb07 (   60167):     if value not in allowed:
+偏移 0x00eb24 (   60196):         return [rule_match(path, "Default should be a value within AllowedValues")]
+偏移 0x00eb78 (   60280):     return []
+偏移 0x00eb87 (   60295): def check_min_length(value, min_len, path):
+偏移 0x00ebb3 (   60339):     str_value = str(value)
+偏移 0x00ebce (   60366):     if isinstance(min_len, int) and len(str_value) < min_len:
+偏移 0x00ec0c (   60428):         return [rule_match(path, "Default should have a length above or equal to MinLength")]
+偏移 0x00ec6a (   60522):     return []
+偏移 0x00ec79 (   60537): def check_max_length(value, max_len, path):
+偏移 0x00eca5 (   60581):     str_value = str(value)
+偏移 0x00ecc0 (   60608):     if isinstance(max_len, int) and len(str_value) > max_len:
+偏移 0x00ecfe (   60670):         return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+偏移 0x00ed5c (   60764):     return []
+偏移 0x00ed6b (   60779): def validate_parameter(param_name, param_def):
+偏移 0x00ed9a (   60826):     errors = []
+偏移 0x00edaa (   60842):     default_value = param_def.get("Default")
+偏移 0x00edd7 (   60887):     if default_value is None:
+偏移 0x00edf5 (   60917):         return errors
+偏移 0x00ee0b (   60939):     
+偏移 0x00ee10 (   60944):     param_type = param_def.get("Type", "")
+偏移 0x00ee3b (   60987):     is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+偏移 0x00ee77 (   61047):     
+偏移 0x00ee7c (   61052):     path = ["Parameters", param_name, "Default"]
+偏移 0x00eead (   61101):     
+偏移 0x00eeb2 (   61106):     if is_list_type:
+偏移 0x00eec7 (   61127):         items = [item.strip() for item in str(default_value).split(",")]
+偏移 0x00ef10 (   61200):         for item in items:
+偏移 0x00ef2b (   61227):             errors.extend(validate_value(item, param_def, path))
+偏移 0x00ef6c (   61292):     else:
+偏移 0x00ef76 (   61302):         errors.extend(validate_value(default_value, param_def, path))
+偏移 0x00efbc (   61372):     
+偏移 0x00efc1 (   61377):     return errors
+偏移 0x00efd4 (   61396): def validate_value(value, param_def, path):
+偏移 0x00f000 (   61440):     errors = []
+偏移 0x00f010 (   61456):     
+偏移 0x00f015 (   61461):     if "AllowedPattern" in param_def:
+偏移 0x00f03b (   61499):         errors.extend(check_allowed_pattern(value, param_def["AllowedPattern"], path))
+偏移 0x00f092 (   61586):     
+偏移 0x00f097 (   61591):     if "MinValue" in param_def:
+偏移 0x00f0b7 (   61623):         errors.extend(check_min_value(value, param_def["MinValue"], path))
+偏移 0x00f102 (   61698):     
+偏移 0x00f107 (   61703):     if "MaxValue" in param_def:
+偏移 0x00f127 (   61735):         errors.extend(check_max_value(value, param_def["MaxValue"], path))
+偏移 0x00f172 (   61810):     
+偏移 0x00f177 (   61815):     if "AllowedValues" in param_def:
+偏移 0x00f19c (   61852):         errors.extend(check_allowed_values(value, param_def["AllowedValues"], path))
+偏移 0x00f1f1 (   61937):     
+偏移 0x00f1f6 (   61942):     if "MinLength" in param_def:
+偏移 0x00f217 (   61975):         errors.extend(check_min_length(value, param_def["MinLength"], path))
+偏移 0x00f264 (   62052):     
+偏移 0x00f269 (   62057):     if "MaxLength" in param_def:
+偏移 0x00f28a (   62090):         errors.extend(check_max_length(value, param_def["MaxLength"], path))
+偏移 0x00f2d7 (   62167):     
+偏移 0x00f2dc (   62172):     return errors
+偏移 0x00f2ef (   62191): def main():
+偏移 0x00f2fb (   62203):     try:
+偏移 0x00f304 (   62212):         template = yaml.safe_load(sys.stdin)
+偏移 0x00f331 (   62257):     except yaml.YAMLError as e:
+偏移 0x00f351 (   62289):         print(f"YAML parse error: {e}")
+偏移 0x00f379 (   62329):         return
+偏移 0x00f388 (   62344):     
+偏移 0x00f38d (   62349):     if not isinstance(template, dict):
+偏移 0x00f3b4 (   62388):         print("Template must be a YAML mapping")
+偏移 0x00f3e5 (   62437):         return
+偏移 0x00f3f4 (   62452):     
+偏移 0x00f3f9 (   62457):     parameters = template.get("Parameters", {})
+偏移 0x00f429 (   62505):     if not isinstance(parameters, dict):
+偏移 0x00f452 (   62546):         print("Parameters section must be a mapping")
+偏移 0x00f488 (   62600):         return
+偏移 0x00f497 (   62615):     
+偏移 0x00f49c (   62620):     errors = []
+偏移 0x00f4ac (   62636):     for param_name, param_def in parameters.items():
+偏移 0x00f4e1 (   62689):         if isinstance(param_def, dict):
+偏移 0x00f509 (   62729):             errors.extend(validate_parameter(param_name, param_def))
+偏移 0x00f54e (   62798):     
+偏移 0x00f553 (   62803):     print(errors)
+偏移 0x00f566 (   62822): if __name__ == "__main__":
+偏移 0x00f581 (   62849):     main()
+偏移 0x00f5a5 (   62885): import re
+偏移 0x00f5af (   62895): import yaml
+偏移 0x00f5bc (   62908): def validate_cloudformation_template(template_str):
+偏移 0x00f5f0 (   62960):     VALID_PARAMETER_TYPES_LIST = {
+偏移 0x00f613 (   62995):         "CommaDelimitedList",
+偏移 0x00f631 (   63025):         "List<Number>",
+偏移 0x00f649 (   63049):         "List<String>",
+偏移 0x00f661 (   63073):         "AWS::EC2::AvailabilityZone::Name",
+偏移 0x00f68d (   63117):         "AWS::EC2::Image::Id",
+偏移 0x00f6ac (   63148):         "AWS::EC2::Instance::Id",
+偏移 0x00f6ce (   63182):         "AWS::EC2::KeyPair::KeyName",
+偏移 0x00f6f4 (   63220):         "AWS::EC2::SecurityGroup::GroupName",
+偏移 0x00f722 (   63266):         "AWS::EC2::SecurityGroup::Id",
+偏移 0x00f749 (   63305):         "AWS::EC2::Subnet::Id",
+偏移 0x00f769 (   63337):         "AWS::EC2::Volume::Id",
+偏移 0x00f789 (   63369):         "AWS::EC2::VPC::Id",
+偏移 0x00f7a6 (   63398):         "AWS::Route53::HostedZone::Id",
+偏移 0x00f7ce (   63438):         "List<AWS::EC2::AvailabilityZone::Name>",
+偏移 0x00f800 (   63488):         "List<AWS::EC2::Image::Id>",
+偏移 0x00f825 (   63525):         "List<AWS::EC2::Instance::Id>",
+偏移 0x00f84d (   63565):         "List<AWS::EC2::SecurityGroup::GroupName>",
+偏移 0x00f881 (   63617):         "List<AWS::EC2::SecurityGroup::Id>",
+偏移 0x00f8ae (   63662):         "List<AWS::EC2::Subnet::Id>",
+偏移 0x00f8d4 (   63700):         "List<AWS::EC2::Volume::Id>",
+偏移 0x00f8fa (   63738):         "List<AWS::EC2::VPC::Id>",
+偏移 0x00f91d (   63773):         "List<AWS::Route53::HostedZone::Id>",
+偏移 0x00f94b (   63819):     }
+偏移 0x00f952 (   63826):     def rule_match(path, message):
+偏移 0x00f975 (   63861):         return f"{'/'.join(path)}: {message}"
+偏移 0x00f9a4 (   63908):     def check_allowed_pattern(value, pattern, path):
+偏移 0x00f9d9 (   63961):         try:
+偏移 0x00f9e6 (   63974):             if not re.match(pattern, str(value)):
+偏移 0x00fa18 (   64024):                 return [rule_match(path, "Default should be allowed by AllowedPattern")]
+偏移 0x00fa71 (   64113):         except re.error:
+偏移 0x00fa8a (   64138):             pass
+偏移 0x00fa9b (   64155):         return []
+偏移 0x00faae (   64174):     def check_min_value(value, min_val, path):
+偏移 0x00fadd (   64221):         if isinstance(value, (int, float)) and isinstance(min_val, (int, float)):
+偏移 0x00fb2f (   64303):             if value < min_val:
+偏移 0x00fb4f (   64335):                 return [rule_match(path, "Default should be equal to or higher than MinValue")]
+偏移 0x00fbaf (   64431):         return []
+偏移 0x00fbc2 (   64450):     def check_max_value(value, max_val, path):
+偏移 0x00fbf1 (   64497):         if isinstance(value, (int, float)) and isinstance(max_val, (int, float)):
+偏移 0x00fc43 (   64579):             if value > max_val:
+偏移 0x00fc63 (   64611):                 return [rule_match(path, "Default should be less than or equal to MaxValue")]
+偏移 0x00fcc1 (   64705):         return []
+偏移 0x00fcd4 (   64724):     def check_allowed_values(value, allowed_values, path):
+偏移 0x00fd0f (   64783):         if value not in allowed_values:
+偏移 0x00fd37 (   64823):             return [rule_match(path, "Default should be a value within AllowedValues")]
+偏移 0x00fd8f (   64911):         return []
+偏移 0x00fda2 (   64930):     def check_min_length(value, min_len, path):
+偏移 0x00fdd2 (   64978):         str_value = str(value)
+偏移 0x00fdf1 (   65009):         if isinstance(min_len, int) and len(str_value) < min_len:
+偏移 0x00fe33 (   65075):             return [rule_match(path, "Default should have a length above or equal to MinLength")]
+偏移 0x00fe95 (   65173):         return []
+偏移 0x00fea8 (   65192):     def check_max_length(value, max_len, path):
+偏移 0x00fed8 (   65240):         str_value = str(value)
+偏移 0x00fef7 (   65271):         if isinstance(max_len, int) and len(str_value) > max_len:
+偏移 0x00ff39 (   65337):             return [rule_match(path, "Default should have a length below or equal to MaxLength")]
+偏移 0x00ff9b (   65435):         return []
+偏移 0x00ffae (   65454):     def validate_parameter(param_name, param_def):
+偏移 0x00ffe1 (   65505):         errors = []
+偏移 0x00fff5 (   65525):         default_value = param_def.get("Default")
+偏移 0x010026 (   65574):         
+偏移 0x01002f (   65583):         if default_value is None:
+偏移 0x010051 (   65617):             return errors
+偏移 0x01006c (   65644):         param_type = param_def.get("Type", "")
+偏移 0x01009b (   65691):         is_list_type = param_type in VALID_PARAMETER_TYPES_LIST
+偏移 0x0100dc (   65756):         if is_list_type:
+偏移 0x0100f5 (   65781):             # Handle list types by splitting and validating each element
+偏移 0x01013e (   65854):             items = [item.strip() for item in str(default_value).split(",")]
+偏移 0x01018b (   65931):             for idx, item in enumerate(items):
+偏移 0x0101ba (   65978):                 item_path = ["Parameters", param_name, "Default", f"Item{idx+1}"]
+偏移 0x01020c (   66060):                 
+偏移 0x01021d (   66077):                 if "AllowedPattern" in param_def:
+偏移 0x01024f (   66127):                     errors.extend(check_allowed_pattern(item, param_def["AllowedPattern"], item_path))
+偏移 0x0102b6 (   66230):                 
+偏移 0x0102c7 (   66247):                 if "AllowedValues" in param_def:
+偏移 0x0102f8 (   66296):                     errors.extend(check_allowed_values(item, param_def["AllowedValues"], item_path))
+偏移 0x01035d (   66397):                 
+偏移 0x01036e (   66414):                 if "MinLength" in param_def:
+偏移 0x01039b (   66459):                     errors.extend(check_min_length(item, param_def["MinLength"], item_path))
+偏移 0x0103f8 (   66552):                 
+偏移 0x010409 (   66569):                 if "MaxLength" in param_def:
+偏移 0x010436 (   66614):                     errors.extend(check_max_length(item, param_def["MaxLength"], item_path))
+偏移 0x010493 (   66707):         else:
+偏移 0x0104a1 (   66721):             # Handle non-list types
+偏移 0x0104c5 (   66757):             path = ["Parameters", param_name, "Default"]
+偏移 0x0104fe (   66814):             
+偏移 0x01050b (   66827):             if "AllowedPattern" in param_def:
+偏移 0x010539 (   66873):                 errors.extend(check_allowed_pattern(default_value, param_def["AllowedPattern"], path))
+偏移 0x0105a0 (   66976):             
+偏移 0x0105ad (   66989):             if "MinValue" in param_def:
+偏移 0x0105d5 (   67029):                 errors.extend(check_min_value(default_value, param_def["MinValue"], path))
+偏移 0x010630 (   67120):             
+偏移 0x01063d (   67133):             if "MaxValue" in param_def:
+偏移 0x010665 (   67173):                 errors.extend(check_max_value(default_value, param_def["MaxValue"], path))
+偏移 0x0106c0 (   67264):             
+偏移 0x0106cd (   67277):             if "AllowedValues" in param_def:
+偏移 0x0106fa (   67322):                 errors.extend(check_allowed_values(default_value, param_def["AllowedValues"], path))
+偏移 0x01075f (   67423):             
+偏移 0x01076c (   67436):             if "MinLength" in param_def:
+偏移 0x010795 (   67477):                 errors.extend(check_min_length(default_value, param_def["MinLength"], path))
+偏移 0x0107f2 (   67570):             
+偏移 0x0107ff (   67583):             if "MaxLength" in param_def:
+偏移 0x010828 (   67624):                 errors.extend(check_max_length(default_value, param_def["MaxLength"], path))
+偏移 0x010886 (   67718):         return errors
+偏移 0x01089d (   67741):     try:
+偏移 0x0108a6 (   67750):         template = yaml.safe_load(template_str)
+偏移 0x0108d6 (   67798):     except yaml.YAMLError as e:
+偏移 0x0108f6 (   67830):         return [f"YAML parse error: {str(e)}"]
+偏移 0x010926 (   67878):     if not isinstance(template, dict):
+偏移 0x01094d (   67917):         return ["Template must be a YAML mapping"]
+偏移 0x010981 (   67969):     parameters = template.get("Parameters", {})
+偏移 0x0109b1 (   68017):     if not isinstance(parameters, dict):
+偏移 0x0109da (   68058):         return ["Parameters section must be a mapping"]
+偏移 0x010a13 (   68115):     all_errors = []
+偏移 0x010a27 (   68135):     for param_name, param_def in parameters.items():
+偏移 0x010a5c (   68188):         if isinstance(param_def, dict):
+偏移 0x010a84 (   68228):             all_errors.extend(validate_parameter(param_name, param_def))
+偏移 0x010ace (   68302):     return all_errors
+偏移 0x010ae5 (   68325): if __name__ == "__main__":
+偏移 0x010b00 (   68352):     import sys
+偏移 0x010b0f (   68367):     input_data = sys.stdin.read()
+偏移 0x010b31 (   68401):     results = validate_cloudformation_template(input_data)
+偏移 0x010b6c (   68460):     for result in results:
+偏移 0x010b87 (   68487):         print(result)
+偏移 0x010baa (   68522): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 23 个字符串
+  长度   5: 10 个字符串
+  长度   7: 2 个字符串
+  长度   8: 33 个字符串
+  长度   9: 16 个字符串
+  长度  10: 5 个字符串
+  长度  11: 31 个字符串
+  长度  12: 33 个字符串
+  长度  13: 41 个字符串
+  长度  14: 23 个字符串
+  长度  15: 22 个字符串
+  长度  16: 61 个字符串
+  长度  17: 92 个字符串
+  长度  18: 33 个字符串
+  长度  19: 31 个字符串
+  长度  20: 8 个字符串
+  长度  21: 32 个字符串
+  长度  22: 9 个字符串
+  长度  23: 31 个字符串
+  长度  24: 24 个字符串
+  长度  25: 17 个字符串
+  长度  26: 26 个字符串
+  长度  27: 5 个字符串
+  长度  28: 27 个字符串
+  长度  29: 17 个字符串
+  长度  30: 39 个字符串
+  长度  31: 55 个字符串
+  长度  32: 10 个字符串
+  长度  33: 29 个字符串
+  长度  34: 33 个字符串
+  长度  35: 13 个字符串
+  长度  36: 19 个字符串
+  长度  37: 38 个字符串
+  长度  38: 30 个字符串
+  长度  39: 53 个字符串
+  长度  40: 29 个字符串
+  长度  41: 17 个字符串
+  长度  42: 9 个字符串
+  长度  43: 14 个字符串
+  长度  44: 30 个字符串
+  长度  45: 44 个字符串
+  长度  46: 39 个字符串
+  长度  47: 42 个字符串
+  长度  48: 19 个字符串
+  长度  49: 29 个字符串
+  长度  50: 26 个字符串
+  长度  51: 24 个字符串
+  长度  52: 21 个字符串
+  长度  53: 4 个字符串
+  长度  55: 18 个字符串
+  长度  56: 13 个字符串
+  长度  57: 2 个字符串
+  长度  58: 13 个字符串
+  长度  59: 1 个字符串
+  长度  60: 6 个字符串
+  长度  61: 13 个字符串
+  长度  62: 1 个字符串
+  长度  63: 10 个字符串
+  长度  64: 2 个字符串
+  长度  65: 18 个字符串
+  长度  66: 6 个字符串
+  长度  67: 3 个字符串
+  长度  68: 8 个字符串
+  长度  69: 5 个字符串
+  长度  70: 1 个字符串
+  长度  71: 2 个字符串
+  长度  72: 12 个字符串
+  长度  73: 8 个字符串
+  长度  74: 3 个字符串
+  长度  75: 3 个字符串
+  长度  76: 13 个字符串
+  长度  77: 3 个字符串
+  长度  78: 6 个字符串
+  长度  79: 3 个字符串
+  长度  80: 4 个字符串
+  长度  81: 23 个字符串
+  长度  83: 1 个字符串
+  长度  84: 3 个字符串
+  长度  85: 1 个字符串
+  长度  86: 2 个字符串
+  长度  87: 21 个字符串
+  长度  88: 15 个字符串
+  长度  89: 2 个字符串
+  长度  90: 15 个字符串
+  长度  91: 3 个字符串
+  长度  92: 12 个字符串
+  长度  93: 13 个字符串
+  长度  95: 13 个字符串
+  长度  96: 1 个字符串
+  长度  97: 23 个字符串
+  长度  98: 2 个字符串
+  长度 100: 7 个字符串
+  长度 101: 1 个字符串
+  长度 102: 6 个字符串
+  长度 103: 1 个字符串
+  长度 106: 1 个字符串
+  长度 112: 1 个字符串
+  长度 121: 1 个字符串
+  长度 125: 1 个字符串
+  长度 135: 1 个字符串
+  长度 143: 1 个字符串
+  长度 148: 1 个字符串
+  长度 153: 1 个字符串
+  长度 161: 1 个字符串
+  长度 168: 1 个字符串
+  长度 223: 1 个字符串
+
+最长字符串 (长度 223):
+  偏移: 0x00012a
+  内容: Core Issue: When validating the default values ​​of CloudFormation Parameters, some constraints (especially AllowedPattern, MinLength, and MaxLength) should treat their default values ​​as strings, no...
+
+包含关键词的字符串:
+
+  关键词 'main' (15 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 5 个
+
+  关键词 'func' (8 个):
+    difftrust.core.function
+    Function
+    Functional Requirements:
+    def correct_function(test_input):
+        print(correct_function(test_input))
+        # print(correct_function(sample_pass))
+        # print(correct_function(sample_fail))
+        # print(correct_function(sample_string_default))
+
+  关键词 'error' (203 个):
+    If any element after splitting does not meet the constraint, an error should be returned.
+    If it is a list parameter and errors are found during item-by-item validation, the overall default value compatibility processing logic should still be retained.
+    If no error occurs, return an empty list []. If an error occurs, return a value like:
+        except ImportError:
+            except re.error:
+            return [f"YAML parse error: {e}"]
+            except re.error:
+            errors = []
+                return errors
+                        errors.extend(check_allowed_pattern(item, param_data["AllowedPattern"], path))
+    ... 还有 193 个
+
+  关键词 'string' (70 个):
+    From PR #3931: Make default value a string
+    Core Issue: When validating the default values ​​of CloudFormation Parameters, some constraints (especially AllowedPattern, MinLength, and MaxLength) should treat their default values ​​as strings, not just primitive types.
+    as strings, not just primitive types.
+    Type: String and Default: 112233445566. Although YAML might parse it as a number, semantically, it should be treated as the string "112233445566" for length validation.
+    In scenarios like Type: List<String> / CommaDelimitedList, the default value also needs to be correctly split or converted to a string before validation.
+    When validating AllowedPattern, default values ​​should be uniformly converted to strings before matching.
+    should be uniformly converted to strings before matching.
+    When validating MinLength/MaxLength, default values ​​should be uniformly converted to strings before calculating the length.
+    should be uniformly converted to strings before calculating the length.
+    For list parameters such as CommaDelimitedList/List<String>/List<Number>/AWS-specific List types:
+    ... 还有 60 个
+
+  关键词 'data' (38 个):
+        Description: Remote PostGreSQL database's master user account.
+        Description: Remote PostGreSQL database's master user account.
+        def validate_parameter(param_name, param_data):
+            default_value = param_data.get("Default")
+            param_type = param_data.get("Type", "")
+                    if "AllowedPattern" in param_data:
+                        errors.extend(check_allowed_pattern(item, param_data["AllowedPattern"], path))
+                    if "AllowedValues" in param_data:
+                        errors.extend(check_allowed_values(item, param_data["AllowedValues"], path))
+                    if "MinLength" in param_data:
+    ... 还有 28 个
+
+  关键词 'code' (2 个):
+    Test Code Coverage Scenarios
+    code
+
+  关键词 'task' (2 个):
+    task_id
+    Task_048

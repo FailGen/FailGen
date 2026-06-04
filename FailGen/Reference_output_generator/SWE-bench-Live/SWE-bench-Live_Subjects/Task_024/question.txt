@@ -1,0 +1,136 @@
+Requirements Document:
+
+Requirement Background
+In multi-column layouts, the margin-bottom of the last child element should not be included in the actual height occupied by the column content; otherwise, the column content will be incorrectly moved to the next column prematurely.
+
+This issue originates from a merged and fixed change in WeasyPrint: Ignore last child’s bottom margin in columns (PR #2494), corresponding to issue #1856.
+
+Requirement Goal
+In column layout height calculation:
+
+When calculating the consumed height of a column, the margin-bottom of the last normal flow child element in that column should be ignored;
+
+This prevents the bottom margin of the last block from being incorrectly treated as content height, thus causing content to flow into the next column prematurely.
+
+Rule Explanation
+
+Given a column:
+
+Column height (column_height)
+Several blocks of elements, each with:
+
+content_height
+
+margin_bottom
+Text/blocks are placed sequentially in the current column;
+When placing an element, determine if it can fit in the current column according to:
+
+If it is not the last block, then occupy height = content_height + margin_bottom
+
+If it is the last block in the column, then occupy height = content_height, ignoring its margin_bottom
+
+Expected Behavior
+
+For example:
+
+Two-column layout;
+Column height is 3;
+A paragraph is split into three lines: a, b, c;
+Paragraph margin-bottom = 1.
+
+If the bottom margin of the last child element is incorrectly included in the column height, then the first column can only hold 'a', the second column can hold 'b', and 'c' may overflow.
+
+The correct behavior should be:
+
+First column: a, b
+
+Second column: c
+
+Corresponding test cases:
+
+Test 1: Forced pagination in multiple columns should not result in an infinite loop
+
+@assert_no_logs
+
+def test_column_breaks():
+
+page1, page2 = render_pages('''
+
+<style>
+
+@font-face { src: url(weasyprint.otf); font-family: weasyprint }
+
+div { columns: 2; column-gap: 1px }
+
+body { margin: 0; font-family: weasyprint;
+
+font-size: 1px; line-height: 1px }
+
+@page { margin: 0; size: 3px 2px }
+
+section { break-before: always; }
+
+</style> <div>a<section>b</section><section>c</section></div> 
+''') 
+html, = page1.children 
+body, = html.children 
+div, = body.children 
+columns = div.children 
+assert len(columns) == 2 
+assert len(columns[0].children) == 1 
+assert len(columns[1].children) == 1 
+columns[0].children[0].children[0].children[0].text == 'a' 
+columns[1].children[0].children[0].children[0].text == 'b' 
+
+html, = page2.children 
+body, = html.children 
+div, = body.children 
+columns = div.children 
+assert len(columns) == 1 
+assert len(columns[0].children) == 1 
+columns[0].children[0].children[0].children[0].text == 'c'
+Explanation: This test verifies that columns will not enter an infinite loop when encountering multiple `break-before: always` statements, and that pagination and column splitting results are correct.
+
+Test 2: Ignoring the bottom margin of the last child element in column layout
+
+@assert_no_logs
+
+def test_columns_bottom_margin():
+
+page, = render_pages('''
+
+<style>
+
+div { columns: 2; column-gap: 1px }
+
+body { margin: 0; font: 2px / 1 weasyprint }
+
+p { margin-bottom: 1em }
+
+@page { margin: 0; size: 5px 7px; font-size: 1px }
+
+</style>
+
+<div><p>a b c</p></div>
+
+''')
+
+html, = page.children
+
+body, = html.children
+
+div, = body.children
+
+column1, column2 = div.children
+
+p, = column1.children
+
+line1, line2 = p.children
+
+assert line1.children[0].text == 'a'
+
+assert line2.children[0].text == 'b'
+p, = column2.children
+line1, = p.children
+assert line1.children[0].text == 'c'
+Explanation: This test verifies that when calculating column height, the margin-bottom of the last child element is ignored, so the first column can fit a and b, and the second column can fit c.

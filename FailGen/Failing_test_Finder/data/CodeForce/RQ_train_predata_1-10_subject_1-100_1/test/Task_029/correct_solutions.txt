@@ -1,0 +1,143 @@
+from typing import List, Tuple
+def Mind_Bloom(test_cases: List[Tuple[int, List[int], str]]) -> List[int]:
+    """
+    Solves the Slay the Spire card game probability problem.
+    
+    Args:
+        test_cases: List of tuples, each containing (n, cards, initial_state)
+                   where n is number of cards, cards is list of powers,
+                   and initial_state is binary string indicating card locations
+    
+    Returns:
+        List of probabilities (modulo 10^9+7) for each test case
+    """
+    P = 10**9 + 7
+    N = 125
+    
+    # Precompute modular inverses
+    inv = [0] * N
+    
+    def ksm(x, y):
+        """Fast modular exponentiation"""
+        res = 1
+        while y:
+            if y & 1:
+                res = (res * x) % P
+            x = (x * x) % P
+            y >>= 1
+        return res
+    
+    for i in range(1, 121):
+        inv[i] = ksm(i, P - 2)
+    
+    def Add(x, y):
+        """Modular addition"""
+        x += y
+        if x >= P:
+            x -= P
+        return x
+    
+    results = []
+    
+    for test_case in test_cases:
+        n, a, s = test_case
+        
+        # Convert to 1-indexed
+        a = [0] + a
+        s = '0' + s
+        
+        # Count ones up to each position
+        ct = [0] * (n + 1)
+        for i in range(1, n + 1):
+            ct[i] = ct[i - 1] + (1 if s[i] == '1' else 0)
+        
+        # Edge cases
+        if ct[n] == n:
+            results.append(1)
+            continue
+        if ct[n] == 0:
+            results.append(0)
+            continue
+        if a[1] > 1:
+            results.append(1)
+            continue
+        if a[n] == 1:
+            results.append(0)
+            continue
+        
+        # Initialize DP arrays
+        f = [[[0] * N for _ in range(N)] for _ in range(N)]
+        g = [[[0] * N for _ in range(N)] for _ in range(N)]
+        h = [0] * N
+        F = [[0] * N for _ in range(N)]
+        
+        def DP(i, x):
+            """Dynamic programming for card draw probabilities"""
+            if a[i] == 0:
+                f[i][x][x] = 1
+                return
+            
+            total = a[i]
+            for j in range(1, x + 1):
+                total += a[j]
+            
+            if total >= n or x + a[i] >= n:
+                return
+            
+            up = n
+            if i < n and a[i] == a[i + 1]:
+                for j in range(i - 1, i + 1):
+                    for y in range(n + 1):
+                        g[x][j][y] = 0
+                up = i + 1
+            else:
+                for j in range(n + 1):
+                    for y in range(n + 1):
+                        g[x][j][y] = 0
+                g[x][n][x + a[i]] = 1
+            
+            for i2 in range(N):
+                h[i2] = 0
+            
+            lim = x + a[i]
+            
+            for j in range(up, i - 1, -1):
+                for y in range(j, lim - 1, -1):
+                    if g[x][j][y]:
+                        p = (y - x) * inv[j - x] % P
+                        g[x][j - 1][y] = Add(g[x][j - 1][y], (1 + P - p) * g[x][j][y] % P)
+                        p = p * g[x][j][y] % P
+                        
+                        for z in range(a[j] + y - 1, j):
+                            if j == i and y - 1 == x:
+                                h[z] = Add(h[z], p)
+                            else:
+                                g[x][j - 1][z] = Add(g[x][j - 1][z], p * f[j][y - 1][z] % P)
+            
+            for y in range(x, i):
+                f[i][x][y] = g[x][i - 1][y] * ksm((1 + P - h[y]) % P, P - 2) % P
+        
+        # Compute DP table f
+        for i in range(n, 0, -1):
+            for x in range(i - 1, -1, -1):
+                DP(i, x)
+        
+        # Initialize F
+        F[0][0] = 1
+        
+        for i in range(1, n + 1):
+            for x in range(ct[i], i + 1):
+                for y in range(i):
+                    F[i][x] = Add(F[i][x], f[i][x - 1][y] * F[i - 1][y] % P)
+                
+                if s[i] == '1':
+                    continue
+                
+                p = (x - ct[i]) * inv[i - ct[i]] % P
+                F[i][x] = F[i][x] * p % P
+                F[i][x] = Add(F[i][x], (1 + P - p) * F[i - 1][x] % P)
+        
+        result = (P + 1 - F[n][ct[n]]) % P
+        results.append(result)
+    
+    return results

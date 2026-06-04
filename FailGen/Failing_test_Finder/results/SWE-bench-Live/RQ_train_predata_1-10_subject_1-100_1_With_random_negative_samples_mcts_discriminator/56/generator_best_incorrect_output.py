@@ -1,0 +1,1 @@
+{"core:shared": true, "zlib/*:tools.build:jobs": 8, "core:shared_copy": true}

@@ -1,0 +1,1 @@
+{"backend": "vllm", "model": "instructlab/granite-7b-lab", "model_name": "granite-7b-lab", "effective_gpus": -3, "output": ["Using tensor parallel size: 2"]}

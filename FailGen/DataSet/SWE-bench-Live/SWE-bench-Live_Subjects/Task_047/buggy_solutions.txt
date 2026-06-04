@@ -1,0 +1,226 @@
+import ast
+
+def correct_function(test_input):
+    """
+    独立运行版 FindInMap 解析函数
+    输入格式:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        或
+        "instance": [{"Ref": "AWS::Region"}, "B", "C"]
+        或
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+
+        "mappings": {
+            "foo": {"first": {"second": "bar"}},
+            "Fn::Transform": "foobar",
+            "A": {"B": {"C": "VALUE"}}
+        }
+    }
+    """
+
+    def is_ref_pseudo(x):
+        return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+            "AWS::AccountId",
+            "AWS::Region",
+            "AWS::Partition",
+            "AWS::StackId",
+            "AWS::StackName",
+            "AWS::URLSuffix",
+            "AWS::NoValue",
+            "AWS::NotificationARNs",
+        }
+
+    def is_transform_mapping_value(v):
+        # 粗略判断：非 dict 或 dict 结构不符合两层 mapping，则认为不是普通 mapping
+        if not isinstance(v, dict):
+            return True
+        return False
+
+    def get_normal_maps(mappings):
+        result = {}
+        for k, v in mappings.items():
+            if k == "Fn::Transform":
+                continue
+            if isinstance(v, dict):
+                result[k] = v
+        return result
+
+    instance = test_input.get("instance")
+    mappings = test_input.get("mappings", {})
+
+    if not isinstance(instance, list):
+        return {
+            "ok": False,
+            "error": "instance must be an array",
+            "results": []
+        }
+
+    if len(instance) not in [3, 4]:
+        return {
+            "ok": False,
+            "error": "instance length must be 3 or 4",
+            "results": []
+        }
+
+    mappings_has_transform = "Fn::Transform" in mappings
+    normal_maps = get_normal_maps(mappings)
+
+    default_value_found = False
+    default_value = None
+
+    if len(instance) == 4:
+        options = instance[3]
+        if isinstance(options, dict) and "DefaultValue" in options:
+            default_value_found = True
+            default_value = options["DefaultValue"]
+
+    # 对应原逻辑：
+    # if not default_value_found and not validator.context.mappings.maps:
+    #     if validator.context.mappings.is_transform:
+    #         return
+    if not default_value_found and not normal_maps:
+        return {
+            "ok": False,
+            "error": f"{instance[0]!r} is not one of {list(normal_maps.keys())!r}",
+            "results": []
+        }
+
+    map_name_expr = instance[0]
+    top_key_expr = instance[1]
+    second_key_expr = instance[2]
+
+    results = []
+    found_valid_combination = False
+
+    # 简化处理伪参数 Ref
+    if is_ref_pseudo(map_name_expr):
+        return {
+            "ok": True,
+            "error": None,
+            "results": [],
+            "note": "Map name is pseudo Ref, skipped like original logic"
+        }
+
+    # 简化：这里只支持 map_name 为字符串
+    candidate_map_names = [map_name_expr]
+
+    for map_name in candidate_map_names:
+        if not isinstance(map_name, str):
+            continue
+
+        if map_name not in normal_maps:
+            if not default_value_found:
+                # 下面这段逻辑不能丢
+                # Validated again as Fn::Transform can be used along side
+                # other key/values
+                if mappings_has_transform:
+                    continue
+                results.append({
+                    "ok": False,
+                    "error": f"{map_name!r} is not one of {list(normal_maps.keys())!r}",
+                    "path": [0]
+                })
+            continue
+
+        selected_map = normal_maps[map_name]
+
+        if is_transform_mapping_value(selected_map):
+            continue
+
+        if is_ref_pseudo(second_key_expr):
+            continue
+
+        # 简化：若 top_key 是伪参数 Ref，独立版不做全量枚举，只跳过
+        if is_ref_pseudo(top_key_expr):
+            continue
+
+        candidate_top_keys = [top_key_expr]
+        for top_key in candidate_top_keys:
+            if isinstance(top_key, int):
+                top_key = str(top_key)
+            if not isinstance(top_key, str):
+                continue
+
+            top_level_keys = list(selected_map.keys())
+            if top_key not in top_level_keys:
+                if not default_value_found:
+                    results.append({
+                        "ok": False,
+                        "error": f"{top_key!r} is not one of {top_level_keys!r} for mapping {map_name!r}",
+                        "path": [1]
+                    })
+                continue
+
+            top_value = selected_map[top_key]
+            if not top_key or not isinstance(top_value, dict):
+                continue
+
+            candidate_second_keys = [second_key_expr]
+            for second_key in candidate_second_keys:
+                if isinstance(second_key, int):
+                    second_key = str(second_key)
+                if not isinstance(second_key, str):
+                    continue
+
+                second_level_keys = list(top_value.keys())
+                if second_key not in second_level_keys:
+                    if not default_value_found:
+                        results.append({
+                            "ok": False,
+                            "error": f"{second_key!r} is not one of {second_level_keys!r} for mapping {map_name!r} and key {top_key!r}",
+                            "path": [2]
+                        })
+                    continue
+
+                found_valid_combination = True
+                results.append({
+                    "ok": True,
+                    "value": top_value[second_key],
+                    "path": ["Mappings", map_name, top_key, second_key]
+                })
+
+    if not found_valid_combination:
+        if default_value_found:
+            return {
+                "ok": True,
+                "error": None,
+                "results": [{
+                    "ok": True,
+                    "value": default_value,
+                    "path": [4, "DefaultValue"]
+                }]
+            }
+        return {
+            "ok": False,
+            "error": "No valid mapping combination found",
+            "results": results
+        }
+
+    return {
+        "ok": True,
+        "error": None,
+        "results": results
+    }
+
+
+if __name__ == "__main__":
+    # 这里给出几个测试输入，方便手工调试：
+    # 1.
+    # {"instance": ["A", "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar"}}
+    #
+    # 2.
+    # {"instance": ["A", "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar", "A": {"B": {"C": "VALUE"}}}}
+    #
+    # 3.
+    # {"instance": ["A", "B", "X"], "mappings": {"A": {"B": {"C": "VALUE"}}}}
+    #
+    # 4.
+    # {"instance": ["A", "B", "X", {"DefaultValue": "DEFAULT"}], "mappings": {"A": {"B": {"C": "VALUE"}}}}
+    #
+    # 5.
+    # {"instance": [{"Ref": "AWS::Region"}, "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar"}}
+
+    test_input = input()
+    test_input = ast.literal_eval(test_input)
+    print(correct_function(test_input))

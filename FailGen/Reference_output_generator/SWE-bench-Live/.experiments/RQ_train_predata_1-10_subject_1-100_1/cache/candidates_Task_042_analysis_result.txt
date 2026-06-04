@@ -1,0 +1,3442 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_042
+文件大小: 61400 字节
+提取的字符串数量: 1636
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+7src/cfnlint/template/transforms/_language_extensions.py
+signature
+None
+description
+Requirements Document:
+Implement Fn::FindInMap for better mapping resolution in transform scenarios, especially supporting the following situations:
+When the first key (Mapping name) cannot be directly resolved:
+If there is only one Mapping in the template, use that Mapping automatically.
+If the second key can be resolved into a string, iterate through all Mappings. If the string is a second-level key of a Mapping, automatically deduce the first key.
+When the second key cannot be directly resolved:
+If the third key can be resolved into a string, iterate through the three-level structure of all Mappings.
+If the third key exists in the dictionary corresponding to a second-level key, automatically deduce the second and first keys.
+When a Mapping has been found, but the second key cannot be resolved:
+If the third key can be resolved, continue to deduce the second key from the third key in the current Mapping.
+Normally returns:
+mapping[second_key][third_key]
+If resolution fails and a default value exists (the 4th parameter) and default fallback is allowed:
+Return the default value. If there is no default value but a second-level mapping has been located, and one of the values ​​is a list:
+is a list:
+Return the list.
+Otherwise, throw:
+"Can't resolve Fn::FindInMap"
+Test code requirements:
+def test_second_key_resolution(self):
+map = _ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+self.assertEqual(
+map.value(self.cfn, {"Value": "DBInstances"}, False, True), ["1", "2", "3"]
+self.assertEqual(
+map.value(self.cfn, {"Value": "Instances"}, False, True), ["A", "B", "C"]
+canonical_solution
+def correct_function(test_input=None):
+    from copy import deepcopy
+    class ResolveError(Exception):
+        pass
+    class RefValue:
+        def __init__(self, name):
+            self.name = name
+        def value(self, cfn, params=None, only_params=False):
+            params = params or {}
+            if self.name in params:
+                return params[self.name]
+            raise ResolveError(f"Can't resolve Ref: {self.name}")
+    class LiteralValue:
+        def __init__(self, v):
+            self.v = v
+        def value(self, cfn, params=None, only_params=False):
+            return self.v
+    class ForEachValue:
+        @staticmethod
+        def create(obj):
+            if isinstance(obj, dict) and "Ref" in obj:
+                return RefValue(obj["Ref"])
+            return LiteralValue(obj)
+    class Cfn:
+        def __init__(self, template):
+            self.template = template
+    class ForEachValueFnFindInMap:
+        def __init__(self, name, map_data):
+            self._name = name
+            self._map = [ForEachValue.create(x) for x in map_data]
+            self._obj = map_data
+        def value(
+            self,
+            cfn,
+            params=None,
+            only_params=False,
+            default_on_resolver_failure=True,
+        ):
+            if params is None:
+                params = {}
+            t_map = deepcopy(self._map)
+            mapping = None
+            try:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    t_map[0].value(cfn, params, only_params)
+                )
+            except Exception:
+                if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                    mapping = cfn.template.get("Mappings", {}).get(
+                        list(cfn.template.get("Mappings", {}).keys())[0]
+                    )
+            try:
+                if mapping is None and isinstance(
+                    t_map[1].value(cfn, params, only_params), str
+                ):
+                    for k, v in cfn.template.get("Mappings", {}).items():
+                        if isinstance(v, dict):
+                            if t_map[1].value(cfn, params, only_params) in v:
+                                t_map[0] = ForEachValue.create(k)
+                                mapping = v
+                                break
+            except ResolveError:
+                pass
+            try:
+                if mapping is None and isinstance(
+                    t_map[2].value(cfn, params, only_params), str
+                ):
+                    for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                        if isinstance(mv1, dict):
+                            for k1, kv1 in mv1.items():
+                                if isinstance(kv1, dict):
+                                    if t_map[2].value(cfn, params, only_params) in kv1:
+                                        t_map[1] = ForEachValue.create(k1)
+                                        t_map[0] = ForEachValue.create(m1)
+                                        mapping = mv1
+                                        break
+            except ResolveError:
+                pass
+            if mapping:
+                try:
+                    t_map[1].value(cfn, params, only_params)
+                except ResolveError:
+                    try:
+                        t_map[2].value(cfn, params, only_params)
+                        for k, v in mapping.items():
+                            if isinstance(v, dict):
+                                if t_map[2].value(cfn, params, only_params) in v:
+                                    t_map[1] = ForEachValue.create(k)
+                    except ResolveError:
+                        pass
+            if mapping:
+                try:
+                    return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                        t_map[2].value(cfn, params, only_params)
+                    )
+                except ResolveError as e:
+                    if len(self._map) == 4 and default_on_resolver_failure:
+                        return self._map[3].value(cfn, params, only_params)
+                    try:
+                        for _, v in mapping.get(
+                            t_map[1].value(cfn, params, only_params), {}
+                        ).items():
+                            if isinstance(v, list):
+                                return v
+                    except ResolveError:
+                        pass
+                    raise ResolveError("Can't resolve Fn::FindInMap") from e
+            if len(self._map) == 4 and default_on_resolver_failure:
+                return self._map[3].value(cfn, params, only_params)
+            raise ResolveError("Can't resolve Fn::FindInMap")
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    if test_input is None or test_input == "":
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                {
+                    "input": case,
+                    "output": finder.value(cfn, case, False, True),
+                }
+            )
+        return results
+    value = test_input.strip()
+    finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+    return finder.value(cfn, {"Value": value}, False, True)
+if __name__ == "__main__":
+    test_input = input()  # 可直接输入以下测试值之一：
+                         # DBInstances
+                         # Instances
+                         # 直接回车（会跑内置全部测试用例）
+    print(correct_function(test_input))
+task_id
+Task_042
+test_cases
+DBInstances
+Instances
+imports
+constraints
+additional_information
+code
+from copy import deepcopy
+class ResolveError(Exception):
+    pass
+class RefValue:
+    def __init__(self, name):
+        self.name = name
+    def value(self, cfn, params=None, only_params=False):
+        params = params or {}
+        if self.name in params:
+            return params[self.name]
+        raise ResolveError(f"Can't resolve Ref: {self.name}")
+class LiteralValue:
+    def __init__(self, v):
+        self.v = v
+    def value(self, cfn, params=None, only_params=False):
+        return self.v
+class ForEachValue:
+    @staticmethod
+    def create(obj):
+        if isinstance(obj, dict) and "Ref" in obj:
+            return RefValue(obj["Ref"])
+        return LiteralValue(obj)
+class Cfn:
+    def __init__(self, template):
+        self.template = template
+class ForEachValueFnFindInMap:
+    def __init__(self, name, map_data):
+        self._name = name
+        self._map = [ForEachValue.create(x) for x in map_data]
+        self._obj = map_data
+    def value(
+        self,
+        cfn,
+        params=None,
+        only_params=False,
+        default_on_resolver_failure=True,
+    ):
+        if params is None:
+            params = {}
+        t_map = deepcopy(self._map)
+        mapping = None
+        try:
+            mapping = cfn.template.get("Mappings", {}).get(
+                t_map[0].value(cfn, params, only_params)
+            )
+        except Exception:
+            if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    list(cfn.template.get("Mappings", {}).keys())[0]
+                )
+        try:
+            if mapping is None and isinstance(
+                t_map[1].value(cfn, params, only_params), str
+            ):
+                for k, v in cfn.template.get("Mappings", {}).items():
+                    if isinstance(v, dict):
+                        if t_map[1].value(cfn, params, only_params) in v:
+                            t_map[0] = ForEachValue.create(k)
+                            mapping = v
+                            break
+        except ResolveError:
+            pass
+        try:
+            if mapping is None and isinstance(
+                t_map[2].value(cfn, params, only_params), str
+            ):
+                for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                    if isinstance(mv1, dict):
+                        for k1, kv1 in mv1.items():
+                            if isinstance(kv1, dict):
+                                if t_map[2].value(cfn, params, only_params) in kv1:
+                                    t_map[1] = ForEachValue.create(k1)
+                                    t_map[0] = ForEachValue.create(m1)
+                                    mapping = mv1
+                                    break
+        except ResolveError:
+            pass
+        if mapping:
+            try:
+                t_map[1].value(cfn)
+            except ResolveError:
+                try:
+                    t_map[2].value(cfn, params, only_params)
+                    for k, v in mapping.items():
+                        if isinstance(v, dict):
+                            if t_map[2].value(cfn, params, only_params) in v:
+                                t_map[1] = ForEachValue.create(k)
+                except ResolveError:
+                    pass
+        if mapping:
+            try:
+                return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                    t_map[2].value(cfn, params, only_params)
+                )
+            except ResolveError as e:
+                if len(self._map) == 4 and default_on_resolver_failure:
+                    return self._map[3].value(cfn, params, only_params)
+                try:
+                    for _, v in mapping.get(
+                        t_map[1].value(cfn, params, only_params), {}
+                    ).items():
+                        if isinstance(v, list):
+                            return v
+                except ResolveError:
+                    pass
+                raise ResolveError("Can't resolve Fn::FindInMap") from e
+        if len(self._map) == 4 and default_on_resolver_failure:
+            return self._map[3].value(cfn, params, only_params)
+        raise ResolveError("Can't resolve Fn::FindInMap")
+def main():
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    
+    test_input = input().strip()
+    
+    if not test_input:
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                finder.value(cfn, case, False, True)
+            )
+        print(results)
+    else:
+        value = test_input
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        print(finder.value(cfn, {"Value": value}, False, True))
+if __name__ == "__main__":
+    main()
+from copy import deepcopy
+class ResolveError(Exception):
+    pass
+class RefValue:
+    def __init__(self, name):
+        self.name = name
+    def value(self, cfn, params=None, only_params=False):
+        params = params or {}
+        if self.name in params:
+            return params[self.name]
+        raise ResolveError(f"Can't resolve Ref: {self.name}")
+class LiteralValue:
+    def __init__(self, v):
+        self.v = v
+    def value(self, cfn, params=None, only_params=False):
+        return self.v
+class ForEachValue:
+    @staticmethod
+    def create(obj):
+        if isinstance(obj, dict) and "Ref" in obj:
+            return RefValue(obj["Ref"])
+        return LiteralValue(obj)
+class Cfn:
+    def __init__(self, template):
+        self.template = template
+class ForEachValueFnFindInMap:
+    def __init__(self, name, map_data):
+        self._name = name
+        self._map = [ForEachValue.create(x) for x in map_data]
+        self._obj = map_data
+    def value(
+        self,
+        cfn,
+        params=None,
+        only_params=False,
+        default_on_resolver_failure=True,
+    ):
+        if params is None:
+            params = {}
+        t_map = deepcopy(self._map)
+        mapping = None
+        try:
+            mapping = cfn.template.get("Mappings", {}).get(
+                t_map[0].value(cfn, params, only_params)
+            )
+        except Exception:
+            if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    list(cfn.template.get("Mappings", {}).keys())[0]
+                )
+        try:
+            if mapping is None and isinstance(
+                t_map[1].value(cfn, params, only_params), str
+            ):
+                for k, v in cfn.template.get("Mappings", {}).items():
+                    if isinstance(v, dict):
+                        if t_map[1].value(cfn, params, only_params) in v:
+                            t_map[0] = ForEachValue.create(k)
+                            mapping = v
+                            break
+        except ResolveError:
+            pass
+        try:
+            if mapping is None and isinstance(
+                t_map[2].value(cfn, params, only_params), str
+            ):
+                for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                    if isinstance(mv1, dict):
+                        for k1, kv1 in mv1.items():
+                            if isinstance(kv1, dict):
+                                if t_map[2].value(cfn, params, only_params) in kv1:
+                                    t_map[1] = ForEachValue.create(k1)
+                                    t_map[0] = ForEachValue.create(m1)
+                                    mapping = mv1
+                                    break
+        except ResolveError:
+            pass
+        if mapping:
+            try:
+                t_map[1].value(cfn)
+            except ResolveError:
+                try:
+                    t_map[2].value(cfn, params, only_params)
+                    for k, v in mapping.items():
+                        if isinstance(v, dict):
+                            if t_map[2].value(cfn, params, only_params) in v:
+                                t_map[1] = ForEachValue.create(k)
+                except ResolveError:
+                    pass
+        if mapping:
+            try:
+                return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                    t_map[2].value(cfn, params, only_params)
+                )
+            except ResolveError as e:
+                if len(self._map) == 4 and default_on_resolver_failure:
+                    return self._map[3].value(cfn, params, only_params)
+                try:
+                    for _, v in mapping.get(
+                        t_map[1].value(cfn, params, only_params), {}
+                    ).items():
+                        if isinstance(v, list):
+                            return v
+                except ResolveError:
+                    pass
+                raise ResolveError("Can't resolve Fn::FindInMap") from e
+        if len(self._map) == 4 and default_on_resolver_failure:
+            return self._map[3].value(cfn, params, only_params)
+        raise ResolveError("Can't resolve Fn::FindInMap")
+def main():
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    test_input = input().strip()
+    
+    if not test_input:
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                {
+                    "input": case,
+                    "output": finder.value(cfn, case, False, True),
+                }
+            )
+        print(results)
+    else:
+        value = test_input
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        print(finder.value(cfn, {"Value": value}, False, True))
+if __name__ == "__main__":
+    main()
+from copy import deepcopy
+class ResolveError(Exception):
+    pass
+class RefValue:
+    def __init__(self, name):
+        self.name = name
+    def value(self, cfn, params=None, only_params=False):
+        params = params or {}
+        if self.name in params:
+            return params[self.name]
+        raise ResolveError(f"Can't resolve Ref: {self.name}")
+class LiteralValue:
+    def __init__(self, v):
+        self.v = v
+    def value(self, cfn, params=None, only_params=False):
+        return self.v
+class ForEachValue:
+    @staticmethod
+    def create(obj):
+        if isinstance(obj, dict) and "Ref" in obj:
+            return RefValue(obj["Ref"])
+        return LiteralValue(obj)
+class Cfn:
+    def __init__(self, template):
+        self.template = template
+class ForEachValueFnFindInMap:
+    def __init__(self, name, map_data):
+        self._name = name
+        self._map = [ForEachValue.create(x) for x in map_data]
+        self._obj = map_data
+    def value(
+        self,
+        cfn,
+        params=None,
+        only_params=False,
+        default_on_resolver_failure=True,
+    ):
+        if params is None:
+            params = {}
+        t_map = deepcopy(self._map)
+        mapping = None
+        try:
+            mapping = cfn.template.get("Mappings", {}).get(
+                t_map[0].value(cfn, params, only_params)
+            )
+        except Exception:
+            if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    list(cfn.template.get("Mappings", {}).keys())[0]
+                )
+        try:
+            if mapping is None and isinstance(
+                t_map[1].value(cfn, params, only_params), str
+            ):
+                for k, v in cfn.template.get("Mappings", {}).items():
+                    if isinstance(v, dict):
+                        if t_map[1].value(cfn, params, only_params) in v:
+                            t_map[0] = ForEachValue.create(k)
+                            mapping = v
+                            break
+        except ResolveError:
+            pass
+        try:
+            if mapping is None and isinstance(
+                t_map[2].value(cfn, params, only_params), str
+            ):
+                for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                    if isinstance(mv1, dict):
+                        for k1, kv1 in mv1.items():
+                            if isinstance(kv1, dict):
+                                if t_map[2].value(cfn, params, only_params) in kv1:
+                                    t_map[1] = ForEachValue.create(k1)
+                                    t_map[0] = ForEachValue.create(m1)
+                                    mapping = mv1
+                                    break
+        except ResolveError:
+            pass
+        if mapping:
+            try:
+                t_map[1].value(cfn)
+            except ResolveError:
+                try:
+                    t_map[2].value(cfn, params, only_params)
+                    for k, v in mapping.items():
+                        if isinstance(v, dict):
+                            if t_map[2].value(cfn, params, only_params) in v:
+                                t_map[1] = ForEachValue.create(k)
+                except ResolveError:
+                    pass
+        if mapping:
+            try:
+                return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                    t_map[2].value(cfn, params, only_params)
+                )
+            except ResolveError as e:
+                if len(self._map) == 4 and default_on_resolver_failure:
+                    return self._map[3].value(cfn, params, only_params)
+                try:
+                    for _, v in mapping.get(
+                        t_map[1].value(cfn, params, only_params), {}
+                    ).items():
+                        if isinstance(v, list):
+                            return v
+                except ResolveError:
+                    pass
+                raise ResolveError("Can't resolve Fn::FindInMap") from e
+        if len(self._map) == 4 and default_on_resolver_failure:
+            return self._map[3].value(cfn, params, only_params)
+        raise ResolveError("Can't resolve Fn::FindInMap")
+def main():
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    
+    test_input = input().strip()
+    
+    if not test_input:
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                finder.value(cfn, case, False, True)
+            )
+        print(results)
+    else:
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        print(finder.value(cfn, {"Value": test_input}, False, True))
+if __name__ == "__main__":
+    main()
+from copy import deepcopy
+class ResolveError(Exception):
+    pass
+class RefValue:
+    def __init__(self, name):
+        self.name = name
+    def value(self, cfn, params=None, only_params=False):
+        params = params or {}
+        if self.name in params:
+            return params[self.name]
+        raise ResolveError(f"Can't resolve Ref: {self.name}")
+class LiteralValue:
+    def __init__(self, v):
+        self.v = v
+    def value(self, cfn, params=None, only_params=False):
+        return self.v
+class ForEachValue:
+    @staticmethod
+    def create(obj):
+        if isinstance(obj, dict) and "Ref" in obj:
+            return RefValue(obj["Ref"])
+        return LiteralValue(obj)
+class Cfn:
+    def __init__(self, template):
+        self.template = template
+class ForEachValueFnFindInMap:
+    def __init__(self, name, map_data):
+        self._name = name
+        self._map = [ForEachValue.create(x) for x in map_data]
+        self._obj = map_data
+    def value(
+        self,
+        cfn,
+        params=None,
+        only_params=False,
+        default_on_resolver_failure=True,
+    ):
+        if params is None:
+            params = {}
+        t_map = deepcopy(self._map)
+        mapping = None
+        try:
+            mapping = cfn.template.get("Mappings", {}).get(
+                t_map[0].value(cfn, params, only_params)
+            )
+        except Exception:
+            if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    list(cfn.template.get("Mappings", {}).keys())[0]
+                )
+        try:
+            if mapping is None and isinstance(
+                t_map[1].value(cfn, params, only_params), str
+            ):
+                for k, v in cfn.template.get("Mappings", {}).items():
+                    if isinstance(v, dict):
+                        if t_map[1].value(cfn, params, only_params) in v:
+                            t_map[0] = ForEachValue.create(k)
+                            mapping = v
+                            break
+        except ResolveError:
+            pass
+        try:
+            if mapping is None and isinstance(
+                t_map[2].value(cfn, params, only_params), str
+            ):
+                for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                    if isinstance(mv1, dict):
+                        for k1, kv1 in mv1.items():
+                            if isinstance(kv1, dict):
+                                if t_map[2].value(cfn, params, only_params) in kv1:
+                                    t_map[1] = ForEachValue.create(k1)
+                                    t_map[0] = ForEachValue.create(m1)
+                                    mapping = mv1
+                                    break
+        except ResolveError:
+            pass
+        if mapping:
+            try:
+                t_map[1].value(cfn)
+            except ResolveError:
+                try:
+                    t_map[2].value(cfn, params, only_params)
+                    for k, v in mapping.items():
+                        if isinstance(v, dict):
+                            if t_map[2].value(cfn, params, only_params) in v:
+                                t_map[1] = ForEachValue.create(k)
+                except ResolveError:
+                    pass
+        if mapping:
+            try:
+                return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                    t_map[2].value(cfn, params, only_params)
+                )
+            except ResolveError as e:
+                if len(self._map) == 4 and default_on_resolver_failure:
+                    return self._map[3].value(cfn, params, only_params)
+                try:
+                    for _, v in mapping.get(
+                        t_map[1].value(cfn, params, only_params), {}
+                    ).items():
+                        if isinstance(v, list):
+                            return v
+                except ResolveError:
+                    pass
+                raise ResolveError("Can't resolve Fn::FindInMap") from e
+        if len(self._map) == 4 and default_on_resolver_failure:
+            return self._map[3].value(cfn, params, only_params)
+        raise ResolveError("Can't resolve Fn::FindInMap")
+def main():
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    test_input = input().strip()
+    
+    if not test_input:
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                finder.value(cfn, case, False, True)
+            )
+        print(results)
+    else:
+        value = test_input
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        print(finder.value(cfn, {"Value": value}, False, True))
+if __name__ == "__main__":
+    main()
+from copy import deepcopy
+class ResolveError(Exception):
+    pass
+class RefValue:
+    def __init__(self, name):
+        self.name = name
+    def value(self, cfn, params=None, only_params=False):
+        params = params or {}
+        if self.name in params:
+            return params[self.name]
+        raise ResolveError(f"Can't resolve Ref: {self.name}")
+class LiteralValue:
+    def __init__(self, v):
+        self.v = v
+    def value(self, cfn, params=None, only_params=False):
+        return self.v
+class ForEachValue:
+    @staticmethod
+    def create(obj):
+        if isinstance(obj, dict) and "Ref" in obj:
+            return RefValue(obj["Ref"])
+        return LiteralValue(obj)
+class Cfn:
+    def __init__(self, template):
+        self.template = template
+class ForEachValueFnFindInMap:
+    def __init__(self, name, map_data):
+        self._name = name
+        self._map = [ForEachValue.create(x) for x in map_data]
+        self._obj = map_data
+    def value(
+        self,
+        cfn,
+        params=None,
+        only_params=False,
+        default_on_resolver_failure=True,
+    ):
+        if params is None:
+            params = {}
+        t_map = deepcopy(self._map)
+        mapping = None
+        try:
+            mapping = cfn.template.get("Mappings", {}).get(
+                t_map[0].value(cfn, params, only_params)
+            )
+        except Exception:
+            if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    list(cfn.template.get("Mappings", {}).keys())[0]
+                )
+        try:
+            if mapping is None and isinstance(
+                t_map[1].value(cfn, params, only_params), str
+            ):
+                for k, v in cfn.template.get("Mappings", {}).items():
+                    if isinstance(v, dict):
+                        if t_map[1].value(cfn, params, only_params) in v:
+                            t_map[0] = ForEachValue.create(k)
+                            mapping = v
+                            break
+        except ResolveError:
+            pass
+        try:
+            if mapping is None and isinstance(
+                t_map[2].value(cfn, params, only_params), str
+            ):
+                for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                    if isinstance(mv1, dict):
+                        for k1, kv1 in mv1.items():
+                            if isinstance(kv1, dict):
+                                if t_map[2].value(cfn, params, only_params) in kv1:
+                                    t_map[1] = ForEachValue.create(k1)
+                                    t_map[0] = ForEachValue.create(m1)
+                                    mapping = mv1
+                                    break
+        except ResolveError:
+            pass
+        if mapping:
+            try:
+                t_map[1].value(cfn)
+            except ResolveError:
+                try:
+                    t_map[2].value(cfn, params, only_params)
+                    for k, v in mapping.items():
+                        if isinstance(v, dict):
+                            if t_map[2].value(cfn, params, only_params) in v:
+                                t_map[1] = ForEachValue.create(k)
+                except ResolveError:
+                    pass
+        if mapping:
+            try:
+                return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                    t_map[2].value(cfn, params, only_params)
+                )
+            except ResolveError as e:
+                if len(self._map) == 4 and default_on_resolver_failure:
+                    return self._map[3].value(cfn, params, only_params)
+                try:
+                    for _, v in mapping.get(
+                        t_map[1].value(cfn, params, only_params), {}
+                    ).items():
+                        if isinstance(v, list):
+                            return v
+                except ResolveError:
+                    pass
+                raise ResolveError("Can't resolve Fn::FindInMap") from e
+        if len(self._map) == 4 and default_on_resolver_failure:
+            return self._map[3].value(cfn, params, only_params)
+        raise ResolveError("Can't resolve Fn::FindInMap")
+def main():
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    test_input = input().strip()
+    
+    if not test_input:
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                {
+                    "input": case,
+                    "output": finder.value(cfn, case, False, True),
+                }
+            )
+        print(results)
+    else:
+        value = test_input
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        print(finder.value(cfn, {"Value": value}, False, True))
+if __name__ == "__main__":
+    main()
+from copy import deepcopy
+class ResolveError(Exception):
+    pass
+class RefValue:
+    def __init__(self, name):
+        self.name = name
+    def value(self, cfn, params=None, only_params=False):
+        params = params or {}
+        if self.name in params:
+            return params[self.name]
+        raise ResolveError(f"Can't resolve Ref: {self.name}")
+class LiteralValue:
+    def __init__(self, v):
+        self.v = v
+    def value(self, cfn, params=None, only_params=False):
+        return self.v
+class ForEachValue:
+    @staticmethod
+    def create(obj):
+        if isinstance(obj, dict) and "Ref" in obj:
+            return RefValue(obj["Ref"])
+        return LiteralValue(obj)
+class Cfn:
+    def __init__(self, template):
+        self.template = template
+class ForEachValueFnFindInMap:
+    def __init__(self, name, map_data):
+        self._name = name
+        self._map = [ForEachValue.create(x) for x in map_data]
+        self._obj = map_data
+    def value(
+        self,
+        cfn,
+        params=None,
+        only_params=False,
+        default_on_resolver_failure=True,
+    ):
+        if params is None:
+            params = {}
+        t_map = deepcopy(self._map)
+        mapping = None
+        try:
+            mapping = cfn.template.get("Mappings", {}).get(
+                t_map[0].value(cfn, params, only_params)
+            )
+        except Exception:
+            if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    list(cfn.template.get("Mappings", {}).keys())[0]
+                )
+        try:
+            if mapping is None and isinstance(
+                t_map[1].value(cfn, params, only_params), str
+            ):
+                for k, v in cfn.template.get("Mappings", {}).items():
+                    if isinstance(v, dict):
+                        if t_map[1].value(cfn, params, only_params) in v:
+                            t_map[0] = ForEachValue.create(k)
+                            mapping = v
+                            break
+        except ResolveError:
+            pass
+        try:
+            if mapping is None and isinstance(
+                t_map[2].value(cfn, params, only_params), str
+            ):
+                for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                    if isinstance(mv1, dict):
+                        for k1, kv1 in mv1.items():
+                            if isinstance(kv1, dict):
+                                if t_map[2].value(cfn, params, only_params) in kv1:
+                                    t_map[1] = ForEachValue.create(k1)
+                                    t_map[0] = ForEachValue.create(m1)
+                                    mapping = mv1
+                                    break
+        except ResolveError:
+            pass
+        if mapping:
+            try:
+                t_map[1].value(cfn)
+            except ResolveError:
+                try:
+                    t_map[2].value(cfn, params, only_params)
+                    for k, v in mapping.items():
+                        if isinstance(v, dict):
+                            if t_map[2].value(cfn, params, only_params) in v:
+                                t_map[1] = ForEachValue.create(k)
+                except ResolveError:
+                    pass
+        if mapping:
+            try:
+                return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                    t_map[2].value(cfn, params, only_params)
+                )
+            except ResolveError as e:
+                if len(self._map) == 4 and default_on_resolver_failure:
+                    return self._map[3].value(cfn, params, only_params)
+                try:
+                    for _, v in mapping.get(
+                        t_map[1].value(cfn, params, only_params), {}
+                    ).items():
+                        if isinstance(v, list):
+                            return v
+                except ResolveError:
+                    pass
+                raise ResolveError("Can't resolve Fn::FindInMap") from e
+        if len(self._map) == 4 and default_on_resolver_failure:
+            return self._map[3].value(cfn, params, only_params)
+        raise ResolveError("Can't resolve Fn::FindInMap")
+def main():
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    test_input = input().strip()
+    
+    if not test_input:
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                finder.value(cfn, case, False, True)
+            )
+        print(results)
+    else:
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        result = finder.value(cfn, {"Value": test_input}, False, True)
+        print(result)
+if __name__ == "__main__":
+    main()
+from copy import deepcopy
+class ResolveError(Exception):
+    pass
+class RefValue:
+    def __init__(self, name):
+        self.name = name
+    def value(self, cfn, params=None, only_params=False):
+        params = params or {}
+        if self.name in params:
+            return params[self.name]
+        raise ResolveError(f"Can't resolve Ref: {self.name}")
+class LiteralValue:
+    def __init__(self, v):
+        self.v = v
+    def value(self, cfn, params=None, only_params=False):
+        return self.v
+class ForEachValue:
+    @staticmethod
+    def create(obj):
+        if isinstance(obj, dict) and "Ref" in obj:
+            return RefValue(obj["Ref"])
+        return LiteralValue(obj)
+class Cfn:
+    def __init__(self, template):
+        self.template = template
+class ForEachValueFnFindInMap:
+    def __init__(self, name, map_data):
+        self._name = name
+        self._map = [ForEachValue.create(x) for x in map_data]
+        self._obj = map_data
+    def value(
+        self,
+        cfn,
+        params=None,
+        only_params=False,
+        default_on_resolver_failure=True,
+    ):
+        if params is None:
+            params = {}
+        t_map = deepcopy(self._map)
+        mapping = None
+        try:
+            mapping = cfn.template.get("Mappings", {}).get(
+                t_map[0].value(cfn, params, only_params)
+            )
+        except Exception:
+            if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    list(cfn.template.get("Mappings", {}).keys())[0]
+                )
+        try:
+            if mapping is None and isinstance(
+                t_map[1].value(cfn, params, only_params), str
+            ):
+                for k, v in cfn.template.get("Mappings", {}).items():
+                    if isinstance(v, dict):
+                        if t_map[1].value(cfn, params, only_params) in v:
+                            t_map[0] = ForEachValue.create(k)
+                            mapping = v
+                            break
+        except ResolveError:
+            pass
+        try:
+            if mapping is None and isinstance(
+                t_map[2].value(cfn, params, only_params), str
+            ):
+                for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                    if isinstance(mv1, dict):
+                        for k1, kv1 in mv1.items():
+                            if isinstance(kv1, dict):
+                                if t_map[2].value(cfn, params, only_params) in kv1:
+                                    t_map[1] = ForEachValue.create(k1)
+                                    t_map[0] = ForEachValue.create(m1)
+                                    mapping = mv1
+                                    break
+        except ResolveError:
+            pass
+        if mapping:
+            try:
+                t_map[1].value(cfn)
+            except ResolveError:
+                try:
+                    t_map[2].value(cfn, params, only_params)
+                    for k, v in mapping.items():
+                        if isinstance(v, dict):
+                            if t_map[2].value(cfn, params, only_params) in v:
+                                t_map[1] = ForEachValue.create(k)
+                except ResolveError:
+                    pass
+        if mapping:
+            try:
+                return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                    t_map[2].value(cfn, params, only_params)
+                )
+            except ResolveError as e:
+                if len(self._map) == 4 and default_on_resolver_failure:
+                    return self._map[3].value(cfn, params, only_params)
+                try:
+                    for _, v in mapping.get(
+                        t_map[1].value(cfn, params, only_params), {}
+                    ).items():
+                        if isinstance(v, list):
+                            return v
+                except ResolveError:
+                    pass
+                raise ResolveError("Can't resolve Fn::FindInMap") from e
+        if len(self._map) == 4 and default_on_resolver_failure:
+            return self._map[3].value(cfn, params, only_params)
+        raise ResolveError("Can't resolve Fn::FindInMap")
+def main():
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    test_input = input().strip()
+    
+    if not test_input:
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                finder.value(cfn, case, False, True)
+            )
+        print(results)
+    else:
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        result = finder.value(cfn, {"Value": test_input}, False, True)
+        print(result)
+if __name__ == "__main__":
+    main()
+from copy import deepcopy
+class ResolveError(Exception):
+    pass
+class RefValue:
+    def __init__(self, name):
+        self.name = name
+    def value(self, cfn, params=None, only_params=False):
+        params = params or {}
+        if self.name in params:
+            return params[self.name]
+        raise ResolveError(f"Can't resolve Ref: {self.name}")
+class LiteralValue:
+    def __init__(self, v):
+        self.v = v
+    def value(self, cfn, params=None, only_params=False):
+        return self.v
+class ForEachValue:
+    @staticmethod
+    def create(obj):
+        if isinstance(obj, dict) and "Ref" in obj:
+            return RefValue(obj["Ref"])
+        return LiteralValue(obj)
+class Cfn:
+    def __init__(self, template):
+        self.template = template
+class ForEachValueFnFindInMap:
+    def __init__(self, name, map_data):
+        self._name = name
+        self._map = [ForEachValue.create(x) for x in map_data]
+        self._obj = map_data
+    def value(
+        self,
+        cfn,
+        params=None,
+        only_params=False,
+        default_on_resolver_failure=True,
+    ):
+        if params is None:
+            params = {}
+        t_map = deepcopy(self._map)
+        mapping = None
+        try:
+            mapping = cfn.template.get("Mappings", {}).get(
+                t_map[0].value(cfn, params, only_params)
+            )
+        except Exception:
+            if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    list(cfn.template.get("Mappings", {}).keys())[0]
+                )
+        try:
+            if mapping is None and isinstance(
+                t_map[1].value(cfn, params, only_params), str
+            ):
+                for k, v in cfn.template.get("Mappings", {}).items():
+                    if isinstance(v, dict):
+                        if t_map[1].value(cfn, params, only_params) in v:
+                            t_map[0] = ForEachValue.create(k)
+                            mapping = v
+                            break
+        except ResolveError:
+            pass
+        try:
+            if mapping is None and isinstance(
+                t_map[2].value(cfn, params, only_params), str
+            ):
+                for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                    if isinstance(mv1, dict):
+                        for k1, kv1 in mv1.items():
+                            if isinstance(kv1, dict):
+                                if t_map[2].value(cfn, params, only_params) in kv1:
+                                    t_map[1] = ForEachValue.create(k1)
+                                    t_map[0] = ForEachValue.create(m1)
+                                    mapping = mv1
+                                    break
+        except ResolveError:
+            pass
+        if mapping:
+            try:
+                t_map[1].value(cfn)
+            except ResolveError:
+                try:
+                    t_map[2].value(cfn, params, only_params)
+                    for k, v in mapping.items():
+                        if isinstance(v, dict):
+                            if t_map[2].value(cfn, params, only_params) in v:
+                                t_map[1] = ForEachValue.create(k)
+                except ResolveError:
+                    pass
+        if mapping:
+            try:
+                return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                    t_map[2].value(cfn, params, only_params)
+                )
+            except ResolveError as e:
+                if len(self._map) == 4 and default_on_resolver_failure:
+                    return self._map[3].value(cfn, params, only_params)
+                try:
+                    for _, v in mapping.get(
+                        t_map[1].value(cfn, params, only_params), {}
+                    ).items():
+                        if isinstance(v, list):
+                            return v
+                except ResolveError:
+                    pass
+                raise ResolveError("Can't resolve Fn::FindInMap") from e
+        if len(self._map) == 4 and default_on_resolver_failure:
+            return self._map[3].value(cfn, params, only_params)
+        raise ResolveError("Can't resolve Fn::FindInMap")
+def main():
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    
+    test_input = input().strip()
+    
+    if not test_input:
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                finder.value(cfn, case, False, True)
+            )
+        print(results)
+    else:
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        result = finder.value(cfn, {"Value": test_input}, False, True)
+        print(result)
+if __name__ == "__main__":
+    main()
+h!X+
+from copy import deepcopy
+class ResolveError(Exception):
+    pass
+class RefValue:
+    def __init__(self, name):
+        self.name = name
+    def value(self, cfn, params=None, only_params=False):
+        params = params or {}
+        if self.name in params:
+            return params[self.name]
+        raise ResolveError(f"Can't resolve Ref: {self.name}")
+class LiteralValue:
+    def __init__(self, v):
+        self.v = v
+    def value(self, cfn, params=None, only_params=False):
+        return self.v
+class ForEachValue:
+    @staticmethod
+    def create(obj):
+        if isinstance(obj, dict) and "Ref" in obj:
+            return RefValue(obj["Ref"])
+        return LiteralValue(obj)
+class Cfn:
+    def __init__(self, template):
+        self.template = template
+class ForEachValueFnFindInMap:
+    def __init__(self, name, map_data):
+        self._name = name
+        self._map = [ForEachValue.create(x) for x in map_data]
+        self._obj = map_data
+    def value(
+        self,
+        cfn,
+        params=None,
+        only_params=False,
+        default_on_resolver_failure=True,
+    ):
+        if params is None:
+            params = {}
+        t_map = deepcopy(self._map)
+        mapping = None
+        try:
+            mapping = cfn.template.get("Mappings", {}).get(
+                t_map[0].value(cfn, params, only_params)
+            )
+        except Exception:
+            if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    list(cfn.template.get("Mappings", {}).keys())[0]
+                )
+        try:
+            if mapping is None and isinstance(
+                t_map[1].value(cfn, params, only_params), str
+            ):
+                for k, v in cfn.template.get("Mappings", {}).items():
+                    if isinstance(v, dict):
+                        if t_map[1].value(cfn, params, only_params) in v:
+                            t_map[0] = ForEachValue.create(k)
+                            mapping = v
+                            break
+        except ResolveError:
+            pass
+        try:
+            if mapping is None and isinstance(
+                t_map[2].value(cfn, params, only_params), str
+            ):
+                for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                    if isinstance(mv1, dict):
+                        for k1, kv1 in mv1.items():
+                            if isinstance(kv1, dict):
+                                if t_map[2].value(cfn, params, only_params) in kv1:
+                                    t_map[1] = ForEachValue.create(k1)
+                                    t_map[0] = ForEachValue.create(m1)
+                                    mapping = mv1
+                                    break
+        except ResolveError:
+            pass
+        if mapping:
+            try:
+                t_map[1].value(cfn)
+            except ResolveError:
+                try:
+                    t_map[2].value(cfn, params, only_params)
+                    for k, v in mapping.items():
+                        if isinstance(v, dict):
+                            if t_map[2].value(cfn, params, only_params) in v:
+                                t_map[1] = ForEachValue.create(k)
+                except ResolveError:
+                    pass
+        if mapping:
+            try:
+                return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                    t_map[2].value(cfn, params, only_params)
+                )
+            except ResolveError as e:
+                if len(self._map) == 4 and default_on_resolver_failure:
+                    return self._map[3].value(cfn, params, only_params)
+                try:
+                    for _, v in mapping.get(
+                        t_map[1].value(cfn, params, only_params), {}
+                    ).items():
+                        if isinstance(v, list):
+                            return v
+                except ResolveError:
+                    pass
+                raise ResolveError("Can't resolve Fn::FindInMap") from e
+        if len(self._map) == 4 and default_on_resolver_failure:
+            return self._map[3].value(cfn, params, only_params)
+        raise ResolveError("Can't resolve Fn::FindInMap")
+def main():
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    test_input = input().strip()
+    
+    if not test_input:
+        # Run all test cases
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                finder.value(cfn, case, False, True)
+            )
+        print(results)
+    else:
+        # Run single test case
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        try:
+            result = finder.value(cfn, {"Value": test_input}, False, True)
+            print(result)
+        except ResolveError as e:
+            print(str(e))
+if __name__ == "__main__":
+    main()
+from copy import deepcopy
+class ResolveError(Exception):
+    pass
+class RefValue:
+    def __init__(self, name):
+        self.name = name
+    def value(self, cfn, params=None, only_params=False):
+        params = params or {}
+        if self.name in params:
+            return params[self.name]
+        raise ResolveError(f"Can't resolve Ref: {self.name}")
+class LiteralValue:
+    def __init__(self, v):
+        self.v = v
+    def value(self, cfn, params=None, only_params=False):
+        return self.v
+class ForEachValue:
+    @staticmethod
+    def create(obj):
+        if isinstance(obj, dict) and "Ref" in obj:
+            return RefValue(obj["Ref"])
+        return LiteralValue(obj)
+class Cfn:
+    def __init__(self, template):
+        self.template = template
+class ForEachValueFnFindInMap:
+    def __init__(self, name, map_data):
+        self._name = name
+        self._map = [ForEachValue.create(x) for x in map_data]
+        self._obj = map_data
+    def value(
+        self,
+        cfn,
+        params=None,
+        only_params=False,
+        default_on_resolver_failure=True,
+    ):
+        if params is None:
+            params = {}
+        t_map = deepcopy(self._map)
+        mapping = None
+        try:
+            mapping = cfn.template.get("Mappings", {}).get(
+                t_map[0].value(cfn, params, only_params)
+            )
+        except Exception:
+            if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    list(cfn.template.get("Mappings", {}).keys())[0]
+                )
+        try:
+            if mapping is None and isinstance(
+                t_map[1].value(cfn, params, only_params), str
+            ):
+                for k, v in cfn.template.get("Mappings", {}).items():
+                    if isinstance(v, dict):
+                        if t_map[1].value(cfn, params, only_params) in v:
+                            t_map[0] = ForEachValue.create(k)
+                            mapping = v
+                            break
+        except ResolveError:
+            pass
+        try:
+            if mapping is None and isinstance(
+                t_map[2].value(cfn, params, only_params), str
+            ):
+                for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                    if isinstance(mv1, dict):
+                        for k1, kv1 in mv1.items():
+                            if isinstance(kv1, dict):
+                                if t_map[2].value(cfn, params, only_params) in kv1:
+                                    t_map[1] = ForEachValue.create(k1)
+                                    t_map[0] = ForEachValue.create(m1)
+                                    mapping = mv1
+                                    break
+        except ResolveError:
+            pass
+        if mapping:
+            try:
+                t_map[1].value(cfn)
+            except ResolveError:
+                try:
+                    t_map[2].value(cfn, params, only_params)
+                    for k, v in mapping.items():
+                        if isinstance(v, dict):
+                            if t_map[2].value(cfn, params, only_params) in v:
+                                t_map[1] = ForEachValue.create(k)
+                except ResolveError:
+                    pass
+        if mapping:
+            try:
+                return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                    t_map[2].value(cfn, params, only_params)
+                )
+            except ResolveError as e:
+                if len(self._map) == 4 and default_on_resolver_failure:
+                    return self._map[3].value(cfn, params, only_params)
+                try:
+                    for _, v in mapping.get(
+                        t_map[1].value(cfn, params, only_params), {}
+                    ).items():
+                        if isinstance(v, list):
+                            return v
+                except ResolveError:
+                    pass
+                raise ResolveError("Can't resolve Fn::FindInMap") from e
+        if len(self._map) == 4 and default_on_resolver_failure:
+            return self._map[3].value(cfn, params, only_params)
+        raise ResolveError("Can't resolve Fn::FindInMap")
+def main():
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+    cfn = Cfn(template)
+    test_input = input().strip()
+    if not test_input:
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                finder.value(cfn, case, False, True)
+            )
+        print(results)
+    else:
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        result = finder.value(cfn, {"Value": test_input}, False, True)
+        print(result)
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): 7src/cfnlint/template/transforms/_language_extensions.py
+偏移 0x0000bc (     188): signature
+偏移 0x0000c8 (     200): None
+偏移 0x0000cf (     207): description
+偏移 0x0000e0 (     224): Requirements Document:
+偏移 0x0000f7 (     247): Implement Fn::FindInMap for better mapping resolution in transform scenarios, especially supporting the following situations:
+偏移 0x000176 (     374): When the first key (Mapping name) cannot be directly resolved:
+偏移 0x0001b6 (     438): If there is only one Mapping in the template, use that Mapping automatically.
+偏移 0x000205 (     517): If the second key can be resolved into a string, iterate through all Mappings. If the string is a second-level key of a Mapping, automatically deduce the first key.
+偏移 0x0002ab (     683): When the second key cannot be directly resolved:
+偏移 0x0002dd (     733): If the third key can be resolved into a string, iterate through the three-level structure of all Mappings.
+偏移 0x000349 (     841): If the third key exists in the dictionary corresponding to a second-level key, automatically deduce the second and first keys.
+偏移 0x0003c9 (     969): When a Mapping has been found, but the second key cannot be resolved:
+偏移 0x000410 (    1040): If the third key can be resolved, continue to deduce the second key from the third key in the current Mapping.
+偏移 0x000480 (    1152): Normally returns:
+偏移 0x000493 (    1171): mapping[second_key][third_key]
+偏移 0x0004b3 (    1203): If resolution fails and a default value exists (the 4th parameter) and default fallback is allowed:
+偏移 0x000518 (    1304): Return the default value. If there is no default value but a second-level mapping has been located, and one of the values ​​is a list:
+偏移 0x000598 (    1432): is a list:
+偏移 0x0005a4 (    1444): Return the list.
+偏移 0x0005b6 (    1462): Otherwise, throw:
+偏移 0x0005c9 (    1481): "Can't resolve Fn::FindInMap"
+偏移 0x0005e8 (    1512): Test code requirements:
+偏移 0x000601 (    1537): def test_second_key_resolution(self):
+偏移 0x000628 (    1576): map = _ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x000679 (    1657): self.assertEqual(
+偏移 0x00068b (    1675): map.value(self.cfn, {"Value": "DBInstances"}, False, True), ["1", "2", "3"]
+偏移 0x0006db (    1755): self.assertEqual(
+偏移 0x0006ed (    1773): map.value(self.cfn, {"Value": "Instances"}, False, True), ["A", "B", "C"]
+偏移 0x00073c (    1852): canonical_solution
+偏移 0x000754 (    1876): def correct_function(test_input=None):
+偏移 0x00077b (    1915):     from copy import deepcopy
+偏移 0x00079a (    1946):     class ResolveError(Exception):
+偏移 0x0007bd (    1981):         pass
+偏移 0x0007cb (    1995):     class RefValue:
+偏移 0x0007df (    2015):         def __init__(self, name):
+偏移 0x000801 (    2049):             self.name = name
+偏移 0x00081f (    2079):         def value(self, cfn, params=None, only_params=False):
+偏移 0x00085d (    2141):             params = params or {}
+偏移 0x00087f (    2175):             if self.name in params:
+偏移 0x0008a3 (    2211):                 return params[self.name]
+偏移 0x0008cc (    2252):             raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x00090f (    2319):     class LiteralValue:
+偏移 0x000927 (    2343):         def __init__(self, v):
+偏移 0x000946 (    2374):             self.v = v
+偏移 0x00095e (    2398):         def value(self, cfn, params=None, only_params=False):
+偏移 0x00099c (    2460):             return self.v
+偏移 0x0009b7 (    2487):     class ForEachValue:
+偏移 0x0009cf (    2511):         @staticmethod
+偏移 0x0009e5 (    2533):         def create(obj):
+偏移 0x0009fe (    2558):             if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x000a35 (    2613):                 return RefValue(obj["Ref"])
+偏移 0x000a61 (    2657):             return LiteralValue(obj)
+偏移 0x000a87 (    2695):     class Cfn:
+偏移 0x000a96 (    2710):         def __init__(self, template):
+偏移 0x000abc (    2748):             self.template = template
+偏移 0x000ae2 (    2786):     class ForEachValueFnFindInMap:
+偏移 0x000b05 (    2821):         def __init__(self, name, map_data):
+偏移 0x000b31 (    2865):             self._name = name
+偏移 0x000b4f (    2895):             self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x000b92 (    2962):             self._obj = map_data
+偏移 0x000bb4 (    2996):         def value(
+偏移 0x000bc7 (    3015):             self,
+偏移 0x000bd9 (    3033):             cfn,
+偏移 0x000bea (    3050):             params=None,
+偏移 0x000c03 (    3075):             only_params=False,
+偏移 0x000c22 (    3106):             default_on_resolver_failure=True,
+偏移 0x000c50 (    3152):         ):
+偏移 0x000c5b (    3163):             if params is None:
+偏移 0x000c7a (    3194):                 params = {}
+偏移 0x000c96 (    3222):             t_map = deepcopy(self._map)
+偏移 0x000cbe (    3262):             mapping = None
+偏移 0x000cd9 (    3289):             try:
+偏移 0x000cea (    3306):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x000d2a (    3370):                     t_map[0].value(cfn, params, only_params)
+偏移 0x000d67 (    3431):                 )
+偏移 0x000d79 (    3449):             except Exception:
+偏移 0x000d97 (    3479):                 if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x000ddd (    3549):                     mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x000e21 (    3617):                         list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x000e6a (    3690):                     )
+偏移 0x000e81 (    3713):             try:
+偏移 0x000e92 (    3730):                 if mapping is None and isinstance(
+偏移 0x000ec5 (    3781):                     t_map[1].value(cfn, params, only_params), str
+偏移 0x000f07 (    3847):                 ):
+偏移 0x000f1a (    3866):                     for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x000f64 (    3940):                         if isinstance(v, dict):
+偏移 0x000f94 (    3988):                             if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x000fe2 (    4066):                                 t_map[0] = ForEachValue.create(k)
+偏移 0x001024 (    4132):                                 mapping = v
+偏移 0x001050 (    4176):                                 break
+偏移 0x001076 (    4214):             except ResolveError:
+偏移 0x001097 (    4247):                 pass
+偏移 0x0010ad (    4269):             try:
+偏移 0x0010be (    4286):                 if mapping is None and isinstance(
+偏移 0x0010f1 (    4337):                     t_map[2].value(cfn, params, only_params), str
+偏移 0x001133 (    4403):                 ):
+偏移 0x001146 (    4422):                     for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x001193 (    4499):                         if isinstance(mv1, dict):
+偏移 0x0011c5 (    4549):                             for k1, kv1 in mv1.items():
+偏移 0x0011fd (    4605):                                 if isinstance(kv1, dict):
+偏移 0x001237 (    4663):                                     if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x00128f (    4751):                                         t_map[1] = ForEachValue.create(k1)
+偏移 0x0012da (    4826):                                         t_map[0] = ForEachValue.create(m1)
+偏移 0x001325 (    4901):                                         mapping = mv1
+偏移 0x00135b (    4955):                                         break
+偏移 0x001389 (    5001):             except ResolveError:
+偏移 0x0013aa (    5034):                 pass
+偏移 0x0013c0 (    5056):             if mapping:
+偏移 0x0013d8 (    5080):                 try:
+偏移 0x0013ed (    5101):                     t_map[1].value(cfn, params, only_params)
+偏移 0x00142a (    5162):                 except ResolveError:
+偏移 0x00144f (    5199):                     try:
+偏移 0x001468 (    5224):                         t_map[2].value(cfn, params, only_params)
+偏移 0x0014a9 (    5289):                         for k, v in mapping.items():
+偏移 0x0014de (    5342):                             if isinstance(v, dict):
+偏移 0x001512 (    5394):                                 if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x001564 (    5476):                                     t_map[1] = ForEachValue.create(k)
+偏移 0x0015aa (    5546):                     except ResolveError:
+偏移 0x0015d3 (    5587):                         pass
+偏移 0x0015f1 (    5617):             if mapping:
+偏移 0x001609 (    5641):                 try:
+偏移 0x00161e (    5662):                     return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x001678 (    5752):                         t_map[2].value(cfn, params, only_params)
+偏移 0x0016b9 (    5817):                     )
+偏移 0x0016cf (    5839):                 except ResolveError as e:
+偏移 0x0016f9 (    5881):                     if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x001745 (    5957):                         return self._map[3].value(cfn, params, only_params)
+偏移 0x001791 (    6033):                     try:
+偏移 0x0017aa (    6058):                         for _, v in mapping.get(
+偏移 0x0017db (    6107):                             t_map[1].value(cfn, params, only_params), {}
+偏移 0x001824 (    6180):                         ).items():
+偏移 0x001847 (    6215):                             if isinstance(v, list):
+偏移 0x00187b (    6267):                                 return v
+偏移 0x0018a4 (    6308):                     except ResolveError:
+偏移 0x0018cd (    6349):                         pass
+偏移 0x0018ea (    6378):                     raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x001938 (    6456):             if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x00197c (    6524):                 return self._map[3].value(cfn, params, only_params)
+偏移 0x0019c0 (    6592):             raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x0019ff (    6655):     template = {
+偏移 0x001a10 (    6672):         "Mappings": {
+偏移 0x001a26 (    6694):             "Config": {
+偏移 0x001a3e (    6718):                 "DBInstances": {
+偏移 0x001a5f (    6751):                     "Production": ["1", "2", "3"],
+偏移 0x001a92 (    6802):                 },
+偏移 0x001aa5 (    6821):                 "Instances": {
+偏移 0x001ac4 (    6852):                     "Production": ["A", "B", "C"],
+偏移 0x001af7 (    6903):                 },
+偏移 0x001b0a (    6922):             }
+偏移 0x001b18 (    6936):         }
+偏移 0x001b22 (    6946):     }
+偏移 0x001b29 (    6953):     cfn = Cfn(template)
+偏移 0x001b42 (    6978):     if test_input is None or test_input == "":
+偏移 0x001b71 (    7025):         test_cases = [
+偏移 0x001b88 (    7048):             {"Value": "DBInstances"},
+偏移 0x001bae (    7086):             {"Value": "Instances"},
+偏移 0x001bd2 (    7122):         ]
+偏移 0x001bdc (    7132):         results = []
+偏移 0x001bf1 (    7153):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x001c4b (    7243):         for case in test_cases:
+偏移 0x001c6b (    7275):             results.append(
+偏移 0x001c87 (    7303):                 {
+偏移 0x001c99 (    7321):                     "input": case,
+偏移 0x001cbc (    7356):                     "output": finder.value(cfn, case, False, True),
+偏移 0x001d00 (    7424):                 }
+偏移 0x001d12 (    7442):             )
+偏移 0x001d20 (    7456):         return results
+偏移 0x001d38 (    7480):     value = test_input.strip()
+偏移 0x001d57 (    7511):     finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x001dad (    7597):     return finder.value(cfn, {"Value": value}, False, True)
+偏移 0x001deb (    7659): if __name__ == "__main__":
+偏移 0x001e06 (    7686):     test_input = input()  # 可直接输入以下测试值之一：
+偏移 0x001e4a (    7754):                          # DBInstances
+偏移 0x001e71 (    7793):                          # Instances
+偏移 0x001e96 (    7830):                          # 直接回车（会跑内置全部测试用例）
+偏移 0x001ee2 (    7906):     print(correct_function(test_input))
+偏移 0x001f0c (    7948): task_id
+偏移 0x001f16 (    7958): Task_042
+偏移 0x001f21 (    7969): test_cases
+偏移 0x001f3a (    7994): DBInstances
+偏移 0x001f4b (    8011): Instances
+偏移 0x001f59 (    8025): imports
+偏移 0x001f64 (    8036): constraints
+偏移 0x001f73 (    8051): additional_information
+偏移 0x001f8f (    8079): code
+偏移 0x001f99 (    8089): from copy import deepcopy
+偏移 0x001fb4 (    8116): class ResolveError(Exception):
+偏移 0x001fd3 (    8147):     pass
+偏移 0x001fdd (    8157): class RefValue:
+偏移 0x001fed (    8173):     def __init__(self, name):
+偏移 0x00200b (    8203):         self.name = name
+偏移 0x002025 (    8229):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00205f (    8287):         params = params or {}
+偏移 0x00207d (    8317):         if self.name in params:
+偏移 0x00209d (    8349):             return params[self.name]
+偏移 0x0020c2 (    8386):         raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x002101 (    8449): class LiteralValue:
+偏移 0x002115 (    8469):     def __init__(self, v):
+偏移 0x002130 (    8496):         self.v = v
+偏移 0x002144 (    8516):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00217e (    8574):         return self.v
+偏移 0x002195 (    8597): class ForEachValue:
+偏移 0x0021a9 (    8617):     @staticmethod
+偏移 0x0021bb (    8635):     def create(obj):
+偏移 0x0021d0 (    8656):         if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x002203 (    8707):             return RefValue(obj["Ref"])
+偏移 0x00222b (    8747):         return LiteralValue(obj)
+偏移 0x00224d (    8781): class Cfn:
+偏移 0x002258 (    8792):     def __init__(self, template):
+偏移 0x00227a (    8826):         self.template = template
+偏移 0x00229c (    8860): class ForEachValueFnFindInMap:
+偏移 0x0022bb (    8891):     def __init__(self, name, map_data):
+偏移 0x0022e3 (    8931):         self._name = name
+偏移 0x0022fd (    8957):         self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x00233c (    9020):         self._obj = map_data
+偏移 0x00235a (    9050):     def value(
+偏移 0x002369 (    9065):         self,
+偏移 0x002377 (    9079):         cfn,
+偏移 0x002384 (    9092):         params=None,
+偏移 0x002399 (    9113):         only_params=False,
+偏移 0x0023b4 (    9140):         default_on_resolver_failure=True,
+偏移 0x0023de (    9182):     ):
+偏移 0x0023e5 (    9189):         if params is None:
+偏移 0x002400 (    9216):             params = {}
+偏移 0x002418 (    9240):         t_map = deepcopy(self._map)
+偏移 0x00243c (    9276):         mapping = None
+偏移 0x002453 (    9299):         try:
+偏移 0x002460 (    9312):             mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00249c (    9372):                 t_map[0].value(cfn, params, only_params)
+偏移 0x0024d5 (    9429):             )
+偏移 0x0024e3 (    9443):         except Exception:
+偏移 0x0024fd (    9469):             if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x00253f (    9535):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00257f (    9599):                     list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x0025c4 (    9668):                 )
+偏移 0x0025d7 (    9687):         try:
+偏移 0x0025e4 (    9700):             if mapping is None and isinstance(
+偏移 0x002613 (    9747):                 t_map[1].value(cfn, params, only_params), str
+偏移 0x002651 (    9809):             ):
+偏移 0x002660 (    9824):                 for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x0026a6 (    9894):                     if isinstance(v, dict):
+偏移 0x0026d2 (    9938):                         if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x00271c (   10012):                             t_map[0] = ForEachValue.create(k)
+偏移 0x00275a (   10074):                             mapping = v
+偏移 0x002782 (   10114):                             break
+偏移 0x0027a4 (   10148):         except ResolveError:
+偏移 0x0027c1 (   10177):             pass
+偏移 0x0027d3 (   10195):         try:
+偏移 0x0027e0 (   10208):             if mapping is None and isinstance(
+偏移 0x00280f (   10255):                 t_map[2].value(cfn, params, only_params), str
+偏移 0x00284d (   10317):             ):
+偏移 0x00285c (   10332):                 for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x0028a5 (   10405):                     if isinstance(mv1, dict):
+偏移 0x0028d3 (   10451):                         for k1, kv1 in mv1.items():
+偏移 0x002907 (   10503):                             if isinstance(kv1, dict):
+偏移 0x00293d (   10557):                                 if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x002991 (   10641):                                     t_map[1] = ForEachValue.create(k1)
+偏移 0x0029d8 (   10712):                                     t_map[0] = ForEachValue.create(m1)
+偏移 0x002a1f (   10783):                                     mapping = mv1
+偏移 0x002a51 (   10833):                                     break
+偏移 0x002a7b (   10875):         except ResolveError:
+偏移 0x002a98 (   10904):             pass
+偏移 0x002aaa (   10922):         if mapping:
+偏移 0x002abe (   10942):             try:
+偏移 0x002acf (   10959):                 t_map[1].value(cfn)
+偏移 0x002af3 (   10995):             except ResolveError:
+偏移 0x002b14 (   11028):                 try:
+偏移 0x002b29 (   11049):                     t_map[2].value(cfn, params, only_params)
+偏移 0x002b66 (   11110):                     for k, v in mapping.items():
+偏移 0x002b97 (   11159):                         if isinstance(v, dict):
+偏移 0x002bc7 (   11207):                             if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x002c15 (   11285):                                 t_map[1] = ForEachValue.create(k)
+偏移 0x002c57 (   11351):                 except ResolveError:
+偏移 0x002c7c (   11388):                     pass
+偏移 0x002c96 (   11414):         if mapping:
+偏移 0x002caa (   11434):             try:
+偏移 0x002cbb (   11451):                 return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x002d11 (   11537):                     t_map[2].value(cfn, params, only_params)
+偏移 0x002d4e (   11598):                 )
+偏移 0x002d60 (   11616):             except ResolveError as e:
+偏移 0x002d86 (   11654):                 if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x002dce (   11726):                     return self._map[3].value(cfn, params, only_params)
+偏移 0x002e16 (   11798):                 try:
+偏移 0x002e2b (   11819):                     for _, v in mapping.get(
+偏移 0x002e58 (   11864):                         t_map[1].value(cfn, params, only_params), {}
+偏移 0x002e9d (   11933):                     ).items():
+偏移 0x002ebc (   11964):                         if isinstance(v, list):
+偏移 0x002eec (   12012):                             return v
+偏移 0x002f11 (   12049):                 except ResolveError:
+偏移 0x002f36 (   12086):                     pass
+偏移 0x002f4f (   12111):                 raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x002f99 (   12185):         if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x002fd9 (   12249):             return self._map[3].value(cfn, params, only_params)
+偏移 0x003019 (   12313):         raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x003054 (   12372): def main():
+偏移 0x003060 (   12384):     template = {
+偏移 0x003071 (   12401):         "Mappings": {
+偏移 0x003087 (   12423):             "Config": {
+偏移 0x00309f (   12447):                 "DBInstances": {
+偏移 0x0030c0 (   12480):                     "Production": ["1", "2", "3"],
+偏移 0x0030f3 (   12531):                 },
+偏移 0x003106 (   12550):                 "Instances": {
+偏移 0x003125 (   12581):                     "Production": ["A", "B", "C"],
+偏移 0x003158 (   12632):                 },
+偏移 0x00316b (   12651):             }
+偏移 0x003179 (   12665):         }
+偏移 0x003183 (   12675):     }
+偏移 0x00318a (   12682):     cfn = Cfn(template)
+偏移 0x0031a2 (   12706):     
+偏移 0x0031a7 (   12711):     test_input = input().strip()
+偏移 0x0031c8 (   12744):     
+偏移 0x0031cd (   12749):     if not test_input:
+偏移 0x0031e4 (   12772):         test_cases = [
+偏移 0x0031fb (   12795):             {"Value": "DBInstances"},
+偏移 0x003221 (   12833):             {"Value": "Instances"},
+偏移 0x003245 (   12869):         ]
+偏移 0x00324f (   12879):         results = []
+偏移 0x003264 (   12900):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x0032be (   12990):         for case in test_cases:
+偏移 0x0032de (   13022):             results.append(
+偏移 0x0032fa (   13050):                 finder.value(cfn, case, False, True)
+偏移 0x00332f (   13103):             )
+偏移 0x00333d (   13117):         print(results)
+偏移 0x003354 (   13140):     else:
+偏移 0x00335e (   13150):         value = test_input
+偏移 0x003379 (   13177):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x0033d3 (   13267):         print(finder.value(cfn, {"Value": value}, False, True))
+偏移 0x003414 (   13332): if __name__ == "__main__":
+偏移 0x00342f (   13359):     main()
+偏移 0x003453 (   13395): from copy import deepcopy
+偏移 0x00346e (   13422): class ResolveError(Exception):
+偏移 0x00348d (   13453):     pass
+偏移 0x003497 (   13463): class RefValue:
+偏移 0x0034a7 (   13479):     def __init__(self, name):
+偏移 0x0034c5 (   13509):         self.name = name
+偏移 0x0034df (   13535):     def value(self, cfn, params=None, only_params=False):
+偏移 0x003519 (   13593):         params = params or {}
+偏移 0x003537 (   13623):         if self.name in params:
+偏移 0x003557 (   13655):             return params[self.name]
+偏移 0x00357c (   13692):         raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x0035bb (   13755): class LiteralValue:
+偏移 0x0035cf (   13775):     def __init__(self, v):
+偏移 0x0035ea (   13802):         self.v = v
+偏移 0x0035fe (   13822):     def value(self, cfn, params=None, only_params=False):
+偏移 0x003638 (   13880):         return self.v
+偏移 0x00364f (   13903): class ForEachValue:
+偏移 0x003663 (   13923):     @staticmethod
+偏移 0x003675 (   13941):     def create(obj):
+偏移 0x00368a (   13962):         if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x0036bd (   14013):             return RefValue(obj["Ref"])
+偏移 0x0036e5 (   14053):         return LiteralValue(obj)
+偏移 0x003707 (   14087): class Cfn:
+偏移 0x003712 (   14098):     def __init__(self, template):
+偏移 0x003734 (   14132):         self.template = template
+偏移 0x003756 (   14166): class ForEachValueFnFindInMap:
+偏移 0x003775 (   14197):     def __init__(self, name, map_data):
+偏移 0x00379d (   14237):         self._name = name
+偏移 0x0037b7 (   14263):         self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x0037f6 (   14326):         self._obj = map_data
+偏移 0x003814 (   14356):     def value(
+偏移 0x003823 (   14371):         self,
+偏移 0x003831 (   14385):         cfn,
+偏移 0x00383e (   14398):         params=None,
+偏移 0x003853 (   14419):         only_params=False,
+偏移 0x00386e (   14446):         default_on_resolver_failure=True,
+偏移 0x003898 (   14488):     ):
+偏移 0x00389f (   14495):         if params is None:
+偏移 0x0038ba (   14522):             params = {}
+偏移 0x0038d2 (   14546):         t_map = deepcopy(self._map)
+偏移 0x0038f6 (   14582):         mapping = None
+偏移 0x00390d (   14605):         try:
+偏移 0x00391a (   14618):             mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x003956 (   14678):                 t_map[0].value(cfn, params, only_params)
+偏移 0x00398f (   14735):             )
+偏移 0x00399d (   14749):         except Exception:
+偏移 0x0039b7 (   14775):             if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x0039f9 (   14841):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x003a39 (   14905):                     list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x003a7e (   14974):                 )
+偏移 0x003a91 (   14993):         try:
+偏移 0x003a9e (   15006):             if mapping is None and isinstance(
+偏移 0x003acd (   15053):                 t_map[1].value(cfn, params, only_params), str
+偏移 0x003b0b (   15115):             ):
+偏移 0x003b1a (   15130):                 for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x003b60 (   15200):                     if isinstance(v, dict):
+偏移 0x003b8c (   15244):                         if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x003bd6 (   15318):                             t_map[0] = ForEachValue.create(k)
+偏移 0x003c14 (   15380):                             mapping = v
+偏移 0x003c3c (   15420):                             break
+偏移 0x003c5e (   15454):         except ResolveError:
+偏移 0x003c7b (   15483):             pass
+偏移 0x003c8d (   15501):         try:
+偏移 0x003c9a (   15514):             if mapping is None and isinstance(
+偏移 0x003cc9 (   15561):                 t_map[2].value(cfn, params, only_params), str
+偏移 0x003d07 (   15623):             ):
+偏移 0x003d16 (   15638):                 for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x003d5f (   15711):                     if isinstance(mv1, dict):
+偏移 0x003d8d (   15757):                         for k1, kv1 in mv1.items():
+偏移 0x003dc1 (   15809):                             if isinstance(kv1, dict):
+偏移 0x003df7 (   15863):                                 if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x003e4b (   15947):                                     t_map[1] = ForEachValue.create(k1)
+偏移 0x003e92 (   16018):                                     t_map[0] = ForEachValue.create(m1)
+偏移 0x003ed9 (   16089):                                     mapping = mv1
+偏移 0x003f0b (   16139):                                     break
+偏移 0x003f35 (   16181):         except ResolveError:
+偏移 0x003f52 (   16210):             pass
+偏移 0x003f64 (   16228):         if mapping:
+偏移 0x003f78 (   16248):             try:
+偏移 0x003f89 (   16265):                 t_map[1].value(cfn)
+偏移 0x003fad (   16301):             except ResolveError:
+偏移 0x003fce (   16334):                 try:
+偏移 0x003fe3 (   16355):                     t_map[2].value(cfn, params, only_params)
+偏移 0x004020 (   16416):                     for k, v in mapping.items():
+偏移 0x004051 (   16465):                         if isinstance(v, dict):
+偏移 0x004081 (   16513):                             if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x0040cf (   16591):                                 t_map[1] = ForEachValue.create(k)
+偏移 0x004111 (   16657):                 except ResolveError:
+偏移 0x004136 (   16694):                     pass
+偏移 0x004150 (   16720):         if mapping:
+偏移 0x004164 (   16740):             try:
+偏移 0x004175 (   16757):                 return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x0041cb (   16843):                     t_map[2].value(cfn, params, only_params)
+偏移 0x004208 (   16904):                 )
+偏移 0x00421a (   16922):             except ResolveError as e:
+偏移 0x004240 (   16960):                 if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x004288 (   17032):                     return self._map[3].value(cfn, params, only_params)
+偏移 0x0042d0 (   17104):                 try:
+偏移 0x0042e5 (   17125):                     for _, v in mapping.get(
+偏移 0x004312 (   17170):                         t_map[1].value(cfn, params, only_params), {}
+偏移 0x004357 (   17239):                     ).items():
+偏移 0x004376 (   17270):                         if isinstance(v, list):
+偏移 0x0043a6 (   17318):                             return v
+偏移 0x0043cb (   17355):                 except ResolveError:
+偏移 0x0043f0 (   17392):                     pass
+偏移 0x004409 (   17417):                 raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x004453 (   17491):         if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x004493 (   17555):             return self._map[3].value(cfn, params, only_params)
+偏移 0x0044d3 (   17619):         raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x00450e (   17678): def main():
+偏移 0x00451a (   17690):     template = {
+偏移 0x00452b (   17707):         "Mappings": {
+偏移 0x004541 (   17729):             "Config": {
+偏移 0x004559 (   17753):                 "DBInstances": {
+偏移 0x00457a (   17786):                     "Production": ["1", "2", "3"],
+偏移 0x0045ad (   17837):                 },
+偏移 0x0045c0 (   17856):                 "Instances": {
+偏移 0x0045df (   17887):                     "Production": ["A", "B", "C"],
+偏移 0x004612 (   17938):                 },
+偏移 0x004625 (   17957):             }
+偏移 0x004633 (   17971):         }
+偏移 0x00463d (   17981):     }
+偏移 0x004644 (   17988):     cfn = Cfn(template)
+偏移 0x00465d (   18013):     test_input = input().strip()
+偏移 0x00467e (   18046):     
+偏移 0x004683 (   18051):     if not test_input:
+偏移 0x00469a (   18074):         test_cases = [
+偏移 0x0046b1 (   18097):             {"Value": "DBInstances"},
+偏移 0x0046d7 (   18135):             {"Value": "Instances"},
+偏移 0x0046fb (   18171):         ]
+偏移 0x004705 (   18181):         results = []
+偏移 0x00471a (   18202):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x004774 (   18292):         for case in test_cases:
+偏移 0x004794 (   18324):             results.append(
+偏移 0x0047b0 (   18352):                 {
+偏移 0x0047c2 (   18370):                     "input": case,
+偏移 0x0047e5 (   18405):                     "output": finder.value(cfn, case, False, True),
+偏移 0x004829 (   18473):                 }
+偏移 0x00483b (   18491):             )
+偏移 0x004849 (   18505):         print(results)
+偏移 0x004860 (   18528):     else:
+偏移 0x00486a (   18538):         value = test_input
+偏移 0x004885 (   18565):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x0048df (   18655):         print(finder.value(cfn, {"Value": value}, False, True))
+偏移 0x004920 (   18720): if __name__ == "__main__":
+偏移 0x00493b (   18747):     main()
+偏移 0x00495f (   18783): from copy import deepcopy
+偏移 0x00497a (   18810): class ResolveError(Exception):
+偏移 0x004999 (   18841):     pass
+偏移 0x0049a3 (   18851): class RefValue:
+偏移 0x0049b3 (   18867):     def __init__(self, name):
+偏移 0x0049d1 (   18897):         self.name = name
+偏移 0x0049eb (   18923):     def value(self, cfn, params=None, only_params=False):
+偏移 0x004a25 (   18981):         params = params or {}
+偏移 0x004a43 (   19011):         if self.name in params:
+偏移 0x004a63 (   19043):             return params[self.name]
+偏移 0x004a88 (   19080):         raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x004ac7 (   19143): class LiteralValue:
+偏移 0x004adb (   19163):     def __init__(self, v):
+偏移 0x004af6 (   19190):         self.v = v
+偏移 0x004b0a (   19210):     def value(self, cfn, params=None, only_params=False):
+偏移 0x004b44 (   19268):         return self.v
+偏移 0x004b5b (   19291): class ForEachValue:
+偏移 0x004b6f (   19311):     @staticmethod
+偏移 0x004b81 (   19329):     def create(obj):
+偏移 0x004b96 (   19350):         if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x004bc9 (   19401):             return RefValue(obj["Ref"])
+偏移 0x004bf1 (   19441):         return LiteralValue(obj)
+偏移 0x004c13 (   19475): class Cfn:
+偏移 0x004c1e (   19486):     def __init__(self, template):
+偏移 0x004c40 (   19520):         self.template = template
+偏移 0x004c62 (   19554): class ForEachValueFnFindInMap:
+偏移 0x004c81 (   19585):     def __init__(self, name, map_data):
+偏移 0x004ca9 (   19625):         self._name = name
+偏移 0x004cc3 (   19651):         self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x004d02 (   19714):         self._obj = map_data
+偏移 0x004d20 (   19744):     def value(
+偏移 0x004d2f (   19759):         self,
+偏移 0x004d3d (   19773):         cfn,
+偏移 0x004d4a (   19786):         params=None,
+偏移 0x004d5f (   19807):         only_params=False,
+偏移 0x004d7a (   19834):         default_on_resolver_failure=True,
+偏移 0x004da4 (   19876):     ):
+偏移 0x004dab (   19883):         if params is None:
+偏移 0x004dc6 (   19910):             params = {}
+偏移 0x004dde (   19934):         t_map = deepcopy(self._map)
+偏移 0x004e02 (   19970):         mapping = None
+偏移 0x004e19 (   19993):         try:
+偏移 0x004e26 (   20006):             mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x004e62 (   20066):                 t_map[0].value(cfn, params, only_params)
+偏移 0x004e9b (   20123):             )
+偏移 0x004ea9 (   20137):         except Exception:
+偏移 0x004ec3 (   20163):             if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x004f05 (   20229):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x004f45 (   20293):                     list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x004f8a (   20362):                 )
+偏移 0x004f9d (   20381):         try:
+偏移 0x004faa (   20394):             if mapping is None and isinstance(
+偏移 0x004fd9 (   20441):                 t_map[1].value(cfn, params, only_params), str
+偏移 0x005017 (   20503):             ):
+偏移 0x005026 (   20518):                 for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x00506c (   20588):                     if isinstance(v, dict):
+偏移 0x005098 (   20632):                         if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x0050e2 (   20706):                             t_map[0] = ForEachValue.create(k)
+偏移 0x005120 (   20768):                             mapping = v
+偏移 0x005148 (   20808):                             break
+偏移 0x00516a (   20842):         except ResolveError:
+偏移 0x005187 (   20871):             pass
+偏移 0x005199 (   20889):         try:
+偏移 0x0051a6 (   20902):             if mapping is None and isinstance(
+偏移 0x0051d5 (   20949):                 t_map[2].value(cfn, params, only_params), str
+偏移 0x005213 (   21011):             ):
+偏移 0x005222 (   21026):                 for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x00526b (   21099):                     if isinstance(mv1, dict):
+偏移 0x005299 (   21145):                         for k1, kv1 in mv1.items():
+偏移 0x0052cd (   21197):                             if isinstance(kv1, dict):
+偏移 0x005303 (   21251):                                 if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x005357 (   21335):                                     t_map[1] = ForEachValue.create(k1)
+偏移 0x00539e (   21406):                                     t_map[0] = ForEachValue.create(m1)
+偏移 0x0053e5 (   21477):                                     mapping = mv1
+偏移 0x005417 (   21527):                                     break
+偏移 0x005441 (   21569):         except ResolveError:
+偏移 0x00545e (   21598):             pass
+偏移 0x005470 (   21616):         if mapping:
+偏移 0x005484 (   21636):             try:
+偏移 0x005495 (   21653):                 t_map[1].value(cfn)
+偏移 0x0054b9 (   21689):             except ResolveError:
+偏移 0x0054da (   21722):                 try:
+偏移 0x0054ef (   21743):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00552c (   21804):                     for k, v in mapping.items():
+偏移 0x00555d (   21853):                         if isinstance(v, dict):
+偏移 0x00558d (   21901):                             if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x0055db (   21979):                                 t_map[1] = ForEachValue.create(k)
+偏移 0x00561d (   22045):                 except ResolveError:
+偏移 0x005642 (   22082):                     pass
+偏移 0x00565c (   22108):         if mapping:
+偏移 0x005670 (   22128):             try:
+偏移 0x005681 (   22145):                 return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x0056d7 (   22231):                     t_map[2].value(cfn, params, only_params)
+偏移 0x005714 (   22292):                 )
+偏移 0x005726 (   22310):             except ResolveError as e:
+偏移 0x00574c (   22348):                 if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x005794 (   22420):                     return self._map[3].value(cfn, params, only_params)
+偏移 0x0057dc (   22492):                 try:
+偏移 0x0057f1 (   22513):                     for _, v in mapping.get(
+偏移 0x00581e (   22558):                         t_map[1].value(cfn, params, only_params), {}
+偏移 0x005863 (   22627):                     ).items():
+偏移 0x005882 (   22658):                         if isinstance(v, list):
+偏移 0x0058b2 (   22706):                             return v
+偏移 0x0058d7 (   22743):                 except ResolveError:
+偏移 0x0058fc (   22780):                     pass
+偏移 0x005915 (   22805):                 raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x00595f (   22879):         if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x00599f (   22943):             return self._map[3].value(cfn, params, only_params)
+偏移 0x0059df (   23007):         raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x005a1a (   23066): def main():
+偏移 0x005a26 (   23078):     template = {
+偏移 0x005a37 (   23095):         "Mappings": {
+偏移 0x005a4d (   23117):             "Config": {
+偏移 0x005a65 (   23141):                 "DBInstances": {
+偏移 0x005a86 (   23174):                     "Production": ["1", "2", "3"],
+偏移 0x005ab9 (   23225):                 },
+偏移 0x005acc (   23244):                 "Instances": {
+偏移 0x005aeb (   23275):                     "Production": ["A", "B", "C"],
+偏移 0x005b1e (   23326):                 },
+偏移 0x005b31 (   23345):             }
+偏移 0x005b3f (   23359):         }
+偏移 0x005b49 (   23369):     }
+偏移 0x005b50 (   23376):     cfn = Cfn(template)
+偏移 0x005b68 (   23400):     
+偏移 0x005b6d (   23405):     test_input = input().strip()
+偏移 0x005b8e (   23438):     
+偏移 0x005b93 (   23443):     if not test_input:
+偏移 0x005baa (   23466):         test_cases = [
+偏移 0x005bc1 (   23489):             {"Value": "DBInstances"},
+偏移 0x005be7 (   23527):             {"Value": "Instances"},
+偏移 0x005c0b (   23563):         ]
+偏移 0x005c15 (   23573):         results = []
+偏移 0x005c2a (   23594):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x005c84 (   23684):         for case in test_cases:
+偏移 0x005ca4 (   23716):             results.append(
+偏移 0x005cc0 (   23744):                 finder.value(cfn, case, False, True)
+偏移 0x005cf5 (   23797):             )
+偏移 0x005d03 (   23811):         print(results)
+偏移 0x005d1a (   23834):     else:
+偏移 0x005d24 (   23844):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x005d7e (   23934):         print(finder.value(cfn, {"Value": test_input}, False, True))
+偏移 0x005dc4 (   24004): if __name__ == "__main__":
+偏移 0x005ddf (   24031):     main()
+偏移 0x005e03 (   24067): from copy import deepcopy
+偏移 0x005e1e (   24094): class ResolveError(Exception):
+偏移 0x005e3d (   24125):     pass
+偏移 0x005e47 (   24135): class RefValue:
+偏移 0x005e57 (   24151):     def __init__(self, name):
+偏移 0x005e75 (   24181):         self.name = name
+偏移 0x005e8f (   24207):     def value(self, cfn, params=None, only_params=False):
+偏移 0x005ec9 (   24265):         params = params or {}
+偏移 0x005ee7 (   24295):         if self.name in params:
+偏移 0x005f07 (   24327):             return params[self.name]
+偏移 0x005f2c (   24364):         raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x005f6b (   24427): class LiteralValue:
+偏移 0x005f7f (   24447):     def __init__(self, v):
+偏移 0x005f9a (   24474):         self.v = v
+偏移 0x005fae (   24494):     def value(self, cfn, params=None, only_params=False):
+偏移 0x005fe8 (   24552):         return self.v
+偏移 0x005fff (   24575): class ForEachValue:
+偏移 0x006013 (   24595):     @staticmethod
+偏移 0x006025 (   24613):     def create(obj):
+偏移 0x00603a (   24634):         if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x00606d (   24685):             return RefValue(obj["Ref"])
+偏移 0x006095 (   24725):         return LiteralValue(obj)
+偏移 0x0060b7 (   24759): class Cfn:
+偏移 0x0060c2 (   24770):     def __init__(self, template):
+偏移 0x0060e4 (   24804):         self.template = template
+偏移 0x006106 (   24838): class ForEachValueFnFindInMap:
+偏移 0x006125 (   24869):     def __init__(self, name, map_data):
+偏移 0x00614d (   24909):         self._name = name
+偏移 0x006167 (   24935):         self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x0061a6 (   24998):         self._obj = map_data
+偏移 0x0061c4 (   25028):     def value(
+偏移 0x0061d3 (   25043):         self,
+偏移 0x0061e1 (   25057):         cfn,
+偏移 0x0061ee (   25070):         params=None,
+偏移 0x006203 (   25091):         only_params=False,
+偏移 0x00621e (   25118):         default_on_resolver_failure=True,
+偏移 0x006248 (   25160):     ):
+偏移 0x00624f (   25167):         if params is None:
+偏移 0x00626a (   25194):             params = {}
+偏移 0x006282 (   25218):         t_map = deepcopy(self._map)
+偏移 0x0062a6 (   25254):         mapping = None
+偏移 0x0062bd (   25277):         try:
+偏移 0x0062ca (   25290):             mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x006306 (   25350):                 t_map[0].value(cfn, params, only_params)
+偏移 0x00633f (   25407):             )
+偏移 0x00634d (   25421):         except Exception:
+偏移 0x006367 (   25447):             if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x0063a9 (   25513):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x0063e9 (   25577):                     list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x00642e (   25646):                 )
+偏移 0x006441 (   25665):         try:
+偏移 0x00644e (   25678):             if mapping is None and isinstance(
+偏移 0x00647d (   25725):                 t_map[1].value(cfn, params, only_params), str
+偏移 0x0064bb (   25787):             ):
+偏移 0x0064ca (   25802):                 for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x006510 (   25872):                     if isinstance(v, dict):
+偏移 0x00653c (   25916):                         if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x006586 (   25990):                             t_map[0] = ForEachValue.create(k)
+偏移 0x0065c4 (   26052):                             mapping = v
+偏移 0x0065ec (   26092):                             break
+偏移 0x00660e (   26126):         except ResolveError:
+偏移 0x00662b (   26155):             pass
+偏移 0x00663d (   26173):         try:
+偏移 0x00664a (   26186):             if mapping is None and isinstance(
+偏移 0x006679 (   26233):                 t_map[2].value(cfn, params, only_params), str
+偏移 0x0066b7 (   26295):             ):
+偏移 0x0066c6 (   26310):                 for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x00670f (   26383):                     if isinstance(mv1, dict):
+偏移 0x00673d (   26429):                         for k1, kv1 in mv1.items():
+偏移 0x006771 (   26481):                             if isinstance(kv1, dict):
+偏移 0x0067a7 (   26535):                                 if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x0067fb (   26619):                                     t_map[1] = ForEachValue.create(k1)
+偏移 0x006842 (   26690):                                     t_map[0] = ForEachValue.create(m1)
+偏移 0x006889 (   26761):                                     mapping = mv1
+偏移 0x0068bb (   26811):                                     break
+偏移 0x0068e5 (   26853):         except ResolveError:
+偏移 0x006902 (   26882):             pass
+偏移 0x006914 (   26900):         if mapping:
+偏移 0x006928 (   26920):             try:
+偏移 0x006939 (   26937):                 t_map[1].value(cfn)
+偏移 0x00695d (   26973):             except ResolveError:
+偏移 0x00697e (   27006):                 try:
+偏移 0x006993 (   27027):                     t_map[2].value(cfn, params, only_params)
+偏移 0x0069d0 (   27088):                     for k, v in mapping.items():
+偏移 0x006a01 (   27137):                         if isinstance(v, dict):
+偏移 0x006a31 (   27185):                             if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x006a7f (   27263):                                 t_map[1] = ForEachValue.create(k)
+偏移 0x006ac1 (   27329):                 except ResolveError:
+偏移 0x006ae6 (   27366):                     pass
+偏移 0x006b00 (   27392):         if mapping:
+偏移 0x006b14 (   27412):             try:
+偏移 0x006b25 (   27429):                 return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x006b7b (   27515):                     t_map[2].value(cfn, params, only_params)
+偏移 0x006bb8 (   27576):                 )
+偏移 0x006bca (   27594):             except ResolveError as e:
+偏移 0x006bf0 (   27632):                 if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x006c38 (   27704):                     return self._map[3].value(cfn, params, only_params)
+偏移 0x006c80 (   27776):                 try:
+偏移 0x006c95 (   27797):                     for _, v in mapping.get(
+偏移 0x006cc2 (   27842):                         t_map[1].value(cfn, params, only_params), {}
+偏移 0x006d07 (   27911):                     ).items():
+偏移 0x006d26 (   27942):                         if isinstance(v, list):
+偏移 0x006d56 (   27990):                             return v
+偏移 0x006d7b (   28027):                 except ResolveError:
+偏移 0x006da0 (   28064):                     pass
+偏移 0x006db9 (   28089):                 raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x006e03 (   28163):         if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x006e43 (   28227):             return self._map[3].value(cfn, params, only_params)
+偏移 0x006e83 (   28291):         raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x006ebe (   28350): def main():
+偏移 0x006eca (   28362):     template = {
+偏移 0x006edb (   28379):         "Mappings": {
+偏移 0x006ef1 (   28401):             "Config": {
+偏移 0x006f09 (   28425):                 "DBInstances": {
+偏移 0x006f2a (   28458):                     "Production": ["1", "2", "3"],
+偏移 0x006f5d (   28509):                 },
+偏移 0x006f70 (   28528):                 "Instances": {
+偏移 0x006f8f (   28559):                     "Production": ["A", "B", "C"],
+偏移 0x006fc2 (   28610):                 },
+偏移 0x006fd5 (   28629):             }
+偏移 0x006fe3 (   28643):         }
+偏移 0x006fed (   28653):     }
+偏移 0x006ff4 (   28660):     cfn = Cfn(template)
+偏移 0x00700d (   28685):     test_input = input().strip()
+偏移 0x00702e (   28718):     
+偏移 0x007033 (   28723):     if not test_input:
+偏移 0x00704a (   28746):         test_cases = [
+偏移 0x007061 (   28769):             {"Value": "DBInstances"},
+偏移 0x007087 (   28807):             {"Value": "Instances"},
+偏移 0x0070ab (   28843):         ]
+偏移 0x0070b5 (   28853):         results = []
+偏移 0x0070ca (   28874):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x007124 (   28964):         for case in test_cases:
+偏移 0x007144 (   28996):             results.append(
+偏移 0x007160 (   29024):                 finder.value(cfn, case, False, True)
+偏移 0x007195 (   29077):             )
+偏移 0x0071a3 (   29091):         print(results)
+偏移 0x0071ba (   29114):     else:
+偏移 0x0071c4 (   29124):         value = test_input
+偏移 0x0071df (   29151):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x007239 (   29241):         print(finder.value(cfn, {"Value": value}, False, True))
+偏移 0x00727a (   29306): if __name__ == "__main__":
+偏移 0x007295 (   29333):     main()
+偏移 0x0072b9 (   29369): from copy import deepcopy
+偏移 0x0072d4 (   29396): class ResolveError(Exception):
+偏移 0x0072f3 (   29427):     pass
+偏移 0x0072fd (   29437): class RefValue:
+偏移 0x00730d (   29453):     def __init__(self, name):
+偏移 0x00732b (   29483):         self.name = name
+偏移 0x007345 (   29509):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00737f (   29567):         params = params or {}
+偏移 0x00739d (   29597):         if self.name in params:
+偏移 0x0073bd (   29629):             return params[self.name]
+偏移 0x0073e2 (   29666):         raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x007421 (   29729): class LiteralValue:
+偏移 0x007435 (   29749):     def __init__(self, v):
+偏移 0x007450 (   29776):         self.v = v
+偏移 0x007464 (   29796):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00749e (   29854):         return self.v
+偏移 0x0074b5 (   29877): class ForEachValue:
+偏移 0x0074c9 (   29897):     @staticmethod
+偏移 0x0074db (   29915):     def create(obj):
+偏移 0x0074f0 (   29936):         if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x007523 (   29987):             return RefValue(obj["Ref"])
+偏移 0x00754b (   30027):         return LiteralValue(obj)
+偏移 0x00756d (   30061): class Cfn:
+偏移 0x007578 (   30072):     def __init__(self, template):
+偏移 0x00759a (   30106):         self.template = template
+偏移 0x0075bc (   30140): class ForEachValueFnFindInMap:
+偏移 0x0075db (   30171):     def __init__(self, name, map_data):
+偏移 0x007603 (   30211):         self._name = name
+偏移 0x00761d (   30237):         self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x00765c (   30300):         self._obj = map_data
+偏移 0x00767a (   30330):     def value(
+偏移 0x007689 (   30345):         self,
+偏移 0x007697 (   30359):         cfn,
+偏移 0x0076a4 (   30372):         params=None,
+偏移 0x0076b9 (   30393):         only_params=False,
+偏移 0x0076d4 (   30420):         default_on_resolver_failure=True,
+偏移 0x0076fe (   30462):     ):
+偏移 0x007705 (   30469):         if params is None:
+偏移 0x007720 (   30496):             params = {}
+偏移 0x007738 (   30520):         t_map = deepcopy(self._map)
+偏移 0x00775c (   30556):         mapping = None
+偏移 0x007773 (   30579):         try:
+偏移 0x007780 (   30592):             mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x0077bc (   30652):                 t_map[0].value(cfn, params, only_params)
+偏移 0x0077f5 (   30709):             )
+偏移 0x007803 (   30723):         except Exception:
+偏移 0x00781d (   30749):             if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x00785f (   30815):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00789f (   30879):                     list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x0078e4 (   30948):                 )
+偏移 0x0078f7 (   30967):         try:
+偏移 0x007904 (   30980):             if mapping is None and isinstance(
+偏移 0x007933 (   31027):                 t_map[1].value(cfn, params, only_params), str
+偏移 0x007971 (   31089):             ):
+偏移 0x007980 (   31104):                 for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x0079c6 (   31174):                     if isinstance(v, dict):
+偏移 0x0079f2 (   31218):                         if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x007a3c (   31292):                             t_map[0] = ForEachValue.create(k)
+偏移 0x007a7a (   31354):                             mapping = v
+偏移 0x007aa2 (   31394):                             break
+偏移 0x007ac4 (   31428):         except ResolveError:
+偏移 0x007ae1 (   31457):             pass
+偏移 0x007af3 (   31475):         try:
+偏移 0x007b00 (   31488):             if mapping is None and isinstance(
+偏移 0x007b2f (   31535):                 t_map[2].value(cfn, params, only_params), str
+偏移 0x007b6d (   31597):             ):
+偏移 0x007b7c (   31612):                 for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x007bc5 (   31685):                     if isinstance(mv1, dict):
+偏移 0x007bf3 (   31731):                         for k1, kv1 in mv1.items():
+偏移 0x007c27 (   31783):                             if isinstance(kv1, dict):
+偏移 0x007c5d (   31837):                                 if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x007cb1 (   31921):                                     t_map[1] = ForEachValue.create(k1)
+偏移 0x007cf8 (   31992):                                     t_map[0] = ForEachValue.create(m1)
+偏移 0x007d3f (   32063):                                     mapping = mv1
+偏移 0x007d71 (   32113):                                     break
+偏移 0x007d9b (   32155):         except ResolveError:
+偏移 0x007db8 (   32184):             pass
+偏移 0x007dca (   32202):         if mapping:
+偏移 0x007dde (   32222):             try:
+偏移 0x007def (   32239):                 t_map[1].value(cfn)
+偏移 0x007e13 (   32275):             except ResolveError:
+偏移 0x007e34 (   32308):                 try:
+偏移 0x007e49 (   32329):                     t_map[2].value(cfn, params, only_params)
+偏移 0x007e86 (   32390):                     for k, v in mapping.items():
+偏移 0x007eb7 (   32439):                         if isinstance(v, dict):
+偏移 0x007ee7 (   32487):                             if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x007f35 (   32565):                                 t_map[1] = ForEachValue.create(k)
+偏移 0x007f77 (   32631):                 except ResolveError:
+偏移 0x007f9c (   32668):                     pass
+偏移 0x007fb6 (   32694):         if mapping:
+偏移 0x007fca (   32714):             try:
+偏移 0x007fdb (   32731):                 return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x008031 (   32817):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00806e (   32878):                 )
+偏移 0x008080 (   32896):             except ResolveError as e:
+偏移 0x0080a6 (   32934):                 if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x0080ee (   33006):                     return self._map[3].value(cfn, params, only_params)
+偏移 0x008136 (   33078):                 try:
+偏移 0x00814b (   33099):                     for _, v in mapping.get(
+偏移 0x008178 (   33144):                         t_map[1].value(cfn, params, only_params), {}
+偏移 0x0081bd (   33213):                     ).items():
+偏移 0x0081dc (   33244):                         if isinstance(v, list):
+偏移 0x00820c (   33292):                             return v
+偏移 0x008231 (   33329):                 except ResolveError:
+偏移 0x008256 (   33366):                     pass
+偏移 0x00826f (   33391):                 raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x0082b9 (   33465):         if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x0082f9 (   33529):             return self._map[3].value(cfn, params, only_params)
+偏移 0x008339 (   33593):         raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x008374 (   33652): def main():
+偏移 0x008380 (   33664):     template = {
+偏移 0x008391 (   33681):         "Mappings": {
+偏移 0x0083a7 (   33703):             "Config": {
+偏移 0x0083bf (   33727):                 "DBInstances": {
+偏移 0x0083e0 (   33760):                     "Production": ["1", "2", "3"],
+偏移 0x008413 (   33811):                 },
+偏移 0x008426 (   33830):                 "Instances": {
+偏移 0x008445 (   33861):                     "Production": ["A", "B", "C"],
+偏移 0x008478 (   33912):                 },
+偏移 0x00848b (   33931):             }
+偏移 0x008499 (   33945):         }
+偏移 0x0084a3 (   33955):     }
+偏移 0x0084aa (   33962):     cfn = Cfn(template)
+偏移 0x0084c3 (   33987):     test_input = input().strip()
+偏移 0x0084e4 (   34020):     
+偏移 0x0084e9 (   34025):     if not test_input:
+偏移 0x008500 (   34048):         test_cases = [
+偏移 0x008517 (   34071):             {"Value": "DBInstances"},
+偏移 0x00853d (   34109):             {"Value": "Instances"},
+偏移 0x008561 (   34145):         ]
+偏移 0x00856b (   34155):         results = []
+偏移 0x008580 (   34176):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x0085da (   34266):         for case in test_cases:
+偏移 0x0085fa (   34298):             results.append(
+偏移 0x008616 (   34326):                 {
+偏移 0x008628 (   34344):                     "input": case,
+偏移 0x00864b (   34379):                     "output": finder.value(cfn, case, False, True),
+偏移 0x00868f (   34447):                 }
+偏移 0x0086a1 (   34465):             )
+偏移 0x0086af (   34479):         print(results)
+偏移 0x0086c6 (   34502):     else:
+偏移 0x0086d0 (   34512):         value = test_input
+偏移 0x0086eb (   34539):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x008745 (   34629):         print(finder.value(cfn, {"Value": value}, False, True))
+偏移 0x008786 (   34694): if __name__ == "__main__":
+偏移 0x0087a1 (   34721):     main()
+偏移 0x0087c5 (   34757): from copy import deepcopy
+偏移 0x0087e0 (   34784): class ResolveError(Exception):
+偏移 0x0087ff (   34815):     pass
+偏移 0x008809 (   34825): class RefValue:
+偏移 0x008819 (   34841):     def __init__(self, name):
+偏移 0x008837 (   34871):         self.name = name
+偏移 0x008851 (   34897):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00888b (   34955):         params = params or {}
+偏移 0x0088a9 (   34985):         if self.name in params:
+偏移 0x0088c9 (   35017):             return params[self.name]
+偏移 0x0088ee (   35054):         raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x00892d (   35117): class LiteralValue:
+偏移 0x008941 (   35137):     def __init__(self, v):
+偏移 0x00895c (   35164):         self.v = v
+偏移 0x008970 (   35184):     def value(self, cfn, params=None, only_params=False):
+偏移 0x0089aa (   35242):         return self.v
+偏移 0x0089c1 (   35265): class ForEachValue:
+偏移 0x0089d5 (   35285):     @staticmethod
+偏移 0x0089e7 (   35303):     def create(obj):
+偏移 0x0089fc (   35324):         if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x008a2f (   35375):             return RefValue(obj["Ref"])
+偏移 0x008a57 (   35415):         return LiteralValue(obj)
+偏移 0x008a79 (   35449): class Cfn:
+偏移 0x008a84 (   35460):     def __init__(self, template):
+偏移 0x008aa6 (   35494):         self.template = template
+偏移 0x008ac8 (   35528): class ForEachValueFnFindInMap:
+偏移 0x008ae7 (   35559):     def __init__(self, name, map_data):
+偏移 0x008b0f (   35599):         self._name = name
+偏移 0x008b29 (   35625):         self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x008b68 (   35688):         self._obj = map_data
+偏移 0x008b86 (   35718):     def value(
+偏移 0x008b95 (   35733):         self,
+偏移 0x008ba3 (   35747):         cfn,
+偏移 0x008bb0 (   35760):         params=None,
+偏移 0x008bc5 (   35781):         only_params=False,
+偏移 0x008be0 (   35808):         default_on_resolver_failure=True,
+偏移 0x008c0a (   35850):     ):
+偏移 0x008c11 (   35857):         if params is None:
+偏移 0x008c2c (   35884):             params = {}
+偏移 0x008c44 (   35908):         t_map = deepcopy(self._map)
+偏移 0x008c68 (   35944):         mapping = None
+偏移 0x008c7f (   35967):         try:
+偏移 0x008c8c (   35980):             mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x008cc8 (   36040):                 t_map[0].value(cfn, params, only_params)
+偏移 0x008d01 (   36097):             )
+偏移 0x008d0f (   36111):         except Exception:
+偏移 0x008d29 (   36137):             if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x008d6b (   36203):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x008dab (   36267):                     list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x008df0 (   36336):                 )
+偏移 0x008e03 (   36355):         try:
+偏移 0x008e10 (   36368):             if mapping is None and isinstance(
+偏移 0x008e3f (   36415):                 t_map[1].value(cfn, params, only_params), str
+偏移 0x008e7d (   36477):             ):
+偏移 0x008e8c (   36492):                 for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x008ed2 (   36562):                     if isinstance(v, dict):
+偏移 0x008efe (   36606):                         if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x008f48 (   36680):                             t_map[0] = ForEachValue.create(k)
+偏移 0x008f86 (   36742):                             mapping = v
+偏移 0x008fae (   36782):                             break
+偏移 0x008fd0 (   36816):         except ResolveError:
+偏移 0x008fed (   36845):             pass
+偏移 0x008fff (   36863):         try:
+偏移 0x00900c (   36876):             if mapping is None and isinstance(
+偏移 0x00903b (   36923):                 t_map[2].value(cfn, params, only_params), str
+偏移 0x009079 (   36985):             ):
+偏移 0x009088 (   37000):                 for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x0090d1 (   37073):                     if isinstance(mv1, dict):
+偏移 0x0090ff (   37119):                         for k1, kv1 in mv1.items():
+偏移 0x009133 (   37171):                             if isinstance(kv1, dict):
+偏移 0x009169 (   37225):                                 if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x0091bd (   37309):                                     t_map[1] = ForEachValue.create(k1)
+偏移 0x009204 (   37380):                                     t_map[0] = ForEachValue.create(m1)
+偏移 0x00924b (   37451):                                     mapping = mv1
+偏移 0x00927d (   37501):                                     break
+偏移 0x0092a7 (   37543):         except ResolveError:
+偏移 0x0092c4 (   37572):             pass
+偏移 0x0092d6 (   37590):         if mapping:
+偏移 0x0092ea (   37610):             try:
+偏移 0x0092fb (   37627):                 t_map[1].value(cfn)
+偏移 0x00931f (   37663):             except ResolveError:
+偏移 0x009340 (   37696):                 try:
+偏移 0x009355 (   37717):                     t_map[2].value(cfn, params, only_params)
+偏移 0x009392 (   37778):                     for k, v in mapping.items():
+偏移 0x0093c3 (   37827):                         if isinstance(v, dict):
+偏移 0x0093f3 (   37875):                             if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x009441 (   37953):                                 t_map[1] = ForEachValue.create(k)
+偏移 0x009483 (   38019):                 except ResolveError:
+偏移 0x0094a8 (   38056):                     pass
+偏移 0x0094c2 (   38082):         if mapping:
+偏移 0x0094d6 (   38102):             try:
+偏移 0x0094e7 (   38119):                 return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x00953d (   38205):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00957a (   38266):                 )
+偏移 0x00958c (   38284):             except ResolveError as e:
+偏移 0x0095b2 (   38322):                 if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x0095fa (   38394):                     return self._map[3].value(cfn, params, only_params)
+偏移 0x009642 (   38466):                 try:
+偏移 0x009657 (   38487):                     for _, v in mapping.get(
+偏移 0x009684 (   38532):                         t_map[1].value(cfn, params, only_params), {}
+偏移 0x0096c9 (   38601):                     ).items():
+偏移 0x0096e8 (   38632):                         if isinstance(v, list):
+偏移 0x009718 (   38680):                             return v
+偏移 0x00973d (   38717):                 except ResolveError:
+偏移 0x009762 (   38754):                     pass
+偏移 0x00977b (   38779):                 raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x0097c5 (   38853):         if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x009805 (   38917):             return self._map[3].value(cfn, params, only_params)
+偏移 0x009845 (   38981):         raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x009880 (   39040): def main():
+偏移 0x00988c (   39052):     template = {
+偏移 0x00989d (   39069):         "Mappings": {
+偏移 0x0098b3 (   39091):             "Config": {
+偏移 0x0098cb (   39115):                 "DBInstances": {
+偏移 0x0098ec (   39148):                     "Production": ["1", "2", "3"],
+偏移 0x00991f (   39199):                 },
+偏移 0x009932 (   39218):                 "Instances": {
+偏移 0x009951 (   39249):                     "Production": ["A", "B", "C"],
+偏移 0x009984 (   39300):                 },
+偏移 0x009997 (   39319):             }
+偏移 0x0099a5 (   39333):         }
+偏移 0x0099af (   39343):     }
+偏移 0x0099b6 (   39350):     cfn = Cfn(template)
+偏移 0x0099cf (   39375):     test_input = input().strip()
+偏移 0x0099f0 (   39408):     
+偏移 0x0099f5 (   39413):     if not test_input:
+偏移 0x009a0c (   39436):         test_cases = [
+偏移 0x009a23 (   39459):             {"Value": "DBInstances"},
+偏移 0x009a49 (   39497):             {"Value": "Instances"},
+偏移 0x009a6d (   39533):         ]
+偏移 0x009a77 (   39543):         results = []
+偏移 0x009a8c (   39564):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x009ae6 (   39654):         for case in test_cases:
+偏移 0x009b06 (   39686):             results.append(
+偏移 0x009b22 (   39714):                 finder.value(cfn, case, False, True)
+偏移 0x009b57 (   39767):             )
+偏移 0x009b65 (   39781):         print(results)
+偏移 0x009b7c (   39804):     else:
+偏移 0x009b86 (   39814):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x009be0 (   39904):         result = finder.value(cfn, {"Value": test_input}, False, True)
+偏移 0x009c27 (   39975):         print(result)
+偏移 0x009c3e (   39998): if __name__ == "__main__":
+偏移 0x009c59 (   40025):     main()
+偏移 0x009c7d (   40061): from copy import deepcopy
+偏移 0x009c98 (   40088): class ResolveError(Exception):
+偏移 0x009cb7 (   40119):     pass
+偏移 0x009cc1 (   40129): class RefValue:
+偏移 0x009cd1 (   40145):     def __init__(self, name):
+偏移 0x009cef (   40175):         self.name = name
+偏移 0x009d09 (   40201):     def value(self, cfn, params=None, only_params=False):
+偏移 0x009d43 (   40259):         params = params or {}
+偏移 0x009d61 (   40289):         if self.name in params:
+偏移 0x009d81 (   40321):             return params[self.name]
+偏移 0x009da6 (   40358):         raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x009de5 (   40421): class LiteralValue:
+偏移 0x009df9 (   40441):     def __init__(self, v):
+偏移 0x009e14 (   40468):         self.v = v
+偏移 0x009e28 (   40488):     def value(self, cfn, params=None, only_params=False):
+偏移 0x009e62 (   40546):         return self.v
+偏移 0x009e79 (   40569): class ForEachValue:
+偏移 0x009e8d (   40589):     @staticmethod
+偏移 0x009e9f (   40607):     def create(obj):
+偏移 0x009eb4 (   40628):         if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x009ee7 (   40679):             return RefValue(obj["Ref"])
+偏移 0x009f0f (   40719):         return LiteralValue(obj)
+偏移 0x009f31 (   40753): class Cfn:
+偏移 0x009f3c (   40764):     def __init__(self, template):
+偏移 0x009f5e (   40798):         self.template = template
+偏移 0x009f80 (   40832): class ForEachValueFnFindInMap:
+偏移 0x009f9f (   40863):     def __init__(self, name, map_data):
+偏移 0x009fc7 (   40903):         self._name = name
+偏移 0x009fe1 (   40929):         self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x00a020 (   40992):         self._obj = map_data
+偏移 0x00a03e (   41022):     def value(
+偏移 0x00a04d (   41037):         self,
+偏移 0x00a05b (   41051):         cfn,
+偏移 0x00a068 (   41064):         params=None,
+偏移 0x00a07d (   41085):         only_params=False,
+偏移 0x00a098 (   41112):         default_on_resolver_failure=True,
+偏移 0x00a0c2 (   41154):     ):
+偏移 0x00a0c9 (   41161):         if params is None:
+偏移 0x00a0e4 (   41188):             params = {}
+偏移 0x00a0fc (   41212):         t_map = deepcopy(self._map)
+偏移 0x00a120 (   41248):         mapping = None
+偏移 0x00a137 (   41271):         try:
+偏移 0x00a144 (   41284):             mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00a180 (   41344):                 t_map[0].value(cfn, params, only_params)
+偏移 0x00a1b9 (   41401):             )
+偏移 0x00a1c7 (   41415):         except Exception:
+偏移 0x00a1e1 (   41441):             if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x00a223 (   41507):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00a263 (   41571):                     list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x00a2a8 (   41640):                 )
+偏移 0x00a2bb (   41659):         try:
+偏移 0x00a2c8 (   41672):             if mapping is None and isinstance(
+偏移 0x00a2f7 (   41719):                 t_map[1].value(cfn, params, only_params), str
+偏移 0x00a335 (   41781):             ):
+偏移 0x00a344 (   41796):                 for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x00a38a (   41866):                     if isinstance(v, dict):
+偏移 0x00a3b6 (   41910):                         if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x00a400 (   41984):                             t_map[0] = ForEachValue.create(k)
+偏移 0x00a43e (   42046):                             mapping = v
+偏移 0x00a466 (   42086):                             break
+偏移 0x00a488 (   42120):         except ResolveError:
+偏移 0x00a4a5 (   42149):             pass
+偏移 0x00a4b7 (   42167):         try:
+偏移 0x00a4c4 (   42180):             if mapping is None and isinstance(
+偏移 0x00a4f3 (   42227):                 t_map[2].value(cfn, params, only_params), str
+偏移 0x00a531 (   42289):             ):
+偏移 0x00a540 (   42304):                 for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x00a589 (   42377):                     if isinstance(mv1, dict):
+偏移 0x00a5b7 (   42423):                         for k1, kv1 in mv1.items():
+偏移 0x00a5eb (   42475):                             if isinstance(kv1, dict):
+偏移 0x00a621 (   42529):                                 if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x00a675 (   42613):                                     t_map[1] = ForEachValue.create(k1)
+偏移 0x00a6bc (   42684):                                     t_map[0] = ForEachValue.create(m1)
+偏移 0x00a703 (   42755):                                     mapping = mv1
+偏移 0x00a735 (   42805):                                     break
+偏移 0x00a75f (   42847):         except ResolveError:
+偏移 0x00a77c (   42876):             pass
+偏移 0x00a78e (   42894):         if mapping:
+偏移 0x00a7a2 (   42914):             try:
+偏移 0x00a7b3 (   42931):                 t_map[1].value(cfn)
+偏移 0x00a7d7 (   42967):             except ResolveError:
+偏移 0x00a7f8 (   43000):                 try:
+偏移 0x00a80d (   43021):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00a84a (   43082):                     for k, v in mapping.items():
+偏移 0x00a87b (   43131):                         if isinstance(v, dict):
+偏移 0x00a8ab (   43179):                             if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x00a8f9 (   43257):                                 t_map[1] = ForEachValue.create(k)
+偏移 0x00a93b (   43323):                 except ResolveError:
+偏移 0x00a960 (   43360):                     pass
+偏移 0x00a97a (   43386):         if mapping:
+偏移 0x00a98e (   43406):             try:
+偏移 0x00a99f (   43423):                 return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x00a9f5 (   43509):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00aa32 (   43570):                 )
+偏移 0x00aa44 (   43588):             except ResolveError as e:
+偏移 0x00aa6a (   43626):                 if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x00aab2 (   43698):                     return self._map[3].value(cfn, params, only_params)
+偏移 0x00aafa (   43770):                 try:
+偏移 0x00ab0f (   43791):                     for _, v in mapping.get(
+偏移 0x00ab3c (   43836):                         t_map[1].value(cfn, params, only_params), {}
+偏移 0x00ab81 (   43905):                     ).items():
+偏移 0x00aba0 (   43936):                         if isinstance(v, list):
+偏移 0x00abd0 (   43984):                             return v
+偏移 0x00abf5 (   44021):                 except ResolveError:
+偏移 0x00ac1a (   44058):                     pass
+偏移 0x00ac33 (   44083):                 raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x00ac7d (   44157):         if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x00acbd (   44221):             return self._map[3].value(cfn, params, only_params)
+偏移 0x00acfd (   44285):         raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x00ad38 (   44344): def main():
+偏移 0x00ad44 (   44356):     template = {
+偏移 0x00ad55 (   44373):         "Mappings": {
+偏移 0x00ad6b (   44395):             "Config": {
+偏移 0x00ad83 (   44419):                 "DBInstances": {
+偏移 0x00ada4 (   44452):                     "Production": ["1", "2", "3"],
+偏移 0x00add7 (   44503):                 },
+偏移 0x00adea (   44522):                 "Instances": {
+偏移 0x00ae09 (   44553):                     "Production": ["A", "B", "C"],
+偏移 0x00ae3c (   44604):                 },
+偏移 0x00ae4f (   44623):             }
+偏移 0x00ae5d (   44637):         }
+偏移 0x00ae67 (   44647):     }
+偏移 0x00ae6e (   44654):     cfn = Cfn(template)
+偏移 0x00ae87 (   44679):     test_input = input().strip()
+偏移 0x00aea8 (   44712):     
+偏移 0x00aead (   44717):     if not test_input:
+偏移 0x00aec4 (   44740):         test_cases = [
+偏移 0x00aedb (   44763):             {"Value": "DBInstances"},
+偏移 0x00af01 (   44801):             {"Value": "Instances"},
+偏移 0x00af25 (   44837):         ]
+偏移 0x00af2f (   44847):         results = []
+偏移 0x00af44 (   44868):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x00af9e (   44958):         for case in test_cases:
+偏移 0x00afbe (   44990):             results.append(
+偏移 0x00afda (   45018):                 finder.value(cfn, case, False, True)
+偏移 0x00b00f (   45071):             )
+偏移 0x00b01d (   45085):         print(results)
+偏移 0x00b034 (   45108):     else:
+偏移 0x00b03e (   45118):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x00b098 (   45208):         result = finder.value(cfn, {"Value": test_input}, False, True)
+偏移 0x00b0df (   45279):         print(result)
+偏移 0x00b0f6 (   45302): if __name__ == "__main__":
+偏移 0x00b111 (   45329):     main()
+偏移 0x00b135 (   45365): from copy import deepcopy
+偏移 0x00b150 (   45392): class ResolveError(Exception):
+偏移 0x00b16f (   45423):     pass
+偏移 0x00b179 (   45433): class RefValue:
+偏移 0x00b189 (   45449):     def __init__(self, name):
+偏移 0x00b1a7 (   45479):         self.name = name
+偏移 0x00b1c1 (   45505):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00b1fb (   45563):         params = params or {}
+偏移 0x00b219 (   45593):         if self.name in params:
+偏移 0x00b239 (   45625):             return params[self.name]
+偏移 0x00b25e (   45662):         raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x00b29d (   45725): class LiteralValue:
+偏移 0x00b2b1 (   45745):     def __init__(self, v):
+偏移 0x00b2cc (   45772):         self.v = v
+偏移 0x00b2e0 (   45792):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00b31a (   45850):         return self.v
+偏移 0x00b331 (   45873): class ForEachValue:
+偏移 0x00b345 (   45893):     @staticmethod
+偏移 0x00b357 (   45911):     def create(obj):
+偏移 0x00b36c (   45932):         if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x00b39f (   45983):             return RefValue(obj["Ref"])
+偏移 0x00b3c7 (   46023):         return LiteralValue(obj)
+偏移 0x00b3e9 (   46057): class Cfn:
+偏移 0x00b3f4 (   46068):     def __init__(self, template):
+偏移 0x00b416 (   46102):         self.template = template
+偏移 0x00b438 (   46136): class ForEachValueFnFindInMap:
+偏移 0x00b457 (   46167):     def __init__(self, name, map_data):
+偏移 0x00b47f (   46207):         self._name = name
+偏移 0x00b499 (   46233):         self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x00b4d8 (   46296):         self._obj = map_data
+偏移 0x00b4f6 (   46326):     def value(
+偏移 0x00b505 (   46341):         self,
+偏移 0x00b513 (   46355):         cfn,
+偏移 0x00b520 (   46368):         params=None,
+偏移 0x00b535 (   46389):         only_params=False,
+偏移 0x00b550 (   46416):         default_on_resolver_failure=True,
+偏移 0x00b57a (   46458):     ):
+偏移 0x00b581 (   46465):         if params is None:
+偏移 0x00b59c (   46492):             params = {}
+偏移 0x00b5b4 (   46516):         t_map = deepcopy(self._map)
+偏移 0x00b5d8 (   46552):         mapping = None
+偏移 0x00b5ef (   46575):         try:
+偏移 0x00b5fc (   46588):             mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00b638 (   46648):                 t_map[0].value(cfn, params, only_params)
+偏移 0x00b671 (   46705):             )
+偏移 0x00b67f (   46719):         except Exception:
+偏移 0x00b699 (   46745):             if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x00b6db (   46811):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00b71b (   46875):                     list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x00b760 (   46944):                 )
+偏移 0x00b773 (   46963):         try:
+偏移 0x00b780 (   46976):             if mapping is None and isinstance(
+偏移 0x00b7af (   47023):                 t_map[1].value(cfn, params, only_params), str
+偏移 0x00b7ed (   47085):             ):
+偏移 0x00b7fc (   47100):                 for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x00b842 (   47170):                     if isinstance(v, dict):
+偏移 0x00b86e (   47214):                         if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x00b8b8 (   47288):                             t_map[0] = ForEachValue.create(k)
+偏移 0x00b8f6 (   47350):                             mapping = v
+偏移 0x00b91e (   47390):                             break
+偏移 0x00b940 (   47424):         except ResolveError:
+偏移 0x00b95d (   47453):             pass
+偏移 0x00b96f (   47471):         try:
+偏移 0x00b97c (   47484):             if mapping is None and isinstance(
+偏移 0x00b9ab (   47531):                 t_map[2].value(cfn, params, only_params), str
+偏移 0x00b9e9 (   47593):             ):
+偏移 0x00b9f8 (   47608):                 for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x00ba41 (   47681):                     if isinstance(mv1, dict):
+偏移 0x00ba6f (   47727):                         for k1, kv1 in mv1.items():
+偏移 0x00baa3 (   47779):                             if isinstance(kv1, dict):
+偏移 0x00bad9 (   47833):                                 if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x00bb2d (   47917):                                     t_map[1] = ForEachValue.create(k1)
+偏移 0x00bb74 (   47988):                                     t_map[0] = ForEachValue.create(m1)
+偏移 0x00bbbb (   48059):                                     mapping = mv1
+偏移 0x00bbed (   48109):                                     break
+偏移 0x00bc17 (   48151):         except ResolveError:
+偏移 0x00bc34 (   48180):             pass
+偏移 0x00bc46 (   48198):         if mapping:
+偏移 0x00bc5a (   48218):             try:
+偏移 0x00bc6b (   48235):                 t_map[1].value(cfn)
+偏移 0x00bc8f (   48271):             except ResolveError:
+偏移 0x00bcb0 (   48304):                 try:
+偏移 0x00bcc5 (   48325):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00bd02 (   48386):                     for k, v in mapping.items():
+偏移 0x00bd33 (   48435):                         if isinstance(v, dict):
+偏移 0x00bd63 (   48483):                             if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x00bdb1 (   48561):                                 t_map[1] = ForEachValue.create(k)
+偏移 0x00bdf3 (   48627):                 except ResolveError:
+偏移 0x00be18 (   48664):                     pass
+偏移 0x00be32 (   48690):         if mapping:
+偏移 0x00be46 (   48710):             try:
+偏移 0x00be57 (   48727):                 return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x00bead (   48813):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00beea (   48874):                 )
+偏移 0x00befc (   48892):             except ResolveError as e:
+偏移 0x00bf22 (   48930):                 if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x00bf6a (   49002):                     return self._map[3].value(cfn, params, only_params)
+偏移 0x00bfb2 (   49074):                 try:
+偏移 0x00bfc7 (   49095):                     for _, v in mapping.get(
+偏移 0x00bff4 (   49140):                         t_map[1].value(cfn, params, only_params), {}
+偏移 0x00c039 (   49209):                     ).items():
+偏移 0x00c058 (   49240):                         if isinstance(v, list):
+偏移 0x00c088 (   49288):                             return v
+偏移 0x00c0ad (   49325):                 except ResolveError:
+偏移 0x00c0d2 (   49362):                     pass
+偏移 0x00c0eb (   49387):                 raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x00c135 (   49461):         if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x00c175 (   49525):             return self._map[3].value(cfn, params, only_params)
+偏移 0x00c1b5 (   49589):         raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x00c1f0 (   49648): def main():
+偏移 0x00c1fc (   49660):     template = {
+偏移 0x00c20d (   49677):         "Mappings": {
+偏移 0x00c223 (   49699):             "Config": {
+偏移 0x00c23b (   49723):                 "DBInstances": {
+偏移 0x00c25c (   49756):                     "Production": ["1", "2", "3"],
+偏移 0x00c28f (   49807):                 },
+偏移 0x00c2a2 (   49826):                 "Instances": {
+偏移 0x00c2c1 (   49857):                     "Production": ["A", "B", "C"],
+偏移 0x00c2f4 (   49908):                 },
+偏移 0x00c307 (   49927):             }
+偏移 0x00c315 (   49941):         }
+偏移 0x00c31f (   49951):     }
+偏移 0x00c326 (   49958):     cfn = Cfn(template)
+偏移 0x00c33e (   49982):     
+偏移 0x00c343 (   49987):     test_input = input().strip()
+偏移 0x00c364 (   50020):     
+偏移 0x00c369 (   50025):     if not test_input:
+偏移 0x00c380 (   50048):         test_cases = [
+偏移 0x00c397 (   50071):             {"Value": "DBInstances"},
+偏移 0x00c3bd (   50109):             {"Value": "Instances"},
+偏移 0x00c3e1 (   50145):         ]
+偏移 0x00c3eb (   50155):         results = []
+偏移 0x00c400 (   50176):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x00c45a (   50266):         for case in test_cases:
+偏移 0x00c47a (   50298):             results.append(
+偏移 0x00c496 (   50326):                 finder.value(cfn, case, False, True)
+偏移 0x00c4cb (   50379):             )
+偏移 0x00c4d9 (   50393):         print(results)
+偏移 0x00c4f0 (   50416):     else:
+偏移 0x00c4fa (   50426):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x00c554 (   50516):         result = finder.value(cfn, {"Value": test_input}, False, True)
+偏移 0x00c59b (   50587):         print(result)
+偏移 0x00c5b2 (   50610): if __name__ == "__main__":
+偏移 0x00c5cd (   50637):     main()
+偏移 0x00c5ea (   50666): h!X+
+偏移 0x00c5f1 (   50673): from copy import deepcopy
+偏移 0x00c60c (   50700): class ResolveError(Exception):
+偏移 0x00c62b (   50731):     pass
+偏移 0x00c635 (   50741): class RefValue:
+偏移 0x00c645 (   50757):     def __init__(self, name):
+偏移 0x00c663 (   50787):         self.name = name
+偏移 0x00c67d (   50813):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00c6b7 (   50871):         params = params or {}
+偏移 0x00c6d5 (   50901):         if self.name in params:
+偏移 0x00c6f5 (   50933):             return params[self.name]
+偏移 0x00c71a (   50970):         raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x00c759 (   51033): class LiteralValue:
+偏移 0x00c76d (   51053):     def __init__(self, v):
+偏移 0x00c788 (   51080):         self.v = v
+偏移 0x00c79c (   51100):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00c7d6 (   51158):         return self.v
+偏移 0x00c7ed (   51181): class ForEachValue:
+偏移 0x00c801 (   51201):     @staticmethod
+偏移 0x00c813 (   51219):     def create(obj):
+偏移 0x00c828 (   51240):         if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x00c85b (   51291):             return RefValue(obj["Ref"])
+偏移 0x00c883 (   51331):         return LiteralValue(obj)
+偏移 0x00c8a5 (   51365): class Cfn:
+偏移 0x00c8b0 (   51376):     def __init__(self, template):
+偏移 0x00c8d2 (   51410):         self.template = template
+偏移 0x00c8f4 (   51444): class ForEachValueFnFindInMap:
+偏移 0x00c913 (   51475):     def __init__(self, name, map_data):
+偏移 0x00c93b (   51515):         self._name = name
+偏移 0x00c955 (   51541):         self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x00c994 (   51604):         self._obj = map_data
+偏移 0x00c9b2 (   51634):     def value(
+偏移 0x00c9c1 (   51649):         self,
+偏移 0x00c9cf (   51663):         cfn,
+偏移 0x00c9dc (   51676):         params=None,
+偏移 0x00c9f1 (   51697):         only_params=False,
+偏移 0x00ca0c (   51724):         default_on_resolver_failure=True,
+偏移 0x00ca36 (   51766):     ):
+偏移 0x00ca3d (   51773):         if params is None:
+偏移 0x00ca58 (   51800):             params = {}
+偏移 0x00ca70 (   51824):         t_map = deepcopy(self._map)
+偏移 0x00ca94 (   51860):         mapping = None
+偏移 0x00caab (   51883):         try:
+偏移 0x00cab8 (   51896):             mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00caf4 (   51956):                 t_map[0].value(cfn, params, only_params)
+偏移 0x00cb2d (   52013):             )
+偏移 0x00cb3b (   52027):         except Exception:
+偏移 0x00cb55 (   52053):             if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x00cb97 (   52119):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00cbd7 (   52183):                     list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x00cc1c (   52252):                 )
+偏移 0x00cc2f (   52271):         try:
+偏移 0x00cc3c (   52284):             if mapping is None and isinstance(
+偏移 0x00cc6b (   52331):                 t_map[1].value(cfn, params, only_params), str
+偏移 0x00cca9 (   52393):             ):
+偏移 0x00ccb8 (   52408):                 for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x00ccfe (   52478):                     if isinstance(v, dict):
+偏移 0x00cd2a (   52522):                         if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x00cd74 (   52596):                             t_map[0] = ForEachValue.create(k)
+偏移 0x00cdb2 (   52658):                             mapping = v
+偏移 0x00cdda (   52698):                             break
+偏移 0x00cdfc (   52732):         except ResolveError:
+偏移 0x00ce19 (   52761):             pass
+偏移 0x00ce2b (   52779):         try:
+偏移 0x00ce38 (   52792):             if mapping is None and isinstance(
+偏移 0x00ce67 (   52839):                 t_map[2].value(cfn, params, only_params), str
+偏移 0x00cea5 (   52901):             ):
+偏移 0x00ceb4 (   52916):                 for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x00cefd (   52989):                     if isinstance(mv1, dict):
+偏移 0x00cf2b (   53035):                         for k1, kv1 in mv1.items():
+偏移 0x00cf5f (   53087):                             if isinstance(kv1, dict):
+偏移 0x00cf95 (   53141):                                 if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x00cfe9 (   53225):                                     t_map[1] = ForEachValue.create(k1)
+偏移 0x00d030 (   53296):                                     t_map[0] = ForEachValue.create(m1)
+偏移 0x00d077 (   53367):                                     mapping = mv1
+偏移 0x00d0a9 (   53417):                                     break
+偏移 0x00d0d3 (   53459):         except ResolveError:
+偏移 0x00d0f0 (   53488):             pass
+偏移 0x00d102 (   53506):         if mapping:
+偏移 0x00d116 (   53526):             try:
+偏移 0x00d127 (   53543):                 t_map[1].value(cfn)
+偏移 0x00d14b (   53579):             except ResolveError:
+偏移 0x00d16c (   53612):                 try:
+偏移 0x00d181 (   53633):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00d1be (   53694):                     for k, v in mapping.items():
+偏移 0x00d1ef (   53743):                         if isinstance(v, dict):
+偏移 0x00d21f (   53791):                             if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x00d26d (   53869):                                 t_map[1] = ForEachValue.create(k)
+偏移 0x00d2af (   53935):                 except ResolveError:
+偏移 0x00d2d4 (   53972):                     pass
+偏移 0x00d2ee (   53998):         if mapping:
+偏移 0x00d302 (   54018):             try:
+偏移 0x00d313 (   54035):                 return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x00d369 (   54121):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00d3a6 (   54182):                 )
+偏移 0x00d3b8 (   54200):             except ResolveError as e:
+偏移 0x00d3de (   54238):                 if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x00d426 (   54310):                     return self._map[3].value(cfn, params, only_params)
+偏移 0x00d46e (   54382):                 try:
+偏移 0x00d483 (   54403):                     for _, v in mapping.get(
+偏移 0x00d4b0 (   54448):                         t_map[1].value(cfn, params, only_params), {}
+偏移 0x00d4f5 (   54517):                     ).items():
+偏移 0x00d514 (   54548):                         if isinstance(v, list):
+偏移 0x00d544 (   54596):                             return v
+偏移 0x00d569 (   54633):                 except ResolveError:
+偏移 0x00d58e (   54670):                     pass
+偏移 0x00d5a7 (   54695):                 raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x00d5f1 (   54769):         if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x00d631 (   54833):             return self._map[3].value(cfn, params, only_params)
+偏移 0x00d671 (   54897):         raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x00d6ac (   54956): def main():
+偏移 0x00d6b8 (   54968):     template = {
+偏移 0x00d6c9 (   54985):         "Mappings": {
+偏移 0x00d6df (   55007):             "Config": {
+偏移 0x00d6f7 (   55031):                 "DBInstances": {
+偏移 0x00d718 (   55064):                     "Production": ["1", "2", "3"],
+偏移 0x00d74b (   55115):                 },
+偏移 0x00d75e (   55134):                 "Instances": {
+偏移 0x00d77d (   55165):                     "Production": ["A", "B", "C"],
+偏移 0x00d7b0 (   55216):                 },
+偏移 0x00d7c3 (   55235):             }
+偏移 0x00d7d1 (   55249):         }
+偏移 0x00d7db (   55259):     }
+偏移 0x00d7e2 (   55266):     cfn = Cfn(template)
+偏移 0x00d7fb (   55291):     test_input = input().strip()
+偏移 0x00d81c (   55324):     
+偏移 0x00d821 (   55329):     if not test_input:
+偏移 0x00d838 (   55352):         # Run all test cases
+偏移 0x00d855 (   55381):         test_cases = [
+偏移 0x00d86c (   55404):             {"Value": "DBInstances"},
+偏移 0x00d892 (   55442):             {"Value": "Instances"},
+偏移 0x00d8b6 (   55478):         ]
+偏移 0x00d8c0 (   55488):         results = []
+偏移 0x00d8d5 (   55509):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x00d92f (   55599):         for case in test_cases:
+偏移 0x00d94f (   55631):             results.append(
+偏移 0x00d96b (   55659):                 finder.value(cfn, case, False, True)
+偏移 0x00d9a0 (   55712):             )
+偏移 0x00d9ae (   55726):         print(results)
+偏移 0x00d9c5 (   55749):     else:
+偏移 0x00d9cf (   55759):         # Run single test case
+偏移 0x00d9ee (   55790):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x00da48 (   55880):         try:
+偏移 0x00da55 (   55893):             result = finder.value(cfn, {"Value": test_input}, False, True)
+偏移 0x00daa0 (   55968):             print(result)
+偏移 0x00daba (   55994):         except ResolveError as e:
+偏移 0x00dadc (   56028):             print(str(e))
+偏移 0x00daf7 (   56055): if __name__ == "__main__":
+偏移 0x00db12 (   56082):     main()
+偏移 0x00db36 (   56118): from copy import deepcopy
+偏移 0x00db51 (   56145): class ResolveError(Exception):
+偏移 0x00db70 (   56176):     pass
+偏移 0x00db7a (   56186): class RefValue:
+偏移 0x00db8a (   56202):     def __init__(self, name):
+偏移 0x00dba8 (   56232):         self.name = name
+偏移 0x00dbc2 (   56258):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00dbfc (   56316):         params = params or {}
+偏移 0x00dc1a (   56346):         if self.name in params:
+偏移 0x00dc3a (   56378):             return params[self.name]
+偏移 0x00dc5f (   56415):         raise ResolveError(f"Can't resolve Ref: {self.name}")
+偏移 0x00dc9e (   56478): class LiteralValue:
+偏移 0x00dcb2 (   56498):     def __init__(self, v):
+偏移 0x00dccd (   56525):         self.v = v
+偏移 0x00dce1 (   56545):     def value(self, cfn, params=None, only_params=False):
+偏移 0x00dd1b (   56603):         return self.v
+偏移 0x00dd32 (   56626): class ForEachValue:
+偏移 0x00dd46 (   56646):     @staticmethod
+偏移 0x00dd58 (   56664):     def create(obj):
+偏移 0x00dd6d (   56685):         if isinstance(obj, dict) and "Ref" in obj:
+偏移 0x00dda0 (   56736):             return RefValue(obj["Ref"])
+偏移 0x00ddc8 (   56776):         return LiteralValue(obj)
+偏移 0x00ddea (   56810): class Cfn:
+偏移 0x00ddf5 (   56821):     def __init__(self, template):
+偏移 0x00de17 (   56855):         self.template = template
+偏移 0x00de39 (   56889): class ForEachValueFnFindInMap:
+偏移 0x00de58 (   56920):     def __init__(self, name, map_data):
+偏移 0x00de80 (   56960):         self._name = name
+偏移 0x00de9a (   56986):         self._map = [ForEachValue.create(x) for x in map_data]
+偏移 0x00ded9 (   57049):         self._obj = map_data
+偏移 0x00def7 (   57079):     def value(
+偏移 0x00df06 (   57094):         self,
+偏移 0x00df14 (   57108):         cfn,
+偏移 0x00df21 (   57121):         params=None,
+偏移 0x00df36 (   57142):         only_params=False,
+偏移 0x00df51 (   57169):         default_on_resolver_failure=True,
+偏移 0x00df7b (   57211):     ):
+偏移 0x00df82 (   57218):         if params is None:
+偏移 0x00df9d (   57245):             params = {}
+偏移 0x00dfb5 (   57269):         t_map = deepcopy(self._map)
+偏移 0x00dfd9 (   57305):         mapping = None
+偏移 0x00dff0 (   57328):         try:
+偏移 0x00dffd (   57341):             mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00e039 (   57401):                 t_map[0].value(cfn, params, only_params)
+偏移 0x00e072 (   57458):             )
+偏移 0x00e080 (   57472):         except Exception:
+偏移 0x00e09a (   57498):             if len(cfn.template.get("Mappings", {}).keys()) == 1:
+偏移 0x00e0dc (   57564):                 mapping = cfn.template.get("Mappings", {}).get(
+偏移 0x00e11c (   57628):                     list(cfn.template.get("Mappings", {}).keys())[0]
+偏移 0x00e161 (   57697):                 )
+偏移 0x00e174 (   57716):         try:
+偏移 0x00e181 (   57729):             if mapping is None and isinstance(
+偏移 0x00e1b0 (   57776):                 t_map[1].value(cfn, params, only_params), str
+偏移 0x00e1ee (   57838):             ):
+偏移 0x00e1fd (   57853):                 for k, v in cfn.template.get("Mappings", {}).items():
+偏移 0x00e243 (   57923):                     if isinstance(v, dict):
+偏移 0x00e26f (   57967):                         if t_map[1].value(cfn, params, only_params) in v:
+偏移 0x00e2b9 (   58041):                             t_map[0] = ForEachValue.create(k)
+偏移 0x00e2f7 (   58103):                             mapping = v
+偏移 0x00e31f (   58143):                             break
+偏移 0x00e341 (   58177):         except ResolveError:
+偏移 0x00e35e (   58206):             pass
+偏移 0x00e370 (   58224):         try:
+偏移 0x00e37d (   58237):             if mapping is None and isinstance(
+偏移 0x00e3ac (   58284):                 t_map[2].value(cfn, params, only_params), str
+偏移 0x00e3ea (   58346):             ):
+偏移 0x00e3f9 (   58361):                 for m1, mv1 in cfn.template.get("Mappings", {}).items():
+偏移 0x00e442 (   58434):                     if isinstance(mv1, dict):
+偏移 0x00e470 (   58480):                         for k1, kv1 in mv1.items():
+偏移 0x00e4a4 (   58532):                             if isinstance(kv1, dict):
+偏移 0x00e4da (   58586):                                 if t_map[2].value(cfn, params, only_params) in kv1:
+偏移 0x00e52e (   58670):                                     t_map[1] = ForEachValue.create(k1)
+偏移 0x00e575 (   58741):                                     t_map[0] = ForEachValue.create(m1)
+偏移 0x00e5bc (   58812):                                     mapping = mv1
+偏移 0x00e5ee (   58862):                                     break
+偏移 0x00e618 (   58904):         except ResolveError:
+偏移 0x00e635 (   58933):             pass
+偏移 0x00e647 (   58951):         if mapping:
+偏移 0x00e65b (   58971):             try:
+偏移 0x00e66c (   58988):                 t_map[1].value(cfn)
+偏移 0x00e690 (   59024):             except ResolveError:
+偏移 0x00e6b1 (   59057):                 try:
+偏移 0x00e6c6 (   59078):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00e703 (   59139):                     for k, v in mapping.items():
+偏移 0x00e734 (   59188):                         if isinstance(v, dict):
+偏移 0x00e764 (   59236):                             if t_map[2].value(cfn, params, only_params) in v:
+偏移 0x00e7b2 (   59314):                                 t_map[1] = ForEachValue.create(k)
+偏移 0x00e7f4 (   59380):                 except ResolveError:
+偏移 0x00e819 (   59417):                     pass
+偏移 0x00e833 (   59443):         if mapping:
+偏移 0x00e847 (   59463):             try:
+偏移 0x00e858 (   59480):                 return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+偏移 0x00e8ae (   59566):                     t_map[2].value(cfn, params, only_params)
+偏移 0x00e8eb (   59627):                 )
+偏移 0x00e8fd (   59645):             except ResolveError as e:
+偏移 0x00e923 (   59683):                 if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x00e96b (   59755):                     return self._map[3].value(cfn, params, only_params)
+偏移 0x00e9b3 (   59827):                 try:
+偏移 0x00e9c8 (   59848):                     for _, v in mapping.get(
+偏移 0x00e9f5 (   59893):                         t_map[1].value(cfn, params, only_params), {}
+偏移 0x00ea3a (   59962):                     ).items():
+偏移 0x00ea59 (   59993):                         if isinstance(v, list):
+偏移 0x00ea89 (   60041):                             return v
+偏移 0x00eaae (   60078):                 except ResolveError:
+偏移 0x00ead3 (   60115):                     pass
+偏移 0x00eaec (   60140):                 raise ResolveError("Can't resolve Fn::FindInMap") from e
+偏移 0x00eb36 (   60214):         if len(self._map) == 4 and default_on_resolver_failure:
+偏移 0x00eb76 (   60278):             return self._map[3].value(cfn, params, only_params)
+偏移 0x00ebb6 (   60342):         raise ResolveError("Can't resolve Fn::FindInMap")
+偏移 0x00ebf1 (   60401): def main():
+偏移 0x00ebfd (   60413):     template = {
+偏移 0x00ec0e (   60430):         "Mappings": {
+偏移 0x00ec24 (   60452):             "Config": {
+偏移 0x00ec3c (   60476):                 "DBInstances": {
+偏移 0x00ec5d (   60509):                     "Production": ["1", "2", "3"],
+偏移 0x00ec90 (   60560):                 },
+偏移 0x00eca3 (   60579):                 "Instances": {
+偏移 0x00ecc2 (   60610):                     "Production": ["A", "B", "C"],
+偏移 0x00ecf5 (   60661):                 },
+偏移 0x00ed08 (   60680):             }
+偏移 0x00ed16 (   60694):         }
+偏移 0x00ed20 (   60704):     }
+偏移 0x00ed27 (   60711):     cfn = Cfn(template)
+偏移 0x00ed3f (   60735):     test_input = input().strip()
+偏移 0x00ed61 (   60769):     if not test_input:
+偏移 0x00ed78 (   60792):         test_cases = [
+偏移 0x00ed8f (   60815):             {"Value": "DBInstances"},
+偏移 0x00edb5 (   60853):             {"Value": "Instances"},
+偏移 0x00edd9 (   60889):         ]
+偏移 0x00ede3 (   60899):         results = []
+偏移 0x00edf8 (   60920):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x00ee52 (   61010):         for case in test_cases:
+偏移 0x00ee72 (   61042):             results.append(
+偏移 0x00ee8e (   61070):                 finder.value(cfn, case, False, True)
+偏移 0x00eec3 (   61123):             )
+偏移 0x00eed1 (   61137):         print(results)
+偏移 0x00eee8 (   61160):     else:
+偏移 0x00eef2 (   61170):         finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+偏移 0x00ef4c (   61260):         result = finder.value(cfn, {"Value": test_input}, False, True)
+偏移 0x00ef93 (   61331):         print(result)
+偏移 0x00efaa (   61354): if __name__ == "__main__":
+偏移 0x00efc5 (   61381):     main()
+偏移 0x00efd4 (   61396): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 18 个字符串
+  长度   5: 11 个字符串
+  长度   6: 10 个字符串
+  长度   7: 2 个字符串
+  长度   8: 12 个字符串
+  长度   9: 34 个字符串
+  长度  10: 23 个字符串
+  长度  11: 13 个字符串
+  长度  12: 42 个字符串
+  长度  13: 43 个字符串
+  长度  14: 31 个字符串
+  长度  15: 10 个字符串
+  长度  16: 56 个字符串
+  长度  17: 42 个字符串
+  长度  18: 36 个字符串
+  长度  19: 41 个字符串
+  长度  20: 55 个字符串
+  长度  21: 28 个字符串
+  长度  22: 45 个字符串
+  长度  23: 38 个字符串
+  长度  24: 34 个字符串
+  长度  25: 33 个字符串
+  长度  26: 46 个字符串
+  长度  27: 12 个字符串
+  长度  28: 35 个字符串
+  长度  29: 24 个字符串
+  长度  30: 47 个字符串
+  长度  31: 21 个字符串
+  长度  32: 54 个字符串
+  长度  33: 23 个字符串
+  长度  34: 6 个字符串
+  长度  35: 32 个字符串
+  长度  36: 44 个字符串
+  长度  37: 24 个字符串
+  长度  38: 2 个字符串
+  长度  39: 32 个字符串
+  长度  40: 4 个字符串
+  长度  41: 22 个字符串
+  长度  43: 14 个字符串
+  长度  44: 10 个字符串
+  长度  45: 12 个字符串
+  长度  46: 21 个字符串
+  长度  47: 21 个字符串
+  长度  48: 12 个字符串
+  长度  49: 11 个字符串
+  长度  50: 34 个字符串
+  长度  51: 12 个字符串
+  长度  52: 9 个字符串
+  长度  53: 11 个字符串
+  长度  54: 1 个字符串
+  长度  55: 1 个字符串
+  长度  56: 11 个字符串
+  长度  57: 31 个字符串
+  长度  59: 11 个字符串
+  长度  60: 22 个字符串
+  长度  61: 43 个字符串
+  长度  62: 11 个字符串
+  长度  63: 35 个字符串
+  长度  64: 2 个字符串
+  长度  65: 24 个字符串
+  长度  66: 1 个字符串
+  长度  67: 6 个字符串
+  长度  68: 21 个字符串
+  长度  69: 13 个字符串
+  长度  70: 24 个字符串
+  长度  71: 20 个字符串
+  长度  72: 22 个字符串
+  长度  73: 12 个字符串
+  长度  74: 3 个字符串
+  长度  75: 3 个字符串
+  长度  76: 2 个字符串
+  长度  77: 12 个字符串
+  长度  79: 1 个字符串
+  长度  81: 1 个字符串
+  长度  83: 10 个字符串
+  长度  85: 11 个字符串
+  长度  87: 1 个字符串
+  长度  89: 22 个字符串
+  长度  99: 1 个字符串
+  长度 106: 1 个字符串
+  长度 110: 1 个字符串
+  长度 125: 1 个字符串
+  长度 126: 1 个字符串
+  长度 134: 1 个字符串
+  长度 164: 1 个字符串
+
+最长字符串 (长度 164):
+  偏移: 0x000205
+  内容: If the second key can be resolved into a string, iterate through all Mappings. If the string is a second-level key of a Mapping, automatically deduce the first key.
+
+包含关键词的字符串:
+
+  关键词 'main' (31 个):
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    ... 还有 21 个
+
+  关键词 'func' (4 个):
+    difftrust.core.function
+    Function
+    def correct_function(test_input=None):
+        print(correct_function(test_input))
+
+  关键词 'error' (111 个):
+        class ResolveError(Exception):
+                raise ResolveError(f"Can't resolve Ref: {self.name}")
+                except ResolveError:
+                except ResolveError:
+                    except ResolveError:
+                        except ResolveError:
+                    except ResolveError as e:
+                        except ResolveError:
+                        raise ResolveError("Can't resolve Fn::FindInMap") from e
+                raise ResolveError("Can't resolve Fn::FindInMap")
+    ... 还有 101 个
+
+  关键词 'string' (2 个):
+    If the second key can be resolved into a string, iterate through all Mappings. If the string is a second-level key of a Mapping, automatically deduce the first key.
+    If the third key can be resolved into a string, iterate through the three-level structure of all Mappings.
+
+  关键词 'data' (33 个):
+            def __init__(self, name, map_data):
+                self._map = [ForEachValue.create(x) for x in map_data]
+                self._obj = map_data
+        def __init__(self, name, map_data):
+            self._map = [ForEachValue.create(x) for x in map_data]
+            self._obj = map_data
+        def __init__(self, name, map_data):
+            self._map = [ForEachValue.create(x) for x in map_data]
+            self._obj = map_data
+        def __init__(self, name, map_data):
+    ... 还有 23 个
+
+  关键词 'code' (2 个):
+    Test code requirements:
+    code
+
+  关键词 'task' (2 个):
+    task_id
+    Task_042

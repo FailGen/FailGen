@@ -1,0 +1,133 @@
+Requirements Document:
+
+Background
+An issue exists in Conan's msvc cppstd compatibility fallback logic: when compiler=msvc and compiler.version=194, if cppstd compatibility fallback is also enabled, the system may incorrectly ignore existing binary packages with the same compiler version but different cppstd.
+
+This fix requires ensuring that:
+
+msvc 194 will not skip compatible binaries that differ only in cppstd under the current version 194 due to the msvc -> 193 fallback rule.
+
+Compatibility combinations should cover combinations of multiple factors, not just a single factor.
+
+When combining multiple compatibility factors, existing combinations should be preserved, and new combinations should be extended based on them.
+
+Requirements Description
+
+A standalone, runnable function needs to be implemented to simulate the compatibility calculation logic in Conan, primarily supporting:
+
+compiler
+compiler.version
+compiler.runtime
+compiler.cppstd
+optional compiler.cstd
+msvc 194 -> 193 fallback
+cppstd compatibility value list generation
+multi-factor combination generation
+duplicate output
+Key Fix: The original issue was that when generating compatibility combinations, if the msvc fallback factor was included, it might cause combinations of "same version, different cppstd" values ​​that should have been retained to not be correctly included in the results.
+
+The correct logic should be:
+
+First, retain the existing factor combinations;
+
+Then, perform a Cartesian expansion of the new factor and the existing combination;
+
+The final result should simultaneously include:
+
+Only cppstd changes
+
+Only compiler.version fallback
+
+The cppstd + compiler.version fallback combination
+
+Test Objective
+For the following input scenario:
+
+compiler=msvc
+
+compiler.version=194
+
+compiler.runtime=dynamic
+
+Dep dependency uses compiler.cppstd=20 for building
+
+Application package uses compiler.cppstd=17
+
+The compatibility logic must be able to generate a compatibility candidate configuration containing:
+
+compiler.version=194, compiler.cppstd=20
+, and should not ignore it simply because of the fallback to 193.
+
+Test Code Semantic Reorganization
+
+The core meaning of the original test is as follows:
+
+Create a `dep/1.0` package with a profile of `msvc 194 dynamic` and specify `cppstd=20`.
+Create an `app/1.0` that depends on `dep/1.0`, with the same profile of `msvc 194 dynamic`, but specifying `cppstd=17`.
+Assert that when `app` parses `dep`, it can find a compatible binary that already exists for `dep/1.0`, i.e., a package with the same profile of `msvc 194` but specifying `cppstd=20`.
+
+Independent Implementation Requirements
+
+Do not depend on Conan project internal functions.
+Retain only the minimum runnable logic relevant to this requirement.
+Provide `correct_function(test_input)` for direct execution.
+
+Provide manually debuggable test input examples in `__main__`.
+
+Test Input Format Conventions
+Use JSON string input, for example:
+
+{
+"settings": {
+
+"compiler": "msvc",
+
+"compiler.version": "194",
+
+"compiler.runtime": "dynamic",
+
+"compiler.cppstd": "17"
+
+}
+} Manual debugging of test input is recommended.
+
+Below are some test inputs that can be directly copied to the console:
+
+Test 1: Core scenario, msvc 194 + cppstd 17
+Expected: The output must contain compiler.version=194, compiler.cppstd=20, and should also include the 193 fallback related combinations.
+
+{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+
+Test 2: Typical scenario in the problem, msvc 194 + cppstd 20
+Expected: Should contain combinations of 194+14/17/20 and 193+14/17/20.
+
+{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+Test 3: Versions that do not trigger MSVC fallback
+
+Expectation: No compiler.version=193 fallback will occur.
+
+{"settings":{"compiler":"msvc","compiler.version":"193","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+Test 4: Non-MSVC compiler
+
+Expectation: No MSVC fallback will be generated; cppstd compatibility will also not take effect according to the current simplified rules.
+
+{"settings":{"compiler":"gcc","compiler.version":"13","compiler.cppstd":"20"}}
+Test 5: Combination Scenario with cstd
+
+Expected: Simultaneously test multi-factor combinations of cppstd, cstd, and msvc fallback.
+
+{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20","compiler.cstd":"17"}}
+Test 6: Disable cppstd compatibility, only retain msvc fallback
+
+Expected: Only version fallback will appear; combinations of different cppstds will not occur.
+
+{"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"},"extension_properties":{"compatibility_cppstd":false}}
+Test 7: Missing compiler.version
+Expected: Returns an empty compatibility list.
+
+{"settings":{"compiler":"msvc","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+Expected Output: Outputs a list of compatible configurations, which should include at least:
+
+Combinations of different cppstds for the current version, e.g., 194 + 20
+Combinations of the same cppstd for the fallback version, e.g., 193 + 17
+Combinations of different cppstds for the fallback version, e.g., 193 + 20

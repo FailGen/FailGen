@@ -1,0 +1,169 @@
+from typing import List, Tuple
+def Wonderful_XOR_Problem(test_cases: List[Tuple[int, int, List[Tuple[int, int]]]]) -> List[int]:
+    """
+    Solves the Wonderful XOR Problem using Fast Walsh-Hadamard Transform and Digit DP.
+    
+    Args:
+        test_cases: List of test cases, where each test case is a tuple:
+                   (n, m, intervals) where intervals is a list of (l, r) tuples
+    
+    Returns:
+        List of results (h values) for each test case
+    """
+    MOD = 998244353
+    L = 18
+    N_MAX_FWHT = 1 << L
+    
+    # Precompute modular inverse of 2
+    V2 = pow(2, MOD - 2, MOD)
+    
+    # Precompute bit counts for each number
+    kk = [0] * N_MAX_FWHT
+    for b in range(1, N_MAX_FWHT):
+        kk[b] = kk[b & (b - 1)] + 1
+    
+    # Precompute powers of modular inverse of 2
+    vv_ = [0] * (L + 1)
+    vv_[0] = 1
+    for l in range(1, L + 1):
+        vv_[l] = (vv_[l - 1] * V2) % MOD
+    
+    def wht(a, length):
+        """Walsh-Hadamard Transform"""
+        if length <= 1:
+            return
+        
+        h = 1
+        while h < length:
+            for i in range(0, length, h * 2):
+                for j in range(i, i + h):
+                    u = a[j]
+                    v = a[j + h]
+                    a[j] = (u + v) % MOD
+                    a[j + h] = (u - v + MOD) % MOD
+            h <<= 1
+    
+    def solve_internal(result_arr, current_l, n_segs, aa, bb, xx, yy):
+        """Compute DP values for current bit position"""
+        size = 1 << current_l
+        
+        dp = [[1, 1] for _ in range(size)]
+        
+        a_xor_sum = 0
+        for i in range(n_segs):
+            b_idx = aa[i] ^ bb[i]
+            if b_idx < size:
+                x_plus_y = (xx[i] + yy[i]) % MOD
+                x_minus_y = (xx[i] - yy[i] + MOD) % MOD
+                
+                dp[b_idx][0] = (dp[b_idx][0] * x_plus_y) % MOD
+                dp[b_idx][1] = (dp[b_idx][1] * x_minus_y) % MOD
+            
+            a_xor_sum ^= aa[i]
+        
+        h_len = 1
+        while h_len < size:
+            for i in range(0, size, h_len * 2):
+                for j in range(i, i + h_len):
+                    b0 = j
+                    b1 = j + h_len
+                    
+                    w = (dp[b0][0] * dp[b1][0]) % MOD
+                    x = (dp[b0][1] * dp[b1][1]) % MOD
+                    y = (dp[b0][0] * dp[b1][1]) % MOD
+                    z = (dp[b0][1] * dp[b1][0]) % MOD
+                    
+                    dp[b0][0] = w
+                    dp[b0][1] = x
+                    dp[b1][0] = y
+                    dp[b1][1] = z
+            h_len <<= 1
+        
+        for b in range(size):
+            sign = 1 if kk[b & a_xor_sum] % 2 == 0 else -1
+            res_val = (dp[b][0] * sign + MOD) % MOD
+            result_arr[b] = res_val
+    
+    results = []
+    
+    for test_case in test_cases:
+        n_segs, l_bits, intervals = test_case
+        N = 1 << l_bits
+        
+        # Convert intervals to exclusive upper bound
+        ll_ = [l for l, r in intervals]
+        rr_ = [r + 1 for l, r in intervals]
+        
+        ans = [0] * N
+        
+        aa = [0] * n_segs
+        bb = [0] * n_segs
+        xx = [0] * n_segs
+        yy = [0] * n_segs
+        
+        tt = [0] * N
+        
+        # Process each bit position
+        for h in range(l_bits):
+            current_solve_l = l_bits - 1 - h
+            
+            for i in range(n_segs):
+                # Calculate the index ranges for current bit
+                aa[i] = 0 if ll_[i] == 0 else (ll_[i] - 1) >> (h + 1)
+                bb[i] = (rr_[i] - 1) >> (h + 1)
+                
+                mask_low = (1 << h) - 1
+                bit_h_val = 1 << h
+                
+                l_low = ll_[i] & mask_low
+                r_low = rr_[i] & mask_low
+                
+                xx[i] = 0
+                if (ll_[i] & bit_h_val) == 0:
+                    xx[i] = -l_low
+                else:
+                    xx[i] = -(bit_h_val - l_low)
+                
+                yy[i] = 0
+                if (rr_[i] & bit_h_val) == 0:
+                    yy[i] = r_low
+                else:
+                    yy[i] = bit_h_val - r_low
+                
+                xx[i] = (xx[i] % MOD + MOD) % MOD
+                yy[i] = (yy[i] % MOD + MOD) % MOD
+            
+            solve_internal(tt, current_solve_l, n_segs, aa, bb, xx, yy)
+            
+            size_tt = 1 << current_solve_l
+            shift_amount = h + 1
+            bit_h_set = 1 << h
+            for b in range(size_tt):
+                ans_idx = (b << shift_amount) | bit_h_set
+                if ans_idx < N:
+                    ans[ans_idx] = tt[b]
+        
+        # Compute ans[0]
+        ans[0] = 1
+        for i in range(n_segs):
+            ans[0] = (ans[0] * (rr_[i] - ll_[i])) % MOD
+        
+        # Apply Walsh-Hadamard Transform
+        wht(ans, N)
+        
+        # Scale by inverse of N
+        inv_N = vv_[l_bits]
+        for b in range(N):
+            ans[b] = (ans[b] * inv_N) % MOD
+        
+        # Compute final XOR sum
+        p = 1
+        x_xor_sum = 0
+        for b in range(N):
+            term = (ans[b] % MOD + MOD) % MOD
+            x_xor_sum ^= (term * p) % MOD
+            p = (p * 2) % MOD
+        
+        results.append(x_xor_sum)
+    
+    return results

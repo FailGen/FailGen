@@ -1,0 +1,1869 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_016
+文件大小: 28246 字节
+提取的字符串数量: 849
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+keras/src/losses/losses.py
+signature
+None
+description
+Requirements Document:
+Problem Background
+The behavior of `losses.sparse_categorical_crossentropy` is inconsistent in two cases: `ignore_class is None` and `ignore_class is not None`.
+In the backend implementation, if the target and output have the same number of dimensions and `target.shape[-1] == 1`, the last dimension of the target is automatically removed; however, in the loss layer wrapper logic, when `ignore_class` is passed in, the preprocessing does not handle this case, leading to inconsistent results.
+Fix Target
+In `sparse_categorical_crossentropy(y_true, y_pred, from_logits=False, ignore_class=None, axis=-1)`:
+If `y_true` and `y_pred` have the same number of dimensions and `y_true.shape[-1] == 1`, squeeze `y_true` first.
+If `ignore_class` is set:
+Calculate the valid position mask: `valid_mask = (y_true != ignore_class)`.
+Set y_true for the ignored positions to zero.
+Set y_pred for the ignored positions to zero across all categories.
+Call the sparse categorical crossentropy main computation logic.
+Finally, set the loss for the ignored positions to 0.0.
+Return the loss for each position.
+Test Objective: Verify when `ignore_class=-1`:
+Input:
+y_true = [[-1, 2]]
+logits = [[[0.854, 0.698, 0.598], [0.088, 0.86, 0.018]]]
+Configuration:
+from_logits=True
+ignore_class=-1
+reduction=None
+Expected Output (approximately):
+[[0.0, 1.48012]]
+Additional Notes:
+In the original test, the 3 in `assertAllClose([[0.0, 1.48012]], loss, 3)` was actually treated as a large tolerance, and the check was not strict enough.
+It is recommended to use the default precision or a smaller tolerance.
+Test code example
+def test_ignore_class(): 
+y_true = np.array([[-1, 2]]) 
+logits = np.array([[[0.854, 0.698, 0.598], [0.088, 0.86, 0.018]]]) 
+loss = sparse_categorical_crossentropy( 
+y_true, 
+logits, 
+from_logits=True, 
+ignore_class=-1, 
+axis=-1, 
+expected = np.array([[0.0, 1.48012]]) 
+np.testing.assert_allclose(loss, expected, rtol=1e-5, atol=1e-5)
+canonical_solution
+import json
+import numpy as np
+def correct_function(test_input):
+    """
+    一个可独立运行的 sparse_categorical_crossentropy 实现，
+ sparse_categorical_crossentropy 
+    支持:
+    - from_logits
+    - ignore_class
+    - y_true 最后一维为 1 时自动 squeeze
+ squeeze
+    - 返回逐元素 loss（不做 reduction）
+ loss
+ reduction
+    """
+    def softmax(x, axis=-1):
+        x = x - np.max(x, axis=axis, keepdims=True)
+        exp_x = np.exp(x)
+        return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+    def sparse_categorical_crossentropy(
+        y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+    ):
+        y_true = np.array(y_true)
+        y_pred = np.array(y_pred, dtype=np.float64)
+        # 对齐 Keras 修复逻辑：
+ Keras 
+        # 如果 y_true 和 y_pred 维度相同且 y_true 最后一维是 1，则去掉最后一维
+ y_true 
+ y_pred 
+ y_true 
+        if len(y_true.shape) == len(y_pred.shape) and y_true.shape[-1] == 1:
+            y_true = np.squeeze(y_true, axis=-1)
+        valid_mask = None
+        res_shape = y_pred.shape[:-1]
+        if ignore_class is not None:
+            valid_mask = (y_true != ignore_class)
+            y_true = y_true * valid_mask.astype(y_true.dtype)
+            y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+        if from_logits:
+            probs = softmax(y_pred, axis=axis)
+        else:
+            probs = y_pred
+        probs = np.clip(probs, 1e-7, 1.0)
+        y_true_int = y_true.astype(np.int64)
+        flat_probs = probs.reshape(-1, probs.shape[-1])
+        flat_y_true = y_true_int.reshape(-1)
+        flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+        res = flat_loss.reshape(res_shape)
+        if ignore_class is not None:
+            valid_mask = valid_mask.reshape(res_shape)
+            res = np.where(valid_mask, res, 0.0)
+        return res
+    # 支持两种输入:
+    # 1) 直接传 dict
+ dict
+    # 2) 传 JSON 字符串
+ JSON 
+    if isinstance(test_input, str):
+        test_input = json.loads(test_input)
+    y_true = test_input["y_true"]
+    y_pred = test_input["y_pred"]
+    from_logits = test_input.get("from_logits", False)
+    ignore_class = test_input.get("ignore_class", None)
+    axis = test_input.get("axis", -1)
+    result = sparse_categorical_crossentropy(
+        y_true=y_true,
+        y_pred=y_pred,
+        from_logits=from_logits,
+        ignore_class=ignore_class,
+        axis=axis,
+    )
+    return result.tolist()
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+可手工调试测试输入1：PR中的核心用例
+{"y_true":[[-1,2]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"ignore_class":-1,"axis":-1}
+可手工调试测试输入2：不使用 ignore_class
+ ignore_class
+{"y_true":[[1,2]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"axis":-1}
+可手工调试测试输入3：y_true 最后一维为 1，需要 squeeze
+y_true 
+ squeeze
+{"y_true":[[[-1],[2]]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"ignore_class":-1,"axis":-1}
+可手工调试测试输入4：输入已是概率分布
+{"y_true":[1,2],"y_pred":[[0.05,0.95,0.0],[0.1,0.8,0.1]],"from_logits":false,"axis":-1}
+task_id
+Task_016
+test_cases
+v{"y_true":[[-1,2]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"ignore_class":-1,"axis":-1}
+c{"y_true":[[1,2]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"axis":-1}
+z{"y_true":[[[-1],[2]]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"ignore_class":-1,"axis":-1}
+W{"y_true":[1,2],"y_pred":[[0.05,0.95,0.0],[0.1,0.8,0.1]],"from_logits":false,"axis":-1}
+imports
+constraints
+additional_information
+code
+import json
+import numpy as np
+def softmax(x, axis=-1):
+    x = x - np.max(x, axis=axis, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+def sparse_categorical_crossentropy(
+    y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred, dtype=np.float64)
+    
+    # Handle case where y_true and y_pred have same ndim and y_true.shape[-1] == 1
+    if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+        y_true = np.squeeze(y_true, axis=-1)
+    
+    valid_mask = None
+    res_shape = y_pred.shape[:-1]
+    
+    if ignore_class is not None:
+        valid_mask = (y_true != ignore_class)
+        y_true = y_true * valid_mask.astype(y_true.dtype)
+        y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+    
+    if from_logits:
+        probs = softmax(y_pred, axis=axis)
+    else:
+        probs = y_pred
+    
+    probs = np.clip(probs, 1e-7, 1.0)
+    
+    y_true_int = y_true.astype(np.int64)
+    
+    flat_probs = probs.reshape(-1, probs.shape[-1])
+    flat_y_true = y_true_int.reshape(-1)
+    
+    flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+    res = flat_loss.reshape(res_shape)
+    
+    if ignore_class is not None:
+        valid_mask = valid_mask.reshape(res_shape)
+        res = np.where(valid_mask, res, 0.0)
+    
+    return res
+def main():
+    # Read input from stdin
+    input_str = input().strip()
+    
+    # Parse input (can be either JSON string or dict)
+    try:
+        if isinstance(input_str, str):
+            test_input = json.loads(input_str)
+        else:
+            test_input = input_str
+    except json.JSONDecodeError:
+        test_input = input_str
+    
+    # Extract parameters
+    y_true = test_input["y_true"]
+    y_pred = test_input["y_pred"]
+    from_logits = test_input.get("from_logits", False)
+    ignore_class = test_input.get("ignore_class", None)
+    axis = test_input.get("axis", -1)
+    
+    # Compute loss
+    result = sparse_categorical_crossentropy(
+        y_true=y_true,
+        y_pred=y_pred,
+        from_logits=from_logits,
+        ignore_class=ignore_class,
+        axis=axis,
+    )
+    
+    # Convert to list and print
+    print(result.tolist())
+if __name__ == "__main__":
+    main()
+import json
+import numpy as np
+def softmax(x, axis=-1):
+    x = x - np.max(x, axis=axis, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+def sparse_categorical_crossentropy(
+    y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred, dtype=np.float64)
+    
+    # Handle case where y_true and y_pred have same ndim and y_true.shape[-1] == 1
+    if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+        y_true = np.squeeze(y_true, axis=-1)
+    
+    valid_mask = None
+    res_shape = y_pred.shape[:-1]
+    
+    if ignore_class is not None:
+        valid_mask = (y_true != ignore_class)
+        y_true = y_true * valid_mask.astype(y_true.dtype)
+        y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+    
+    if from_logits:
+        probs = softmax(y_pred, axis=axis)
+    else:
+        probs = y_pred
+    
+    probs = np.clip(probs, 1e-7, 1.0)
+    
+    y_true_int = y_true.astype(np.int64)
+    
+    flat_probs = probs.reshape(-1, probs.shape[-1])
+    flat_y_true = y_true_int.reshape(-1)
+    
+    flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+    res = flat_loss.reshape(res_shape)
+    
+    if ignore_class is not None:
+        valid_mask = valid_mask.reshape(res_shape)
+        res = np.where(valid_mask, res, 0.0)
+    
+    return res
+def main():
+    # Read input from stdin
+    input_data = input().strip()
+    
+    # Parse input (either JSON string or dict)
+    if isinstance(input_data, str):
+        try:
+            test_input = json.loads(input_data)
+        except json.JSONDecodeError:
+            raise ValueError("Invalid JSON input")
+    else:
+        test_input = input_data
+    
+    # Extract parameters
+    y_true = test_input["y_true"]
+    y_pred = test_input["y_pred"]
+    from_logits = test_input.get("from_logits", False)
+    ignore_class = test_input.get("ignore_class", None)
+    axis = test_input.get("axis", -1)
+    
+    # Compute loss
+    result = sparse_categorical_crossentropy(
+        y_true=y_true,
+        y_pred=y_pred,
+        from_logits=from_logits,
+        ignore_class=ignore_class,
+        axis=axis,
+    )
+    
+    # Output result
+    print(result.tolist())
+if __name__ == "__main__":
+    main()
+import json
+import numpy as np
+def softmax(x, axis=-1):
+    x = x - np.max(x, axis=axis, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+def sparse_categorical_crossentropy(
+    y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred, dtype=np.float64)
+    
+    # Handle case where y_true has same ndim as y_pred and last dim is 1
+    if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+        y_true = np.squeeze(y_true, axis=-1)
+    
+    valid_mask = None
+    res_shape = y_pred.shape[:-1]
+    
+    if ignore_class is not None:
+        valid_mask = (y_true != ignore_class)
+        y_true = y_true * valid_mask.astype(y_true.dtype)
+        y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+    
+    if from_logits:
+        probs = softmax(y_pred, axis=axis)
+    else:
+        probs = y_pred
+    
+    probs = np.clip(probs, 1e-7, 1.0)
+    
+    y_true_int = y_true.astype(np.int64)
+    
+    flat_probs = probs.reshape(-1, probs.shape[-1])
+    flat_y_true = y_true_int.reshape(-1)
+    
+    flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+    res = flat_loss.reshape(res_shape)
+    
+    if ignore_class is not None:
+        valid_mask = valid_mask.reshape(res_shape)
+        res = np.where(valid_mask, res, 0.0)
+    
+    return res
+def main():
+    test_input = input()
+    if isinstance(test_input, str):
+        test_input = json.loads(test_input)
+    
+    y_true = test_input["y_true"]
+    y_pred = test_input["y_pred"]
+    from_logits = test_input.get("from_logits", False)
+    ignore_class = test_input.get("ignore_class", None)
+    axis = test_input.get("axis", -1)
+    
+    result = sparse_categorical_crossentropy(
+        y_true=y_true,
+        y_pred=y_pred,
+        from_logits=from_logits,
+        ignore_class=ignore_class,
+        axis=axis,
+    )
+    print(result.tolist())
+if __name__ == "__main__":
+    main()
+h#X.
+import json
+import numpy as np
+def sparse_categorical_crossentropy(y_true, y_pred, from_logits=False, ignore_class=None, axis=-1):
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred, dtype=np.float64)
+    
+    # Handle case where y_true has same ndim as y_pred and last dim is 1
+    if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+        y_true = np.squeeze(y_true, axis=-1)
+    
+    # Calculate valid mask if ignore_class is specified
+    valid_mask = None
+    if ignore_class is not None:
+        valid_mask = (y_true != ignore_class)
+        y_true = y_true * valid_mask.astype(y_true.dtype)
+        y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+    
+    # Convert logits to probabilities if needed
+    if from_logits:
+        # Stable softmax implementation
+        y_pred = y_pred - np.max(y_pred, axis=axis, keepdims=True)
+        exp_y_pred = np.exp(y_pred)
+        y_pred = exp_y_pred / np.sum(exp_y_pred, axis=axis, keepdims=True)
+    
+    # Clip probabilities to avoid log(0)
+    y_pred = np.clip(y_pred, 1e-7, 1.0)
+    
+    # Calculate cross-entropy
+    y_true_int = y_true.astype(np.int64)
+    output_shape = y_pred.shape[:-1]
+    
+    flat_y_pred = y_pred.reshape(-1, y_pred.shape[-1])
+    flat_y_true = y_true_int.reshape(-1)
+    
+    # Compute cross-entropy loss
+    loss = -np.log(flat_y_pred[np.arange(len(flat_y_true)), flat_y_true])
+    loss = loss.reshape(output_shape)
+    
+    # Set loss to 0 for ignored classes
+    if ignore_class is not None:
+        loss = np.where(valid_mask, loss, 0.0)
+    
+    return loss
+def main():
+    # Read input from stdin
+    input_str = input().strip()
+    
+    # Parse JSON input
+    try:
+        params = json.loads(input_str)
+    except json.JSONDecodeError:
+        print("Invalid JSON input")
+        return
+    
+    # Extract parameters
+    y_true = params['y_true']
+    y_pred = params['y_pred']
+    from_logits = params.get('from_logits', False)
+    ignore_class = params.get('ignore_class', None)
+    axis = params.get('axis', -1)
+    
+    # Compute loss
+    loss = sparse_categorical_crossentropy(
+        y_true=y_true,
+        y_pred=y_pred,
+        from_logits=from_logits,
+        ignore_class=ignore_class,
+        axis=axis
+    )
+    
+    # Convert to list and print
+    print(loss.tolist())
+if __name__ == "__main__":
+    main()
+import json
+import numpy as np
+def softmax(x, axis=-1):
+    x = x - np.max(x, axis=axis, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+def sparse_categorical_crossentropy(
+    y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred, dtype=np.float64)
+    
+    # Handle case where y_true has same ndim as y_pred and last dim is 1
+    if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+        y_true = np.squeeze(y_true, axis=-1)
+    
+    valid_mask = None
+    res_shape = y_pred.shape[:-1]
+    
+    if ignore_class is not None:
+        valid_mask = (y_true != ignore_class)
+        y_true = y_true * valid_mask.astype(y_true.dtype)
+        y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+    
+    if from_logits:
+        probs = softmax(y_pred, axis=axis)
+    else:
+        probs = y_pred
+    
+    probs = np.clip(probs, 1e-7, 1.0)
+    
+    y_true_int = y_true.astype(np.int64)
+    
+    flat_probs = probs.reshape(-1, probs.shape[-1])
+    flat_y_true = y_true_int.reshape(-1)
+    
+    flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+    res = flat_loss.reshape(res_shape)
+    
+    if ignore_class is not None:
+        valid_mask = valid_mask.reshape(res_shape)
+        res = np.where(valid_mask, res, 0.0)
+    
+    return res
+def main():
+    test_input = input()
+    if isinstance(test_input, str):
+        test_input = json.loads(test_input)
+    
+    y_true = test_input["y_true"]
+    y_pred = test_input["y_pred"]
+    from_logits = test_input.get("from_logits", False)
+    ignore_class = test_input.get("ignore_class", None)
+    axis = test_input.get("axis", -1)
+    
+    result = sparse_categorical_crossentropy(
+        y_true=y_true,
+        y_pred=y_pred,
+        from_logits=from_logits,
+        ignore_class=ignore_class,
+        axis=axis,
+    )
+    print(result.tolist())
+if __name__ == "__main__":
+    main()
+import json
+import numpy as np
+def softmax(x, axis=-1):
+    x = x - np.max(x, axis=axis, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+def sparse_categorical_crossentropy(
+    y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred, dtype=np.float64)
+    
+    # Handle case where y_true has same ndim as y_pred and last dim is 1
+    if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+        y_true = np.squeeze(y_true, axis=-1)
+    
+    valid_mask = None
+    res_shape = y_pred.shape[:-1]
+    
+    if ignore_class is not None:
+        valid_mask = (y_true != ignore_class)
+        y_true = y_true * valid_mask.astype(y_true.dtype)
+        y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+    
+    if from_logits:
+        probs = softmax(y_pred, axis=axis)
+    else:
+        probs = y_pred
+    
+    probs = np.clip(probs, 1e-7, 1.0)
+    
+    y_true_int = y_true.astype(np.int64)
+    
+    flat_probs = probs.reshape(-1, probs.shape[-1])
+    flat_y_true = y_true_int.reshape(-1)
+    
+    flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+    res = flat_loss.reshape(res_shape)
+    
+    if ignore_class is not None:
+        valid_mask = valid_mask.reshape(res_shape)
+        res = np.where(valid_mask, res, 0.0)
+    
+    return res
+if __name__ == "__main__":
+    input_str = input()
+    try:
+        test_input = json.loads(input_str)
+    except json.JSONDecodeError:
+        test_input = input_str
+    
+    y_true = test_input["y_true"]
+    y_pred = test_input["y_pred"]
+    from_logits = test_input.get("from_logits", False)
+    ignore_class = test_input.get("ignore_class", None)
+    axis = test_input.get("axis", -1)
+    
+    result = sparse_categorical_crossentropy(
+        y_true=y_true,
+        y_pred=y_pred,
+        from_logits=from_logits,
+        ignore_class=ignore_class,
+        axis=axis,
+    )
+    print(result.tolist())
+import json
+import numpy as np
+def softmax(x, axis=-1):
+    x = x - np.max(x, axis=axis, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+def sparse_categorical_crossentropy(
+    y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred, dtype=np.float64)
+    
+    # Handle case where y_true has same ndim as y_pred and last dim is 1
+    if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+        y_true = np.squeeze(y_true, axis=-1)
+    
+    valid_mask = None
+    res_shape = y_pred.shape[:-1]
+    
+    if ignore_class is not None:
+        valid_mask = (y_true != ignore_class)
+        y_true = y_true * valid_mask.astype(y_true.dtype)
+        y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+    
+    if from_logits:
+        probs = softmax(y_pred, axis=axis)
+    else:
+        probs = y_pred
+    
+    probs = np.clip(probs, 1e-7, 1.0)
+    
+    y_true_int = y_true.astype(np.int64)
+    
+    flat_probs = probs.reshape(-1, probs.shape[-1])
+    flat_y_true = y_true_int.reshape(-1)
+    
+    flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+    res = flat_loss.reshape(res_shape)
+    
+    if ignore_class is not None:
+        valid_mask = valid_mask.reshape(res_shape)
+        res = np.where(valid_mask, res, 0.0)
+    
+    return res
+def main():
+    test_input = input()
+    try:
+        if isinstance(test_input, str):
+            test_input = json.loads(test_input)
+        
+        y_true = test_input["y_true"]
+        y_pred = test_input["y_pred"]
+        from_logits = test_input.get("from_logits", False)
+        ignore_class = test_input.get("ignore_class", None)
+        axis = test_input.get("axis", -1)
+        
+        result = sparse_categorical_crossentropy(
+            y_true=y_true,
+            y_pred=y_pred,
+            from_logits=from_logits,
+            ignore_class=ignore_class,
+            axis=axis,
+        )
+        print(json.dumps(result.tolist()))
+    except Exception as e:
+        print(f"Error: {str(e)}", file=sys.stderr)
+if __name__ == "__main__":
+    import sys
+    main()
+h#XV
+import json
+import numpy as np
+def softmax(x, axis=-1):
+    x = x - np.max(x, axis=axis, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+def sparse_categorical_crossentropy(
+    y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred, dtype=np.float64)
+    
+    # Handle case where y_true has same ndim as y_pred and last dim is 1
+    if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+        y_true = np.squeeze(y_true, axis=-1)
+    
+    valid_mask = None
+    res_shape = y_pred.shape[:-1]
+    
+    if ignore_class is not None:
+        valid_mask = (y_true != ignore_class)
+        y_true = y_true * valid_mask.astype(y_true.dtype)
+        y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+    
+    if from_logits:
+        probs = softmax(y_pred, axis=axis)
+    else:
+        probs = y_pred
+    
+    probs = np.clip(probs, 1e-7, 1.0)
+    
+    y_true_int = y_true.astype(np.int64)
+    
+    flat_probs = probs.reshape(-1, probs.shape[-1])
+    flat_y_true = y_true_int.reshape(-1)
+    
+    flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+    res = flat_loss.reshape(res_shape)
+    
+    if ignore_class is not None:
+        valid_mask = valid_mask.reshape(res_shape)
+        res = np.where(valid_mask, res, 0.0)
+    
+    return res
+def main():
+    try:
+        input_data = input()
+        test_input = json.loads(input_data)
+        
+        y_true = test_input["y_true"]
+        y_pred = test_input["y_pred"]
+        from_logits = test_input.get("from_logits", False)
+        ignore_class = test_input.get("ignore_class", None)
+        axis = test_input.get("axis", -1)
+        
+        result = sparse_categorical_crossentropy(
+            y_true=y_true,
+            y_pred=y_pred,
+            from_logits=from_logits,
+            ignore_class=ignore_class,
+            axis=axis,
+        )
+        print(result.tolist())
+    except Exception as e:
+        print(f"Error: {str(e)}", file=sys.stderr)
+if __name__ == "__main__":
+    import sys
+    main()
+import json
+import numpy as np
+def sparse_categorical_crossentropy(y_true, y_pred, from_logits=False, ignore_class=None, axis=-1):
+    # Convert inputs to numpy arrays
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred, dtype=np.float64)
+    
+    # Handle case where y_true has same ndim as y_pred and last dim is 1
+    if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+        y_true = np.squeeze(y_true, axis=-1)
+    
+    # Store original shape for reshaping later
+    original_shape = y_pred.shape[:-1]
+    
+    # Calculate valid mask if ignore_class is specified
+    valid_mask = None
+    if ignore_class is not None:
+        valid_mask = (y_true != ignore_class)
+        y_true = y_true * valid_mask.astype(y_true.dtype)
+        y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+    
+    # Convert logits to probabilities if needed
+    if from_logits:
+        # Stable softmax implementation
+        y_pred = y_pred - np.max(y_pred, axis=axis, keepdims=True)
+        exp_y_pred = np.exp(y_pred)
+        y_pred = exp_y_pred / np.sum(exp_y_pred, axis=axis, keepdims=True)
+    
+    # Clip probabilities to avoid log(0)
+    y_pred = np.clip(y_pred, 1e-7, 1.0)
+    
+    # Flatten arrays for easier indexing
+    flat_y_true = y_true.astype(np.int64).reshape(-1)
+    flat_y_pred = y_pred.reshape(-1, y_pred.shape[-1])
+    
+    # Calculate cross-entropy loss
+    rows = np.arange(flat_y_true.shape[0])
+    loss = -np.log(flat_y_pred[rows, flat_y_true])
+    
+    # Reshape to original dimensions
+    loss = loss.reshape(original_shape)
+    
+    # Set loss to 0 for ignored classes if ignore_class was specified
+    if ignore_class is not None:
+        loss = np.where(valid_mask, loss, 0.0)
+    
+    return loss
+def main():
+    # Read input from stdin
+    input_str = input().strip()
+    
+    # Parse JSON input
+    try:
+        params = json.loads(input_str)
+    except json.JSONDecodeError:
+        print("Invalid JSON input")
+        return
+    
+    # Extract parameters
+    y_true = params['y_true']
+    y_pred = params['y_pred']
+    from_logits = params.get('from_logits', False)
+    ignore_class = params.get('ignore_class', None)
+    axis = params.get('axis', -1)
+    
+    # Compute loss
+    loss = sparse_categorical_crossentropy(
+        y_true=y_true,
+        y_pred=y_pred,
+        from_logits=from_logits,
+        ignore_class=ignore_class,
+        axis=axis
+    )
+    
+    # Convert to list and print
+    print(loss.tolist())
+if __name__ == "__main__":
+    main()
+h#Xe
+import json
+import numpy as np
+def softmax(x, axis=-1):
+    x = x - np.max(x, axis=axis, keepdims=True)
+    exp_x = np.exp(x)
+    return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+def sparse_categorical_crossentropy(
+    y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+    y_true = np.array(y_true)
+    y_pred = np.array(y_pred, dtype=np.float64)
+    
+    # Handle case where y_true has same ndim as y_pred and last dim is 1
+    if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+        y_true = np.squeeze(y_true, axis=-1)
+    
+    valid_mask = None
+    res_shape = y_pred.shape[:-1]
+    
+    if ignore_class is not None:
+        valid_mask = (y_true != ignore_class)
+        y_true = y_true * valid_mask.astype(y_true.dtype)
+        y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+    
+    if from_logits:
+        probs = softmax(y_pred, axis=axis)
+    else:
+        probs = y_pred
+    
+    probs = np.clip(probs, 1e-7, 1.0)
+    
+    y_true_int = y_true.astype(np.int64)
+    
+    flat_probs = probs.reshape(-1, probs.shape[-1])
+    flat_y_true = y_true_int.reshape(-1)
+    
+    flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+    res = flat_loss.reshape(res_shape)
+    
+    if ignore_class is not None:
+        valid_mask = valid_mask.reshape(res_shape)
+        res = np.where(valid_mask, res, 0.0)
+    
+    return res
+def main():
+    test_input = input()
+    try:
+        if isinstance(test_input, str):
+            test_input = json.loads(test_input)
+        
+        y_true = test_input["y_true"]
+        y_pred = test_input["y_pred"]
+        from_logits = test_input.get("from_logits", False)
+        ignore_class = test_input.get("ignore_class", None)
+        axis = test_input.get("axis", -1)
+        
+        result = sparse_categorical_crossentropy(
+            y_true=y_true,
+            y_pred=y_pred,
+            from_logits=from_logits,
+            ignore_class=ignore_class,
+            axis=axis,
+        )
+        print(result)
+    except Exception as e:
+        print(f"Error processing input: {e}")
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): keras/src/losses/losses.py
+偏移 0x00009f (     159): signature
+偏移 0x0000ab (     171): None
+偏移 0x0000b2 (     178): description
+偏移 0x0000c3 (     195): Requirements Document:
+偏移 0x0000db (     219): Problem Background
+偏移 0x0000ee (     238): The behavior of `losses.sparse_categorical_crossentropy` is inconsistent in two cases: `ignore_class is None` and `ignore_class is not None`.
+偏移 0x00017d (     381): In the backend implementation, if the target and output have the same number of dimensions and `target.shape[-1] == 1`, the last dimension of the target is automatically removed; however, in the loss layer wrapper logic, when `ignore_class` is passed in, the preprocessing does not handle this case, leading to inconsistent results.
+偏移 0x0002cb (     715): Fix Target
+偏移 0x0002d6 (     726): In `sparse_categorical_crossentropy(y_true, y_pred, from_logits=False, ignore_class=None, axis=-1)`:
+偏移 0x00033c (     828): If `y_true` and `y_pred` have the same number of dimensions and `y_true.shape[-1] == 1`, squeeze `y_true` first.
+偏移 0x0003ae (     942): If `ignore_class` is set:
+偏移 0x0003c8 (     968): Calculate the valid position mask: `valid_mask = (y_true != ignore_class)`.
+偏移 0x000415 (    1045): Set y_true for the ignored positions to zero.
+偏移 0x000444 (    1092): Set y_pred for the ignored positions to zero across all categories.
+偏移 0x000489 (    1161): Call the sparse categorical crossentropy main computation logic.
+偏移 0x0004cb (    1227): Finally, set the loss for the ignored positions to 0.0.
+偏移 0x000504 (    1284): Return the loss for each position.
+偏移 0x000528 (    1320): Test Objective: Verify when `ignore_class=-1`:
+偏移 0x000558 (    1368): Input:
+偏移 0x00055f (    1375): y_true = [[-1, 2]]
+偏移 0x000572 (    1394): logits = [[[0.854, 0.698, 0.598], [0.088, 0.86, 0.018]]]
+偏移 0x0005ab (    1451): Configuration:
+偏移 0x0005ba (    1466): from_logits=True
+偏移 0x0005cb (    1483): ignore_class=-1
+偏移 0x0005db (    1499): reduction=None
+偏移 0x0005ea (    1514): Expected Output (approximately):
+偏移 0x00060c (    1548): [[0.0, 1.48012]]
+偏移 0x00061d (    1565): Additional Notes:
+偏移 0x000630 (    1584): In the original test, the 3 in `assertAllClose([[0.0, 1.48012]], loss, 3)` was actually treated as a large tolerance, and the check was not strict enough.
+偏移 0x0006cc (    1740): It is recommended to use the default precision or a smaller tolerance.
+偏移 0x000714 (    1812): Test code example
+偏移 0x000727 (    1831): def test_ignore_class(): 
+偏移 0x000741 (    1857): y_true = np.array([[-1, 2]]) 
+偏移 0x00075f (    1887): logits = np.array([[[0.854, 0.698, 0.598], [0.088, 0.86, 0.018]]]) 
+偏移 0x0007a3 (    1955): loss = sparse_categorical_crossentropy( 
+偏移 0x0007cc (    1996): y_true, 
+偏移 0x0007d5 (    2005): logits, 
+偏移 0x0007de (    2014): from_logits=True, 
+偏移 0x0007f1 (    2033): ignore_class=-1, 
+偏移 0x000803 (    2051): axis=-1, 
+偏移 0x000810 (    2064): expected = np.array([[0.0, 1.48012]]) 
+偏移 0x000837 (    2103): np.testing.assert_allclose(loss, expected, rtol=1e-5, atol=1e-5)
+偏移 0x00087a (    2170): canonical_solution
+偏移 0x000892 (    2194): import json
+偏移 0x00089e (    2206): import numpy as np
+偏移 0x0008b3 (    2227): def correct_function(test_input):
+偏移 0x0008d5 (    2261):     """
+偏移 0x0008dd (    2269):     一个可独立运行的 sparse_categorical_crossentropy 实现，
+偏移 0x0008f9 (    2297):  sparse_categorical_crossentropy 
+偏移 0x000924 (    2340):     支持:
+偏移 0x000930 (    2352):     - from_logits
+偏移 0x000942 (    2370):     - ignore_class
+偏移 0x000955 (    2389):     - y_true 最后一维为 1 时自动 squeeze
+偏移 0x00097d (    2429):  squeeze
+偏移 0x000986 (    2438):     - 返回逐元素 loss（不做 reduction）
+偏移 0x00099b (    2459):  loss
+偏移 0x0009a9 (    2473):  reduction
+偏移 0x0009b7 (    2487):     """
+偏移 0x0009c0 (    2496):     def softmax(x, axis=-1):
+偏移 0x0009dd (    2525):         x = x - np.max(x, axis=axis, keepdims=True)
+偏移 0x000a11 (    2577):         exp_x = np.exp(x)
+偏移 0x000a2b (    2603):         return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+偏移 0x000a6b (    2667):     def sparse_categorical_crossentropy(
+偏移 0x000a94 (    2708):         y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+偏移 0x000ada (    2778):     ):
+偏移 0x000ae1 (    2785):         y_true = np.array(y_true)
+偏移 0x000b03 (    2819):         y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x000b38 (    2872):         # 对齐 Keras 修复逻辑：
+偏移 0x000b48 (    2888):  Keras 
+偏移 0x000b5f (    2911):         # 如果 y_true 和 y_pred 维度相同且 y_true 最后一维是 1，则去掉最后一维
+偏移 0x000b6f (    2927):  y_true 
+偏移 0x000b7a (    2938):  y_pred 
+偏移 0x000b91 (    2961):  y_true 
+偏移 0x000bc3 (    3011):         if len(y_true.shape) == len(y_pred.shape) and y_true.shape[-1] == 1:
+偏移 0x000c10 (    3088):             y_true = np.squeeze(y_true, axis=-1)
+偏移 0x000c42 (    3138):         valid_mask = None
+偏移 0x000c5c (    3164):         res_shape = y_pred.shape[:-1]
+偏移 0x000c83 (    3203):         if ignore_class is not None:
+偏移 0x000ca8 (    3240):             valid_mask = (y_true != ignore_class)
+偏移 0x000cda (    3290):             y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x000d18 (    3352):             y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x000d70 (    3440):         if from_logits:
+偏移 0x000d88 (    3464):             probs = softmax(y_pred, axis=axis)
+偏移 0x000db7 (    3511):         else:
+偏移 0x000dc5 (    3525):             probs = y_pred
+偏移 0x000de1 (    3553):         probs = np.clip(probs, 1e-7, 1.0)
+偏移 0x000e0c (    3596):         y_true_int = y_true.astype(np.int64)
+偏移 0x000e3a (    3642):         flat_probs = probs.reshape(-1, probs.shape[-1])
+偏移 0x000e72 (    3698):         flat_y_true = y_true_int.reshape(-1)
+偏移 0x000ea0 (    3744):         flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+偏移 0x000ef6 (    3830):         res = flat_loss.reshape(res_shape)
+偏移 0x000f22 (    3874):         if ignore_class is not None:
+偏移 0x000f47 (    3911):             valid_mask = valid_mask.reshape(res_shape)
+偏移 0x000f7e (    3966):             res = np.where(valid_mask, res, 0.0)
+偏移 0x000fb0 (    4016):         return res
+偏移 0x000fc4 (    4036):     # 支持两种输入:
+偏移 0x000fde (    4062):     # 1) 直接传 dict
+偏移 0x000ff0 (    4080):  dict
+偏移 0x000ff6 (    4086):     # 2) 传 JSON 字符串
+偏移 0x001002 (    4098):  JSON 
+偏移 0x001012 (    4114):     if isinstance(test_input, str):
+偏移 0x001036 (    4150):         test_input = json.loads(test_input)
+偏移 0x001063 (    4195):     y_true = test_input["y_true"]
+偏移 0x001085 (    4229):     y_pred = test_input["y_pred"]
+偏移 0x0010a7 (    4263):     from_logits = test_input.get("from_logits", False)
+偏移 0x0010de (    4318):     ignore_class = test_input.get("ignore_class", None)
+偏移 0x001116 (    4374):     axis = test_input.get("axis", -1)
+偏移 0x00113d (    4413):     result = sparse_categorical_crossentropy(
+偏移 0x00116b (    4459):         y_true=y_true,
+偏移 0x001182 (    4482):         y_pred=y_pred,
+偏移 0x001199 (    4505):         from_logits=from_logits,
+偏移 0x0011ba (    4538):         ignore_class=ignore_class,
+偏移 0x0011dd (    4573):         axis=axis,
+偏移 0x0011f0 (    4592):     )
+偏移 0x0011f6 (    4598):     return result.tolist()
+偏移 0x001213 (    4627): if __name__ == "__main__":
+偏移 0x00122e (    4654):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x001284 (    4740):     print(correct_function(test_input))
+偏移 0x0012b1 (    4785): 可手工调试测试输入1：PR中的核心用例
+偏移 0x0012e5 (    4837): {"y_true":[[-1,2]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"ignore_class":-1,"axis":-1}
+偏移 0x00135d (    4957): 可手工调试测试输入2：不使用 ignore_class
+偏移 0x001385 (    4997):  ignore_class
+偏移 0x001393 (    5011): {"y_true":[[1,2]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"axis":-1}
+偏移 0x0013f8 (    5112): 可手工调试测试输入3：y_true 最后一维为 1，需要 squeeze
+偏移 0x001417 (    5143): y_true 
+偏移 0x001438 (    5176):  squeeze
+偏移 0x001441 (    5185): {"y_true":[[[-1],[2]]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"ignore_class":-1,"axis":-1}
+偏移 0x0014bd (    5309): 可手工调试测试输入4：输入已是概率分布
+偏移 0x0014f5 (    5365): {"y_true":[1,2],"y_pred":[[0.05,0.95,0.0],[0.1,0.8,0.1]],"from_logits":false,"axis":-1}
+偏移 0x001553 (    5459): task_id
+偏移 0x00155d (    5469): Task_016
+偏移 0x001568 (    5480): test_cases
+偏移 0x001579 (    5497): v{"y_true":[[-1,2]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"ignore_class":-1,"axis":-1}
+偏移 0x0015f5 (    5621): c{"y_true":[[1,2]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"axis":-1}
+偏移 0x00165e (    5726): z{"y_true":[[[-1],[2]]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"ignore_class":-1,"axis":-1}
+偏移 0x0016de (    5854): W{"y_true":[1,2],"y_pred":[[0.05,0.95,0.0],[0.1,0.8,0.1]],"from_logits":false,"axis":-1}
+偏移 0x00173b (    5947): imports
+偏移 0x001746 (    5958): constraints
+偏移 0x001755 (    5973): additional_information
+偏移 0x001771 (    6001): code
+偏移 0x00177b (    6011): import json
+偏移 0x001787 (    6023): import numpy as np
+偏移 0x00179b (    6043): def softmax(x, axis=-1):
+偏移 0x0017b4 (    6068):     x = x - np.max(x, axis=axis, keepdims=True)
+偏移 0x0017e4 (    6116):     exp_x = np.exp(x)
+偏移 0x0017fa (    6138):     return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+偏移 0x001836 (    6198): def sparse_categorical_crossentropy(
+偏移 0x00185b (    6235):     y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+偏移 0x0018a0 (    6304):     y_true = np.array(y_true)
+偏移 0x0018be (    6334):     y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x0018ee (    6382):     
+偏移 0x0018f3 (    6387):     # Handle case where y_true and y_pred have same ndim and y_true.shape[-1] == 1
+偏移 0x001946 (    6470):     if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+偏移 0x001983 (    6531):         y_true = np.squeeze(y_true, axis=-1)
+偏移 0x0019b0 (    6576):     
+偏移 0x0019b5 (    6581):     valid_mask = None
+偏移 0x0019cb (    6603):     res_shape = y_pred.shape[:-1]
+偏移 0x0019ed (    6637):     
+偏移 0x0019f2 (    6642):     if ignore_class is not None:
+偏移 0x001a13 (    6675):         valid_mask = (y_true != ignore_class)
+偏移 0x001a41 (    6721):         y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x001a7b (    6779):         y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x001ace (    6862):     
+偏移 0x001ad3 (    6867):     if from_logits:
+偏移 0x001ae7 (    6887):         probs = softmax(y_pred, axis=axis)
+偏移 0x001b12 (    6930):     else:
+偏移 0x001b1c (    6940):         probs = y_pred
+偏移 0x001b33 (    6963):     
+偏移 0x001b38 (    6968):     probs = np.clip(probs, 1e-7, 1.0)
+偏移 0x001b5e (    7006):     
+偏移 0x001b63 (    7011):     y_true_int = y_true.astype(np.int64)
+偏移 0x001b8c (    7052):     
+偏移 0x001b91 (    7057):     flat_probs = probs.reshape(-1, probs.shape[-1])
+偏移 0x001bc5 (    7109):     flat_y_true = y_true_int.reshape(-1)
+偏移 0x001bee (    7150):     
+偏移 0x001bf3 (    7155):     flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+偏移 0x001c45 (    7237):     res = flat_loss.reshape(res_shape)
+偏移 0x001c6c (    7276):     
+偏移 0x001c71 (    7281):     if ignore_class is not None:
+偏移 0x001c92 (    7314):         valid_mask = valid_mask.reshape(res_shape)
+偏移 0x001cc5 (    7365):         res = np.where(valid_mask, res, 0.0)
+偏移 0x001cf2 (    7410):     
+偏移 0x001cf7 (    7415):     return res
+偏移 0x001d07 (    7431): def main():
+偏移 0x001d13 (    7443):     # Read input from stdin
+偏移 0x001d2f (    7471):     input_str = input().strip()
+偏移 0x001d4f (    7503):     
+偏移 0x001d54 (    7508):     # Parse input (can be either JSON string or dict)
+偏移 0x001d8a (    7562):     try:
+偏移 0x001d93 (    7571):         if isinstance(input_str, str):
+偏移 0x001dba (    7610):             test_input = json.loads(input_str)
+偏移 0x001de9 (    7657):         else:
+偏移 0x001df7 (    7671):             test_input = input_str
+偏移 0x001e1a (    7706):     except json.JSONDecodeError:
+偏移 0x001e3b (    7739):         test_input = input_str
+偏移 0x001e5a (    7770):     
+偏移 0x001e5f (    7775):     # Extract parameters
+偏移 0x001e78 (    7800):     y_true = test_input["y_true"]
+偏移 0x001e9a (    7834):     y_pred = test_input["y_pred"]
+偏移 0x001ebc (    7868):     from_logits = test_input.get("from_logits", False)
+偏移 0x001ef3 (    7923):     ignore_class = test_input.get("ignore_class", None)
+偏移 0x001f2b (    7979):     axis = test_input.get("axis", -1)
+偏移 0x001f51 (    8017):     
+偏移 0x001f56 (    8022):     # Compute loss
+偏移 0x001f69 (    8041):     result = sparse_categorical_crossentropy(
+偏移 0x001f97 (    8087):         y_true=y_true,
+偏移 0x001fae (    8110):         y_pred=y_pred,
+偏移 0x001fc5 (    8133):         from_logits=from_logits,
+偏移 0x001fe6 (    8166):         ignore_class=ignore_class,
+偏移 0x002009 (    8201):         axis=axis,
+偏移 0x00201c (    8220):     )
+偏移 0x002022 (    8226):     
+偏移 0x002027 (    8231):     # Convert to list and print
+偏移 0x002047 (    8263):     print(result.tolist())
+偏移 0x002063 (    8291): if __name__ == "__main__":
+偏移 0x00207e (    8318):     main()
+偏移 0x0020a2 (    8354): import json
+偏移 0x0020ae (    8366): import numpy as np
+偏移 0x0020c2 (    8386): def softmax(x, axis=-1):
+偏移 0x0020db (    8411):     x = x - np.max(x, axis=axis, keepdims=True)
+偏移 0x00210b (    8459):     exp_x = np.exp(x)
+偏移 0x002121 (    8481):     return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+偏移 0x00215d (    8541): def sparse_categorical_crossentropy(
+偏移 0x002182 (    8578):     y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+偏移 0x0021c7 (    8647):     y_true = np.array(y_true)
+偏移 0x0021e5 (    8677):     y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x002215 (    8725):     
+偏移 0x00221a (    8730):     # Handle case where y_true and y_pred have same ndim and y_true.shape[-1] == 1
+偏移 0x00226d (    8813):     if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+偏移 0x0022aa (    8874):         y_true = np.squeeze(y_true, axis=-1)
+偏移 0x0022d7 (    8919):     
+偏移 0x0022dc (    8924):     valid_mask = None
+偏移 0x0022f2 (    8946):     res_shape = y_pred.shape[:-1]
+偏移 0x002314 (    8980):     
+偏移 0x002319 (    8985):     if ignore_class is not None:
+偏移 0x00233a (    9018):         valid_mask = (y_true != ignore_class)
+偏移 0x002368 (    9064):         y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x0023a2 (    9122):         y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x0023f5 (    9205):     
+偏移 0x0023fa (    9210):     if from_logits:
+偏移 0x00240e (    9230):         probs = softmax(y_pred, axis=axis)
+偏移 0x002439 (    9273):     else:
+偏移 0x002443 (    9283):         probs = y_pred
+偏移 0x00245a (    9306):     
+偏移 0x00245f (    9311):     probs = np.clip(probs, 1e-7, 1.0)
+偏移 0x002485 (    9349):     
+偏移 0x00248a (    9354):     y_true_int = y_true.astype(np.int64)
+偏移 0x0024b3 (    9395):     
+偏移 0x0024b8 (    9400):     flat_probs = probs.reshape(-1, probs.shape[-1])
+偏移 0x0024ec (    9452):     flat_y_true = y_true_int.reshape(-1)
+偏移 0x002515 (    9493):     
+偏移 0x00251a (    9498):     flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+偏移 0x00256c (    9580):     res = flat_loss.reshape(res_shape)
+偏移 0x002593 (    9619):     
+偏移 0x002598 (    9624):     if ignore_class is not None:
+偏移 0x0025b9 (    9657):         valid_mask = valid_mask.reshape(res_shape)
+偏移 0x0025ec (    9708):         res = np.where(valid_mask, res, 0.0)
+偏移 0x002619 (    9753):     
+偏移 0x00261e (    9758):     return res
+偏移 0x00262e (    9774): def main():
+偏移 0x00263a (    9786):     # Read input from stdin
+偏移 0x002656 (    9814):     input_data = input().strip()
+偏移 0x002677 (    9847):     
+偏移 0x00267c (    9852):     # Parse input (either JSON string or dict)
+偏移 0x0026ab (    9899):     if isinstance(input_data, str):
+偏移 0x0026cf (    9935):         try:
+偏移 0x0026dc (    9948):             test_input = json.loads(input_data)
+偏移 0x00270c (    9996):         except json.JSONDecodeError:
+偏移 0x002731 (   10033):             raise ValueError("Invalid JSON input")
+偏移 0x002764 (   10084):     else:
+偏移 0x00276e (   10094):         test_input = input_data
+偏移 0x00278e (   10126):     
+偏移 0x002793 (   10131):     # Extract parameters
+偏移 0x0027ac (   10156):     y_true = test_input["y_true"]
+偏移 0x0027ce (   10190):     y_pred = test_input["y_pred"]
+偏移 0x0027f0 (   10224):     from_logits = test_input.get("from_logits", False)
+偏移 0x002827 (   10279):     ignore_class = test_input.get("ignore_class", None)
+偏移 0x00285f (   10335):     axis = test_input.get("axis", -1)
+偏移 0x002885 (   10373):     
+偏移 0x00288a (   10378):     # Compute loss
+偏移 0x00289d (   10397):     result = sparse_categorical_crossentropy(
+偏移 0x0028cb (   10443):         y_true=y_true,
+偏移 0x0028e2 (   10466):         y_pred=y_pred,
+偏移 0x0028f9 (   10489):         from_logits=from_logits,
+偏移 0x00291a (   10522):         ignore_class=ignore_class,
+偏移 0x00293d (   10557):         axis=axis,
+偏移 0x002950 (   10576):     )
+偏移 0x002956 (   10582):     
+偏移 0x00295b (   10587):     # Output result
+偏移 0x00296f (   10607):     print(result.tolist())
+偏移 0x00298b (   10635): if __name__ == "__main__":
+偏移 0x0029a6 (   10662):     main()
+偏移 0x0029ca (   10698): import json
+偏移 0x0029d6 (   10710): import numpy as np
+偏移 0x0029ea (   10730): def softmax(x, axis=-1):
+偏移 0x002a03 (   10755):     x = x - np.max(x, axis=axis, keepdims=True)
+偏移 0x002a33 (   10803):     exp_x = np.exp(x)
+偏移 0x002a49 (   10825):     return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+偏移 0x002a85 (   10885): def sparse_categorical_crossentropy(
+偏移 0x002aaa (   10922):     y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+偏移 0x002aef (   10991):     y_true = np.array(y_true)
+偏移 0x002b0d (   11021):     y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x002b3d (   11069):     
+偏移 0x002b42 (   11074):     # Handle case where y_true has same ndim as y_pred and last dim is 1
+偏移 0x002b8b (   11147):     if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+偏移 0x002bc8 (   11208):         y_true = np.squeeze(y_true, axis=-1)
+偏移 0x002bf5 (   11253):     
+偏移 0x002bfa (   11258):     valid_mask = None
+偏移 0x002c10 (   11280):     res_shape = y_pred.shape[:-1]
+偏移 0x002c32 (   11314):     
+偏移 0x002c37 (   11319):     if ignore_class is not None:
+偏移 0x002c58 (   11352):         valid_mask = (y_true != ignore_class)
+偏移 0x002c86 (   11398):         y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x002cc0 (   11456):         y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x002d13 (   11539):     
+偏移 0x002d18 (   11544):     if from_logits:
+偏移 0x002d2c (   11564):         probs = softmax(y_pred, axis=axis)
+偏移 0x002d57 (   11607):     else:
+偏移 0x002d61 (   11617):         probs = y_pred
+偏移 0x002d78 (   11640):     
+偏移 0x002d7d (   11645):     probs = np.clip(probs, 1e-7, 1.0)
+偏移 0x002da3 (   11683):     
+偏移 0x002da8 (   11688):     y_true_int = y_true.astype(np.int64)
+偏移 0x002dd1 (   11729):     
+偏移 0x002dd6 (   11734):     flat_probs = probs.reshape(-1, probs.shape[-1])
+偏移 0x002e0a (   11786):     flat_y_true = y_true_int.reshape(-1)
+偏移 0x002e33 (   11827):     
+偏移 0x002e38 (   11832):     flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+偏移 0x002e8a (   11914):     res = flat_loss.reshape(res_shape)
+偏移 0x002eb1 (   11953):     
+偏移 0x002eb6 (   11958):     if ignore_class is not None:
+偏移 0x002ed7 (   11991):         valid_mask = valid_mask.reshape(res_shape)
+偏移 0x002f0a (   12042):         res = np.where(valid_mask, res, 0.0)
+偏移 0x002f37 (   12087):     
+偏移 0x002f3c (   12092):     return res
+偏移 0x002f4c (   12108): def main():
+偏移 0x002f58 (   12120):     test_input = input()
+偏移 0x002f71 (   12145):     if isinstance(test_input, str):
+偏移 0x002f95 (   12181):         test_input = json.loads(test_input)
+偏移 0x002fc1 (   12225):     
+偏移 0x002fc6 (   12230):     y_true = test_input["y_true"]
+偏移 0x002fe8 (   12264):     y_pred = test_input["y_pred"]
+偏移 0x00300a (   12298):     from_logits = test_input.get("from_logits", False)
+偏移 0x003041 (   12353):     ignore_class = test_input.get("ignore_class", None)
+偏移 0x003079 (   12409):     axis = test_input.get("axis", -1)
+偏移 0x00309f (   12447):     
+偏移 0x0030a4 (   12452):     result = sparse_categorical_crossentropy(
+偏移 0x0030d2 (   12498):         y_true=y_true,
+偏移 0x0030e9 (   12521):         y_pred=y_pred,
+偏移 0x003100 (   12544):         from_logits=from_logits,
+偏移 0x003121 (   12577):         ignore_class=ignore_class,
+偏移 0x003144 (   12612):         axis=axis,
+偏移 0x003157 (   12631):     )
+偏移 0x00315d (   12637):     print(result.tolist())
+偏移 0x003179 (   12665): if __name__ == "__main__":
+偏移 0x003194 (   12692):     main()
+偏移 0x0031b1 (   12721): h#X.
+偏移 0x0031b8 (   12728): import json
+偏移 0x0031c4 (   12740): import numpy as np
+偏移 0x0031d8 (   12760): def sparse_categorical_crossentropy(y_true, y_pred, from_logits=False, ignore_class=None, axis=-1):
+偏移 0x00323c (   12860):     y_true = np.array(y_true)
+偏移 0x00325a (   12890):     y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x00328a (   12938):     
+偏移 0x00328f (   12943):     # Handle case where y_true has same ndim as y_pred and last dim is 1
+偏移 0x0032d8 (   13016):     if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+偏移 0x003315 (   13077):         y_true = np.squeeze(y_true, axis=-1)
+偏移 0x003342 (   13122):     
+偏移 0x003347 (   13127):     # Calculate valid mask if ignore_class is specified
+偏移 0x00337f (   13183):     valid_mask = None
+偏移 0x003395 (   13205):     if ignore_class is not None:
+偏移 0x0033b6 (   13238):         valid_mask = (y_true != ignore_class)
+偏移 0x0033e4 (   13284):         y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x00341e (   13342):         y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x003471 (   13425):     
+偏移 0x003476 (   13430):     # Convert logits to probabilities if needed
+偏移 0x0034a6 (   13478):     if from_logits:
+偏移 0x0034ba (   13498):         # Stable softmax implementation
+偏移 0x0034e2 (   13538):         y_pred = y_pred - np.max(y_pred, axis=axis, keepdims=True)
+偏移 0x003525 (   13605):         exp_y_pred = np.exp(y_pred)
+偏移 0x003549 (   13641):         y_pred = exp_y_pred / np.sum(exp_y_pred, axis=axis, keepdims=True)
+偏移 0x003594 (   13716):     
+偏移 0x003599 (   13721):     # Clip probabilities to avoid log(0)
+偏移 0x0035c2 (   13762):     y_pred = np.clip(y_pred, 1e-7, 1.0)
+偏移 0x0035ea (   13802):     
+偏移 0x0035ef (   13807):     # Calculate cross-entropy
+偏移 0x00360d (   13837):     y_true_int = y_true.astype(np.int64)
+偏移 0x003636 (   13878):     output_shape = y_pred.shape[:-1]
+偏移 0x00365b (   13915):     
+偏移 0x003660 (   13920):     flat_y_pred = y_pred.reshape(-1, y_pred.shape[-1])
+偏移 0x003697 (   13975):     flat_y_true = y_true_int.reshape(-1)
+偏移 0x0036c0 (   14016):     
+偏移 0x0036c5 (   14021):     # Compute cross-entropy loss
+偏移 0x0036e6 (   14054):     loss = -np.log(flat_y_pred[np.arange(len(flat_y_true)), flat_y_true])
+偏移 0x003730 (   14128):     loss = loss.reshape(output_shape)
+偏移 0x003756 (   14166):     
+偏移 0x00375b (   14171):     # Set loss to 0 for ignored classes
+偏移 0x003783 (   14211):     if ignore_class is not None:
+偏移 0x0037a4 (   14244):         loss = np.where(valid_mask, loss, 0.0)
+偏移 0x0037d3 (   14291):     
+偏移 0x0037d8 (   14296):     return loss
+偏移 0x0037e9 (   14313): def main():
+偏移 0x0037f5 (   14325):     # Read input from stdin
+偏移 0x003811 (   14353):     input_str = input().strip()
+偏移 0x003831 (   14385):     
+偏移 0x003836 (   14390):     # Parse JSON input
+偏移 0x00384d (   14413):     try:
+偏移 0x003856 (   14422):         params = json.loads(input_str)
+偏移 0x00387d (   14461):     except json.JSONDecodeError:
+偏移 0x00389e (   14494):         print("Invalid JSON input")
+偏移 0x0038c2 (   14530):         return
+偏移 0x0038d1 (   14545):     
+偏移 0x0038d6 (   14550):     # Extract parameters
+偏移 0x0038ef (   14575):     y_true = params['y_true']
+偏移 0x00390d (   14605):     y_pred = params['y_pred']
+偏移 0x00392b (   14635):     from_logits = params.get('from_logits', False)
+偏移 0x00395e (   14686):     ignore_class = params.get('ignore_class', None)
+偏移 0x003992 (   14738):     axis = params.get('axis', -1)
+偏移 0x0039b4 (   14772):     
+偏移 0x0039b9 (   14777):     # Compute loss
+偏移 0x0039cc (   14796):     loss = sparse_categorical_crossentropy(
+偏移 0x0039f8 (   14840):         y_true=y_true,
+偏移 0x003a0f (   14863):         y_pred=y_pred,
+偏移 0x003a26 (   14886):         from_logits=from_logits,
+偏移 0x003a47 (   14919):         ignore_class=ignore_class,
+偏移 0x003a6a (   14954):         axis=axis
+偏移 0x003a7c (   14972):     )
+偏移 0x003a82 (   14978):     
+偏移 0x003a87 (   14983):     # Convert to list and print
+偏移 0x003aa7 (   15015):     print(loss.tolist())
+偏移 0x003ac1 (   15041): if __name__ == "__main__":
+偏移 0x003adc (   15068):     main()
+偏移 0x003b00 (   15104): import json
+偏移 0x003b0c (   15116): import numpy as np
+偏移 0x003b20 (   15136): def softmax(x, axis=-1):
+偏移 0x003b39 (   15161):     x = x - np.max(x, axis=axis, keepdims=True)
+偏移 0x003b69 (   15209):     exp_x = np.exp(x)
+偏移 0x003b7f (   15231):     return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+偏移 0x003bbb (   15291): def sparse_categorical_crossentropy(
+偏移 0x003be0 (   15328):     y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+偏移 0x003c25 (   15397):     y_true = np.array(y_true)
+偏移 0x003c43 (   15427):     y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x003c73 (   15475):     
+偏移 0x003c78 (   15480):     # Handle case where y_true has same ndim as y_pred and last dim is 1
+偏移 0x003cc1 (   15553):     if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+偏移 0x003cfe (   15614):         y_true = np.squeeze(y_true, axis=-1)
+偏移 0x003d2b (   15659):     
+偏移 0x003d30 (   15664):     valid_mask = None
+偏移 0x003d46 (   15686):     res_shape = y_pred.shape[:-1]
+偏移 0x003d68 (   15720):     
+偏移 0x003d6d (   15725):     if ignore_class is not None:
+偏移 0x003d8e (   15758):         valid_mask = (y_true != ignore_class)
+偏移 0x003dbc (   15804):         y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x003df6 (   15862):         y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x003e49 (   15945):     
+偏移 0x003e4e (   15950):     if from_logits:
+偏移 0x003e62 (   15970):         probs = softmax(y_pred, axis=axis)
+偏移 0x003e8d (   16013):     else:
+偏移 0x003e97 (   16023):         probs = y_pred
+偏移 0x003eae (   16046):     
+偏移 0x003eb3 (   16051):     probs = np.clip(probs, 1e-7, 1.0)
+偏移 0x003ed9 (   16089):     
+偏移 0x003ede (   16094):     y_true_int = y_true.astype(np.int64)
+偏移 0x003f07 (   16135):     
+偏移 0x003f0c (   16140):     flat_probs = probs.reshape(-1, probs.shape[-1])
+偏移 0x003f40 (   16192):     flat_y_true = y_true_int.reshape(-1)
+偏移 0x003f69 (   16233):     
+偏移 0x003f6e (   16238):     flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+偏移 0x003fc0 (   16320):     res = flat_loss.reshape(res_shape)
+偏移 0x003fe7 (   16359):     
+偏移 0x003fec (   16364):     if ignore_class is not None:
+偏移 0x00400d (   16397):         valid_mask = valid_mask.reshape(res_shape)
+偏移 0x004040 (   16448):         res = np.where(valid_mask, res, 0.0)
+偏移 0x00406d (   16493):     
+偏移 0x004072 (   16498):     return res
+偏移 0x004082 (   16514): def main():
+偏移 0x00408e (   16526):     test_input = input()
+偏移 0x0040a7 (   16551):     if isinstance(test_input, str):
+偏移 0x0040cb (   16587):         test_input = json.loads(test_input)
+偏移 0x0040f7 (   16631):     
+偏移 0x0040fc (   16636):     y_true = test_input["y_true"]
+偏移 0x00411e (   16670):     y_pred = test_input["y_pred"]
+偏移 0x004140 (   16704):     from_logits = test_input.get("from_logits", False)
+偏移 0x004177 (   16759):     ignore_class = test_input.get("ignore_class", None)
+偏移 0x0041af (   16815):     axis = test_input.get("axis", -1)
+偏移 0x0041d5 (   16853):     
+偏移 0x0041da (   16858):     result = sparse_categorical_crossentropy(
+偏移 0x004208 (   16904):         y_true=y_true,
+偏移 0x00421f (   16927):         y_pred=y_pred,
+偏移 0x004236 (   16950):         from_logits=from_logits,
+偏移 0x004257 (   16983):         ignore_class=ignore_class,
+偏移 0x00427a (   17018):         axis=axis,
+偏移 0x00428d (   17037):     )
+偏移 0x004293 (   17043):     print(result.tolist())
+偏移 0x0042af (   17071): if __name__ == "__main__":
+偏移 0x0042ca (   17098):     main()
+偏移 0x0042ee (   17134): import json
+偏移 0x0042fa (   17146): import numpy as np
+偏移 0x00430e (   17166): def softmax(x, axis=-1):
+偏移 0x004327 (   17191):     x = x - np.max(x, axis=axis, keepdims=True)
+偏移 0x004357 (   17239):     exp_x = np.exp(x)
+偏移 0x00436d (   17261):     return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+偏移 0x0043a9 (   17321): def sparse_categorical_crossentropy(
+偏移 0x0043ce (   17358):     y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+偏移 0x004413 (   17427):     y_true = np.array(y_true)
+偏移 0x004431 (   17457):     y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x004461 (   17505):     
+偏移 0x004466 (   17510):     # Handle case where y_true has same ndim as y_pred and last dim is 1
+偏移 0x0044af (   17583):     if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+偏移 0x0044ec (   17644):         y_true = np.squeeze(y_true, axis=-1)
+偏移 0x004519 (   17689):     
+偏移 0x00451e (   17694):     valid_mask = None
+偏移 0x004534 (   17716):     res_shape = y_pred.shape[:-1]
+偏移 0x004556 (   17750):     
+偏移 0x00455b (   17755):     if ignore_class is not None:
+偏移 0x00457c (   17788):         valid_mask = (y_true != ignore_class)
+偏移 0x0045aa (   17834):         y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x0045e4 (   17892):         y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x004637 (   17975):     
+偏移 0x00463c (   17980):     if from_logits:
+偏移 0x004650 (   18000):         probs = softmax(y_pred, axis=axis)
+偏移 0x00467b (   18043):     else:
+偏移 0x004685 (   18053):         probs = y_pred
+偏移 0x00469c (   18076):     
+偏移 0x0046a1 (   18081):     probs = np.clip(probs, 1e-7, 1.0)
+偏移 0x0046c7 (   18119):     
+偏移 0x0046cc (   18124):     y_true_int = y_true.astype(np.int64)
+偏移 0x0046f5 (   18165):     
+偏移 0x0046fa (   18170):     flat_probs = probs.reshape(-1, probs.shape[-1])
+偏移 0x00472e (   18222):     flat_y_true = y_true_int.reshape(-1)
+偏移 0x004757 (   18263):     
+偏移 0x00475c (   18268):     flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+偏移 0x0047ae (   18350):     res = flat_loss.reshape(res_shape)
+偏移 0x0047d5 (   18389):     
+偏移 0x0047da (   18394):     if ignore_class is not None:
+偏移 0x0047fb (   18427):         valid_mask = valid_mask.reshape(res_shape)
+偏移 0x00482e (   18478):         res = np.where(valid_mask, res, 0.0)
+偏移 0x00485b (   18523):     
+偏移 0x004860 (   18528):     return res
+偏移 0x004870 (   18544): if __name__ == "__main__":
+偏移 0x00488b (   18571):     input_str = input()
+偏移 0x0048a3 (   18595):     try:
+偏移 0x0048ac (   18604):         test_input = json.loads(input_str)
+偏移 0x0048d7 (   18647):     except json.JSONDecodeError:
+偏移 0x0048f8 (   18680):         test_input = input_str
+偏移 0x004917 (   18711):     
+偏移 0x00491c (   18716):     y_true = test_input["y_true"]
+偏移 0x00493e (   18750):     y_pred = test_input["y_pred"]
+偏移 0x004960 (   18784):     from_logits = test_input.get("from_logits", False)
+偏移 0x004997 (   18839):     ignore_class = test_input.get("ignore_class", None)
+偏移 0x0049cf (   18895):     axis = test_input.get("axis", -1)
+偏移 0x0049f5 (   18933):     
+偏移 0x0049fa (   18938):     result = sparse_categorical_crossentropy(
+偏移 0x004a28 (   18984):         y_true=y_true,
+偏移 0x004a3f (   19007):         y_pred=y_pred,
+偏移 0x004a56 (   19030):         from_logits=from_logits,
+偏移 0x004a77 (   19063):         ignore_class=ignore_class,
+偏移 0x004a9a (   19098):         axis=axis,
+偏移 0x004aad (   19117):     )
+偏移 0x004ab3 (   19123):     print(result.tolist())
+偏移 0x004ae7 (   19175): import json
+偏移 0x004af3 (   19187): import numpy as np
+偏移 0x004b07 (   19207): def softmax(x, axis=-1):
+偏移 0x004b20 (   19232):     x = x - np.max(x, axis=axis, keepdims=True)
+偏移 0x004b50 (   19280):     exp_x = np.exp(x)
+偏移 0x004b66 (   19302):     return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+偏移 0x004ba2 (   19362): def sparse_categorical_crossentropy(
+偏移 0x004bc7 (   19399):     y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+偏移 0x004c0c (   19468):     y_true = np.array(y_true)
+偏移 0x004c2a (   19498):     y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x004c5a (   19546):     
+偏移 0x004c5f (   19551):     # Handle case where y_true has same ndim as y_pred and last dim is 1
+偏移 0x004ca8 (   19624):     if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+偏移 0x004ce5 (   19685):         y_true = np.squeeze(y_true, axis=-1)
+偏移 0x004d12 (   19730):     
+偏移 0x004d17 (   19735):     valid_mask = None
+偏移 0x004d2d (   19757):     res_shape = y_pred.shape[:-1]
+偏移 0x004d4f (   19791):     
+偏移 0x004d54 (   19796):     if ignore_class is not None:
+偏移 0x004d75 (   19829):         valid_mask = (y_true != ignore_class)
+偏移 0x004da3 (   19875):         y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x004ddd (   19933):         y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x004e30 (   20016):     
+偏移 0x004e35 (   20021):     if from_logits:
+偏移 0x004e49 (   20041):         probs = softmax(y_pred, axis=axis)
+偏移 0x004e74 (   20084):     else:
+偏移 0x004e7e (   20094):         probs = y_pred
+偏移 0x004e95 (   20117):     
+偏移 0x004e9a (   20122):     probs = np.clip(probs, 1e-7, 1.0)
+偏移 0x004ec0 (   20160):     
+偏移 0x004ec5 (   20165):     y_true_int = y_true.astype(np.int64)
+偏移 0x004eee (   20206):     
+偏移 0x004ef3 (   20211):     flat_probs = probs.reshape(-1, probs.shape[-1])
+偏移 0x004f27 (   20263):     flat_y_true = y_true_int.reshape(-1)
+偏移 0x004f50 (   20304):     
+偏移 0x004f55 (   20309):     flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+偏移 0x004fa7 (   20391):     res = flat_loss.reshape(res_shape)
+偏移 0x004fce (   20430):     
+偏移 0x004fd3 (   20435):     if ignore_class is not None:
+偏移 0x004ff4 (   20468):         valid_mask = valid_mask.reshape(res_shape)
+偏移 0x005027 (   20519):         res = np.where(valid_mask, res, 0.0)
+偏移 0x005054 (   20564):     
+偏移 0x005059 (   20569):     return res
+偏移 0x005069 (   20585): def main():
+偏移 0x005075 (   20597):     test_input = input()
+偏移 0x00508e (   20622):     try:
+偏移 0x005097 (   20631):         if isinstance(test_input, str):
+偏移 0x0050bf (   20671):             test_input = json.loads(test_input)
+偏移 0x0050ef (   20719):         
+偏移 0x0050f8 (   20728):         y_true = test_input["y_true"]
+偏移 0x00511e (   20766):         y_pred = test_input["y_pred"]
+偏移 0x005144 (   20804):         from_logits = test_input.get("from_logits", False)
+偏移 0x00517f (   20863):         ignore_class = test_input.get("ignore_class", None)
+偏移 0x0051bb (   20923):         axis = test_input.get("axis", -1)
+偏移 0x0051e5 (   20965):         
+偏移 0x0051ee (   20974):         result = sparse_categorical_crossentropy(
+偏移 0x005220 (   21024):             y_true=y_true,
+偏移 0x00523b (   21051):             y_pred=y_pred,
+偏移 0x005256 (   21078):             from_logits=from_logits,
+偏移 0x00527b (   21115):             ignore_class=ignore_class,
+偏移 0x0052a2 (   21154):             axis=axis,
+偏移 0x0052b9 (   21177):         )
+偏移 0x0052c3 (   21187):         print(json.dumps(result.tolist()))
+偏移 0x0052ee (   21230):     except Exception as e:
+偏移 0x005309 (   21257):         print(f"Error: {str(e)}", file=sys.stderr)
+偏移 0x00533d (   21309): if __name__ == "__main__":
+偏移 0x005358 (   21336):     import sys
+偏移 0x005367 (   21351):     main()
+偏移 0x005384 (   21380): h#XV
+偏移 0x00538b (   21387): import json
+偏移 0x005397 (   21399): import numpy as np
+偏移 0x0053ab (   21419): def softmax(x, axis=-1):
+偏移 0x0053c4 (   21444):     x = x - np.max(x, axis=axis, keepdims=True)
+偏移 0x0053f4 (   21492):     exp_x = np.exp(x)
+偏移 0x00540a (   21514):     return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+偏移 0x005446 (   21574): def sparse_categorical_crossentropy(
+偏移 0x00546b (   21611):     y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+偏移 0x0054b0 (   21680):     y_true = np.array(y_true)
+偏移 0x0054ce (   21710):     y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x0054fe (   21758):     
+偏移 0x005503 (   21763):     # Handle case where y_true has same ndim as y_pred and last dim is 1
+偏移 0x00554c (   21836):     if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+偏移 0x005589 (   21897):         y_true = np.squeeze(y_true, axis=-1)
+偏移 0x0055b6 (   21942):     
+偏移 0x0055bb (   21947):     valid_mask = None
+偏移 0x0055d1 (   21969):     res_shape = y_pred.shape[:-1]
+偏移 0x0055f3 (   22003):     
+偏移 0x0055f8 (   22008):     if ignore_class is not None:
+偏移 0x005619 (   22041):         valid_mask = (y_true != ignore_class)
+偏移 0x005647 (   22087):         y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x005681 (   22145):         y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x0056d4 (   22228):     
+偏移 0x0056d9 (   22233):     if from_logits:
+偏移 0x0056ed (   22253):         probs = softmax(y_pred, axis=axis)
+偏移 0x005718 (   22296):     else:
+偏移 0x005722 (   22306):         probs = y_pred
+偏移 0x005739 (   22329):     
+偏移 0x00573e (   22334):     probs = np.clip(probs, 1e-7, 1.0)
+偏移 0x005764 (   22372):     
+偏移 0x005769 (   22377):     y_true_int = y_true.astype(np.int64)
+偏移 0x005792 (   22418):     
+偏移 0x005797 (   22423):     flat_probs = probs.reshape(-1, probs.shape[-1])
+偏移 0x0057cb (   22475):     flat_y_true = y_true_int.reshape(-1)
+偏移 0x0057f4 (   22516):     
+偏移 0x0057f9 (   22521):     flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+偏移 0x00584b (   22603):     res = flat_loss.reshape(res_shape)
+偏移 0x005872 (   22642):     
+偏移 0x005877 (   22647):     if ignore_class is not None:
+偏移 0x005898 (   22680):         valid_mask = valid_mask.reshape(res_shape)
+偏移 0x0058cb (   22731):         res = np.where(valid_mask, res, 0.0)
+偏移 0x0058f8 (   22776):     
+偏移 0x0058fd (   22781):     return res
+偏移 0x00590d (   22797): def main():
+偏移 0x005919 (   22809):     try:
+偏移 0x005922 (   22818):         input_data = input()
+偏移 0x00593f (   22847):         test_input = json.loads(input_data)
+偏移 0x00596b (   22891):         
+偏移 0x005974 (   22900):         y_true = test_input["y_true"]
+偏移 0x00599a (   22938):         y_pred = test_input["y_pred"]
+偏移 0x0059c0 (   22976):         from_logits = test_input.get("from_logits", False)
+偏移 0x0059fb (   23035):         ignore_class = test_input.get("ignore_class", None)
+偏移 0x005a37 (   23095):         axis = test_input.get("axis", -1)
+偏移 0x005a61 (   23137):         
+偏移 0x005a6a (   23146):         result = sparse_categorical_crossentropy(
+偏移 0x005a9c (   23196):             y_true=y_true,
+偏移 0x005ab7 (   23223):             y_pred=y_pred,
+偏移 0x005ad2 (   23250):             from_logits=from_logits,
+偏移 0x005af7 (   23287):             ignore_class=ignore_class,
+偏移 0x005b1e (   23326):             axis=axis,
+偏移 0x005b35 (   23349):         )
+偏移 0x005b3f (   23359):         print(result.tolist())
+偏移 0x005b5e (   23390):     except Exception as e:
+偏移 0x005b79 (   23417):         print(f"Error: {str(e)}", file=sys.stderr)
+偏移 0x005bad (   23469): if __name__ == "__main__":
+偏移 0x005bc8 (   23496):     import sys
+偏移 0x005bd7 (   23511):     main()
+偏移 0x005bfb (   23547): import json
+偏移 0x005c07 (   23559): import numpy as np
+偏移 0x005c1b (   23579): def sparse_categorical_crossentropy(y_true, y_pred, from_logits=False, ignore_class=None, axis=-1):
+偏移 0x005c7f (   23679):     # Convert inputs to numpy arrays
+偏移 0x005ca4 (   23716):     y_true = np.array(y_true)
+偏移 0x005cc2 (   23746):     y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x005cf2 (   23794):     
+偏移 0x005cf7 (   23799):     # Handle case where y_true has same ndim as y_pred and last dim is 1
+偏移 0x005d40 (   23872):     if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+偏移 0x005d7d (   23933):         y_true = np.squeeze(y_true, axis=-1)
+偏移 0x005daa (   23978):     
+偏移 0x005daf (   23983):     # Store original shape for reshaping later
+偏移 0x005dde (   24030):     original_shape = y_pred.shape[:-1]
+偏移 0x005e05 (   24069):     
+偏移 0x005e0a (   24074):     # Calculate valid mask if ignore_class is specified
+偏移 0x005e42 (   24130):     valid_mask = None
+偏移 0x005e58 (   24152):     if ignore_class is not None:
+偏移 0x005e79 (   24185):         valid_mask = (y_true != ignore_class)
+偏移 0x005ea7 (   24231):         y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x005ee1 (   24289):         y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x005f34 (   24372):     
+偏移 0x005f39 (   24377):     # Convert logits to probabilities if needed
+偏移 0x005f69 (   24425):     if from_logits:
+偏移 0x005f7d (   24445):         # Stable softmax implementation
+偏移 0x005fa5 (   24485):         y_pred = y_pred - np.max(y_pred, axis=axis, keepdims=True)
+偏移 0x005fe8 (   24552):         exp_y_pred = np.exp(y_pred)
+偏移 0x00600c (   24588):         y_pred = exp_y_pred / np.sum(exp_y_pred, axis=axis, keepdims=True)
+偏移 0x006057 (   24663):     
+偏移 0x00605c (   24668):     # Clip probabilities to avoid log(0)
+偏移 0x006085 (   24709):     y_pred = np.clip(y_pred, 1e-7, 1.0)
+偏移 0x0060ad (   24749):     
+偏移 0x0060b2 (   24754):     # Flatten arrays for easier indexing
+偏移 0x0060db (   24795):     flat_y_true = y_true.astype(np.int64).reshape(-1)
+偏移 0x006111 (   24849):     flat_y_pred = y_pred.reshape(-1, y_pred.shape[-1])
+偏移 0x006148 (   24904):     
+偏移 0x00614d (   24909):     # Calculate cross-entropy loss
+偏移 0x006170 (   24944):     rows = np.arange(flat_y_true.shape[0])
+偏移 0x00619b (   24987):     loss = -np.log(flat_y_pred[rows, flat_y_true])
+偏移 0x0061ce (   25038):     
+偏移 0x0061d3 (   25043):     # Reshape to original dimensions
+偏移 0x0061f8 (   25080):     loss = loss.reshape(original_shape)
+偏移 0x006220 (   25120):     
+偏移 0x006225 (   25125):     # Set loss to 0 for ignored classes if ignore_class was specified
+偏移 0x00626b (   25195):     if ignore_class is not None:
+偏移 0x00628c (   25228):         loss = np.where(valid_mask, loss, 0.0)
+偏移 0x0062bb (   25275):     
+偏移 0x0062c0 (   25280):     return loss
+偏移 0x0062d1 (   25297): def main():
+偏移 0x0062dd (   25309):     # Read input from stdin
+偏移 0x0062f9 (   25337):     input_str = input().strip()
+偏移 0x006319 (   25369):     
+偏移 0x00631e (   25374):     # Parse JSON input
+偏移 0x006335 (   25397):     try:
+偏移 0x00633e (   25406):         params = json.loads(input_str)
+偏移 0x006365 (   25445):     except json.JSONDecodeError:
+偏移 0x006386 (   25478):         print("Invalid JSON input")
+偏移 0x0063aa (   25514):         return
+偏移 0x0063b9 (   25529):     
+偏移 0x0063be (   25534):     # Extract parameters
+偏移 0x0063d7 (   25559):     y_true = params['y_true']
+偏移 0x0063f5 (   25589):     y_pred = params['y_pred']
+偏移 0x006413 (   25619):     from_logits = params.get('from_logits', False)
+偏移 0x006446 (   25670):     ignore_class = params.get('ignore_class', None)
+偏移 0x00647a (   25722):     axis = params.get('axis', -1)
+偏移 0x00649c (   25756):     
+偏移 0x0064a1 (   25761):     # Compute loss
+偏移 0x0064b4 (   25780):     loss = sparse_categorical_crossentropy(
+偏移 0x0064e0 (   25824):         y_true=y_true,
+偏移 0x0064f7 (   25847):         y_pred=y_pred,
+偏移 0x00650e (   25870):         from_logits=from_logits,
+偏移 0x00652f (   25903):         ignore_class=ignore_class,
+偏移 0x006552 (   25938):         axis=axis
+偏移 0x006564 (   25956):     )
+偏移 0x00656a (   25962):     
+偏移 0x00656f (   25967):     # Convert to list and print
+偏移 0x00658f (   25999):     print(loss.tolist())
+偏移 0x0065a9 (   26025): if __name__ == "__main__":
+偏移 0x0065c4 (   26052):     main()
+偏移 0x0065e1 (   26081): h#Xe
+偏移 0x0065e8 (   26088): import json
+偏移 0x0065f4 (   26100): import numpy as np
+偏移 0x006609 (   26121): def softmax(x, axis=-1):
+偏移 0x006622 (   26146):     x = x - np.max(x, axis=axis, keepdims=True)
+偏移 0x006652 (   26194):     exp_x = np.exp(x)
+偏移 0x006668 (   26216):     return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+偏移 0x0066a5 (   26277): def sparse_categorical_crossentropy(
+偏移 0x0066ca (   26314):     y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+偏移 0x00670f (   26383):     y_true = np.array(y_true)
+偏移 0x00672d (   26413):     y_pred = np.array(y_pred, dtype=np.float64)
+偏移 0x00675d (   26461):     
+偏移 0x006762 (   26466):     # Handle case where y_true has same ndim as y_pred and last dim is 1
+偏移 0x0067ab (   26539):     if y_true.ndim == y_pred.ndim and y_true.shape[-1] == 1:
+偏移 0x0067e8 (   26600):         y_true = np.squeeze(y_true, axis=-1)
+偏移 0x006815 (   26645):     
+偏移 0x00681a (   26650):     valid_mask = None
+偏移 0x006830 (   26672):     res_shape = y_pred.shape[:-1]
+偏移 0x006852 (   26706):     
+偏移 0x006857 (   26711):     if ignore_class is not None:
+偏移 0x006878 (   26744):         valid_mask = (y_true != ignore_class)
+偏移 0x0068a6 (   26790):         y_true = y_true * valid_mask.astype(y_true.dtype)
+偏移 0x0068e0 (   26848):         y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+偏移 0x006933 (   26931):     
+偏移 0x006938 (   26936):     if from_logits:
+偏移 0x00694c (   26956):         probs = softmax(y_pred, axis=axis)
+偏移 0x006977 (   26999):     else:
+偏移 0x006981 (   27009):         probs = y_pred
+偏移 0x006998 (   27032):     
+偏移 0x00699d (   27037):     probs = np.clip(probs, 1e-7, 1.0)
+偏移 0x0069c3 (   27075):     
+偏移 0x0069c8 (   27080):     y_true_int = y_true.astype(np.int64)
+偏移 0x0069f1 (   27121):     
+偏移 0x0069f6 (   27126):     flat_probs = probs.reshape(-1, probs.shape[-1])
+偏移 0x006a2a (   27178):     flat_y_true = y_true_int.reshape(-1)
+偏移 0x006a53 (   27219):     
+偏移 0x006a58 (   27224):     flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+偏移 0x006aaa (   27306):     res = flat_loss.reshape(res_shape)
+偏移 0x006ad1 (   27345):     
+偏移 0x006ad6 (   27350):     if ignore_class is not None:
+偏移 0x006af7 (   27383):         valid_mask = valid_mask.reshape(res_shape)
+偏移 0x006b2a (   27434):         res = np.where(valid_mask, res, 0.0)
+偏移 0x006b57 (   27479):     
+偏移 0x006b5c (   27484):     return res
+偏移 0x006b6d (   27501): def main():
+偏移 0x006b79 (   27513):     test_input = input()
+偏移 0x006b92 (   27538):     try:
+偏移 0x006b9b (   27547):         if isinstance(test_input, str):
+偏移 0x006bc3 (   27587):             test_input = json.loads(test_input)
+偏移 0x006bf3 (   27635):         
+偏移 0x006bfc (   27644):         y_true = test_input["y_true"]
+偏移 0x006c22 (   27682):         y_pred = test_input["y_pred"]
+偏移 0x006c48 (   27720):         from_logits = test_input.get("from_logits", False)
+偏移 0x006c83 (   27779):         ignore_class = test_input.get("ignore_class", None)
+偏移 0x006cbf (   27839):         axis = test_input.get("axis", -1)
+偏移 0x006ce9 (   27881):         
+偏移 0x006cf2 (   27890):         result = sparse_categorical_crossentropy(
+偏移 0x006d24 (   27940):             y_true=y_true,
+偏移 0x006d3f (   27967):             y_pred=y_pred,
+偏移 0x006d5a (   27994):             from_logits=from_logits,
+偏移 0x006d7f (   28031):             ignore_class=ignore_class,
+偏移 0x006da6 (   28070):             axis=axis,
+偏移 0x006dbd (   28093):         )
+偏移 0x006dc7 (   28103):         print(result)
+偏移 0x006ddd (   28125):     except Exception as e:
+偏移 0x006df8 (   28152):         print(f"Error processing input: {e}")
+偏移 0x006e28 (   28200): if __name__ == "__main__":
+偏移 0x006e43 (   28227):     main()
+偏移 0x006e52 (   28242): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 129 个字符串
+  长度   5: 10 个字符串
+  长度   6: 3 个字符串
+  长度   7: 7 个字符串
+  长度   8: 22 个字符串
+  长度   9: 14 个字符串
+  长度  10: 12 个字符串
+  长度  11: 22 个字符串
+  长度  12: 1 个字符串
+  长度  13: 5 个字符串
+  长度  14: 14 个字符串
+  长度  15: 3 个字符串
+  长度  16: 2 个字符串
+  长度  17: 7 个字符串
+  长度  18: 27 个字符串
+  长度  19: 14 个字符串
+  长度  21: 19 个字符串
+  长度  22: 31 个字符串
+  长度  23: 3 个字符串
+  长度  24: 19 个字符串
+  长度  25: 4 个字符串
+  长度  26: 28 个字符串
+  长度  27: 5 个字符串
+  长度  28: 3 个字符串
+  长度  29: 16 个字符串
+  长度  30: 4 个字符串
+  长度  31: 7 个字符串
+  长度  32: 36 个字符串
+  长度  33: 25 个字符串
+  长度  34: 11 个字符串
+  长度  35: 8 个字符串
+  长度  36: 18 个字符串
+  长度  37: 22 个字符串
+  长度  38: 16 个字符串
+  长度  39: 9 个字符串
+  长度  40: 23 个字符串
+  长度  41: 4 个字符串
+  长度  42: 12 个字符串
+  长度  43: 6 个字符串
+  长度  44: 20 个字符串
+  长度  45: 18 个字符串
+  长度  46: 7 个字符串
+  长度  47: 24 个字符串
+  长度  48: 3 个字符串
+  长度  49: 4 个字符串
+  长度  50: 14 个字符串
+  长度  51: 12 个字符串
+  长度  53: 2 个字符串
+  长度  54: 9 个字符串
+  长度  55: 10 个字符串
+  长度  56: 1 个字符串
+  长度  57: 11 个字符串
+  长度  58: 11 个字符串
+  长度  59: 3 个字符串
+  长度  60: 10 个字符串
+  长度  61: 1 个字符串
+  长度  62: 1 个字符串
+  长度  64: 2 个字符串
+  长度  65: 8 个字符串
+  长度  66: 2 个字符串
+  长度  67: 2 个字符串
+  长度  69: 2 个字符串
+  长度  70: 1 个字符串
+  长度  72: 8 个字符串
+  长度  73: 1 个字符串
+  长度  74: 2 个字符串
+  长度  75: 1 个字符串
+  长度  76: 1 个字符串
+  长度  81: 8 个字符串
+  长度  82: 12 个字符串
+  长度  85: 1 个字符串
+  长度  86: 1 个字符串
+  长度  87: 1 个字符串
+  长度  88: 1 个字符串
+  长度  99: 3 个字符串
+  长度 100: 2 个字符串
+  长度 112: 1 个字符串
+  长度 118: 1 个字符串
+  长度 119: 1 个字符串
+  长度 122: 1 个字符串
+  长度 123: 1 个字符串
+  长度 141: 1 个字符串
+  长度 154: 1 个字符串
+  长度 332: 1 个字符串
+
+最长字符串 (长度 332):
+  偏移: 0x00017d
+  内容: In the backend implementation, if the target and output have the same number of dimensions and `target.shape[-1] == 1`, the last dimension of the target is automatically removed; however, in the loss ...
+
+包含关键词的字符串:
+
+  关键词 'main' (30 个):
+    Call the sparse categorical crossentropy main computation logic.
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+    ... 还有 20 个
+
+  关键词 'func' (4 个):
+    difftrust.core.function
+    Function
+    def correct_function(test_input):
+        print(correct_function(test_input))
+
+  关键词 'error' (9 个):
+        except json.JSONDecodeError:
+            except json.JSONDecodeError:
+                raise ValueError("Invalid JSON input")
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+            print(f"Error: {str(e)}", file=sys.stderr)
+            print(f"Error: {str(e)}", file=sys.stderr)
+        except json.JSONDecodeError:
+            print(f"Error processing input: {e}")
+
+  关键词 'string' (2 个):
+        # Parse input (can be either JSON string or dict)
+        # Parse input (either JSON string or dict)
+
+  关键词 'data' (6 个):
+        input_data = input().strip()
+        if isinstance(input_data, str):
+                test_input = json.loads(input_data)
+            test_input = input_data
+            input_data = input()
+            test_input = json.loads(input_data)
+
+  关键词 'code' (7 个):
+    Test code example
+    code
+        except json.JSONDecodeError:
+            except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+
+  关键词 'file' (2 个):
+            print(f"Error: {str(e)}", file=sys.stderr)
+            print(f"Error: {str(e)}", file=sys.stderr)
+
+  关键词 'task' (2 个):
+    task_id
+    Task_016

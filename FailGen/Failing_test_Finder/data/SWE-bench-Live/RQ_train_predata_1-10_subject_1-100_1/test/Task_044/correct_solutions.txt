@@ -1,0 +1,144 @@
+def correct_function(test_input):
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+
+    def validate_template(filename, template):
+        return []
+
+    def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+
+        for filename in filenames:
+            template, matches = decode(filename)
+
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+
+                # 这里必须保留原逻辑语义：
+                # yield from iter(matches)
+                # continue
+                yield from iter(matches)
+                continue
+
+            yield from validate_template(filename, template)
+
+    predefined_tests = {
+        "case1": {
+            "name": "Test decode errors with multiple files",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Test decode errors with E0000 being ignored",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Test decode return E0000 errors",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 via ignore_checks prefix",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue after decode error",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+
+    key = test_input.strip()
+    if key not in predefined_tests:
+        return {
+            "error": "unknown test input",
+            "available_inputs": list(predefined_tests.keys()),
+        }
+
+    case = predefined_tests[key]
+    errs = list(
+        _validate_filenames(
+            filenames=case["filenames"],
+            ignore_bad_template=case["ignore_bad_template"],
+            ignore_checks=case["ignore_checks"],
+        )
+    )
+
+    return {
+        "name": case["name"],
+        "input": key,
+        "expected_count": case["expected_count"],
+        "actual_count": len(errs),
+        "passed": len(errs) == case["expected_count"],
+        "errors": [repr(e) for e in errs],
+    }
+
+
+if __name__ == "__main__":
+    test_input = input()# 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))

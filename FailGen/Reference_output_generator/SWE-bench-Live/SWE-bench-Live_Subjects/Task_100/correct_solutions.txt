@@ -1,0 +1,185 @@
+from enum import Enum
+
+
+class ConanException(Exception):
+    pass
+
+
+class PackageType(Enum):
+    SHARED = "shared"
+    STATIC = "static"
+    UNKNOWN = "unknown"
+
+
+class Component:
+    def __init__(self, name, comp_type=PackageType.UNKNOWN):
+        self.name = name
+        self.type = comp_type
+
+
+class CppInfoMock:
+    def __init__(self, requires=None, pkg_type=PackageType.UNKNOWN, components=None):
+        self._requires = requires or []
+        self.type = pkg_type
+        self.components = components or {}
+
+    def parsed_requires(self):
+        result = []
+        for item in self._requires:
+            if "::" in item:
+                pkg, comp = item.split("::", 1)
+                result.append((pkg, comp))
+            else:
+                result.append((None, item))
+        return result
+
+
+class Ref:
+    def __init__(self, name):
+        self.name = name
+
+
+class Dep:
+    def __init__(self, name, version="0.1", package_type=PackageType.UNKNOWN, components=None):
+        self.ref = Ref(name)
+        self.version = version
+        self.package_type = package_type
+        self.cpp_info = CppInfoMock(components=components or {})
+
+    def __str__(self):
+        return f"{self.ref.name}/{self.version}"
+
+
+class ConanfileMock:
+    def __init__(self, name, version="0.1"):
+        self.ref = Ref(name)
+        self.version = version
+
+    def __str__(self):
+        return f"{self.ref.name}/{self.version}"
+
+
+class CMakeDepsMock:
+    def __init__(self, transitive_requires, target_name_map=None):
+        self._transitive_requires = transitive_requires
+        self._target_name_map = target_name_map or {}
+
+    def get_transitive_requires(self, _conanfile):
+        return self._transitive_requires
+
+    def get_property(self, prop, obj, comp=None):
+        if prop != "cmake_target_name":
+            return None
+        key = (getattr(obj, "ref", None).name if hasattr(obj, "ref") else str(obj), comp)
+        return self._target_name_map.get(key)
+
+
+def correct_function(test_input):
+    """
+    test_input 支持以下场景:
+    1. error
+    2. same_package
+    3. other_package_ok
+    4. root_target_fallback
+    5. global_requires
+    """
+
+    def _requires(conanfile, cmakedeps, info, components):
+        result = {}
+        requires = info.parsed_requires()
+        pkg_name = conanfile.ref.name
+        pkg_type = info.type
+        assert isinstance(pkg_type, PackageType), f"Pkg type {pkg_type} {type(pkg_type)}"
+        transitive_reqs = cmakedeps.get_transitive_requires(conanfile)
+
+        if not requires and not components:
+            for d in transitive_reqs.values():
+                dep_target = cmakedeps.get_property("cmake_target_name", d)
+                dep_target = dep_target or f"{d.ref.name}::{d.ref.name}"
+                link = not (pkg_type is PackageType.SHARED and d.package_type is PackageType.SHARED)
+                result[dep_target] = link
+            return result
+
+        for required_pkg, required_comp in requires:
+            if required_pkg is None:
+                dep_comp = components.get(required_comp)
+                assert dep_comp, f"Component {required_comp} not found in {conanfile}"
+                dep_target = cmakedeps.get_property("cmake_target_name", conanfile, required_comp)
+                dep_target = dep_target or f"{pkg_name}::{required_comp}"
+                link = not (pkg_type is PackageType.SHARED and dep_comp.type is PackageType.SHARED)
+                result[dep_target] = link
+            else:
+                try:
+                    dep = transitive_reqs[required_pkg]
+                except KeyError:
+                    pass
+                else:
+                    dep_comp = dep.cpp_info.components.get(required_comp)
+                    if dep_comp is None:
+                        if required_pkg != required_comp:
+                            msg = (f"{conanfile} recipe cpp_info did .requires to "
+                                   f"'{required_pkg}::{required_comp}' but component "
+                                   f"'{required_comp}' not found in {required_pkg}")
+                            raise ConanException(msg)
+                        comp = None
+                        default_target = f"{dep.ref.name}::{dep.ref.name}"
+                        link = pkg_type is not PackageType.SHARED
+                    else:
+                        comp = required_comp
+                        default_target = f"{required_pkg}::{required_comp}"
+                        link = not (pkg_type is PackageType.SHARED and
+                                    dep_comp.type is PackageType.SHARED)
+
+                    dep_target = cmakedeps.get_property("cmake_target_name", dep, comp)
+                    dep_target = dep_target or default_target
+                    result[dep_target] = link
+        return result
+
+    if test_input == "error":
+        conanfile = ConanfileMock("pkg", "0.1")
+        dep = Dep("dep", "0.1", components={})
+        cmakedeps = CMakeDepsMock({"dep": dep})
+        info = CppInfoMock(requires=["dep::lib"], pkg_type=PackageType.UNKNOWN)
+        try:
+            return _requires(conanfile, cmakedeps, info, {})
+        except Exception as e:
+            return f"ERROR: {e}"
+
+    if test_input == "same_package":
+        conanfile = ConanfileMock("pkg", "0.1")
+        cmakedeps = CMakeDepsMock({})
+        components = {
+            "lib": Component("lib", PackageType.SHARED),
+            "lib_extended": Component("lib_extended", PackageType.SHARED)
+        }
+        info = CppInfoMock(requires=["lib"], pkg_type=PackageType.SHARED)
+        return _requires(conanfile, cmakedeps, info, components)
+
+    if test_input == "other_package_ok":
+        conanfile = ConanfileMock("pkg", "0.1")
+        dep = Dep("dep", "0.1", components={"lib": Component("lib", PackageType.SHARED)})
+        cmakedeps = CMakeDepsMock({"dep": dep})
+        info = CppInfoMock(requires=["dep::lib"], pkg_type=PackageType.UNKNOWN)
+        return _requires(conanfile, cmakedeps, info, {})
+
+    if test_input == "root_target_fallback":
+        conanfile = ConanfileMock("pkg", "0.1")
+        dep = Dep("dependent", "0.1", components={})
+        cmakedeps = CMakeDepsMock({"dependent": dep})
+        info = CppInfoMock(requires=["dependent::dependent"], pkg_type=PackageType.SHARED)
+        return _requires(conanfile, cmakedeps, info, {})
+
+    if test_input == "global_requires":
+        conanfile = ConanfileMock("pkg", "0.1")
+        dep1 = Dep("a", "0.1", package_type=PackageType.SHARED)
+        dep2 = Dep("b", "0.1", package_type=PackageType.STATIC)
+        cmakedeps = CMakeDepsMock({"a": dep1, "b": dep2})
+        info = CppInfoMock(requires=[], pkg_type=PackageType.SHARED)
+        return _requires(conanfile, cmakedeps, info, {})
+
+    return "Unknown test input"
+
+
+if __name__ == "__main__":
+    test_input = input()  # 可输入: error / same_package / other_package_ok / root_target_fallback / global_requires
+    print(correct_function(test_input))

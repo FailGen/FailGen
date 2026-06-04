@@ -1,0 +1,110 @@
+Requirements Document:
+
+Objective: Fix the deletion logic in Exif __delitem__.
+
+Background:
+In Image.Exif:
+
+_info points to an ImageFileDirectory_v2 instance.
+
+_data is dictionary data transferred after access.
+
+The old logic had a problem:
+When a tag is still in _info and has not yet been transferred to _data, performing a deletion would:
+
+It would first successfully delete from _info,
+
+and then continue trying to delete the same tag from _data,
+
+causing a KeyError to be thrown.
+
+In reality, the deletion had already succeeded at this point, and deleting from _data should not continue.
+
+Fix Requirements:
+
+When deleting a tag, it can only be deleted in either `_info` or `_data`:
+
+If the tag is in `_info`, only delete `_info[tag]`.
+
+Otherwise, delete `_data[tag]`.
+
+If the tag is in `_ifds`, also delete `_ifds[tag]`.
+
+Correct Logic:
+
+def __delitem__(self, tag: int) -> None:
+
+if self._info is not None and tag in self._info:
+
+del self._info[tag]
+
+else:
+
+del self._data[tag]
+
+if tag in self._ifds:
+
+del self._ifds[tag]
+
+Test Points:
+
+Test 1: Delete an IFD tag
+
+First, ensure the tag exists in `_info`.
+
+Deletion should not result in an error.
+
+The tag should not exist after deletion.
+
+Test 2: Delete a regular tag in `_data`
+
+The tag exists in `_data`.
+
+It should not exist after deletion.
+
+Test 3: Delete a tag that exists in both `_data` and `_ifds`.
+
+Delete After `_data[tag]`, `_ifds[tag]` should also be deleted synchronously.
+
+Test Input Instructions (Ready to Run Directly)
+The input is a single line of JSON, formatted as follows:
+
+{
+"info": {"34665": "ifd_pointer"},
+
+"data": {"274": "orientation", "40960": "flashpix"},
+
+"ifds": {"40960": {"sub": "ifd"}},
+
+"delete_tag": 34665
+
+} Corresponding Test Examples
+
+Example 1: Delete IFD from `_info` tag
+
+{"info":{"34665":"ifd_pointer"},"data":{"274":"orientation","40960":"flashpix"},"ifds":{"40960":{"sub":"ifd"}},"delete_tag":34665}
+Expected:
+
+Deletion successful
+34665 is no longer in info
+data remains unchanged
+ifds remains unchanged
+
+Example 2: Delete a regular tag from _data
+
+{"info":{},"data":{"274":"orientation","11":"gThumb 3.0.1"},"ifds":{},"delete_tag":274}
+Expected:
+
+Deletion successful
+274 is no longer in data
+
+Example 3: Delete a tag from _data that also exists in _ifds tag
+
+{"info":{},"data":{"40960":"flashpix","40963":450},"ifds":{"40960":{"sub":"ifd"}},"delete_tag":40960}
+Expected:
+
+Deletion successful
+
+40960 is not in data
+
+40960 is not in ifds

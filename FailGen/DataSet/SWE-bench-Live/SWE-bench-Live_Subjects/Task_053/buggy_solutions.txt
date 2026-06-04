@@ -1,0 +1,82 @@
+def correct_function(test_input):
+    class Settings:
+        def copy_conaninfo_settings(self):
+            return Settings()
+
+        def __repr__(self):
+            return "Settings()"
+
+    class SettingsItem:
+        def __init__(self, definition, name=None):
+            self._definition = definition
+            self._name = name
+            self._value = None
+
+        def copy_conaninfo_settings(self):
+            """
+            deepcopy, recursive
+            This function adds "ANY" to lists, to allow the ``package_id()`` method to modify some of
+            values, but not all, just the "final" values without subsettings.
+            We cannot let users manipulate to random strings
+            things that contain subsettings like ``compiler``, because that would leave the thing
+            in a undefined state, with some now inconsistent subsettings, that cannot be accessed
+            anymore. So with this change the options are:
+            - If you need more "binary-compatible" descriptions of a compiler, lets say like
+            "gcc_or_clang", then you need to add that string to settings.yml. And add the subsettings
+            that you want for it.
+            - Settings that are "final" (lists), like build_type, or arch or compiler.version they
+            can get any value without issues.
+            """
+            result = SettingsItem({}, name=self._name)
+            result._value = self._value
+            if not isinstance(self._definition, dict):
+                result._definition = self._definition[:] + ["ANY"]
+            else:
+                result._definition = {
+                    k: v.copy_conaninfo_settings()
+                    for k, v in self._definition.items()
+                }
+            return result
+
+        def to_dict(self):
+            if isinstance(self._definition, dict):
+                out = {}
+                for k, v in self._definition.items():
+                    if isinstance(v, SettingsItem):
+                        out[k] = v.to_dict()
+                    else:
+                        out[k] = repr(v)
+                return out
+            return self._definition
+
+    def build_sample_tree(mode):
+        if mode == "leaf":
+            return SettingsItem(["Debug", "Release"], name="build_type")
+        elif mode == "nested":
+            compiler_version = SettingsItem(["11", "12"], name="version")
+            compiler = SettingsItem({"version": compiler_version}, name="compiler")
+            return compiler
+        else:
+            compiler_version = SettingsItem(["11", "12"], name="version")
+            compiler = SettingsItem({"version": compiler_version}, name="compiler")
+            os_setting = SettingsItem(["Windows", "Linux"], name="os")
+            arch_setting = SettingsItem(["x86", "x86_64"], name="arch")
+            build_type = SettingsItem(["Debug", "Release"], name="build_type")
+            root = SettingsItem({
+                "os": os_setting,
+                "arch": arch_setting,
+                "build_type": build_type,
+                "compiler": compiler
+            }, name="root")
+            return root
+
+    root = build_sample_tree(test_input.strip())
+    copied = root.copy_conaninfo_settings()
+    if isinstance(copied._definition, dict):
+        return str(copied.to_dict())
+    return str(copied._definition)
+
+
+if __name__ == "__main__":
+    test_input = input()  # 可输入: all / leaf / nested
+    print(correct_function(test_input))

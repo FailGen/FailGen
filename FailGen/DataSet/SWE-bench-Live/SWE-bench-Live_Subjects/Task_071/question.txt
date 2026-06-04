@@ -1,0 +1,110 @@
+Requirements Document:
+
+Requirement Background
+The TTX command-line parsing needs to support GNU-style parameter parsing, meaning it allows option parameters and positional parameters (input files) to appear alternately, without requiring all options to be placed before the input file.
+
+Objective: Adjust the original parameter parsing method to support the following formats:
+
+Traditional method: `ttx -t cmap input.ttf -o output.ttx`
+
+GNU-style interleaved method: `ttx -t cmap input.ttf -o output.ttx`
+
+More generally, input files and options can be mixed, as long as the syntax is valid.
+
+Key fixes:
+
+Input files should still be correctly recognized even when they appear in the middle of some options.
+
+Options like `-o` should also take effect correctly even if they are located after the input file.
+
+Required processing logic:
+
+The following logic cannot be omitted:
+
+After parsing the parameters, you get:
+
+rawOptions
+files
+Construct the configuration using `Options(rawOptions, len(files))`
+
+If not files, throw:
+
+getopt.GetoptError("Must specify at least one input file")
+
+For each input file:
+
+If it is not "-" and the file does not exist, throw:
+
+getopt.GetoptError('File not found: "%s"' % input)
+
+Based on `guessFileType(input)` Determine File Type
+
+Type branching logic must be preserved:
+
+OTF/TTF/TTC/WOFF/WOFF2:
+Default extension .ttx
+
+If options.listTables, then action = ttList
+
+Otherwise, action = ttDump
+
+TTX: Output extension is "." + options.flavor or .ttf
+
+action = ttCompile
+
+OTX: Output extension is "." + options.flavor or .otf
+
+action = ttCompile
+
+Other types throw errors:
+
+getopt.GetoptError('Unknown file type: "%s"' % input)
+
+If options.outputFile is specified, use it directly as output
+
+Otherwise:
+
+If the input is "-", throw:
+
+getopt.GetoptError("Must provide -o when reading from stdin")
+
+Otherwise, call makeOutputFileName(...)
+
+If action != ttList, touch the output file to avoid race conditions
+
+Returns:
+
+jobs, options
+
+Fix Points
+
+Core fix is:
+
+Use `getopt.gnu_getopt(...)` is used instead of the regular `getopt.getopt(...)`. This allows for GNU-style intermixed parsing of options and positional arguments.
+
+Test Code Summary
+
+Key test scenarios are as follows:
+
+Test Name:
+test_main_gnu_style_opts_and_args_intermixed
+
+Test Logic:
+
+Input File: Tests/ttx/data/TestTTF.ttf
+Output File: TestTTF.ttx in a temporary path
+Parameters:
+
+["-t", "cmap", inpath, "-o", str(outpath)]
+Execution:
+
+ttx.main(args)
+Assertion:
+
+outpath.check(file=True)
+
+Test Intent:
+
+To verify that the input file is correctly processed even when it is located between `-t cmap` and `-o output`.
+
+To verify that GNU-style intermixed parsing is working.

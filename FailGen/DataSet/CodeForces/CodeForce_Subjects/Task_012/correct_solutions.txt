@@ -1,0 +1,151 @@
+from typing import List, Tuple
+from collections import deque
+
+def Rises_Again(test_cases: List[Tuple[int, int, List[Tuple[int, int]]]]) -> List[int]:
+    """
+    解决"23 Rises Again"问题：找到每个测试用例中满足每个顶点度数不超过2的最大子图的边数。
+    
+    参数:
+        test_cases: 测试用例列表，每个测试用例是一个元组(n, m, edges)，
+                    其中n是顶点数，m是边数，edges是边的列表，每条边是(u, v)元组（1-based索引）
+    
+    返回:
+        每个测试用例的答案列表
+    """
+    answers = []
+    
+    # Edmonds' Blossom Algorithm for maximum cardinality matching in general graphs
+    def max_matching(adj: List[List[int]]) -> int:
+        n = len(adj)
+        match = [-1] * n
+        base = list(range(n))
+        p = [-1] * n
+        used = [False] * n
+        blossom = [False] * n
+        q = deque()
+        
+        used_path = [0] * n
+        used_path_mark = 0
+        
+        def lca(a: int, b: int) -> int:
+            nonlocal used_path_mark
+            used_path_mark += 1
+            mark = used_path_mark
+            while True:
+                a = base[a]
+                used_path[a] = mark
+                if match[a] == -1:
+                    break
+                a = p[match[a]]
+            while True:
+                b = base[b]
+                if used_path[b] == mark:
+                    return b
+                if match[b] == -1:
+                    break
+                b = p[match[b]]
+            return -1  # Shouldn't happen
+        
+        def mark_path(v: int, b: int, x: int) -> None:
+            while base[v] != b:
+                blossom[base[v]] = True
+                blossom[base[match[v]]] = True
+                p[v] = x
+                x = match[v]
+                v = p[match[v]]
+        
+        def blossom_contract(v: int, u: int, root: int) -> None:
+            l = lca(v, u)
+            for i in range(n):
+                blossom[i] = False
+            mark_path(v, l, u)
+            mark_path(u, l, v)
+            for i in range(n):
+                if blossom[base[i]]:
+                    base[i] = l
+                    if not used[i]:
+                        used[i] = True
+                        q.append(i)
+        
+        def bfs(root: int) -> bool:
+            for i in range(n):
+                used[i] = False
+                p[i] = -1
+                base[i] = i
+            q.clear()
+            q.append(root)
+            used[root] = True
+            while q:
+                v = q.popleft()
+                for u in adj[v]:
+                    if base[v] == base[u] or match[v] == u:
+                        continue
+                    if u == root or (match[u] != -1 and p[match[u]] != -1):
+                        blossom_contract(v, u, root)
+                    elif p[u] == -1:
+                        p[u] = v
+                        if match[u] == -1:
+                            # Augmenting path found
+                            cur = u
+                            prev = v
+                            while cur != -1:
+                                nxt = match[prev]
+                                match[prev] = cur
+                                match[cur] = prev
+                                cur = nxt
+                                if cur == -1:
+                                    break
+                                prev = p[cur]
+                            return True
+                        else:
+                            used[match[u]] = True
+                            q.append(match[u])
+            return False
+        
+        for v in range(n):
+            if match[v] == -1:
+                bfs(v)
+        
+        return sum(1 for x in match if x != -1) // 2
+    
+    for n, m, edges in test_cases:
+        # Build auxiliary graph H
+        # For each vertex v in original graph (0-indexed), create two clone nodes: 2*v and 2*v+1
+        # For each original edge e=(u,v), create two nodes a_e (u-side) and b_e (v-side)
+        # with edges: a_e -- b_e, a_e -- clone(u,0), a_e -- clone(u,1),
+        #             b_e -- clone(v,0), b_e -- clone(v,1)
+        N = 2 * n + 2 * m
+        adj = [[] for _ in range(N)]
+        
+        def add_edge(x: int, y: int) -> None:
+            adj[x].append(y)
+            adj[y].append(x)
+        
+        # Clone indices (0-indexed vertices)
+        def clone_idx(v: int, k: int) -> int:  # k in {0,1}
+            return 2 * v + k
+        
+        # Edge node indices
+        def edge_nodes(i: int) -> Tuple[int, int]:  # returns (a_i, b_i)
+            a = 2 * n + 2 * i
+            b = a + 1
+            return a, b
+        
+        # Convert edges to 0-indexed and build auxiliary graph
+        for i, (u, v) in enumerate(edges):
+            u0 = u - 1
+            v0 = v - 1
+            a, b = edge_nodes(i)
+            # Internal pair
+            add_edge(a, b)
+            # Connect to clones
+            add_edge(a, clone_idx(u0, 0))
+            add_edge(a, clone_idx(u0, 1))
+            add_edge(b, clone_idx(v0, 0))
+            add_edge(b, clone_idx(v0, 1))
+        
+        M = max_matching(adj)
+        ans = M - m
+        answers.append(ans)
+    
+    return answers

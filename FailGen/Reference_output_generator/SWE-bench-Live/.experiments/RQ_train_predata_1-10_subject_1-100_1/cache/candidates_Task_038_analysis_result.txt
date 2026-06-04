@@ -1,0 +1,3730 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_038
+文件大小: 70612 字节
+提取的字符串数量: 1775
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+reflex/vars.py
+signature
+None
+description
+Requirements Document:
+Background The user requests that the original logic for inferring the type based on index position for Tuple[...] be changed to adapt to the semantics of the following line:
+index = i if not isinstance(i, Var) else 0
+tuple_types = var._var_type["args"]
+type_ = tuple_types[index % len(tuple_types)]
+New Requirement Meaning
+This means: For iterable types, when indexing, the type at the corresponding position in the tuple is no longer inferred based on the specific index position, but instead, the first type parameter is uniformly taken as the type of the index result.
+In other words:
+List[int] returns int after indexing.
+Tuple[int, str] returns the first type parameter int regardless of whether the index is 2, 3, or -1.
+str returns str after indexing.
+Dict[str, int] returns the value type int after indexing.
+Impact Explanation: The following statement in the original test will no longer hold true:
+assert var[3]._var_type == type_[1]
+Because now any index result of Tuple[int, str] is treated as the first type parameter int.
+Updated Test Expectations
+Test 1: Lists and Tuples
+List[int] + index=2 -> int
+List[int] + index=3 -> int
+Tuple[int, str] + index=2 -> int
+Tuple[int, str] + index=3 -> int
+Test 2: Strings
+str + index=0 -> str
+str + index=1 -> str
+str + index=-1 -> str
+The expressions are:
+{str.at(0)}
+{str.at(1)}
+{str.at(-1)}
+Test 3: Slicing
+str + slice(1,4) -> {str.slice(1, 4)}
+Test 4: Dictionary
+Dict[str, int] + "age" -> int
+canonical_solution
+from typing import Any
+import ast
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if isinstance(i, Var):
+        pass
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind == "list":
+            type_ = var._var_type["args"][0]
+        elif kind == "tuple":
+            # 对应原代码逻辑：
+            # index = i if not isinstance(i, Var) else 0
+            # type_ = types.get_args(self._var_type)
+            # type_ = type_[index % len(type_)]
+            index = i if not isinstance(i, Var) else 0
+            tuple_types = var._var_type["args"]
+            type_ = tuple_types[index % len(tuple_types)]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    """
+    输入示例：
+    {"var_name":"list","var_type":"List[int]","index":2}
+    {"var_name":"tuple","var_type":"Tuple[int, str]","index":2}
+    {"var_name":"tuple","var_type":"Tuple[int, str]","index":3}
+    {"var_name":"tuple","var_type":"Tuple[int, str]","index":{"kind":"var","name":"idx","type":"int"}}
+    {"var_name":"str","var_type":"str","index":0}
+    {"var_name":"str","var_type":"str","index":-1}
+    {"var_name":"str","var_type":"str","index":"slice(1,4)"}
+    {"var_name":"dict","var_type":"Dict[str, int]","index":"age"}
+    """
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()# 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+    # 手工调试输入示例：
+    # {"var_name":"list","var_type":"List[int]","index":2}
+    # {"var_name":"tuple","var_type":"Tuple[int, str]","index":2}
+    # {"var_name":"tuple","var_type":"Tuple[int, str]","index":3}
+    # {"var_name":"tuple","var_type":"Tuple[int, str]","index":{"kind":"var","name":"idx","type":"int"}}
+    # {"var_name":"str","var_type":"str","index":0}
+    # {"var_name":"str","var_type":"str","index":1}
+    # {"var_name":"str","var_type":"str","index":-1}
+    # {"var_name":"str","var_type":"str","index":"slice(1,4)"}
+    # {"var_name":"dict","var_type":"Dict[str, int]","index":"age"}
+task_id
+Task_038
+test_cases
+4{"var_name":"list","var_type":"List[int]","index":2}
+;{"var_name":"tuple","var_type":"Tuple[int, str]","index":2}
+;{"var_name":"tuple","var_type":"Tuple[int, str]","index":3}
+b{"var_name":"tuple","var_type":"Tuple[int, str]","index":{"kind":"var","name":"idx","type":"int"}}
+-{"var_name":"str","var_type":"str","index":0}
+-{"var_name":"str","var_type":"str","index":1}
+.{"var_name":"str","var_type":"str","index":-1}
+8{"var_name":"str","var_type":"str","index":"slice(1,4)"}
+={"var_name":"dict","var_type":"Dict[str, int]","index":"age"}
+imports
+constraints
+additional_information
+code
+from typing import Any
+import ast
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind in {"list", "tuple"}:
+            type_ = var._var_type["args"][0]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+from typing import Any
+import ast
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind in {"list", "tuple"}:
+            type_ = var._var_type["args"][0]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+from typing import Any
+import ast
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind in {"list", "tuple"}:
+            type_ = var._var_type["args"][0]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+import ast
+from typing import Any
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind in {"list", "tuple"}:
+            type_ = var._var_type["args"][0]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+from typing import Any
+import ast
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind in {"list", "tuple"}:
+            type_ = var._var_type["args"][0]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+import ast
+from typing import Any
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind in {"list", "tuple"}:
+            type_ = var._var_type["args"][0]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+from typing import Any
+import ast
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind in {"list", "tuple"}:
+            type_ = var._var_type["args"][0]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+import ast
+from typing import Any
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind in {"list", "tuple"}:
+            type_ = var._var_type["args"][0]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+import ast
+from typing import Any
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind in {"list", "tuple"}:
+            type_ = var._var_type["args"][0]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+import ast
+from typing import Any
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+def parse_type(type_str):
+    type_str = type_str.strip()
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+    return {"kind": type_str}
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+    return index
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+        if kind in {"list", "tuple"}:
+            type_ = var._var_type["args"][0]  # Always use first type parameter
+        elif kind == "str":
+            type_ = {"kind": "str"}
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+        type_ = var._var_type["args"][1]  # Use value type for dicts
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+def correct_function(test_input):
+    data = ast.literal_eval(test_input)
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): reflex/vars.py
+偏移 0x000093 (     147): signature
+偏移 0x00009f (     159): None
+偏移 0x0000a6 (     166): description
+偏移 0x0000b7 (     183): Requirements Document:
+偏移 0x0000cf (     207): Background The user requests that the original logic for inferring the type based on index position for Tuple[...] be changed to adapt to the semantics of the following line:
+偏移 0x00017f (     383): index = i if not isinstance(i, Var) else 0
+偏移 0x0001aa (     426): tuple_types = var._var_type["args"]
+偏移 0x0001ce (     462): type_ = tuple_types[index % len(tuple_types)]
+偏移 0x0001fd (     509): New Requirement Meaning
+偏移 0x000216 (     534): This means: For iterable types, when indexing, the type at the corresponding position in the tuple is no longer inferred based on the specific index position, but instead, the first type parameter is uniformly taken as the type of the index result.
+偏移 0x000310 (     784): In other words:
+偏移 0x000321 (     801): List[int] returns int after indexing.
+偏移 0x000348 (     840): Tuple[int, str] returns the first type parameter int regardless of whether the index is 2, 3, or -1.
+偏移 0x0003ae (     942): str returns str after indexing.
+偏移 0x0003cf (     975): Dict[str, int] returns the value type int after indexing.
+偏移 0x00040a (    1034): Impact Explanation: The following statement in the original test will no longer hold true:
+偏移 0x000466 (    1126): assert var[3]._var_type == type_[1]
+偏移 0x00048b (    1163): Because now any index result of Tuple[int, str] is treated as the first type parameter int.
+偏移 0x0004e8 (    1256): Updated Test Expectations
+偏移 0x000503 (    1283): Test 1: Lists and Tuples
+偏移 0x00051d (    1309): List[int] + index=2 -> int
+偏移 0x000538 (    1336): List[int] + index=3 -> int
+偏移 0x000553 (    1363): Tuple[int, str] + index=2 -> int
+偏移 0x000574 (    1396): Tuple[int, str] + index=3 -> int
+偏移 0x000596 (    1430): Test 2: Strings
+偏移 0x0005a7 (    1447): str + index=0 -> str
+偏移 0x0005bc (    1468): str + index=1 -> str
+偏移 0x0005d1 (    1489): str + index=-1 -> str
+偏移 0x0005e7 (    1511): The expressions are:
+偏移 0x0005fd (    1533): {str.at(0)}
+偏移 0x00060a (    1546): {str.at(1)}
+偏移 0x000617 (    1559): {str.at(-1)}
+偏移 0x000625 (    1573): Test 3: Slicing
+偏移 0x000636 (    1590): str + slice(1,4) -> {str.slice(1, 4)}
+偏移 0x00065d (    1629): Test 4: Dictionary
+偏移 0x000671 (    1649): Dict[str, int] + "age" -> int
+偏移 0x000691 (    1681): canonical_solution
+偏移 0x0006a9 (    1705): from typing import Any
+偏移 0x0006c0 (    1728): import ast
+偏移 0x0006cd (    1741): class Var:
+偏移 0x0006d8 (    1752):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x000722 (    1826):         self._var_name = var_name
+偏移 0x000744 (    1860):         self._var_type = var_type
+偏移 0x000766 (    1894):         self._var_is_string = is_string
+偏移 0x00078e (    1934):         self._origin = origin
+偏移 0x0007ad (    1965):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x0007fa (    2042):         return Var(
+偏移 0x00080e (    2062):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x000857 (    2135):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x0008a0 (    2208):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x0008f9 (    2297):             origin=self._origin,
+偏移 0x00091a (    2330):         )
+偏移 0x000925 (    2341):     def __str__(self):
+偏移 0x00093c (    2364):         return f"{{{self._var_name}}}"
+偏移 0x000964 (    2404):     def __getitem__(self, i: Any):
+偏移 0x000987 (    2439):         return correct_function_core(self, i)
+偏移 0x0009b7 (    2487): def split_args(s):
+偏移 0x0009ca (    2506):     parts = []
+偏移 0x0009d9 (    2521):     depth = 0
+偏移 0x0009e7 (    2535):     current = []
+偏移 0x0009f8 (    2552):     for ch in s:
+偏移 0x000a09 (    2569):         if ch == "," and depth == 0:
+偏移 0x000a2e (    2606):             parts.append("".join(current).strip())
+偏移 0x000a61 (    2657):             current = []
+偏移 0x000a7a (    2682):             continue
+偏移 0x000a8f (    2703):         if ch == "[":
+偏移 0x000aa5 (    2725):             depth += 1
+偏移 0x000abc (    2748):         elif ch == "]":
+偏移 0x000ad4 (    2772):             depth -= 1
+偏移 0x000aeb (    2795):         current.append(ch)
+偏移 0x000b06 (    2822):     if current:
+偏移 0x000b16 (    2838):         parts.append("".join(current).strip())
+偏移 0x000b45 (    2885):     return parts
+偏移 0x000b58 (    2904): def parse_type(type_str):
+偏移 0x000b72 (    2930):     type_str = type_str.strip()
+偏移 0x000b93 (    2963):     if type_str == "Any":
+偏移 0x000bad (    2989):         return {"kind": "any"}
+偏移 0x000bcc (    3020):     if type_str == "str":
+偏移 0x000be6 (    3046):         return {"kind": "str"}
+偏移 0x000c05 (    3077):     if type_str == "int":
+偏移 0x000c1f (    3103):         return {"kind": "int"}
+偏移 0x000c3e (    3134):     if type_str == "float":
+偏移 0x000c5a (    3162):         return {"kind": "float"}
+偏移 0x000c7c (    3196):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x000cbc (    3260):         inner = type_str[5:-1].strip()
+偏移 0x000ce3 (    3299):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x000d21 (    3361):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x000d62 (    3426):         inner = type_str[6:-1].strip()
+偏移 0x000d89 (    3465):         parts = split_args(inner)
+偏移 0x000dab (    3499):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x000df5 (    3573):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x000e35 (    3637):         inner = type_str[5:-1].strip()
+偏移 0x000e5c (    3676):         parts = split_args(inner)
+偏移 0x000e7e (    3710):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x000ed5 (    3797):     return {"kind": type_str}
+偏移 0x000ef5 (    3829): def type_to_str(type_obj):
+偏移 0x000f10 (    3856):     kind = type_obj["kind"]
+偏移 0x000f2c (    3884):     if kind == "any":
+偏移 0x000f42 (    3906):         return "Any"
+偏移 0x000f57 (    3927):     if kind in {"str", "int", "float"}:
+偏移 0x000f7f (    3967):         return kind
+偏移 0x000f93 (    3987):     if kind == "list":
+偏移 0x000faa (    4010):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x000fe5 (    4069):     if kind == "tuple":
+偏移 0x000ffd (    4093):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x00104c (    4172):     if kind == "dict":
+偏移 0x001063 (    4195):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x0010c2 (    4290):     return kind
+偏移 0x0010d4 (    4308): def is_indexable(type_obj):
+偏移 0x0010f0 (    4336):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x001132 (    4402): def parse_index(index):
+偏移 0x00114a (    4426):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x001189 (    4489):         return Var(
+偏移 0x00119d (    4509):             var_name=index.get("name", "idx"),
+偏移 0x0011cc (    4556):             var_type=parse_type(index.get("type", "int")),
+偏移 0x001207 (    4615):         )
+偏移 0x001212 (    4626):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x001268 (    4712):         content = index[6:-1]
+偏移 0x001286 (    4742):         parts = [x.strip() for x in content.split(",")]
+偏移 0x0012be (    4798):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x001314 (    4884):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x001369 (    4969):         return slice(start, stop)
+偏移 0x00138c (    5004):     return index
+偏移 0x00139f (    5023): def correct_function_core(var, i):
+偏移 0x0013c2 (    5058):     if not is_indexable(var._var_type):
+偏移 0x0013ea (    5098):         if var._var_type["kind"] == "any":
+偏移 0x001415 (    5141):             raise TypeError(
+偏移 0x001432 (    5170):                 "Could not index into var of type Any. "
+偏移 0x00146b (    5227):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x0014d8 (    5336):             )
+偏移 0x0014e6 (    5350):         raise TypeError(
+偏移 0x0014ff (    5375):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x001562 (    5474):         )
+偏移 0x00156d (    5485):     type_ = {"kind": "any"}
+偏移 0x001589 (    5513):     kind = var._var_type["kind"]
+偏移 0x0015ab (    5547):     if isinstance(i, Var):
+偏移 0x0015c6 (    5574):         pass
+偏移 0x0015d4 (    5588):     if kind in {"list", "tuple", "str"}:
+偏移 0x0015fd (    5629):         if not isinstance(i, (int, slice, Var)):
+偏移 0x00162e (    5678):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x00167a (    5754):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x0016ba (    5818):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x001706 (    5894):         if isinstance(i, slice):
+偏移 0x001727 (    5927):             start = 0 if i.start is None else i.start
+偏移 0x00175d (    5981):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x00179a (    6042):             return var._replace(
+偏移 0x0017bb (    6075):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x001800 (    6144):                 _var_is_string=False,
+偏移 0x001826 (    6182):             )
+偏移 0x001835 (    6197):         if kind == "list":
+偏移 0x001850 (    6224):             type_ = var._var_type["args"][0]
+偏移 0x00187d (    6269):         elif kind == "tuple":
+偏移 0x00189b (    6299):             # 对应原代码逻辑：
+偏移 0x0018c2 (    6338):             # index = i if not isinstance(i, Var) else 0
+偏移 0x0018fb (    6395):             # type_ = types.get_args(self._var_type)
+偏移 0x001930 (    6448):             # type_ = type_[index % len(type_)]
+偏移 0x001960 (    6496):             index = i if not isinstance(i, Var) else 0
+偏移 0x001997 (    6551):             tuple_types = var._var_type["args"]
+偏移 0x0019c7 (    6599):             type_ = tuple_types[index % len(tuple_types)]
+偏移 0x001a01 (    6657):         elif kind == "str":
+偏移 0x001a1d (    6685):             type_ = {"kind": "str"}
+偏移 0x001a42 (    6722):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x001a80 (    6784):         return var._replace(
+偏移 0x001a9d (    6813):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x001ad8 (    6872):             _var_type=type_,
+偏移 0x001af5 (    6901):             _var_is_string=False,
+偏移 0x001b17 (    6935):         )
+偏移 0x001b22 (    6946):     if kind == "dict":
+偏移 0x001b39 (    6969):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x001b6f (    7023):             raise TypeError(
+偏移 0x001b8c (    7052):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x001be1 (    7137):             )
+偏移 0x001bf0 (    7152):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x001c46 (    7238):             raise TypeError(
+偏移 0x001c63 (    7267):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x001cb8 (    7352):             )
+偏移 0x001cc7 (    7367):         if isinstance(i, str):
+偏移 0x001ce6 (    7398):             i = f'"{i}"'
+偏移 0x001cff (    7423):         elif isinstance(i, Var):
+偏移 0x001d20 (    7456):             i = i._var_name
+偏移 0x001d3d (    7485):         type_ = var._var_type["args"][1]
+偏移 0x001d66 (    7526):         return var._replace(
+偏移 0x001d83 (    7555):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x001db2 (    7602):             _var_type=type_,
+偏移 0x001dcf (    7631):             _var_is_string=False,
+偏移 0x001df1 (    7665):         )
+偏移 0x001dfd (    7677): def correct_function(test_input):
+偏移 0x001e1f (    7711):     """
+偏移 0x001e27 (    7719):     输入示例：
+偏移 0x001e3b (    7739):     {"var_name":"list","var_type":"List[int]","index":2}
+偏移 0x001e74 (    7796):     {"var_name":"tuple","var_type":"Tuple[int, str]","index":2}
+偏移 0x001eb4 (    7860):     {"var_name":"tuple","var_type":"Tuple[int, str]","index":3}
+偏移 0x001ef4 (    7924):     {"var_name":"tuple","var_type":"Tuple[int, str]","index":{"kind":"var","name":"idx","type":"int"}}
+偏移 0x001f5b (    8027):     {"var_name":"str","var_type":"str","index":0}
+偏移 0x001f8d (    8077):     {"var_name":"str","var_type":"str","index":-1}
+偏移 0x001fc0 (    8128):     {"var_name":"str","var_type":"str","index":"slice(1,4)"}
+偏移 0x001ffd (    8189):     {"var_name":"dict","var_type":"Dict[str, int]","index":"age"}
+偏移 0x00203f (    8255):     """
+偏移 0x002047 (    8263):     data = ast.literal_eval(test_input)
+偏移 0x002070 (    8304):     var_name = data["var_name"]
+偏移 0x002090 (    8336):     var_type = parse_type(data["var_type"])
+偏移 0x0020bc (    8380):     index = parse_index(data["index"])
+偏移 0x0020e4 (    8420):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x002118 (    8472):     result = var[index]
+偏移 0x002131 (    8497):     return {
+偏移 0x00213e (    8510):         "result_expr": str(result),
+偏移 0x002162 (    8546):         "result_type": type_to_str(result._var_type),
+偏移 0x002198 (    8600):     }
+偏移 0x0021a0 (    8608): if __name__ == "__main__":
+偏移 0x0021bb (    8635):     test_input = input()# 这里请你给出几个测试输入方便我手工调试
+偏移 0x00220f (    8719):     print(correct_function(test_input))
+偏移 0x002238 (    8760):     # 手工调试输入示例：
+偏移 0x00225a (    8794):     # {"var_name":"list","var_type":"List[int]","index":2}
+偏移 0x002295 (    8853):     # {"var_name":"tuple","var_type":"Tuple[int, str]","index":2}
+偏移 0x0022d7 (    8919):     # {"var_name":"tuple","var_type":"Tuple[int, str]","index":3}
+偏移 0x002319 (    8985):     # {"var_name":"tuple","var_type":"Tuple[int, str]","index":{"kind":"var","name":"idx","type":"int"}}
+偏移 0x002382 (    9090):     # {"var_name":"str","var_type":"str","index":0}
+偏移 0x0023b6 (    9142):     # {"var_name":"str","var_type":"str","index":1}
+偏移 0x0023ea (    9194):     # {"var_name":"str","var_type":"str","index":-1}
+偏移 0x00241f (    9247):     # {"var_name":"str","var_type":"str","index":"slice(1,4)"}
+偏移 0x00245e (    9310):     # {"var_name":"dict","var_type":"Dict[str, int]","index":"age"}
+偏移 0x0024a4 (    9380): task_id
+偏移 0x0024ae (    9390): Task_038
+偏移 0x0024b9 (    9401): test_cases
+偏移 0x0024ca (    9418): 4{"var_name":"list","var_type":"List[int]","index":2}
+偏移 0x002504 (    9476): ;{"var_name":"tuple","var_type":"Tuple[int, str]","index":2}
+偏移 0x002545 (    9541): ;{"var_name":"tuple","var_type":"Tuple[int, str]","index":3}
+偏移 0x002586 (    9606): b{"var_name":"tuple","var_type":"Tuple[int, str]","index":{"kind":"var","name":"idx","type":"int"}}
+偏移 0x0025ee (    9710): -{"var_name":"str","var_type":"str","index":0}
+偏移 0x002621 (    9761): -{"var_name":"str","var_type":"str","index":1}
+偏移 0x002654 (    9812): .{"var_name":"str","var_type":"str","index":-1}
+偏移 0x002688 (    9864): 8{"var_name":"str","var_type":"str","index":"slice(1,4)"}
+偏移 0x0026c6 (    9926): ={"var_name":"dict","var_type":"Dict[str, int]","index":"age"}
+偏移 0x002709 (    9993): imports
+偏移 0x002714 (   10004): constraints
+偏移 0x002723 (   10019): additional_information
+偏移 0x00273f (   10047): code
+偏移 0x002749 (   10057): from typing import Any
+偏移 0x002760 (   10080): import ast
+偏移 0x00276d (   10093): class Var:
+偏移 0x002778 (   10104):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x0027c2 (   10178):         self._var_name = var_name
+偏移 0x0027e4 (   10212):         self._var_type = var_type
+偏移 0x002806 (   10246):         self._var_is_string = is_string
+偏移 0x00282e (   10286):         self._origin = origin
+偏移 0x00284d (   10317):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x00289a (   10394):         return Var(
+偏移 0x0028ae (   10414):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x0028f7 (   10487):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x002940 (   10560):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x002999 (   10649):             origin=self._origin,
+偏移 0x0029ba (   10682):         )
+偏移 0x0029c5 (   10693):     def __str__(self):
+偏移 0x0029dc (   10716):         return f"{{{self._var_name}}}"
+偏移 0x002a04 (   10756):     def __getitem__(self, i: Any):
+偏移 0x002a27 (   10791):         return correct_function_core(self, i)
+偏移 0x002a57 (   10839): def split_args(s):
+偏移 0x002a6a (   10858):     parts = []
+偏移 0x002a79 (   10873):     depth = 0
+偏移 0x002a87 (   10887):     current = []
+偏移 0x002a98 (   10904):     for ch in s:
+偏移 0x002aa9 (   10921):         if ch == "," and depth == 0:
+偏移 0x002ace (   10958):             parts.append("".join(current).strip())
+偏移 0x002b01 (   11009):             current = []
+偏移 0x002b1a (   11034):             continue
+偏移 0x002b2f (   11055):         if ch == "[":
+偏移 0x002b45 (   11077):             depth += 1
+偏移 0x002b5c (   11100):         elif ch == "]":
+偏移 0x002b74 (   11124):             depth -= 1
+偏移 0x002b8b (   11147):         current.append(ch)
+偏移 0x002ba6 (   11174):     if current:
+偏移 0x002bb6 (   11190):         parts.append("".join(current).strip())
+偏移 0x002be5 (   11237):     return parts
+偏移 0x002bf8 (   11256): def parse_type(type_str):
+偏移 0x002c12 (   11282):     type_str = type_str.strip()
+偏移 0x002c33 (   11315):     if type_str == "Any":
+偏移 0x002c4d (   11341):         return {"kind": "any"}
+偏移 0x002c6c (   11372):     if type_str == "str":
+偏移 0x002c86 (   11398):         return {"kind": "str"}
+偏移 0x002ca5 (   11429):     if type_str == "int":
+偏移 0x002cbf (   11455):         return {"kind": "int"}
+偏移 0x002cde (   11486):     if type_str == "float":
+偏移 0x002cfa (   11514):         return {"kind": "float"}
+偏移 0x002d1c (   11548):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x002d5c (   11612):         inner = type_str[5:-1].strip()
+偏移 0x002d83 (   11651):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x002dc1 (   11713):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x002e02 (   11778):         inner = type_str[6:-1].strip()
+偏移 0x002e29 (   11817):         parts = split_args(inner)
+偏移 0x002e4b (   11851):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x002e95 (   11925):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x002ed5 (   11989):         inner = type_str[5:-1].strip()
+偏移 0x002efc (   12028):         parts = split_args(inner)
+偏移 0x002f1e (   12062):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x002f75 (   12149):     return {"kind": type_str}
+偏移 0x002f95 (   12181): def type_to_str(type_obj):
+偏移 0x002fb0 (   12208):     kind = type_obj["kind"]
+偏移 0x002fcc (   12236):     if kind == "any":
+偏移 0x002fe2 (   12258):         return "Any"
+偏移 0x002ff7 (   12279):     if kind in {"str", "int", "float"}:
+偏移 0x00301f (   12319):         return kind
+偏移 0x003033 (   12339):     if kind == "list":
+偏移 0x00304a (   12362):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x003085 (   12421):     if kind == "tuple":
+偏移 0x00309d (   12445):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x0030ec (   12524):     if kind == "dict":
+偏移 0x003103 (   12547):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x003162 (   12642):     return kind
+偏移 0x003174 (   12660): def is_indexable(type_obj):
+偏移 0x003190 (   12688):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x0031d2 (   12754): def parse_index(index):
+偏移 0x0031ea (   12778):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x003229 (   12841):         return Var(
+偏移 0x00323d (   12861):             var_name=index.get("name", "idx"),
+偏移 0x00326c (   12908):             var_type=parse_type(index.get("type", "int")),
+偏移 0x0032a7 (   12967):         )
+偏移 0x0032b2 (   12978):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x003308 (   13064):         content = index[6:-1]
+偏移 0x003326 (   13094):         parts = [x.strip() for x in content.split(",")]
+偏移 0x00335e (   13150):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x0033b4 (   13236):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x003409 (   13321):         return slice(start, stop)
+偏移 0x00342c (   13356):     return index
+偏移 0x00343f (   13375): def correct_function_core(var, i):
+偏移 0x003462 (   13410):     if not is_indexable(var._var_type):
+偏移 0x00348a (   13450):         if var._var_type["kind"] == "any":
+偏移 0x0034b5 (   13493):             raise TypeError(
+偏移 0x0034d2 (   13522):                 "Could not index into var of type Any. "
+偏移 0x00350b (   13579):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x003578 (   13688):             )
+偏移 0x003586 (   13702):         raise TypeError(
+偏移 0x00359f (   13727):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x003602 (   13826):         )
+偏移 0x00360d (   13837):     type_ = {"kind": "any"}
+偏移 0x003629 (   13865):     kind = var._var_type["kind"]
+偏移 0x00364b (   13899):     if kind in {"list", "tuple", "str"}:
+偏移 0x003674 (   13940):         if not isinstance(i, (int, slice, Var)):
+偏移 0x0036a5 (   13989):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x0036f1 (   14065):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x003731 (   14129):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x00377d (   14205):         if isinstance(i, slice):
+偏移 0x00379e (   14238):             start = 0 if i.start is None else i.start
+偏移 0x0037d4 (   14292):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x003811 (   14353):             return var._replace(
+偏移 0x003832 (   14386):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x003877 (   14455):                 _var_is_string=False,
+偏移 0x00389d (   14493):             )
+偏移 0x0038ac (   14508):         if kind in {"list", "tuple"}:
+偏移 0x0038d2 (   14546):             type_ = var._var_type["args"][0]
+偏移 0x0038ff (   14591):         elif kind == "str":
+偏移 0x00391b (   14619):             type_ = {"kind": "str"}
+偏移 0x003940 (   14656):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x00397e (   14718):         return var._replace(
+偏移 0x00399b (   14747):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x0039d6 (   14806):             _var_type=type_,
+偏移 0x0039f3 (   14835):             _var_is_string=False,
+偏移 0x003a15 (   14869):         )
+偏移 0x003a20 (   14880):     if kind == "dict":
+偏移 0x003a37 (   14903):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x003a6d (   14957):             raise TypeError(
+偏移 0x003a8a (   14986):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x003adf (   15071):             )
+偏移 0x003aee (   15086):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x003b44 (   15172):             raise TypeError(
+偏移 0x003b61 (   15201):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x003bb6 (   15286):             )
+偏移 0x003bc5 (   15301):         if isinstance(i, str):
+偏移 0x003be4 (   15332):             i = f'"{i}"'
+偏移 0x003bfd (   15357):         elif isinstance(i, Var):
+偏移 0x003c1e (   15390):             i = i._var_name
+偏移 0x003c3b (   15419):         type_ = var._var_type["args"][1]
+偏移 0x003c64 (   15460):         return var._replace(
+偏移 0x003c81 (   15489):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x003cb0 (   15536):             _var_type=type_,
+偏移 0x003ccd (   15565):             _var_is_string=False,
+偏移 0x003cef (   15599):         )
+偏移 0x003cfb (   15611): def correct_function(test_input):
+偏移 0x003d1d (   15645):     data = ast.literal_eval(test_input)
+偏移 0x003d46 (   15686):     var_name = data["var_name"]
+偏移 0x003d66 (   15718):     var_type = parse_type(data["var_type"])
+偏移 0x003d92 (   15762):     index = parse_index(data["index"])
+偏移 0x003dba (   15802):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x003dee (   15854):     result = var[index]
+偏移 0x003e07 (   15879):     return {
+偏移 0x003e14 (   15892):         "result_expr": str(result),
+偏移 0x003e38 (   15928):         "result_type": type_to_str(result._var_type),
+偏移 0x003e6e (   15982):     }
+偏移 0x003e76 (   15990): if __name__ == "__main__":
+偏移 0x003e91 (   16017):     test_input = input()
+偏移 0x003eaa (   16042):     print(correct_function(test_input))
+偏移 0x003eeb (   16107): from typing import Any
+偏移 0x003f02 (   16130): import ast
+偏移 0x003f0f (   16143): class Var:
+偏移 0x003f1a (   16154):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x003f64 (   16228):         self._var_name = var_name
+偏移 0x003f86 (   16262):         self._var_type = var_type
+偏移 0x003fa8 (   16296):         self._var_is_string = is_string
+偏移 0x003fd0 (   16336):         self._origin = origin
+偏移 0x003fef (   16367):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x00403c (   16444):         return Var(
+偏移 0x004050 (   16464):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x004099 (   16537):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x0040e2 (   16610):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x00413b (   16699):             origin=self._origin,
+偏移 0x00415c (   16732):         )
+偏移 0x004167 (   16743):     def __str__(self):
+偏移 0x00417e (   16766):         return f"{{{self._var_name}}}"
+偏移 0x0041a6 (   16806):     def __getitem__(self, i: Any):
+偏移 0x0041c9 (   16841):         return correct_function_core(self, i)
+偏移 0x0041f9 (   16889): def split_args(s):
+偏移 0x00420c (   16908):     parts = []
+偏移 0x00421b (   16923):     depth = 0
+偏移 0x004229 (   16937):     current = []
+偏移 0x00423a (   16954):     for ch in s:
+偏移 0x00424b (   16971):         if ch == "," and depth == 0:
+偏移 0x004270 (   17008):             parts.append("".join(current).strip())
+偏移 0x0042a3 (   17059):             current = []
+偏移 0x0042bc (   17084):             continue
+偏移 0x0042d1 (   17105):         if ch == "[":
+偏移 0x0042e7 (   17127):             depth += 1
+偏移 0x0042fe (   17150):         elif ch == "]":
+偏移 0x004316 (   17174):             depth -= 1
+偏移 0x00432d (   17197):         current.append(ch)
+偏移 0x004348 (   17224):     if current:
+偏移 0x004358 (   17240):         parts.append("".join(current).strip())
+偏移 0x004387 (   17287):     return parts
+偏移 0x00439a (   17306): def parse_type(type_str):
+偏移 0x0043b4 (   17332):     type_str = type_str.strip()
+偏移 0x0043d5 (   17365):     if type_str == "Any":
+偏移 0x0043ef (   17391):         return {"kind": "any"}
+偏移 0x00440e (   17422):     if type_str == "str":
+偏移 0x004428 (   17448):         return {"kind": "str"}
+偏移 0x004447 (   17479):     if type_str == "int":
+偏移 0x004461 (   17505):         return {"kind": "int"}
+偏移 0x004480 (   17536):     if type_str == "float":
+偏移 0x00449c (   17564):         return {"kind": "float"}
+偏移 0x0044be (   17598):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x0044fe (   17662):         inner = type_str[5:-1].strip()
+偏移 0x004525 (   17701):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x004563 (   17763):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x0045a4 (   17828):         inner = type_str[6:-1].strip()
+偏移 0x0045cb (   17867):         parts = split_args(inner)
+偏移 0x0045ed (   17901):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x004637 (   17975):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x004677 (   18039):         inner = type_str[5:-1].strip()
+偏移 0x00469e (   18078):         parts = split_args(inner)
+偏移 0x0046c0 (   18112):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x004717 (   18199):     return {"kind": type_str}
+偏移 0x004737 (   18231): def type_to_str(type_obj):
+偏移 0x004752 (   18258):     kind = type_obj["kind"]
+偏移 0x00476e (   18286):     if kind == "any":
+偏移 0x004784 (   18308):         return "Any"
+偏移 0x004799 (   18329):     if kind in {"str", "int", "float"}:
+偏移 0x0047c1 (   18369):         return kind
+偏移 0x0047d5 (   18389):     if kind == "list":
+偏移 0x0047ec (   18412):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x004827 (   18471):     if kind == "tuple":
+偏移 0x00483f (   18495):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x00488e (   18574):     if kind == "dict":
+偏移 0x0048a5 (   18597):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x004904 (   18692):     return kind
+偏移 0x004916 (   18710): def is_indexable(type_obj):
+偏移 0x004932 (   18738):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x004974 (   18804): def parse_index(index):
+偏移 0x00498c (   18828):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x0049cb (   18891):         return Var(
+偏移 0x0049df (   18911):             var_name=index.get("name", "idx"),
+偏移 0x004a0e (   18958):             var_type=parse_type(index.get("type", "int")),
+偏移 0x004a49 (   19017):         )
+偏移 0x004a54 (   19028):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x004aaa (   19114):         content = index[6:-1]
+偏移 0x004ac8 (   19144):         parts = [x.strip() for x in content.split(",")]
+偏移 0x004b00 (   19200):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x004b56 (   19286):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x004bab (   19371):         return slice(start, stop)
+偏移 0x004bce (   19406):     return index
+偏移 0x004be1 (   19425): def correct_function_core(var, i):
+偏移 0x004c04 (   19460):     if not is_indexable(var._var_type):
+偏移 0x004c2c (   19500):         if var._var_type["kind"] == "any":
+偏移 0x004c57 (   19543):             raise TypeError(
+偏移 0x004c74 (   19572):                 "Could not index into var of type Any. "
+偏移 0x004cad (   19629):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x004d1a (   19738):             )
+偏移 0x004d28 (   19752):         raise TypeError(
+偏移 0x004d41 (   19777):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x004da4 (   19876):         )
+偏移 0x004daf (   19887):     type_ = {"kind": "any"}
+偏移 0x004dcb (   19915):     kind = var._var_type["kind"]
+偏移 0x004ded (   19949):     if kind in {"list", "tuple", "str"}:
+偏移 0x004e16 (   19990):         if not isinstance(i, (int, slice, Var)):
+偏移 0x004e47 (   20039):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x004e93 (   20115):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x004ed3 (   20179):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x004f1f (   20255):         if isinstance(i, slice):
+偏移 0x004f40 (   20288):             start = 0 if i.start is None else i.start
+偏移 0x004f76 (   20342):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x004fb3 (   20403):             return var._replace(
+偏移 0x004fd4 (   20436):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x005019 (   20505):                 _var_is_string=False,
+偏移 0x00503f (   20543):             )
+偏移 0x00504e (   20558):         if kind in {"list", "tuple"}:
+偏移 0x005074 (   20596):             type_ = var._var_type["args"][0]
+偏移 0x0050a1 (   20641):         elif kind == "str":
+偏移 0x0050bd (   20669):             type_ = {"kind": "str"}
+偏移 0x0050e2 (   20706):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x005120 (   20768):         return var._replace(
+偏移 0x00513d (   20797):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x005178 (   20856):             _var_type=type_,
+偏移 0x005195 (   20885):             _var_is_string=False,
+偏移 0x0051b7 (   20919):         )
+偏移 0x0051c2 (   20930):     if kind == "dict":
+偏移 0x0051d9 (   20953):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x00520f (   21007):             raise TypeError(
+偏移 0x00522c (   21036):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x005281 (   21121):             )
+偏移 0x005290 (   21136):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x0052e6 (   21222):             raise TypeError(
+偏移 0x005303 (   21251):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x005358 (   21336):             )
+偏移 0x005367 (   21351):         if isinstance(i, str):
+偏移 0x005386 (   21382):             i = f'"{i}"'
+偏移 0x00539f (   21407):         elif isinstance(i, Var):
+偏移 0x0053c0 (   21440):             i = i._var_name
+偏移 0x0053dd (   21469):         type_ = var._var_type["args"][1]
+偏移 0x005406 (   21510):         return var._replace(
+偏移 0x005423 (   21539):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x005452 (   21586):             _var_type=type_,
+偏移 0x00546f (   21615):             _var_is_string=False,
+偏移 0x005491 (   21649):         )
+偏移 0x00549d (   21661): def correct_function(test_input):
+偏移 0x0054bf (   21695):     data = ast.literal_eval(test_input)
+偏移 0x0054e8 (   21736):     var_name = data["var_name"]
+偏移 0x005508 (   21768):     var_type = parse_type(data["var_type"])
+偏移 0x005534 (   21812):     index = parse_index(data["index"])
+偏移 0x00555c (   21852):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x005590 (   21904):     result = var[index]
+偏移 0x0055a9 (   21929):     return {
+偏移 0x0055b6 (   21942):         "result_expr": str(result),
+偏移 0x0055da (   21978):         "result_type": type_to_str(result._var_type),
+偏移 0x005610 (   22032):     }
+偏移 0x005618 (   22040): if __name__ == "__main__":
+偏移 0x005633 (   22067):     test_input = input()
+偏移 0x00564c (   22092):     print(correct_function(test_input))
+偏移 0x00568d (   22157): from typing import Any
+偏移 0x0056a4 (   22180): import ast
+偏移 0x0056b1 (   22193): class Var:
+偏移 0x0056bc (   22204):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x005706 (   22278):         self._var_name = var_name
+偏移 0x005728 (   22312):         self._var_type = var_type
+偏移 0x00574a (   22346):         self._var_is_string = is_string
+偏移 0x005772 (   22386):         self._origin = origin
+偏移 0x005791 (   22417):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x0057de (   22494):         return Var(
+偏移 0x0057f2 (   22514):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x00583b (   22587):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x005884 (   22660):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x0058dd (   22749):             origin=self._origin,
+偏移 0x0058fe (   22782):         )
+偏移 0x005909 (   22793):     def __str__(self):
+偏移 0x005920 (   22816):         return f"{{{self._var_name}}}"
+偏移 0x005948 (   22856):     def __getitem__(self, i: Any):
+偏移 0x00596b (   22891):         return correct_function_core(self, i)
+偏移 0x00599b (   22939): def split_args(s):
+偏移 0x0059ae (   22958):     parts = []
+偏移 0x0059bd (   22973):     depth = 0
+偏移 0x0059cb (   22987):     current = []
+偏移 0x0059dc (   23004):     for ch in s:
+偏移 0x0059ed (   23021):         if ch == "," and depth == 0:
+偏移 0x005a12 (   23058):             parts.append("".join(current).strip())
+偏移 0x005a45 (   23109):             current = []
+偏移 0x005a5e (   23134):             continue
+偏移 0x005a73 (   23155):         if ch == "[":
+偏移 0x005a89 (   23177):             depth += 1
+偏移 0x005aa0 (   23200):         elif ch == "]":
+偏移 0x005ab8 (   23224):             depth -= 1
+偏移 0x005acf (   23247):         current.append(ch)
+偏移 0x005aea (   23274):     if current:
+偏移 0x005afa (   23290):         parts.append("".join(current).strip())
+偏移 0x005b29 (   23337):     return parts
+偏移 0x005b3c (   23356): def parse_type(type_str):
+偏移 0x005b56 (   23382):     type_str = type_str.strip()
+偏移 0x005b77 (   23415):     if type_str == "Any":
+偏移 0x005b91 (   23441):         return {"kind": "any"}
+偏移 0x005bb0 (   23472):     if type_str == "str":
+偏移 0x005bca (   23498):         return {"kind": "str"}
+偏移 0x005be9 (   23529):     if type_str == "int":
+偏移 0x005c03 (   23555):         return {"kind": "int"}
+偏移 0x005c22 (   23586):     if type_str == "float":
+偏移 0x005c3e (   23614):         return {"kind": "float"}
+偏移 0x005c60 (   23648):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x005ca0 (   23712):         inner = type_str[5:-1].strip()
+偏移 0x005cc7 (   23751):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x005d05 (   23813):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x005d46 (   23878):         inner = type_str[6:-1].strip()
+偏移 0x005d6d (   23917):         parts = split_args(inner)
+偏移 0x005d8f (   23951):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x005dd9 (   24025):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x005e19 (   24089):         inner = type_str[5:-1].strip()
+偏移 0x005e40 (   24128):         parts = split_args(inner)
+偏移 0x005e62 (   24162):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x005eb9 (   24249):     return {"kind": type_str}
+偏移 0x005ed9 (   24281): def type_to_str(type_obj):
+偏移 0x005ef4 (   24308):     kind = type_obj["kind"]
+偏移 0x005f10 (   24336):     if kind == "any":
+偏移 0x005f26 (   24358):         return "Any"
+偏移 0x005f3b (   24379):     if kind in {"str", "int", "float"}:
+偏移 0x005f63 (   24419):         return kind
+偏移 0x005f77 (   24439):     if kind == "list":
+偏移 0x005f8e (   24462):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x005fc9 (   24521):     if kind == "tuple":
+偏移 0x005fe1 (   24545):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x006030 (   24624):     if kind == "dict":
+偏移 0x006047 (   24647):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x0060a6 (   24742):     return kind
+偏移 0x0060b8 (   24760): def is_indexable(type_obj):
+偏移 0x0060d4 (   24788):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x006116 (   24854): def parse_index(index):
+偏移 0x00612e (   24878):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x00616d (   24941):         return Var(
+偏移 0x006181 (   24961):             var_name=index.get("name", "idx"),
+偏移 0x0061b0 (   25008):             var_type=parse_type(index.get("type", "int")),
+偏移 0x0061eb (   25067):         )
+偏移 0x0061f6 (   25078):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x00624c (   25164):         content = index[6:-1]
+偏移 0x00626a (   25194):         parts = [x.strip() for x in content.split(",")]
+偏移 0x0062a2 (   25250):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x0062f8 (   25336):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x00634d (   25421):         return slice(start, stop)
+偏移 0x006370 (   25456):     return index
+偏移 0x006383 (   25475): def correct_function_core(var, i):
+偏移 0x0063a6 (   25510):     if not is_indexable(var._var_type):
+偏移 0x0063ce (   25550):         if var._var_type["kind"] == "any":
+偏移 0x0063f9 (   25593):             raise TypeError(
+偏移 0x006416 (   25622):                 "Could not index into var of type Any. "
+偏移 0x00644f (   25679):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x0064bc (   25788):             )
+偏移 0x0064ca (   25802):         raise TypeError(
+偏移 0x0064e3 (   25827):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x006546 (   25926):         )
+偏移 0x006551 (   25937):     type_ = {"kind": "any"}
+偏移 0x00656d (   25965):     kind = var._var_type["kind"]
+偏移 0x00658f (   25999):     if kind in {"list", "tuple", "str"}:
+偏移 0x0065b8 (   26040):         if not isinstance(i, (int, slice, Var)):
+偏移 0x0065e9 (   26089):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x006635 (   26165):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x006675 (   26229):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x0066c1 (   26305):         if isinstance(i, slice):
+偏移 0x0066e2 (   26338):             start = 0 if i.start is None else i.start
+偏移 0x006718 (   26392):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x006755 (   26453):             return var._replace(
+偏移 0x006776 (   26486):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x0067bb (   26555):                 _var_is_string=False,
+偏移 0x0067e1 (   26593):             )
+偏移 0x0067f0 (   26608):         if kind in {"list", "tuple"}:
+偏移 0x006816 (   26646):             type_ = var._var_type["args"][0]
+偏移 0x006843 (   26691):         elif kind == "str":
+偏移 0x00685f (   26719):             type_ = {"kind": "str"}
+偏移 0x006884 (   26756):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x0068c2 (   26818):         return var._replace(
+偏移 0x0068df (   26847):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x00691a (   26906):             _var_type=type_,
+偏移 0x006937 (   26935):             _var_is_string=False,
+偏移 0x006959 (   26969):         )
+偏移 0x006964 (   26980):     if kind == "dict":
+偏移 0x00697b (   27003):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x0069b1 (   27057):             raise TypeError(
+偏移 0x0069ce (   27086):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x006a23 (   27171):             )
+偏移 0x006a32 (   27186):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x006a88 (   27272):             raise TypeError(
+偏移 0x006aa5 (   27301):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x006afa (   27386):             )
+偏移 0x006b09 (   27401):         if isinstance(i, str):
+偏移 0x006b28 (   27432):             i = f'"{i}"'
+偏移 0x006b41 (   27457):         elif isinstance(i, Var):
+偏移 0x006b62 (   27490):             i = i._var_name
+偏移 0x006b7f (   27519):         type_ = var._var_type["args"][1]
+偏移 0x006ba8 (   27560):         return var._replace(
+偏移 0x006bc5 (   27589):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x006bf4 (   27636):             _var_type=type_,
+偏移 0x006c11 (   27665):             _var_is_string=False,
+偏移 0x006c33 (   27699):         )
+偏移 0x006c3f (   27711): def correct_function(test_input):
+偏移 0x006c61 (   27745):     data = ast.literal_eval(test_input)
+偏移 0x006c8a (   27786):     var_name = data["var_name"]
+偏移 0x006caa (   27818):     var_type = parse_type(data["var_type"])
+偏移 0x006cd6 (   27862):     index = parse_index(data["index"])
+偏移 0x006cfe (   27902):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x006d32 (   27954):     result = var[index]
+偏移 0x006d4b (   27979):     return {
+偏移 0x006d58 (   27992):         "result_expr": str(result),
+偏移 0x006d7c (   28028):         "result_type": type_to_str(result._var_type),
+偏移 0x006db2 (   28082):     }
+偏移 0x006dba (   28090): if __name__ == "__main__":
+偏移 0x006dd5 (   28117):     test_input = input()
+偏移 0x006dee (   28142):     print(correct_function(test_input))
+偏移 0x006e2f (   28207): import ast
+偏移 0x006e3a (   28218): from typing import Any
+偏移 0x006e53 (   28243): class Var:
+偏移 0x006e5e (   28254):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x006ea8 (   28328):         self._var_name = var_name
+偏移 0x006eca (   28362):         self._var_type = var_type
+偏移 0x006eec (   28396):         self._var_is_string = is_string
+偏移 0x006f14 (   28436):         self._origin = origin
+偏移 0x006f33 (   28467):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x006f80 (   28544):         return Var(
+偏移 0x006f94 (   28564):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x006fdd (   28637):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x007026 (   28710):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x00707f (   28799):             origin=self._origin,
+偏移 0x0070a0 (   28832):         )
+偏移 0x0070ab (   28843):     def __str__(self):
+偏移 0x0070c2 (   28866):         return f"{{{self._var_name}}}"
+偏移 0x0070ea (   28906):     def __getitem__(self, i: Any):
+偏移 0x00710d (   28941):         return correct_function_core(self, i)
+偏移 0x00713d (   28989): def split_args(s):
+偏移 0x007150 (   29008):     parts = []
+偏移 0x00715f (   29023):     depth = 0
+偏移 0x00716d (   29037):     current = []
+偏移 0x00717e (   29054):     for ch in s:
+偏移 0x00718f (   29071):         if ch == "," and depth == 0:
+偏移 0x0071b4 (   29108):             parts.append("".join(current).strip())
+偏移 0x0071e7 (   29159):             current = []
+偏移 0x007200 (   29184):             continue
+偏移 0x007215 (   29205):         if ch == "[":
+偏移 0x00722b (   29227):             depth += 1
+偏移 0x007242 (   29250):         elif ch == "]":
+偏移 0x00725a (   29274):             depth -= 1
+偏移 0x007271 (   29297):         current.append(ch)
+偏移 0x00728c (   29324):     if current:
+偏移 0x00729c (   29340):         parts.append("".join(current).strip())
+偏移 0x0072cb (   29387):     return parts
+偏移 0x0072de (   29406): def parse_type(type_str):
+偏移 0x0072f8 (   29432):     type_str = type_str.strip()
+偏移 0x007319 (   29465):     if type_str == "Any":
+偏移 0x007333 (   29491):         return {"kind": "any"}
+偏移 0x007352 (   29522):     if type_str == "str":
+偏移 0x00736c (   29548):         return {"kind": "str"}
+偏移 0x00738b (   29579):     if type_str == "int":
+偏移 0x0073a5 (   29605):         return {"kind": "int"}
+偏移 0x0073c4 (   29636):     if type_str == "float":
+偏移 0x0073e0 (   29664):         return {"kind": "float"}
+偏移 0x007402 (   29698):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x007442 (   29762):         inner = type_str[5:-1].strip()
+偏移 0x007469 (   29801):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x0074a7 (   29863):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x0074e8 (   29928):         inner = type_str[6:-1].strip()
+偏移 0x00750f (   29967):         parts = split_args(inner)
+偏移 0x007531 (   30001):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x00757b (   30075):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x0075bb (   30139):         inner = type_str[5:-1].strip()
+偏移 0x0075e2 (   30178):         parts = split_args(inner)
+偏移 0x007604 (   30212):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x00765b (   30299):     return {"kind": type_str}
+偏移 0x00767b (   30331): def type_to_str(type_obj):
+偏移 0x007696 (   30358):     kind = type_obj["kind"]
+偏移 0x0076b2 (   30386):     if kind == "any":
+偏移 0x0076c8 (   30408):         return "Any"
+偏移 0x0076dd (   30429):     if kind in {"str", "int", "float"}:
+偏移 0x007705 (   30469):         return kind
+偏移 0x007719 (   30489):     if kind == "list":
+偏移 0x007730 (   30512):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x00776b (   30571):     if kind == "tuple":
+偏移 0x007783 (   30595):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x0077d2 (   30674):     if kind == "dict":
+偏移 0x0077e9 (   30697):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x007848 (   30792):     return kind
+偏移 0x00785a (   30810): def is_indexable(type_obj):
+偏移 0x007876 (   30838):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x0078b8 (   30904): def parse_index(index):
+偏移 0x0078d0 (   30928):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x00790f (   30991):         return Var(
+偏移 0x007923 (   31011):             var_name=index.get("name", "idx"),
+偏移 0x007952 (   31058):             var_type=parse_type(index.get("type", "int")),
+偏移 0x00798d (   31117):         )
+偏移 0x007998 (   31128):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x0079ee (   31214):         content = index[6:-1]
+偏移 0x007a0c (   31244):         parts = [x.strip() for x in content.split(",")]
+偏移 0x007a44 (   31300):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x007a9a (   31386):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x007aef (   31471):         return slice(start, stop)
+偏移 0x007b12 (   31506):     return index
+偏移 0x007b25 (   31525): def correct_function_core(var, i):
+偏移 0x007b48 (   31560):     if not is_indexable(var._var_type):
+偏移 0x007b70 (   31600):         if var._var_type["kind"] == "any":
+偏移 0x007b9b (   31643):             raise TypeError(
+偏移 0x007bb8 (   31672):                 "Could not index into var of type Any. "
+偏移 0x007bf1 (   31729):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x007c5e (   31838):             )
+偏移 0x007c6c (   31852):         raise TypeError(
+偏移 0x007c85 (   31877):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x007ce8 (   31976):         )
+偏移 0x007cf3 (   31987):     type_ = {"kind": "any"}
+偏移 0x007d0f (   32015):     kind = var._var_type["kind"]
+偏移 0x007d31 (   32049):     if kind in {"list", "tuple", "str"}:
+偏移 0x007d5a (   32090):         if not isinstance(i, (int, slice, Var)):
+偏移 0x007d8b (   32139):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x007dd7 (   32215):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x007e17 (   32279):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x007e63 (   32355):         if isinstance(i, slice):
+偏移 0x007e84 (   32388):             start = 0 if i.start is None else i.start
+偏移 0x007eba (   32442):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x007ef7 (   32503):             return var._replace(
+偏移 0x007f18 (   32536):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x007f5d (   32605):                 _var_is_string=False,
+偏移 0x007f83 (   32643):             )
+偏移 0x007f92 (   32658):         if kind in {"list", "tuple"}:
+偏移 0x007fb8 (   32696):             type_ = var._var_type["args"][0]
+偏移 0x007fe5 (   32741):         elif kind == "str":
+偏移 0x008001 (   32769):             type_ = {"kind": "str"}
+偏移 0x008026 (   32806):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x008064 (   32868):         return var._replace(
+偏移 0x008081 (   32897):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x0080bc (   32956):             _var_type=type_,
+偏移 0x0080d9 (   32985):             _var_is_string=False,
+偏移 0x0080fb (   33019):         )
+偏移 0x008106 (   33030):     if kind == "dict":
+偏移 0x00811d (   33053):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x008153 (   33107):             raise TypeError(
+偏移 0x008170 (   33136):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x0081c5 (   33221):             )
+偏移 0x0081d4 (   33236):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x00822a (   33322):             raise TypeError(
+偏移 0x008247 (   33351):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x00829c (   33436):             )
+偏移 0x0082ab (   33451):         if isinstance(i, str):
+偏移 0x0082ca (   33482):             i = f'"{i}"'
+偏移 0x0082e3 (   33507):         elif isinstance(i, Var):
+偏移 0x008304 (   33540):             i = i._var_name
+偏移 0x008321 (   33569):         type_ = var._var_type["args"][1]
+偏移 0x00834a (   33610):         return var._replace(
+偏移 0x008367 (   33639):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x008396 (   33686):             _var_type=type_,
+偏移 0x0083b3 (   33715):             _var_is_string=False,
+偏移 0x0083d5 (   33749):         )
+偏移 0x0083e1 (   33761): def correct_function(test_input):
+偏移 0x008403 (   33795):     data = ast.literal_eval(test_input)
+偏移 0x00842c (   33836):     var_name = data["var_name"]
+偏移 0x00844c (   33868):     var_type = parse_type(data["var_type"])
+偏移 0x008478 (   33912):     index = parse_index(data["index"])
+偏移 0x0084a0 (   33952):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x0084d4 (   34004):     result = var[index]
+偏移 0x0084ed (   34029):     return {
+偏移 0x0084fa (   34042):         "result_expr": str(result),
+偏移 0x00851e (   34078):         "result_type": type_to_str(result._var_type),
+偏移 0x008554 (   34132):     }
+偏移 0x00855c (   34140): if __name__ == "__main__":
+偏移 0x008577 (   34167):     test_input = input()
+偏移 0x008590 (   34192):     print(correct_function(test_input))
+偏移 0x0085d1 (   34257): from typing import Any
+偏移 0x0085e8 (   34280): import ast
+偏移 0x0085f5 (   34293): class Var:
+偏移 0x008600 (   34304):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x00864a (   34378):         self._var_name = var_name
+偏移 0x00866c (   34412):         self._var_type = var_type
+偏移 0x00868e (   34446):         self._var_is_string = is_string
+偏移 0x0086b6 (   34486):         self._origin = origin
+偏移 0x0086d5 (   34517):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x008722 (   34594):         return Var(
+偏移 0x008736 (   34614):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x00877f (   34687):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x0087c8 (   34760):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x008821 (   34849):             origin=self._origin,
+偏移 0x008842 (   34882):         )
+偏移 0x00884d (   34893):     def __str__(self):
+偏移 0x008864 (   34916):         return f"{{{self._var_name}}}"
+偏移 0x00888c (   34956):     def __getitem__(self, i: Any):
+偏移 0x0088af (   34991):         return correct_function_core(self, i)
+偏移 0x0088df (   35039): def split_args(s):
+偏移 0x0088f2 (   35058):     parts = []
+偏移 0x008901 (   35073):     depth = 0
+偏移 0x00890f (   35087):     current = []
+偏移 0x008920 (   35104):     for ch in s:
+偏移 0x008931 (   35121):         if ch == "," and depth == 0:
+偏移 0x008956 (   35158):             parts.append("".join(current).strip())
+偏移 0x008989 (   35209):             current = []
+偏移 0x0089a2 (   35234):             continue
+偏移 0x0089b7 (   35255):         if ch == "[":
+偏移 0x0089cd (   35277):             depth += 1
+偏移 0x0089e4 (   35300):         elif ch == "]":
+偏移 0x0089fc (   35324):             depth -= 1
+偏移 0x008a13 (   35347):         current.append(ch)
+偏移 0x008a2e (   35374):     if current:
+偏移 0x008a3e (   35390):         parts.append("".join(current).strip())
+偏移 0x008a6d (   35437):     return parts
+偏移 0x008a80 (   35456): def parse_type(type_str):
+偏移 0x008a9a (   35482):     type_str = type_str.strip()
+偏移 0x008abb (   35515):     if type_str == "Any":
+偏移 0x008ad5 (   35541):         return {"kind": "any"}
+偏移 0x008af4 (   35572):     if type_str == "str":
+偏移 0x008b0e (   35598):         return {"kind": "str"}
+偏移 0x008b2d (   35629):     if type_str == "int":
+偏移 0x008b47 (   35655):         return {"kind": "int"}
+偏移 0x008b66 (   35686):     if type_str == "float":
+偏移 0x008b82 (   35714):         return {"kind": "float"}
+偏移 0x008ba4 (   35748):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x008be4 (   35812):         inner = type_str[5:-1].strip()
+偏移 0x008c0b (   35851):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x008c49 (   35913):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x008c8a (   35978):         inner = type_str[6:-1].strip()
+偏移 0x008cb1 (   36017):         parts = split_args(inner)
+偏移 0x008cd3 (   36051):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x008d1d (   36125):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x008d5d (   36189):         inner = type_str[5:-1].strip()
+偏移 0x008d84 (   36228):         parts = split_args(inner)
+偏移 0x008da6 (   36262):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x008dfd (   36349):     return {"kind": type_str}
+偏移 0x008e1d (   36381): def type_to_str(type_obj):
+偏移 0x008e38 (   36408):     kind = type_obj["kind"]
+偏移 0x008e54 (   36436):     if kind == "any":
+偏移 0x008e6a (   36458):         return "Any"
+偏移 0x008e7f (   36479):     if kind in {"str", "int", "float"}:
+偏移 0x008ea7 (   36519):         return kind
+偏移 0x008ebb (   36539):     if kind == "list":
+偏移 0x008ed2 (   36562):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x008f0d (   36621):     if kind == "tuple":
+偏移 0x008f25 (   36645):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x008f74 (   36724):     if kind == "dict":
+偏移 0x008f8b (   36747):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x008fea (   36842):     return kind
+偏移 0x008ffc (   36860): def is_indexable(type_obj):
+偏移 0x009018 (   36888):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x00905a (   36954): def parse_index(index):
+偏移 0x009072 (   36978):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x0090b1 (   37041):         return Var(
+偏移 0x0090c5 (   37061):             var_name=index.get("name", "idx"),
+偏移 0x0090f4 (   37108):             var_type=parse_type(index.get("type", "int")),
+偏移 0x00912f (   37167):         )
+偏移 0x00913a (   37178):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x009190 (   37264):         content = index[6:-1]
+偏移 0x0091ae (   37294):         parts = [x.strip() for x in content.split(",")]
+偏移 0x0091e6 (   37350):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x00923c (   37436):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x009291 (   37521):         return slice(start, stop)
+偏移 0x0092b4 (   37556):     return index
+偏移 0x0092c7 (   37575): def correct_function_core(var, i):
+偏移 0x0092ea (   37610):     if not is_indexable(var._var_type):
+偏移 0x009312 (   37650):         if var._var_type["kind"] == "any":
+偏移 0x00933d (   37693):             raise TypeError(
+偏移 0x00935a (   37722):                 "Could not index into var of type Any. "
+偏移 0x009393 (   37779):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x009400 (   37888):             )
+偏移 0x00940e (   37902):         raise TypeError(
+偏移 0x009427 (   37927):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x00948a (   38026):         )
+偏移 0x009495 (   38037):     type_ = {"kind": "any"}
+偏移 0x0094b1 (   38065):     kind = var._var_type["kind"]
+偏移 0x0094d3 (   38099):     if kind in {"list", "tuple", "str"}:
+偏移 0x0094fc (   38140):         if not isinstance(i, (int, slice, Var)):
+偏移 0x00952d (   38189):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x009579 (   38265):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x0095b9 (   38329):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x009605 (   38405):         if isinstance(i, slice):
+偏移 0x009626 (   38438):             start = 0 if i.start is None else i.start
+偏移 0x00965c (   38492):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x009699 (   38553):             return var._replace(
+偏移 0x0096ba (   38586):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x0096ff (   38655):                 _var_is_string=False,
+偏移 0x009725 (   38693):             )
+偏移 0x009734 (   38708):         if kind in {"list", "tuple"}:
+偏移 0x00975a (   38746):             type_ = var._var_type["args"][0]
+偏移 0x009787 (   38791):         elif kind == "str":
+偏移 0x0097a3 (   38819):             type_ = {"kind": "str"}
+偏移 0x0097c8 (   38856):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x009806 (   38918):         return var._replace(
+偏移 0x009823 (   38947):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x00985e (   39006):             _var_type=type_,
+偏移 0x00987b (   39035):             _var_is_string=False,
+偏移 0x00989d (   39069):         )
+偏移 0x0098a8 (   39080):     if kind == "dict":
+偏移 0x0098bf (   39103):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x0098f5 (   39157):             raise TypeError(
+偏移 0x009912 (   39186):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x009967 (   39271):             )
+偏移 0x009976 (   39286):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x0099cc (   39372):             raise TypeError(
+偏移 0x0099e9 (   39401):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x009a3e (   39486):             )
+偏移 0x009a4d (   39501):         if isinstance(i, str):
+偏移 0x009a6c (   39532):             i = f'"{i}"'
+偏移 0x009a85 (   39557):         elif isinstance(i, Var):
+偏移 0x009aa6 (   39590):             i = i._var_name
+偏移 0x009ac3 (   39619):         type_ = var._var_type["args"][1]
+偏移 0x009aec (   39660):         return var._replace(
+偏移 0x009b09 (   39689):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x009b38 (   39736):             _var_type=type_,
+偏移 0x009b55 (   39765):             _var_is_string=False,
+偏移 0x009b77 (   39799):         )
+偏移 0x009b83 (   39811): def correct_function(test_input):
+偏移 0x009ba5 (   39845):     data = ast.literal_eval(test_input)
+偏移 0x009bce (   39886):     var_name = data["var_name"]
+偏移 0x009bee (   39918):     var_type = parse_type(data["var_type"])
+偏移 0x009c1a (   39962):     index = parse_index(data["index"])
+偏移 0x009c42 (   40002):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x009c76 (   40054):     result = var[index]
+偏移 0x009c8f (   40079):     return {
+偏移 0x009c9c (   40092):         "result_expr": str(result),
+偏移 0x009cc0 (   40128):         "result_type": type_to_str(result._var_type),
+偏移 0x009cf6 (   40182):     }
+偏移 0x009cfe (   40190): if __name__ == "__main__":
+偏移 0x009d19 (   40217):     test_input = input()
+偏移 0x009d32 (   40242):     print(correct_function(test_input))
+偏移 0x009d73 (   40307): import ast
+偏移 0x009d7e (   40318): from typing import Any
+偏移 0x009d97 (   40343): class Var:
+偏移 0x009da2 (   40354):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x009dec (   40428):         self._var_name = var_name
+偏移 0x009e0e (   40462):         self._var_type = var_type
+偏移 0x009e30 (   40496):         self._var_is_string = is_string
+偏移 0x009e58 (   40536):         self._origin = origin
+偏移 0x009e77 (   40567):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x009ec4 (   40644):         return Var(
+偏移 0x009ed8 (   40664):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x009f21 (   40737):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x009f6a (   40810):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x009fc3 (   40899):             origin=self._origin,
+偏移 0x009fe4 (   40932):         )
+偏移 0x009fef (   40943):     def __str__(self):
+偏移 0x00a006 (   40966):         return f"{{{self._var_name}}}"
+偏移 0x00a02e (   41006):     def __getitem__(self, i: Any):
+偏移 0x00a051 (   41041):         return correct_function_core(self, i)
+偏移 0x00a081 (   41089): def split_args(s):
+偏移 0x00a094 (   41108):     parts = []
+偏移 0x00a0a3 (   41123):     depth = 0
+偏移 0x00a0b1 (   41137):     current = []
+偏移 0x00a0c2 (   41154):     for ch in s:
+偏移 0x00a0d3 (   41171):         if ch == "," and depth == 0:
+偏移 0x00a0f8 (   41208):             parts.append("".join(current).strip())
+偏移 0x00a12b (   41259):             current = []
+偏移 0x00a144 (   41284):             continue
+偏移 0x00a159 (   41305):         if ch == "[":
+偏移 0x00a16f (   41327):             depth += 1
+偏移 0x00a186 (   41350):         elif ch == "]":
+偏移 0x00a19e (   41374):             depth -= 1
+偏移 0x00a1b5 (   41397):         current.append(ch)
+偏移 0x00a1d0 (   41424):     if current:
+偏移 0x00a1e0 (   41440):         parts.append("".join(current).strip())
+偏移 0x00a20f (   41487):     return parts
+偏移 0x00a222 (   41506): def parse_type(type_str):
+偏移 0x00a23c (   41532):     type_str = type_str.strip()
+偏移 0x00a25d (   41565):     if type_str == "Any":
+偏移 0x00a277 (   41591):         return {"kind": "any"}
+偏移 0x00a296 (   41622):     if type_str == "str":
+偏移 0x00a2b0 (   41648):         return {"kind": "str"}
+偏移 0x00a2cf (   41679):     if type_str == "int":
+偏移 0x00a2e9 (   41705):         return {"kind": "int"}
+偏移 0x00a308 (   41736):     if type_str == "float":
+偏移 0x00a324 (   41764):         return {"kind": "float"}
+偏移 0x00a346 (   41798):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x00a386 (   41862):         inner = type_str[5:-1].strip()
+偏移 0x00a3ad (   41901):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x00a3eb (   41963):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x00a42c (   42028):         inner = type_str[6:-1].strip()
+偏移 0x00a453 (   42067):         parts = split_args(inner)
+偏移 0x00a475 (   42101):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x00a4bf (   42175):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x00a4ff (   42239):         inner = type_str[5:-1].strip()
+偏移 0x00a526 (   42278):         parts = split_args(inner)
+偏移 0x00a548 (   42312):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x00a59f (   42399):     return {"kind": type_str}
+偏移 0x00a5bf (   42431): def type_to_str(type_obj):
+偏移 0x00a5da (   42458):     kind = type_obj["kind"]
+偏移 0x00a5f6 (   42486):     if kind == "any":
+偏移 0x00a60c (   42508):         return "Any"
+偏移 0x00a621 (   42529):     if kind in {"str", "int", "float"}:
+偏移 0x00a649 (   42569):         return kind
+偏移 0x00a65d (   42589):     if kind == "list":
+偏移 0x00a674 (   42612):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x00a6af (   42671):     if kind == "tuple":
+偏移 0x00a6c7 (   42695):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x00a716 (   42774):     if kind == "dict":
+偏移 0x00a72d (   42797):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x00a78c (   42892):     return kind
+偏移 0x00a79e (   42910): def is_indexable(type_obj):
+偏移 0x00a7ba (   42938):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x00a7fc (   43004): def parse_index(index):
+偏移 0x00a814 (   43028):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x00a853 (   43091):         return Var(
+偏移 0x00a867 (   43111):             var_name=index.get("name", "idx"),
+偏移 0x00a896 (   43158):             var_type=parse_type(index.get("type", "int")),
+偏移 0x00a8d1 (   43217):         )
+偏移 0x00a8dc (   43228):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x00a932 (   43314):         content = index[6:-1]
+偏移 0x00a950 (   43344):         parts = [x.strip() for x in content.split(",")]
+偏移 0x00a988 (   43400):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x00a9de (   43486):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x00aa33 (   43571):         return slice(start, stop)
+偏移 0x00aa56 (   43606):     return index
+偏移 0x00aa69 (   43625): def correct_function_core(var, i):
+偏移 0x00aa8c (   43660):     if not is_indexable(var._var_type):
+偏移 0x00aab4 (   43700):         if var._var_type["kind"] == "any":
+偏移 0x00aadf (   43743):             raise TypeError(
+偏移 0x00aafc (   43772):                 "Could not index into var of type Any. "
+偏移 0x00ab35 (   43829):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x00aba2 (   43938):             )
+偏移 0x00abb0 (   43952):         raise TypeError(
+偏移 0x00abc9 (   43977):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x00ac2c (   44076):         )
+偏移 0x00ac37 (   44087):     type_ = {"kind": "any"}
+偏移 0x00ac53 (   44115):     kind = var._var_type["kind"]
+偏移 0x00ac75 (   44149):     if kind in {"list", "tuple", "str"}:
+偏移 0x00ac9e (   44190):         if not isinstance(i, (int, slice, Var)):
+偏移 0x00accf (   44239):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x00ad1b (   44315):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x00ad5b (   44379):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x00ada7 (   44455):         if isinstance(i, slice):
+偏移 0x00adc8 (   44488):             start = 0 if i.start is None else i.start
+偏移 0x00adfe (   44542):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x00ae3b (   44603):             return var._replace(
+偏移 0x00ae5c (   44636):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x00aea1 (   44705):                 _var_is_string=False,
+偏移 0x00aec7 (   44743):             )
+偏移 0x00aed6 (   44758):         if kind in {"list", "tuple"}:
+偏移 0x00aefc (   44796):             type_ = var._var_type["args"][0]
+偏移 0x00af29 (   44841):         elif kind == "str":
+偏移 0x00af45 (   44869):             type_ = {"kind": "str"}
+偏移 0x00af6a (   44906):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x00afa8 (   44968):         return var._replace(
+偏移 0x00afc5 (   44997):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x00b000 (   45056):             _var_type=type_,
+偏移 0x00b01d (   45085):             _var_is_string=False,
+偏移 0x00b03f (   45119):         )
+偏移 0x00b04a (   45130):     if kind == "dict":
+偏移 0x00b061 (   45153):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x00b097 (   45207):             raise TypeError(
+偏移 0x00b0b4 (   45236):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x00b109 (   45321):             )
+偏移 0x00b118 (   45336):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x00b16e (   45422):             raise TypeError(
+偏移 0x00b18b (   45451):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x00b1e0 (   45536):             )
+偏移 0x00b1ef (   45551):         if isinstance(i, str):
+偏移 0x00b20e (   45582):             i = f'"{i}"'
+偏移 0x00b227 (   45607):         elif isinstance(i, Var):
+偏移 0x00b248 (   45640):             i = i._var_name
+偏移 0x00b265 (   45669):         type_ = var._var_type["args"][1]
+偏移 0x00b28e (   45710):         return var._replace(
+偏移 0x00b2ab (   45739):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x00b2da (   45786):             _var_type=type_,
+偏移 0x00b2f7 (   45815):             _var_is_string=False,
+偏移 0x00b319 (   45849):         )
+偏移 0x00b325 (   45861): def correct_function(test_input):
+偏移 0x00b347 (   45895):     data = ast.literal_eval(test_input)
+偏移 0x00b370 (   45936):     var_name = data["var_name"]
+偏移 0x00b390 (   45968):     var_type = parse_type(data["var_type"])
+偏移 0x00b3bc (   46012):     index = parse_index(data["index"])
+偏移 0x00b3e4 (   46052):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x00b418 (   46104):     result = var[index]
+偏移 0x00b431 (   46129):     return {
+偏移 0x00b43e (   46142):         "result_expr": str(result),
+偏移 0x00b462 (   46178):         "result_type": type_to_str(result._var_type),
+偏移 0x00b498 (   46232):     }
+偏移 0x00b4a0 (   46240): if __name__ == "__main__":
+偏移 0x00b4bb (   46267):     test_input = input()
+偏移 0x00b4d4 (   46292):     print(correct_function(test_input))
+偏移 0x00b515 (   46357): from typing import Any
+偏移 0x00b52c (   46380): import ast
+偏移 0x00b539 (   46393): class Var:
+偏移 0x00b544 (   46404):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x00b58e (   46478):         self._var_name = var_name
+偏移 0x00b5b0 (   46512):         self._var_type = var_type
+偏移 0x00b5d2 (   46546):         self._var_is_string = is_string
+偏移 0x00b5fa (   46586):         self._origin = origin
+偏移 0x00b619 (   46617):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x00b666 (   46694):         return Var(
+偏移 0x00b67a (   46714):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x00b6c3 (   46787):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x00b70c (   46860):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x00b765 (   46949):             origin=self._origin,
+偏移 0x00b786 (   46982):         )
+偏移 0x00b791 (   46993):     def __str__(self):
+偏移 0x00b7a8 (   47016):         return f"{{{self._var_name}}}"
+偏移 0x00b7d0 (   47056):     def __getitem__(self, i: Any):
+偏移 0x00b7f3 (   47091):         return correct_function_core(self, i)
+偏移 0x00b823 (   47139): def split_args(s):
+偏移 0x00b836 (   47158):     parts = []
+偏移 0x00b845 (   47173):     depth = 0
+偏移 0x00b853 (   47187):     current = []
+偏移 0x00b864 (   47204):     for ch in s:
+偏移 0x00b875 (   47221):         if ch == "," and depth == 0:
+偏移 0x00b89a (   47258):             parts.append("".join(current).strip())
+偏移 0x00b8cd (   47309):             current = []
+偏移 0x00b8e6 (   47334):             continue
+偏移 0x00b8fb (   47355):         if ch == "[":
+偏移 0x00b911 (   47377):             depth += 1
+偏移 0x00b928 (   47400):         elif ch == "]":
+偏移 0x00b940 (   47424):             depth -= 1
+偏移 0x00b957 (   47447):         current.append(ch)
+偏移 0x00b972 (   47474):     if current:
+偏移 0x00b982 (   47490):         parts.append("".join(current).strip())
+偏移 0x00b9b1 (   47537):     return parts
+偏移 0x00b9c4 (   47556): def parse_type(type_str):
+偏移 0x00b9de (   47582):     type_str = type_str.strip()
+偏移 0x00b9ff (   47615):     if type_str == "Any":
+偏移 0x00ba19 (   47641):         return {"kind": "any"}
+偏移 0x00ba38 (   47672):     if type_str == "str":
+偏移 0x00ba52 (   47698):         return {"kind": "str"}
+偏移 0x00ba71 (   47729):     if type_str == "int":
+偏移 0x00ba8b (   47755):         return {"kind": "int"}
+偏移 0x00baaa (   47786):     if type_str == "float":
+偏移 0x00bac6 (   47814):         return {"kind": "float"}
+偏移 0x00bae8 (   47848):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x00bb28 (   47912):         inner = type_str[5:-1].strip()
+偏移 0x00bb4f (   47951):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x00bb8d (   48013):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x00bbce (   48078):         inner = type_str[6:-1].strip()
+偏移 0x00bbf5 (   48117):         parts = split_args(inner)
+偏移 0x00bc17 (   48151):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x00bc61 (   48225):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x00bca1 (   48289):         inner = type_str[5:-1].strip()
+偏移 0x00bcc8 (   48328):         parts = split_args(inner)
+偏移 0x00bcea (   48362):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x00bd41 (   48449):     return {"kind": type_str}
+偏移 0x00bd61 (   48481): def type_to_str(type_obj):
+偏移 0x00bd7c (   48508):     kind = type_obj["kind"]
+偏移 0x00bd98 (   48536):     if kind == "any":
+偏移 0x00bdae (   48558):         return "Any"
+偏移 0x00bdc3 (   48579):     if kind in {"str", "int", "float"}:
+偏移 0x00bdeb (   48619):         return kind
+偏移 0x00bdff (   48639):     if kind == "list":
+偏移 0x00be16 (   48662):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x00be51 (   48721):     if kind == "tuple":
+偏移 0x00be69 (   48745):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x00beb8 (   48824):     if kind == "dict":
+偏移 0x00becf (   48847):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x00bf2e (   48942):     return kind
+偏移 0x00bf40 (   48960): def is_indexable(type_obj):
+偏移 0x00bf5c (   48988):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x00bf9e (   49054): def parse_index(index):
+偏移 0x00bfb6 (   49078):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x00bff5 (   49141):         return Var(
+偏移 0x00c009 (   49161):             var_name=index.get("name", "idx"),
+偏移 0x00c038 (   49208):             var_type=parse_type(index.get("type", "int")),
+偏移 0x00c073 (   49267):         )
+偏移 0x00c07e (   49278):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x00c0d4 (   49364):         content = index[6:-1]
+偏移 0x00c0f2 (   49394):         parts = [x.strip() for x in content.split(",")]
+偏移 0x00c12a (   49450):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x00c180 (   49536):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x00c1d5 (   49621):         return slice(start, stop)
+偏移 0x00c1f8 (   49656):     return index
+偏移 0x00c20b (   49675): def correct_function_core(var, i):
+偏移 0x00c22e (   49710):     if not is_indexable(var._var_type):
+偏移 0x00c256 (   49750):         if var._var_type["kind"] == "any":
+偏移 0x00c281 (   49793):             raise TypeError(
+偏移 0x00c29e (   49822):                 "Could not index into var of type Any. "
+偏移 0x00c2d7 (   49879):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x00c344 (   49988):             )
+偏移 0x00c352 (   50002):         raise TypeError(
+偏移 0x00c36b (   50027):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x00c3ce (   50126):         )
+偏移 0x00c3d9 (   50137):     type_ = {"kind": "any"}
+偏移 0x00c3f5 (   50165):     kind = var._var_type["kind"]
+偏移 0x00c417 (   50199):     if kind in {"list", "tuple", "str"}:
+偏移 0x00c440 (   50240):         if not isinstance(i, (int, slice, Var)):
+偏移 0x00c471 (   50289):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x00c4bd (   50365):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x00c4fd (   50429):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x00c549 (   50505):         if isinstance(i, slice):
+偏移 0x00c56a (   50538):             start = 0 if i.start is None else i.start
+偏移 0x00c5a0 (   50592):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x00c5dd (   50653):             return var._replace(
+偏移 0x00c5fe (   50686):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x00c643 (   50755):                 _var_is_string=False,
+偏移 0x00c669 (   50793):             )
+偏移 0x00c678 (   50808):         if kind in {"list", "tuple"}:
+偏移 0x00c69e (   50846):             type_ = var._var_type["args"][0]
+偏移 0x00c6cb (   50891):         elif kind == "str":
+偏移 0x00c6e7 (   50919):             type_ = {"kind": "str"}
+偏移 0x00c70c (   50956):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x00c74a (   51018):         return var._replace(
+偏移 0x00c767 (   51047):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x00c7a2 (   51106):             _var_type=type_,
+偏移 0x00c7bf (   51135):             _var_is_string=False,
+偏移 0x00c7e1 (   51169):         )
+偏移 0x00c7ec (   51180):     if kind == "dict":
+偏移 0x00c803 (   51203):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x00c839 (   51257):             raise TypeError(
+偏移 0x00c856 (   51286):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x00c8ab (   51371):             )
+偏移 0x00c8ba (   51386):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x00c910 (   51472):             raise TypeError(
+偏移 0x00c92d (   51501):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x00c982 (   51586):             )
+偏移 0x00c991 (   51601):         if isinstance(i, str):
+偏移 0x00c9b0 (   51632):             i = f'"{i}"'
+偏移 0x00c9c9 (   51657):         elif isinstance(i, Var):
+偏移 0x00c9ea (   51690):             i = i._var_name
+偏移 0x00ca07 (   51719):         type_ = var._var_type["args"][1]
+偏移 0x00ca30 (   51760):         return var._replace(
+偏移 0x00ca4d (   51789):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x00ca7c (   51836):             _var_type=type_,
+偏移 0x00ca99 (   51865):             _var_is_string=False,
+偏移 0x00cabb (   51899):         )
+偏移 0x00cac7 (   51911): def correct_function(test_input):
+偏移 0x00cae9 (   51945):     data = ast.literal_eval(test_input)
+偏移 0x00cb12 (   51986):     var_name = data["var_name"]
+偏移 0x00cb32 (   52018):     var_type = parse_type(data["var_type"])
+偏移 0x00cb5e (   52062):     index = parse_index(data["index"])
+偏移 0x00cb86 (   52102):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x00cbba (   52154):     result = var[index]
+偏移 0x00cbd3 (   52179):     return {
+偏移 0x00cbe0 (   52192):         "result_expr": str(result),
+偏移 0x00cc04 (   52228):         "result_type": type_to_str(result._var_type),
+偏移 0x00cc3a (   52282):     }
+偏移 0x00cc42 (   52290): if __name__ == "__main__":
+偏移 0x00cc5d (   52317):     test_input = input()
+偏移 0x00cc76 (   52342):     print(correct_function(test_input))
+偏移 0x00ccb7 (   52407): import ast
+偏移 0x00ccc2 (   52418): from typing import Any
+偏移 0x00ccdb (   52443): class Var:
+偏移 0x00cce6 (   52454):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x00cd30 (   52528):         self._var_name = var_name
+偏移 0x00cd52 (   52562):         self._var_type = var_type
+偏移 0x00cd74 (   52596):         self._var_is_string = is_string
+偏移 0x00cd9c (   52636):         self._origin = origin
+偏移 0x00cdbb (   52667):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x00ce08 (   52744):         return Var(
+偏移 0x00ce1c (   52764):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x00ce65 (   52837):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x00ceae (   52910):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x00cf07 (   52999):             origin=self._origin,
+偏移 0x00cf28 (   53032):         )
+偏移 0x00cf33 (   53043):     def __str__(self):
+偏移 0x00cf4a (   53066):         return f"{{{self._var_name}}}"
+偏移 0x00cf72 (   53106):     def __getitem__(self, i: Any):
+偏移 0x00cf95 (   53141):         return correct_function_core(self, i)
+偏移 0x00cfc5 (   53189): def split_args(s):
+偏移 0x00cfd8 (   53208):     parts = []
+偏移 0x00cfe7 (   53223):     depth = 0
+偏移 0x00cff5 (   53237):     current = []
+偏移 0x00d006 (   53254):     for ch in s:
+偏移 0x00d017 (   53271):         if ch == "," and depth == 0:
+偏移 0x00d03c (   53308):             parts.append("".join(current).strip())
+偏移 0x00d06f (   53359):             current = []
+偏移 0x00d088 (   53384):             continue
+偏移 0x00d09d (   53405):         if ch == "[":
+偏移 0x00d0b3 (   53427):             depth += 1
+偏移 0x00d0ca (   53450):         elif ch == "]":
+偏移 0x00d0e2 (   53474):             depth -= 1
+偏移 0x00d0f9 (   53497):         current.append(ch)
+偏移 0x00d114 (   53524):     if current:
+偏移 0x00d124 (   53540):         parts.append("".join(current).strip())
+偏移 0x00d153 (   53587):     return parts
+偏移 0x00d166 (   53606): def parse_type(type_str):
+偏移 0x00d180 (   53632):     type_str = type_str.strip()
+偏移 0x00d1a1 (   53665):     if type_str == "Any":
+偏移 0x00d1bb (   53691):         return {"kind": "any"}
+偏移 0x00d1da (   53722):     if type_str == "str":
+偏移 0x00d1f4 (   53748):         return {"kind": "str"}
+偏移 0x00d213 (   53779):     if type_str == "int":
+偏移 0x00d22d (   53805):         return {"kind": "int"}
+偏移 0x00d24c (   53836):     if type_str == "float":
+偏移 0x00d268 (   53864):         return {"kind": "float"}
+偏移 0x00d28a (   53898):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x00d2ca (   53962):         inner = type_str[5:-1].strip()
+偏移 0x00d2f1 (   54001):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x00d32f (   54063):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x00d370 (   54128):         inner = type_str[6:-1].strip()
+偏移 0x00d397 (   54167):         parts = split_args(inner)
+偏移 0x00d3b9 (   54201):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x00d403 (   54275):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x00d443 (   54339):         inner = type_str[5:-1].strip()
+偏移 0x00d46a (   54378):         parts = split_args(inner)
+偏移 0x00d48c (   54412):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x00d4e3 (   54499):     return {"kind": type_str}
+偏移 0x00d503 (   54531): def type_to_str(type_obj):
+偏移 0x00d51e (   54558):     kind = type_obj["kind"]
+偏移 0x00d53a (   54586):     if kind == "any":
+偏移 0x00d550 (   54608):         return "Any"
+偏移 0x00d565 (   54629):     if kind in {"str", "int", "float"}:
+偏移 0x00d58d (   54669):         return kind
+偏移 0x00d5a1 (   54689):     if kind == "list":
+偏移 0x00d5b8 (   54712):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x00d5f3 (   54771):     if kind == "tuple":
+偏移 0x00d60b (   54795):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x00d65a (   54874):     if kind == "dict":
+偏移 0x00d671 (   54897):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x00d6d0 (   54992):     return kind
+偏移 0x00d6e2 (   55010): def is_indexable(type_obj):
+偏移 0x00d6fe (   55038):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x00d740 (   55104): def parse_index(index):
+偏移 0x00d758 (   55128):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x00d797 (   55191):         return Var(
+偏移 0x00d7ab (   55211):             var_name=index.get("name", "idx"),
+偏移 0x00d7da (   55258):             var_type=parse_type(index.get("type", "int")),
+偏移 0x00d815 (   55317):         )
+偏移 0x00d820 (   55328):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x00d876 (   55414):         content = index[6:-1]
+偏移 0x00d894 (   55444):         parts = [x.strip() for x in content.split(",")]
+偏移 0x00d8cc (   55500):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x00d922 (   55586):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x00d977 (   55671):         return slice(start, stop)
+偏移 0x00d99a (   55706):     return index
+偏移 0x00d9ad (   55725): def correct_function_core(var, i):
+偏移 0x00d9d0 (   55760):     if not is_indexable(var._var_type):
+偏移 0x00d9f8 (   55800):         if var._var_type["kind"] == "any":
+偏移 0x00da23 (   55843):             raise TypeError(
+偏移 0x00da40 (   55872):                 "Could not index into var of type Any. "
+偏移 0x00da79 (   55929):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x00dae6 (   56038):             )
+偏移 0x00daf4 (   56052):         raise TypeError(
+偏移 0x00db0d (   56077):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x00db70 (   56176):         )
+偏移 0x00db7b (   56187):     type_ = {"kind": "any"}
+偏移 0x00db97 (   56215):     kind = var._var_type["kind"]
+偏移 0x00dbb9 (   56249):     if kind in {"list", "tuple", "str"}:
+偏移 0x00dbe2 (   56290):         if not isinstance(i, (int, slice, Var)):
+偏移 0x00dc13 (   56339):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x00dc5f (   56415):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x00dc9f (   56479):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x00dceb (   56555):         if isinstance(i, slice):
+偏移 0x00dd0c (   56588):             start = 0 if i.start is None else i.start
+偏移 0x00dd42 (   56642):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x00dd7f (   56703):             return var._replace(
+偏移 0x00dda0 (   56736):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x00dde5 (   56805):                 _var_is_string=False,
+偏移 0x00de0b (   56843):             )
+偏移 0x00de1a (   56858):         if kind in {"list", "tuple"}:
+偏移 0x00de40 (   56896):             type_ = var._var_type["args"][0]
+偏移 0x00de6d (   56941):         elif kind == "str":
+偏移 0x00de89 (   56969):             type_ = {"kind": "str"}
+偏移 0x00deae (   57006):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x00deec (   57068):         return var._replace(
+偏移 0x00df09 (   57097):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x00df44 (   57156):             _var_type=type_,
+偏移 0x00df61 (   57185):             _var_is_string=False,
+偏移 0x00df83 (   57219):         )
+偏移 0x00df8e (   57230):     if kind == "dict":
+偏移 0x00dfa5 (   57253):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x00dfdb (   57307):             raise TypeError(
+偏移 0x00dff8 (   57336):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x00e04d (   57421):             )
+偏移 0x00e05c (   57436):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x00e0b2 (   57522):             raise TypeError(
+偏移 0x00e0cf (   57551):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x00e124 (   57636):             )
+偏移 0x00e133 (   57651):         if isinstance(i, str):
+偏移 0x00e152 (   57682):             i = f'"{i}"'
+偏移 0x00e16b (   57707):         elif isinstance(i, Var):
+偏移 0x00e18c (   57740):             i = i._var_name
+偏移 0x00e1a9 (   57769):         type_ = var._var_type["args"][1]
+偏移 0x00e1d2 (   57810):         return var._replace(
+偏移 0x00e1ef (   57839):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x00e21e (   57886):             _var_type=type_,
+偏移 0x00e23b (   57915):             _var_is_string=False,
+偏移 0x00e25d (   57949):         )
+偏移 0x00e269 (   57961): def correct_function(test_input):
+偏移 0x00e28b (   57995):     data = ast.literal_eval(test_input)
+偏移 0x00e2b4 (   58036):     var_name = data["var_name"]
+偏移 0x00e2d4 (   58068):     var_type = parse_type(data["var_type"])
+偏移 0x00e300 (   58112):     index = parse_index(data["index"])
+偏移 0x00e328 (   58152):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x00e35c (   58204):     result = var[index]
+偏移 0x00e375 (   58229):     return {
+偏移 0x00e382 (   58242):         "result_expr": str(result),
+偏移 0x00e3a6 (   58278):         "result_type": type_to_str(result._var_type),
+偏移 0x00e3dc (   58332):     }
+偏移 0x00e3e4 (   58340): if __name__ == "__main__":
+偏移 0x00e3ff (   58367):     test_input = input()
+偏移 0x00e418 (   58392):     print(correct_function(test_input))
+偏移 0x00e459 (   58457): import ast
+偏移 0x00e464 (   58468): from typing import Any
+偏移 0x00e47d (   58493): class Var:
+偏移 0x00e488 (   58504):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x00e4d2 (   58578):         self._var_name = var_name
+偏移 0x00e4f4 (   58612):         self._var_type = var_type
+偏移 0x00e516 (   58646):         self._var_is_string = is_string
+偏移 0x00e53e (   58686):         self._origin = origin
+偏移 0x00e55d (   58717):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x00e5aa (   58794):         return Var(
+偏移 0x00e5be (   58814):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x00e607 (   58887):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x00e650 (   58960):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x00e6a9 (   59049):             origin=self._origin,
+偏移 0x00e6ca (   59082):         )
+偏移 0x00e6d5 (   59093):     def __str__(self):
+偏移 0x00e6ec (   59116):         return f"{{{self._var_name}}}"
+偏移 0x00e714 (   59156):     def __getitem__(self, i: Any):
+偏移 0x00e737 (   59191):         return correct_function_core(self, i)
+偏移 0x00e767 (   59239): def split_args(s):
+偏移 0x00e77a (   59258):     parts = []
+偏移 0x00e789 (   59273):     depth = 0
+偏移 0x00e797 (   59287):     current = []
+偏移 0x00e7a8 (   59304):     for ch in s:
+偏移 0x00e7b9 (   59321):         if ch == "," and depth == 0:
+偏移 0x00e7de (   59358):             parts.append("".join(current).strip())
+偏移 0x00e811 (   59409):             current = []
+偏移 0x00e82a (   59434):             continue
+偏移 0x00e83f (   59455):         if ch == "[":
+偏移 0x00e855 (   59477):             depth += 1
+偏移 0x00e86c (   59500):         elif ch == "]":
+偏移 0x00e884 (   59524):             depth -= 1
+偏移 0x00e89b (   59547):         current.append(ch)
+偏移 0x00e8b6 (   59574):     if current:
+偏移 0x00e8c6 (   59590):         parts.append("".join(current).strip())
+偏移 0x00e8f5 (   59637):     return parts
+偏移 0x00e908 (   59656): def parse_type(type_str):
+偏移 0x00e922 (   59682):     type_str = type_str.strip()
+偏移 0x00e943 (   59715):     if type_str == "Any":
+偏移 0x00e95d (   59741):         return {"kind": "any"}
+偏移 0x00e97c (   59772):     if type_str == "str":
+偏移 0x00e996 (   59798):         return {"kind": "str"}
+偏移 0x00e9b5 (   59829):     if type_str == "int":
+偏移 0x00e9cf (   59855):         return {"kind": "int"}
+偏移 0x00e9ee (   59886):     if type_str == "float":
+偏移 0x00ea0a (   59914):         return {"kind": "float"}
+偏移 0x00ea2c (   59948):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x00ea6c (   60012):         inner = type_str[5:-1].strip()
+偏移 0x00ea93 (   60051):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x00ead1 (   60113):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x00eb12 (   60178):         inner = type_str[6:-1].strip()
+偏移 0x00eb39 (   60217):         parts = split_args(inner)
+偏移 0x00eb5b (   60251):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x00eba5 (   60325):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x00ebe5 (   60389):         inner = type_str[5:-1].strip()
+偏移 0x00ec0c (   60428):         parts = split_args(inner)
+偏移 0x00ec2e (   60462):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x00ec85 (   60549):     return {"kind": type_str}
+偏移 0x00eca5 (   60581): def type_to_str(type_obj):
+偏移 0x00ecc0 (   60608):     kind = type_obj["kind"]
+偏移 0x00ecdc (   60636):     if kind == "any":
+偏移 0x00ecf2 (   60658):         return "Any"
+偏移 0x00ed07 (   60679):     if kind in {"str", "int", "float"}:
+偏移 0x00ed2f (   60719):         return kind
+偏移 0x00ed43 (   60739):     if kind == "list":
+偏移 0x00ed5a (   60762):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x00ed95 (   60821):     if kind == "tuple":
+偏移 0x00edad (   60845):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x00edfc (   60924):     if kind == "dict":
+偏移 0x00ee13 (   60947):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x00ee72 (   61042):     return kind
+偏移 0x00ee84 (   61060): def is_indexable(type_obj):
+偏移 0x00eea0 (   61088):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x00eee2 (   61154): def parse_index(index):
+偏移 0x00eefa (   61178):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x00ef39 (   61241):         return Var(
+偏移 0x00ef4d (   61261):             var_name=index.get("name", "idx"),
+偏移 0x00ef7c (   61308):             var_type=parse_type(index.get("type", "int")),
+偏移 0x00efb7 (   61367):         )
+偏移 0x00efc2 (   61378):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x00f018 (   61464):         content = index[6:-1]
+偏移 0x00f036 (   61494):         parts = [x.strip() for x in content.split(",")]
+偏移 0x00f06e (   61550):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x00f0c4 (   61636):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x00f119 (   61721):         return slice(start, stop)
+偏移 0x00f13c (   61756):     return index
+偏移 0x00f14f (   61775): def correct_function_core(var, i):
+偏移 0x00f172 (   61810):     if not is_indexable(var._var_type):
+偏移 0x00f19a (   61850):         if var._var_type["kind"] == "any":
+偏移 0x00f1c5 (   61893):             raise TypeError(
+偏移 0x00f1e2 (   61922):                 "Could not index into var of type Any. "
+偏移 0x00f21b (   61979):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x00f288 (   62088):             )
+偏移 0x00f296 (   62102):         raise TypeError(
+偏移 0x00f2af (   62127):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x00f312 (   62226):         )
+偏移 0x00f31d (   62237):     type_ = {"kind": "any"}
+偏移 0x00f339 (   62265):     kind = var._var_type["kind"]
+偏移 0x00f35b (   62299):     if kind in {"list", "tuple", "str"}:
+偏移 0x00f384 (   62340):         if not isinstance(i, (int, slice, Var)):
+偏移 0x00f3b5 (   62389):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x00f401 (   62465):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x00f441 (   62529):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x00f48d (   62605):         if isinstance(i, slice):
+偏移 0x00f4ae (   62638):             start = 0 if i.start is None else i.start
+偏移 0x00f4e4 (   62692):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x00f521 (   62753):             return var._replace(
+偏移 0x00f542 (   62786):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x00f587 (   62855):                 _var_is_string=False,
+偏移 0x00f5ad (   62893):             )
+偏移 0x00f5bc (   62908):         if kind in {"list", "tuple"}:
+偏移 0x00f5e2 (   62946):             type_ = var._var_type["args"][0]
+偏移 0x00f60f (   62991):         elif kind == "str":
+偏移 0x00f62b (   63019):             type_ = {"kind": "str"}
+偏移 0x00f650 (   63056):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x00f68e (   63118):         return var._replace(
+偏移 0x00f6ab (   63147):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x00f6e6 (   63206):             _var_type=type_,
+偏移 0x00f703 (   63235):             _var_is_string=False,
+偏移 0x00f725 (   63269):         )
+偏移 0x00f730 (   63280):     if kind == "dict":
+偏移 0x00f747 (   63303):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x00f77d (   63357):             raise TypeError(
+偏移 0x00f79a (   63386):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x00f7ef (   63471):             )
+偏移 0x00f7fe (   63486):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x00f854 (   63572):             raise TypeError(
+偏移 0x00f871 (   63601):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x00f8c6 (   63686):             )
+偏移 0x00f8d5 (   63701):         if isinstance(i, str):
+偏移 0x00f8f4 (   63732):             i = f'"{i}"'
+偏移 0x00f90d (   63757):         elif isinstance(i, Var):
+偏移 0x00f92e (   63790):             i = i._var_name
+偏移 0x00f94b (   63819):         type_ = var._var_type["args"][1]
+偏移 0x00f974 (   63860):         return var._replace(
+偏移 0x00f991 (   63889):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x00f9c0 (   63936):             _var_type=type_,
+偏移 0x00f9dd (   63965):             _var_is_string=False,
+偏移 0x00f9ff (   63999):         )
+偏移 0x00fa0b (   64011): def correct_function(test_input):
+偏移 0x00fa2d (   64045):     data = ast.literal_eval(test_input)
+偏移 0x00fa56 (   64086):     var_name = data["var_name"]
+偏移 0x00fa76 (   64118):     var_type = parse_type(data["var_type"])
+偏移 0x00faa2 (   64162):     index = parse_index(data["index"])
+偏移 0x00faca (   64202):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x00fafe (   64254):     result = var[index]
+偏移 0x00fb17 (   64279):     return {
+偏移 0x00fb24 (   64292):         "result_expr": str(result),
+偏移 0x00fb48 (   64328):         "result_type": type_to_str(result._var_type),
+偏移 0x00fb7e (   64382):     }
+偏移 0x00fb86 (   64390): if __name__ == "__main__":
+偏移 0x00fba1 (   64417):     test_input = input()
+偏移 0x00fbba (   64442):     print(correct_function(test_input))
+偏移 0x00fbfb (   64507): import ast
+偏移 0x00fc06 (   64518): from typing import Any
+偏移 0x00fc1f (   64543): class Var:
+偏移 0x00fc2a (   64554):     def __init__(self, var_name, var_type, is_string=False, origin=None):
+偏移 0x00fc74 (   64628):         self._var_name = var_name
+偏移 0x00fc96 (   64662):         self._var_type = var_type
+偏移 0x00fcb8 (   64696):         self._var_is_string = is_string
+偏移 0x00fce0 (   64736):         self._origin = origin
+偏移 0x00fcff (   64767):     def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+偏移 0x00fd4c (   64844):         return Var(
+偏移 0x00fd60 (   64864):             var_name=self._var_name if _var_name is None else _var_name,
+偏移 0x00fda9 (   64937):             var_type=self._var_type if _var_type is None else _var_type,
+偏移 0x00fdf2 (   65010):             is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+偏移 0x00fe4b (   65099):             origin=self._origin,
+偏移 0x00fe6c (   65132):         )
+偏移 0x00fe77 (   65143):     def __str__(self):
+偏移 0x00fe8e (   65166):         return f"{{{self._var_name}}}"
+偏移 0x00feb6 (   65206):     def __getitem__(self, i: Any):
+偏移 0x00fed9 (   65241):         return correct_function_core(self, i)
+偏移 0x00ff09 (   65289): def split_args(s):
+偏移 0x00ff1c (   65308):     parts = []
+偏移 0x00ff2b (   65323):     depth = 0
+偏移 0x00ff39 (   65337):     current = []
+偏移 0x00ff4a (   65354):     for ch in s:
+偏移 0x00ff5b (   65371):         if ch == "," and depth == 0:
+偏移 0x00ff80 (   65408):             parts.append("".join(current).strip())
+偏移 0x00ffb3 (   65459):             current = []
+偏移 0x00ffcc (   65484):             continue
+偏移 0x00ffe1 (   65505):         if ch == "[":
+偏移 0x00fff7 (   65527):             depth += 1
+偏移 0x01000e (   65550):         elif ch == "]":
+偏移 0x010026 (   65574):             depth -= 1
+偏移 0x01003d (   65597):         current.append(ch)
+偏移 0x010058 (   65624):     if current:
+偏移 0x010068 (   65640):         parts.append("".join(current).strip())
+偏移 0x010097 (   65687):     return parts
+偏移 0x0100aa (   65706): def parse_type(type_str):
+偏移 0x0100c4 (   65732):     type_str = type_str.strip()
+偏移 0x0100e5 (   65765):     if type_str == "Any":
+偏移 0x0100ff (   65791):         return {"kind": "any"}
+偏移 0x01011e (   65822):     if type_str == "str":
+偏移 0x010138 (   65848):         return {"kind": "str"}
+偏移 0x010157 (   65879):     if type_str == "int":
+偏移 0x010171 (   65905):         return {"kind": "int"}
+偏移 0x010190 (   65936):     if type_str == "float":
+偏移 0x0101ac (   65964):         return {"kind": "float"}
+偏移 0x0101ce (   65998):     if type_str.startswith("List[") and type_str.endswith("]"):
+偏移 0x01020e (   66062):         inner = type_str[5:-1].strip()
+偏移 0x010235 (   66101):         return {"kind": "list", "args": [parse_type(inner)]}
+偏移 0x010273 (   66163):     if type_str.startswith("Tuple[") and type_str.endswith("]"):
+偏移 0x0102b4 (   66228):         inner = type_str[6:-1].strip()
+偏移 0x0102db (   66267):         parts = split_args(inner)
+偏移 0x0102fd (   66301):         return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+偏移 0x010347 (   66375):     if type_str.startswith("Dict[") and type_str.endswith("]"):
+偏移 0x010387 (   66439):         inner = type_str[5:-1].strip()
+偏移 0x0103ae (   66478):         parts = split_args(inner)
+偏移 0x0103d0 (   66512):         return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+偏移 0x010427 (   66599):     return {"kind": type_str}
+偏移 0x010447 (   66631): def type_to_str(type_obj):
+偏移 0x010462 (   66658):     kind = type_obj["kind"]
+偏移 0x01047e (   66686):     if kind == "any":
+偏移 0x010494 (   66708):         return "Any"
+偏移 0x0104a9 (   66729):     if kind in {"str", "int", "float"}:
+偏移 0x0104d1 (   66769):         return kind
+偏移 0x0104e5 (   66789):     if kind == "list":
+偏移 0x0104fc (   66812):         return f"List[{type_to_str(type_obj['args'][0])}]"
+偏移 0x010537 (   66871):     if kind == "tuple":
+偏移 0x01054f (   66895):         return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+偏移 0x01059e (   66974):     if kind == "dict":
+偏移 0x0105b5 (   66997):         return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+偏移 0x010614 (   67092):     return kind
+偏移 0x010626 (   67110): def is_indexable(type_obj):
+偏移 0x010642 (   67138):     return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+偏移 0x010684 (   67204): def parse_index(index):
+偏移 0x01069c (   67228):     if isinstance(index, dict) and index.get("kind") == "var":
+偏移 0x0106db (   67291):         return Var(
+偏移 0x0106ef (   67311):             var_name=index.get("name", "idx"),
+偏移 0x01071e (   67358):             var_type=parse_type(index.get("type", "int")),
+偏移 0x010759 (   67417):         )
+偏移 0x010764 (   67428):     if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+偏移 0x0107ba (   67514):         content = index[6:-1]
+偏移 0x0107d8 (   67544):         parts = [x.strip() for x in content.split(",")]
+偏移 0x010810 (   67600):         start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+偏移 0x010866 (   67686):         stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+偏移 0x0108bb (   67771):         return slice(start, stop)
+偏移 0x0108de (   67806):     return index
+偏移 0x0108f1 (   67825): def correct_function_core(var, i):
+偏移 0x010914 (   67860):     if not is_indexable(var._var_type):
+偏移 0x01093c (   67900):         if var._var_type["kind"] == "any":
+偏移 0x010967 (   67943):             raise TypeError(
+偏移 0x010984 (   67972):                 "Could not index into var of type Any. "
+偏移 0x0109bd (   68029):                 "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+偏移 0x010a2a (   68138):             )
+偏移 0x010a38 (   68152):         raise TypeError(
+偏移 0x010a51 (   68177):             f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+偏移 0x010ab4 (   68276):         )
+偏移 0x010abf (   68287):     type_ = {"kind": "any"}
+偏移 0x010adb (   68315):     kind = var._var_type["kind"]
+偏移 0x010afd (   68349):     if kind in {"list", "tuple", "str"}:
+偏移 0x010b26 (   68390):         if not isinstance(i, (int, slice, Var)):
+偏移 0x010b57 (   68439):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x010ba3 (   68515):         if isinstance(i, Var) and i._var_type["kind"] != "int":
+偏移 0x010be3 (   68579):             raise TypeError("Index must be an integer or an integer var.")
+偏移 0x010c2f (   68655):         if isinstance(i, slice):
+偏移 0x010c50 (   68688):             start = 0 if i.start is None else i.start
+偏移 0x010c86 (   68742):             stop = "undefined" if i.stop is None else i.stop
+偏移 0x010cc3 (   68803):             return var._replace(
+偏移 0x010ce4 (   68836):                 _var_name=f"{var._var_name}.slice({start}, {stop})",
+偏移 0x010d29 (   68905):                 _var_is_string=False,
+偏移 0x010d4f (   68943):             )
+偏移 0x010d5e (   68958):         if kind in {"list", "tuple"}:
+偏移 0x010d84 (   68996):             type_ = var._var_type["args"][0]  # Always use first type parameter
+偏移 0x010dd4 (   69076):         elif kind == "str":
+偏移 0x010df0 (   69104):             type_ = {"kind": "str"}
+偏移 0x010e15 (   69141):         index_expr = i._var_name if isinstance(i, Var) else i
+偏移 0x010e53 (   69203):         return var._replace(
+偏移 0x010e70 (   69232):             _var_name=f"{var._var_name}.at({index_expr})",
+偏移 0x010eab (   69291):             _var_type=type_,
+偏移 0x010ec8 (   69320):             _var_is_string=False,
+偏移 0x010eea (   69354):         )
+偏移 0x010ef5 (   69365):     if kind == "dict":
+偏移 0x010f0c (   69388):         if not isinstance(i, (int, str, float, Var)):
+偏移 0x010f42 (   69442):             raise TypeError(
+偏移 0x010f5f (   69471):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x010fb4 (   69556):             )
+偏移 0x010fc3 (   69571):         if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+偏移 0x011019 (   69657):             raise TypeError(
+偏移 0x011036 (   69686):                 "Index must be one of the following types: int, str, int or str Var"
+偏移 0x01108b (   69771):             )
+偏移 0x01109a (   69786):         if isinstance(i, str):
+偏移 0x0110b9 (   69817):             i = f'"{i}"'
+偏移 0x0110d2 (   69842):         elif isinstance(i, Var):
+偏移 0x0110f3 (   69875):             i = i._var_name
+偏移 0x011110 (   69904):         type_ = var._var_type["args"][1]  # Use value type for dicts
+偏移 0x011155 (   69973):         return var._replace(
+偏移 0x011172 (   70002):             _var_name=f"{var._var_name}[{i}]",
+偏移 0x0111a1 (   70049):             _var_type=type_,
+偏移 0x0111be (   70078):             _var_is_string=False,
+偏移 0x0111e0 (   70112):         )
+偏移 0x0111ec (   70124): def correct_function(test_input):
+偏移 0x01120e (   70158):     data = ast.literal_eval(test_input)
+偏移 0x011237 (   70199):     var_name = data["var_name"]
+偏移 0x011257 (   70231):     var_type = parse_type(data["var_type"])
+偏移 0x011283 (   70275):     index = parse_index(data["index"])
+偏移 0x0112ab (   70315):     var = Var(var_name=var_name, var_type=var_type)
+偏移 0x0112df (   70367):     result = var[index]
+偏移 0x0112f8 (   70392):     return {
+偏移 0x011305 (   70405):         "result_expr": str(result),
+偏移 0x011329 (   70441):         "result_type": type_to_str(result._var_type),
+偏移 0x01135f (   70495):     }
+偏移 0x011367 (   70503): if __name__ == "__main__":
+偏移 0x011382 (   70530):     test_input = input()
+偏移 0x01139b (   70555):     print(correct_function(test_input))
+偏移 0x0113d0 (   70608): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 5 个字符串
+  长度   5: 11 个字符串
+  长度   7: 4 个字符串
+  长度   8: 2 个字符串
+  长度   9: 57 个字符串
+  长度  10: 23 个字符串
+  长度  11: 4 个字符串
+  长度  12: 13 个字符串
+  长度  13: 56 个字符串
+  长度  14: 12 个字符串
+  长度  15: 26 个字符串
+  长度  16: 44 个字符串
+  长度  18: 13 个字符串
+  长度  19: 33 个字符串
+  长度  20: 25 个字符串
+  长度  21: 23 个字符串
+  长度  22: 80 个字符串
+  长度  23: 46 个字符串
+  长度  24: 44 个字符串
+  长度  25: 45 个字符串
+  长度  26: 37 个字符串
+  长度  27: 66 个字符串
+  长度  28: 78 个字符串
+  长度  29: 35 个字符串
+  长度  30: 44 个字符串
+  长度  31: 23 个字符串
+  长度  32: 68 个字符串
+  长度  33: 88 个字符串
+  长度  34: 22 个字符串
+  长度  35: 24 个字符串
+  长度  36: 11 个字符串
+  长度  37: 23 个字符串
+  长度  38: 55 个字符串
+  长度  39: 55 个字符串
+  长度  40: 21 个字符串
+  长度  42: 12 个字符串
+  长度  43: 11 个字符串
+  长度  44: 10 个字符串
+  长度  45: 13 个字符串
+  长度  46: 35 个字符串
+  长度  47: 3 个字符串
+  长度  48: 11 个字符串
+  长度  49: 1 个字符串
+  长度  50: 12 个字符串
+  长度  51: 13 个字符串
+  长度  52: 2 个字符串
+  长度  53: 34 个字符串
+  长度  54: 1 个字符串
+  长度  55: 11 个字符串
+  长度  56: 13 个字符串
+  长度  57: 3 个字符串
+  长度  58: 34 个字符串
+  长度  60: 25 个字符串
+  长度  61: 11 个字符串
+  长度  62: 13 个字符串
+  长度  63: 46 个字符串
+  长度  64: 11 个字符串
+  长度  65: 3 个字符串
+  长度  67: 1 个字符串
+  长度  68: 12 个字符串
+  长度  72: 33 个字符串
+  长度  73: 11 个字符串
+  长度  74: 22 个字符串
+  长度  76: 11 个字符串
+  长度  78: 11 个字符串
+  长度  79: 1 个字符串
+  长度  84: 33 个字符串
+  长度  85: 44 个字符串
+  长度  88: 11 个字符串
+  长度  90: 1 个字符串
+  长度  91: 1 个字符串
+  长度  94: 11 个字符串
+  长度  98: 11 个字符串
+  长度  99: 1 个字符串
+  长度 100: 1 个字符串
+  长度 102: 1 个字符串
+  长度 104: 1 个字符串
+  长度 108: 11 个字符串
+  长度 174: 1 个字符串
+  长度 248: 1 个字符串
+
+最长字符串 (长度 248):
+  偏移: 0x000216
+  内容: This means: For iterable types, when indexing, the type at the corresponding position in the tuple is no longer inferred based on the specific index position, but instead, the first type parameter is ...
+
+包含关键词的字符串:
+
+  关键词 'main' (11 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 1 个
+
+  关键词 'func' (46 个):
+    difftrust.core.function
+    Function
+            return correct_function_core(self, i)
+    def correct_function_core(var, i):
+    def correct_function(test_input):
+        print(correct_function(test_input))
+            return correct_function_core(self, i)
+    def correct_function_core(var, i):
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    ... 还有 36 个
+
+  关键词 'error' (66 个):
+                raise TypeError(
+            raise TypeError(
+                raise TypeError("Index must be an integer or an integer var.")
+                raise TypeError("Index must be an integer or an integer var.")
+                raise TypeError(
+                raise TypeError(
+                raise TypeError(
+            raise TypeError(
+                raise TypeError("Index must be an integer or an integer var.")
+                raise TypeError("Index must be an integer or an integer var.")
+    ... 还有 56 个
+
+  关键词 'string' (78 个):
+    Test 2: Strings
+        def __init__(self, var_name, var_type, is_string=False, origin=None):
+            self._var_is_string = is_string
+        def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+                is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+                    _var_is_string=False,
+                _var_is_string=False,
+                _var_is_string=False,
+        def __init__(self, var_name, var_type, is_string=False, origin=None):
+            self._var_is_string = is_string
+    ... 还有 68 个
+
+  关键词 'data' (44 个):
+        data = ast.literal_eval(test_input)
+        var_name = data["var_name"]
+        var_type = parse_type(data["var_type"])
+        index = parse_index(data["index"])
+        data = ast.literal_eval(test_input)
+        var_name = data["var_name"]
+        var_type = parse_type(data["var_type"])
+        index = parse_index(data["index"])
+        data = ast.literal_eval(test_input)
+        var_name = data["var_name"]
+    ... 还有 34 个
+
+  关键词 'code' (1 个):
+    code
+
+  关键词 'task' (2 个):
+    task_id
+    Task_038

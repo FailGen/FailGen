@@ -1,0 +1,1 @@
+{"package_dir": ".", "output_dir": "wheelhouse", "build_config": "*", "skip_config": "", "test_skip": "", "architectures": ["aarch64", "x86_64"], "allow_empty": false, "enable": [], "architectures_copy": ["aarch64", "x86_64"]}

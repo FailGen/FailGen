@@ -1,0 +1,73 @@
+Requirements Document:
+
+Requirement Background
+This fix aims to support scenarios with empty structs in JSON Lines/Arrow struct data.
+
+The issue stems from incomplete support for the following cases when processing the `pa.struct` type in `cast_array_to_feature`:
+
+The array elements themselves are empty dictionaries: [{}]
+The target feature is also an empty struct: {}
+The array elements are missing some struct fields
+The array elements are completely empty structs, but the target feature contains multiple fields.
+
+Problem Description
+Previously, during struct conversion, the function needed to convert the input array `array` into the struct type corresponding to the target feature.
+
+However, for cases of "empty structs" or "missing fields," the conversion logic might fail or fail to correctly fill in the missing fields.
+
+The `cast_array_to_feature(array, feature)` function should satisfy the following:
+
+When `array = pa.array([{}])` and `feature = {}`:
+
+The return type is `pa.struct({})`.
+
+The `to_pylist()` function of the return value matches the input, i.e., `[{}]`.
+
+When `array` is a struct, `feature` is a dictionary with fields, and the input is missing some fields:
+
+Automatically fill in missing fields with `None`.
+
+When the input is a completely empty struct, such as:
+
+`[{}, {}]`
+
+And the target feature is:
+
+`{"age": Value("int32"), "name": Value("string")}`
+
+The output should be:
+
+`[{"age": None, "name": None}, {"age": None, "name": None}]`
+Acceptance Criteria: The following test must be passed:
+
+`def test_cast_array_to_features_to_nested_with_no_fields():`
+
+`arr = pa.array([{}])`
+
+`assert` cast_array_to_feature(arr, {}).type == pa.struct({}) 
+assert cast_array_to_feature(arr, {}).to_pylist() == arr.to_pylist()
+@pytest.mark.parametrize( 
+"array_list, expected_list", 
+[ 
+([{"age": 25}, {"age": 63}], [{"age": 25, "name": None}, {"age": 63, "name": None}]), 
+([{}, {}], [{"age": None, "name": None}, {"age": None, "name": None}]), # completely empty struct 
+],
+)
+def test_cast_array_to_feature_with_struct_with_missing_fields(array_list, expected_list): 
+arr = pa.array(array_list) 
+feature = {"age": Value("int32"), "name": Value("string")}
+
+cast_array = cast_array_to_feature(arr, feature)
+
+assert cast_array.type == pa.struct({"age": pa.int32(), "name": pa.string()})
+
+assert cast_array.to_pylist() == expected_list
+Standalone Implementation Description
+
+Below is a standalone function version that can be run directly and does not depend on other functions in the project.
+
+For ease of manual debugging, use a fixed test name:
+
+empty_struct
+missing_name
+all_missing_fields

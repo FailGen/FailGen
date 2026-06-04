@@ -1,0 +1,86 @@
+Requirements Document:
+
+Background: Fix the issue where multiple output structure types are lost after deserializing (from_config) a Functional model.
+
+The original problem was: if the original model's outputs were lists, tuples, or dictionaries, the output type of the restored model after `Functional.from_config(model.get_config())` might no longer retain the original structure type when called.
+
+Goal: The deserialized Functional model must retain the original output structure type:
+
+If it was originally a list, the restored output will also be a list.
+
+If it was originally a tuple, the restored output will also be a tuple.
+
+If it was originally a dictionary, the restored output will also be a dictionary.
+
+Core Fix: In `functional_from_config`, when performing structured mapping on `config["input_layers"]` and `config["output_layers"]`:
+
+If the configuration structure is a dictionary, restore it to a dictionary.
+
+If the configuration structure is a tuple, restore it to a tuple.
+
+Otherwise, treat it as a list.
+
+In other words, not all nested structures can be uniformly restored to lists. Test Requirements: Test for each of the three output types:
+
+list
+tuple
+dict
+Test Scenario: Construct a dual-output Functional model:
+
+Input: Input(shape=(3,), batch_size=2, name="input")
+Intermediate layer: Dense(5)
+Output:
+output_a = Dense(4)(x)
+output_b = Dense(5)(x)
+Construct the model based on different parameters:
+
+list([output_a, output_b])
+tuple([output_a, output_b])
+{"a": output_a, "b": output_b}
+Then execute:
+
+model_restored = Functional.from_config(model.get_config())
+Verification Points: Execute the following on the deserialized model:
+
+Eager call: Pass in the actual numerical input
+Symbolic call: Pass in the new symbolic input
+And assert that the return value type is consistent with the original output type.
+
+Corresponding test code logic
+
+@parameterized.named_parameters( 
+("list", list), 
+("tuple", tuple), 
+("dict", dict),
+)
+def test_restored_multi_output_type(self, out_type): 
+inputs = Input(shape=(3,), batch_size=2, name="input") 
+x = layers.Dense(5)(inputs) 
+output_a = layers.Dense(4)(x) 
+output_b = layers.Dense(5)(x) 
+if dict == out_type: 
+outputs = {"a": output_a, "b": output_b} 
+else: 
+outputs = out_type([output_a, output_b]) 
+model = Functional(inputs, outputs) 
+model_restored = Functional.from_config(model.get_config()) 
+
+# Eager call 
+in_val = np.random.random((2, 3)) 
+out_val = model_restored(in_val)
+
+self.assertIsInstance(out_val, out_type)
+
+# Symbolic call
+
+out_val = model_restored(Input(shape=(3,), batch_size=2))
+
+self.assertIsInstance(out_val, out_type)
+
+The local simplified test needs to cover the same three types of output structures and verify:
+
+The outputs structure type restored after deserialization is correct
+
+The structure type of the eager call result is correct
+
+The structure type of the symbolic call result is correct

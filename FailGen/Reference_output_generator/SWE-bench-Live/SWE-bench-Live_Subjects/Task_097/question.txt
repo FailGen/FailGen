@@ -1,0 +1,145 @@
+Requirements Document:
+
+Objective: Fix diff behavior: When a directory entry (.dir object) is missing from the cache, it should be displayed in the "Not in cache" field.
+
+Background: From the change: fix(diff): show in "Not in cache" if dir entry is missing.
+
+This fix only works when the second revision parameter of dvc diff is missing, i.e., comparing:
+
+a_rev vs workspace
+If a second revision is explicitly passed (e.g., dvc.diff("v1", "v2")), missing cached entries are not checked, so "Not in cache" should be empty.
+
+Requirements Rules
+
+Assume the `diff` return structure is as follows:
+
+"added": List of newly added items
+
+"deleted": List of deleted items
+
+"modified": List of modified items
+
+"renamed": List of renamed items
+
+"not in cache": List of missing cached items
+
+Directory Path Rules
+
+If an entry is a directory, the path should be in the form of `os.path.join("dir", "")`, i.e., the directory path should end with a separator.
+
+In this standalone implementation, a directory path like "dir/" is used uniformly.
+
+Cache Missing Detection Rules
+
+`with_missing=True` is enabled only when the second revision is missing, i.e., when comparing `a_rev` with `workspace`.
+
+If an entry in an older version has a hash but is not cached, the entry should be added to "not in cache".
+
+This also applies to directory entries, especially when the `.dir` hash object is missing, it must be displayed.
+
+Test Scenario
+
+Scenario A: diff("v1")
+
+The hash of the directory dir/ in v1 is 61d9c7f006e1ae7138fec5e574676ee2.dir
+
+Content at the same path in the workspace has been modified
+
+The cache has been deleted
+
+Expected:
+
+modified contains dir/
+
+not in cache contains dir/ and its old hash
+
+The rest are empty
+
+Scenario B: diff("v1", "v2")
+
+Explicitly pass in a second revision
+
+Even if the cache is lost, do not check "not in cache"
+
+Expected:
+
+modified contains dir/
+
+not in cache is empty
+
+Scenario C: diff(), the directory in the workspace is deleted
+
+dir/ existed in the old version HEAD
+
+The workspace deleted the directory
+
+The cache is missing
+
+Expected:
+
+deleted contains dir/
+
+not in cache also contains dir/
+
+modified is empty
+
+Original test code semantics summary
+
+def test_diff_no_cache(tmp_dir, scm, dvc): 
+tmp_dir.dvc_gen({"dir": {"file": "file content"}}, commit="first") 
+scm.tag("v1") 
+
+tmp_dir.dvc_gen({"dir": {"file": "modified file content"}}, commit="second") 
+scm.tag("v2") 
+
+remove(dvc.cache.local.path) 
+
+diff = dvc.diff("v1") 
+assert diff["added"] == [] 
+assert diff["deleted"] == [] 
+assert first(diff["modified"])["path"] == os.path.join("dir", "") 
+assert diff["renamed"] == [] 
+assert diff["not in cache"] == [ 
+{ 
+"hash": "61d9c7f006e1ae7138fec5e574676ee2.dir", 
+"path": os.path.join("dir", ""), 
+} 
+] 
+
+diff = dvc.diff("v1", "v2") 
+assert diff["added"] == [] 
+assert diff["deleted"] == [] 
+assert diff["renamed"] == [] 
+assert first(diff["modified"])["path"] == os.path.join("dir", "") 
+assert diff["not in cache"] == [] 
+
+(tmp_dir / "dir" / "file").unlink() 
+remove(str(tmp_dir / "dir")) 
+diff = dvc.diff() 
+assert diff["added"] == [] 
+assert diff["deleted"] == [ 
+{ 
+"path": os.path.join("dir", ""),
+
+"hash": "f0f7a307d223921557c929f944bf5303.dir",
+
+}
+]
+assert diff["renamed"] == []
+assert diff["modified"] == []
+assert diff["not in cache"] == [
+{
+"path": os.path.join("dir", ""),
+
+"hash": "f0f7a307d223921557c929f944bf5303.dir",
+
+}
+] Independent Implementation Notes
+To be independent of project dependencies, the following correct_function():
+Does not depend on DVC internal modules
+Accepts a JSON string as input
+Explicitly provides in the input:
+Old/new item set
+Whether to enable missing cache checking
+The hash set existing in the cache
+Output diff result

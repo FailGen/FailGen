@@ -1,0 +1,2054 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_060
+文件大小: 35708 字节
+提取的字符串数量: 938
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+%conans/client/graph/range_resolver.py
+signature
+None
+description
+Requirements Document:
+Background: This requirement comes from Conan PR #16289 (better version ranges errors). The goal is to optimize error messages when version range definitions fail, allowing users to clearly understand:
+Which recipe is incorrect?
+Which `requires` declaration is incorrect?
+The error belongs to a version range definition error?
+What is the specific underlying parsing error?
+Requirement Goal: When `require.version_range` fails to resolve, instead of directly throwing an underlying exception, wrap it in a clearer `ConanException`, with a format similar to:
+`Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error: ...`
+`Recipe 'mypkg/0.1' requires 'mydep/[>1.0 < 3]' version-range definition error: ...`
+Core Behavior:
+In `RangeResolver.resolve()`:
+Add `try/except` when accessing `require.version_range`
+If parsing fails:
+If `base_conanref` is empty, the recipe name is displayed as "conanfile"
+Otherwise, the specific package reference is displayed, for example... "mypkg/0.1" throws a new exception with context information.
+Testing focus: Prioritize validating error messages (UX) rather than the complete Conan graph parsing logic.
+For illegal version ranges, such as:
+mydep/[>1.0 < 3], the following error should be encountered:
+Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error
+Recipe 'mypkg/0.1' requires 'mydep/[>1.0 < 3]' version-range definition error
+Test Code Organization Notes
+The original test file contains numerous VersionRange semantic tests, but the one directly relevant to the current requirement is:
+test_version_range_error_ux()
+Since the requirement is to "organize it into a single function, independent of other functions in the project, and directly runnable", the following code performs a minimal runnable simulation:
+Custom ConanException
+Custom Require
+Reproduce the exception wrapping logic in resolve() using a simplified version of RangeResolver
+Simulate illegal range ">1.0 < 3" using simplified rules Trigger Exception
+Provide manual input testing
+Manual input examples are available
+Suggested inputs:
+conanfile|mydep/[>1.0 < 3]
+mypkg/0.1|mydep/[>1.0 < 3]
+conanfile|mydep/1.2.3
+mypkg/0.1|otherdep/[>=1.0 <2.0]
+Expected Results
+For invalid ranges: Return an error message with the recipe and requires context
+For valid non-range or valid ranges: Return a successful resolution message
+Test Code:
+The core test logic related to the original requirement can be abstracted as:
+def test_version_range_error_ux():
+resolver = RangeResolver()
+# consumer conanfile
+try:
+resolver.resolve("mydep/[>1.0 < 3]", None)
+except ConanException as e:
+assert "Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error" in str(e) 
+# exported recipe 
+try: 
+resolver.resolve("mydep/[>1.0 < 3]", "mypkg/0.1") 
+except ConanException as e: 
+assert "Recipe 'mypkg/0.1' requires 'mydep/[>1.0 < 3]' version-range definition error" in str(e)
+canonical_solution
+def correct_function(test_input):
+    class ConanException(Exception):
+        pass
+    class VersionRange:
+        def __init__(self, expression):
+            self.expression = expression
+            self._parse(expression)
+        def _parse(self, expression):
+            expr = expression.strip()
+            # 这里是一个最小可运行模拟，不实现 Conan 全量语法
+ Conan 
+            # 仅为了复现“错误包装”的核心需求
+            # 模拟 PR 中提到的非法写法：中间有多余空格的范围表达式，如 >1.0 < 3
+ PR 
+ >1.0 < 3
+            if expr == ">1.0 < 3":
+                raise ConanException("Invalid version range syntax: '>1.0 < 3'")
+            # 额外模拟几种原测试中明确列为错误的语法
+            invalid_samples = {
+                ">= 1.0",
+                ">=0.0.1 < 1.0",
+                "==1.0",
+                "~=1.0",
+                "^=1.0",
+                "v=1.0"
+            }
+            if expr in invalid_samples:
+                raise ConanException(f"Invalid version range syntax: '{expr}'")
+        def __str__(self):
+            return self.expression
+    class Require:
+        def __init__(self, ref_str):
+            self.original = ref_str.strip()
+            self.ref = self.original
+            self._version_range = None
+            self._parsed = False
+        @property
+        def version_range(self):
+            if self._parsed:
+                return self._version_range
+            self._parsed = True
+            if "/[" in self.original and self.original.endswith("]"):
+                prefix, rng = self.original.split("/[", 1)
+                rng = rng[:-1]
+                self._version_range = VersionRange(rng)
+            else:
+                self._version_range = None
+            return self._version_range
+    class RangeResolver:
+        def resolve(self, require, base_conanref):
+            try:
+                version_range = require.version_range
+            except Exception as e:
+                base = base_conanref or "conanfile"
+                raise ConanException(
+                    f"\n    Recipe '{base}' requires '{require.ref}' "
+                    f"version-range definition error:\n    {e}"
+                )
+            if version_range is None:
+                return f"OK: no version range in '{require.ref}'"
+            return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+    # 输入格式：
+    # base|require
+    # 例如：
+    # conanfile|mydep/[>1.0 < 3]
+    # mypkg/0.1|mydep/[>1.0 < 3]
+    # conanfile|mydep/1.2.3
+    try:
+        if "|" not in test_input:
+            return (
+                "Invalid input format. Use 'base|require'. "
+                "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+            )
+        base, require_text = test_input.split("|", 1)
+        base = base.strip()
+        require_text = require_text.strip()
+        if base == "conanfile":
+            base = None
+        resolver = RangeResolver()
+        require = Require(require_text)
+        return resolver.resolve(require, base)
+    except Exception as e:
+        return str(e)
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+    # 手工调试输入示例：
+    # conanfile|mydep/[>1.0 < 3]
+    # mypkg/0.1|mydep/[>1.0 < 3]
+    # conanfile|mydep/1.2.3
+    # mypkg/0.1|otherdep/[>=1.0 <2.0]
+task_id
+Task_060
+test_cases
+conanfile|mydep/[>1.0 < 3]
+mypkg/0.1|mydep/[>1.0 < 3]
+conanfile|mydep/1.2.3
+mypkg/0.1|otherdep/[>=1.0 <2.0]
+imports
+constraints
+additional_information
+code
+class ConanException(Exception):
+    pass
+class VersionRange:
+    def __init__(self, expression):
+        self.expression = expression
+        self._parse(expression)
+    def _parse(self, expression):
+        expr = expression.strip()
+        # Simplified validation for demo purposes
+        if " " in expr and not any(op in expr for op in [",", "&&", "||"]):
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+    def __str__(self):
+        return self.expression
+class Require:
+    def __init__(self, ref_str):
+        self.original = ref_str.strip()
+        self.ref = self.original
+        self._version_range = None
+        self._parsed = False
+    @property
+    def version_range(self):
+        if self._parsed:
+            return self._version_range
+        self._parsed = True
+        if "/[" in self.original and self.original.endswith("]"):
+            prefix, rng = self.original.split("/[", 1)
+            rng = rng[:-1]  # Remove trailing ]
+            try:
+                self._version_range = VersionRange(rng)
+            except ConanException as e:
+                # Wrap the exception with more context
+                raise ConanException(f"version-range definition error: {str(e)}")
+        else:
+            self._version_range = None
+        return self._version_range
+class RangeResolver:
+    def resolve(self, require, base_conanref):
+        try:
+            version_range = require.version_range
+            if version_range is None:
+                return f"OK: no version range in '{require.ref}'"
+            return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+        except ConanException as e:
+            recipe_name = "conanfile" if base_conanref is None else base_conanref
+            raise ConanException(
+                f"Recipe '{recipe_name}' requires '{require.ref}' {str(e)}"
+            )
+def main():
+    test_input = input().strip()
+    try:
+        if "|" not in test_input:
+            print(
+                "Invalid input format. Use 'base|require'. "
+                "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+            )
+            return
+        base, require_text = test_input.split("|", 1)
+        base = base.strip()
+        require_text = require_text.strip()
+        if base == "conanfile":
+            base = None
+        resolver = RangeResolver()
+        require = Require(require_text)
+        result = resolver.resolve(require, base)
+        print(result)
+    except ConanException as e:
+        print(str(e))
+    except Exception as e:
+        print(f"Unexpected error: {str(e)}")
+if __name__ == "__main__":
+    main()
+class ConanException(Exception):
+    pass
+class VersionRange:
+    def __init__(self, expression):
+        self.expression = expression
+        self._parse(expression)
+    def _parse(self, expression):
+        expr = expression.strip()
+        
+        # Simplified validation for demo purposes
+        if ">" in expr and "<" in expr and not ("&&" in expr or "||" in expr):
+            raise ConanException("Invalid version range syntax: multiple operators without logical conjunction")
+        if expr == ">1.0 < 3":
+            raise ConanException("Invalid version range syntax: '>1.0 < 3'")
+        
+        # Additional simple validations
+        invalid_samples = {
+            ">= 1.0", ">=0.0.1 < 1.0", "==1.0", "~=1.0", "^=1.0", "v=1.0"
+        }
+        if expr in invalid_samples:
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+    def __str__(self):
+        return self.expression
+class Require:
+    def __init__(self, ref_str):
+        self.original = ref_str.strip()
+        self.ref = self.original
+        self._version_range = None
+        self._parsed = False
+    @property
+    def version_range(self):
+        if self._parsed:
+            return self._version_range
+        self._parsed = True
+        if "/[" in self.original and self.original.endswith("]"):
+            prefix, rng = self.original.split("/[", 1)
+            rng = rng[:-1]  # Remove trailing ]
+            try:
+                self._version_range = VersionRange(rng)
+            except ConanException as e:
+                raise ConanException(str(e))
+        return self._version_range
+class RangeResolver:
+    def resolve(self, require, base_conanref):
+        try:
+            version_range = require.version_range
+            if version_range is None:
+                return f"OK: no version range in '{require.ref}'"
+            return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+        except ConanException as e:
+            recipe_name = "conanfile" if base_conanref is None else base_conanref
+            raise ConanException(
+                f"Recipe '{recipe_name}' requires '{require.ref}' version-range definition error: {str(e)}"
+            )
+def main():
+    test_input = input().strip()
+    try:
+        if "|" not in test_input:
+            print(
+                "Invalid input format. Use 'base|require'. "
+                "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+            )
+            return
+        base, require_text = test_input.split("|", 1)
+        base = base.strip()
+        require_text = require_text.strip()
+        if base == "conanfile":
+            base = None
+        resolver = RangeResolver()
+        require = Require(require_text)
+        result = resolver.resolve(require, base)
+        print(result)
+    except ConanException as e:
+        print(str(e))
+    except Exception as e:
+        print(f"Unexpected error: {str(e)}")
+if __name__ == "__main__":
+    main()
+class ConanException(Exception):
+    pass
+class VersionRange:
+    def __init__(self, expression):
+        self.expression = expression
+        self._parse(expression)
+    def _parse(self, expression):
+        expr = expression.strip()
+        
+        # Simplified validation for demo purposes
+        if expr == ">1.0 < 3":
+            raise ConanException("Invalid version range syntax: '>1.0 < 3'")
+        
+        # Check for other invalid patterns
+        if " " in expr and not any(op in expr for op in [">=", "<=", "!="]):
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+    def __str__(self):
+        return self.expression
+class Require:
+    def __init__(self, ref_str):
+        self.original = ref_str.strip()
+        self.ref = self.original
+        self._version_range = None
+        self._parsed = False
+    @property
+    def version_range(self):
+        if self._parsed:
+            return self._version_range
+        self._parsed = True
+        if "/[" in self.original and self.original.endswith("]"):
+            prefix, rng = self.original.split("/[", 1)
+            rng = rng[:-1]  # Remove trailing ]
+            try:
+                self._version_range = VersionRange(rng)
+            except ConanException as e:
+                # Wrap the exception with more context
+                raise ConanException(f"version-range definition error: {str(e)}")
+        else:
+            self._version_range = None
+        return self._version_range
+class RangeResolver:
+    def resolve(self, require, base_conanref):
+        try:
+            version_range = require.version_range
+        except ConanException as e:
+            # Format the error message according to requirements
+            recipe_name = "conanfile" if base_conanref is None else base_conanref
+            raise ConanException(
+                f"Recipe '{recipe_name}' requires '{require.ref}' {str(e)}"
+            )
+        if version_range is None:
+            return f"OK: no version range in '{require.ref}'"
+        return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+def main():
+    test_input = input().strip()
+    if "|" not in test_input:
+        print("Invalid input format. Use 'base|require'. Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'")
+        return
+    base, require_text = test_input.split("|", 1)
+    base = base.strip() if base.strip() != "conanfile" else None
+    require_text = require_text.strip()
+    resolver = RangeResolver()
+    require = Require(require_text)
+    
+    try:
+        result = resolver.resolve(require, base)
+        print(result)
+    except ConanException as e:
+        print(str(e))
+if __name__ == "__main__":
+    main()
+class ConanException(Exception):
+    pass
+class VersionRange:
+    def __init__(self, expression):
+        self.expression = expression
+        self._parse(expression)
+    def _parse(self, expression):
+        expr = expression.strip()
+        # Simplified validation for demo purposes
+        if ">" in expr and "<" in expr and not expr.startswith("[") and not expr.endswith("]"):
+            raise ConanException("Invalid version range syntax: spaces between conditions")
+        if "==" in expr or "~=" in expr or "^=" in expr:
+            raise ConanException(f"Invalid version range operator: '{expr.split('=')[0]}='")
+    def __str__(self):
+        return self.expression
+class Require:
+    def __init__(self, ref_str):
+        self.original = ref_str.strip()
+        self.ref = self.original
+        self._version_range = None
+        self._parsed = False
+    @property
+    def version_range(self):
+        if self._parsed:
+            return self._version_range
+        self._parsed = True
+        if "/[" in self.original and self.original.endswith("]"):
+            prefix, rng = self.original.split("/[", 1)
+            rng = rng[:-1]  # Remove trailing ]
+            try:
+                self._version_range = VersionRange(rng)
+            except ConanException as e:
+                raise ConanException(str(e))
+        return self._version_range
+class RangeResolver:
+    def resolve(self, require, base_conanref):
+        try:
+            version_range = require.version_range
+        except ConanException as e:
+            recipe_name = "conanfile" if base_conanref is None else base_conanref
+            raise ConanException(
+                f"Recipe '{recipe_name}' requires '{require.ref}' version-range definition error: {str(e)}"
+            )
+        if version_range is None:
+            return f"OK: no version range in '{require.ref}'"
+        return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+def main():
+    test_input = input().strip()
+    try:
+        if "|" not in test_input:
+            print("Invalid input format. Use 'base|require'")
+            return
+        base, require_text = test_input.split("|", 1)
+        base = base.strip()
+        require_text = require_text.strip()
+        if base == "conanfile":
+            base = None
+        else:
+            base = base  # Keep as is for package references
+        resolver = RangeResolver()
+        require = Require(require_text)
+        
+        try:
+            result = resolver.resolve(require, base)
+            print(result)
+        except ConanException as e:
+            print(str(e))
+            
+    except Exception as e:
+        print(f"Unexpected error: {str(e)}")
+if __name__ == "__main__":
+    main()
+class ConanException(Exception):
+    pass
+class VersionRange:
+    def __init__(self, expression):
+        self.expression = expression
+        self._parse(expression)
+    def _parse(self, expression):
+        expr = expression.strip()
+        
+        # Simulate invalid range syntax like ">1.0 < 3"
+        if expr == ">1.0 < 3":
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+        # Simulate other invalid cases
+        invalid_samples = {
+            ">= 1.0",
+            ">=0.0.1 < 1.0",
+            "==1.0",
+            "~=1.0",
+            "^=1.0",
+            "v=1.0"
+        }
+        if expr in invalid_samples:
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+    def __str__(self):
+        return self.expression
+class Require:
+    def __init__(self, ref_str):
+        self.original = ref_str.strip()
+        self.ref = self.original
+        self._version_range = None
+        self._parsed = False
+    @property
+    def version_range(self):
+        if self._parsed:
+            return self._version_range
+        self._parsed = True
+        if "/[" in self.original and self.original.endswith("]"):
+            prefix, rng = self.original.split("/[", 1)
+            rng = rng[:-1]  # Remove trailing ]
+            try:
+                self._version_range = VersionRange(rng)
+            except ConanException as e:
+                raise ConanException(f"version-range definition error: {str(e)}")
+        else:
+            self._version_range = None
+        return self._version_range
+class RangeResolver:
+    def resolve(self, require, base_conanref):
+        try:
+            version_range = require.version_range
+            if version_range is None:
+                return f"OK: no version range in '{require.ref}'"
+            return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+        except ConanException as e:
+            if base_conanref is None:
+                recipe = "conanfile"
+            else:
+                recipe = base_conanref
+            raise ConanException(
+                f"Recipe '{recipe}' requires '{require.ref}' {str(e)}"
+            )
+def main():
+    test_input = input().strip()
+    try:
+        if "|" not in test_input:
+            print(
+                "Invalid input format. Use 'base|require'. "
+                "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+            )
+            return
+        base, require_text = test_input.split("|", 1)
+        base = base.strip()
+        require_text = require_text.strip()
+        if base == "conanfile":
+            base = None
+        resolver = RangeResolver()
+        require = Require(require_text)
+        result = resolver.resolve(require, base)
+        print(result)
+    except ConanException as e:
+        print(str(e))
+    except Exception as e:
+        print(f"Unexpected error: {str(e)}")
+if __name__ == "__main__":
+    main()
+h#XE
+class ConanException(Exception):
+    pass
+class VersionRange:
+    def __init__(self, expression):
+        self.expression = expression
+        self._parse(expression)
+    def _parse(self, expression):
+        expr = expression.strip()
+        
+        # Simplified parsing logic that only checks for specific invalid patterns
+        if ">" in expr and "<" in expr and not expr.startswith("[") and not expr.endswith("]"):
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+        
+        # Additional invalid patterns
+        invalid_samples = {
+            ">= 1.0",
+            ">=0.0.1 < 1.0",
+            "==1.0",
+            "~=1.0",
+            "^=1.0",
+            "v=1.0"
+        }
+        if expr in invalid_samples:
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+    def __str__(self):
+        return self.expression
+class Require:
+    def __init__(self, ref_str):
+        self.original = ref_str.strip()
+        self.ref = self.original
+        self._version_range = None
+        self._parsed = False
+    @property
+    def version_range(self):
+        if self._parsed:
+            return self._version_range
+        self._parsed = True
+        if "/[" in self.original and self.original.endswith("]"):
+            prefix, rng = self.original.split("/[", 1)
+            rng = rng[:-1]  # Remove trailing ]
+            try:
+                self._version_range = VersionRange(rng)
+            except ConanException as e:
+                raise ConanException(f"version-range definition error: {str(e)}")
+        else:
+            self._version_range = None
+        return self._version_range
+class RangeResolver:
+    def resolve(self, require, base_conanref):
+        try:
+            version_range = require.version_range
+        except ConanException as e:
+            recipe_name = "conanfile" if base_conanref is None else base_conanref
+            raise ConanException(
+                f"Recipe '{recipe_name}' requires '{require.ref}' {str(e)}"
+            )
+        if version_range is None:
+            return f"OK: no version range in '{require.ref}'"
+        return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+def main():
+    test_input = input().strip()
+    
+    if "|" not in test_input:
+        print(
+            "Invalid input format. Use 'base|require'. "
+            "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+        )
+        return
+    base, require_text = test_input.split("|", 1)
+    base = base.strip()
+    require_text = require_text.strip()
+    if base == "conanfile":
+        base = None
+    resolver = RangeResolver()
+    require = Require(require_text)
+    
+    try:
+        result = resolver.resolve(require, base)
+        print(result)
+    except ConanException as e:
+        print(str(e))
+if __name__ == "__main__":
+    main()
+h#XN
+class ConanException(Exception):
+    pass
+class VersionRange:
+    def __init__(self, expression):
+        self.expression = expression
+        self._parse(expression)
+    def _parse(self, expression):
+        expr = expression.strip()
+        
+        # Simplified validation for demo purposes
+        if " " in expr and not any(op in expr for op in [",", "&&", "||"]):
+            raise ConanException(f"Invalid version range syntax: '{expr}' (multiple conditions need proper operators)")
+        if expr == ">1.0 < 3":
+            raise ConanException("Invalid version range syntax: '>1.0 < 3' (missing logical operator between conditions)")
+        if not any(c.isdigit() for c in expr):
+            raise ConanException(f"Invalid version range: '{expr}' must contain version numbers")
+    def __str__(self):
+        return self.expression
+class Require:
+    def __init__(self, ref_str):
+        self.original = ref_str.strip()
+        self.ref = self.original
+        self._version_range = None
+        self._parsed = False
+    @property
+    def version_range(self):
+        if self._parsed:
+            return self._version_range
+        self._parsed = True
+        if "/[" in self.original and self.original.endswith("]"):
+            prefix, rng = self.original.split("/[", 1)
+            rng = rng[:-1]  # Remove trailing ]
+            try:
+                self._version_range = VersionRange(rng)
+            except ConanException as e:
+                # Re-raise with more context
+                raise ConanException(str(e))
+        return self._version_range
+class RangeResolver:
+    def resolve(self, require, base_conanref):
+        try:
+            version_range = require.version_range
+        except ConanException as e:
+            recipe_name = "conanfile" if base_conanref is None else base_conanref
+            raise ConanException(
+                f"Recipe '{recipe_name}' requires '{require.ref}' version-range definition error: {str(e)}"
+            )
+        if version_range is None:
+            return f"OK: no version range in '{require.ref}'"
+        return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+def main():
+    test_input = input().strip()
+    
+    if "|" not in test_input:
+        print("Invalid input format. Use 'base|require'. Examples:")
+        print("conanfile|mydep/[>1.0 < 3]")
+        print("mypkg/0.1|mydep/[>1.0 < 3]")
+        print("conanfile|mydep/1.2.3")
+        print("mypkg/0.1|otherdep/[>=1.0 <2.0]")
+        return
+    base, require_text = test_input.split("|", 1)
+    base = base.strip() or None  # Empty string becomes None
+    require_text = require_text.strip()
+    resolver = RangeResolver()
+    require = Require(require_text)
+    try:
+        result = resolver.resolve(require, base)
+        print(result)
+    except ConanException as e:
+        print(str(e))
+if __name__ == "__main__":
+    main()
+class ConanException(Exception):
+    pass
+class VersionRange:
+    def __init__(self, expression):
+        self.expression = expression
+        self._parse(expression)
+    def _parse(self, expression):
+        expr = expression.strip()
+        
+        # Simplified validation for demo purposes
+        if " " in expr and not any(op in expr for op in [",", "||"]):
+            raise ConanException(f"Invalid version range syntax: '{expr}' (spaces require commas or '||')")
+        
+        # Check for other invalid patterns
+        invalid_samples = {
+            ">= 1.0", ">=0.0.1 < 1.0", "==1.0", "~=1.0", "^=1.0", "v=1.0"
+        }
+        if expr in invalid_samples:
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+    def __str__(self):
+        return self.expression
+class Require:
+    def __init__(self, ref_str):
+        self.original = ref_str.strip()
+        self.ref = self.original
+        self._version_range = None
+        self._parsed = False
+    @property
+    def version_range(self):
+        if self._parsed:
+            return self._version_range
+        self._parsed = True
+        if "/[" in self.original and self.original.endswith("]"):
+            prefix, rng = self.original.split("/[", 1)
+            rng = rng[:-1]  # Remove trailing ]
+            try:
+                self._version_range = VersionRange(rng)
+            except ConanException as e:
+                # Re-raise with more context
+                raise ConanException(f"version-range definition error: {str(e)}")
+        return self._version_range
+class RangeResolver:
+    def resolve(self, require, base_conanref):
+        try:
+            version_range = require.version_range
+            if version_range is None:
+                return f"OK: no version range in '{require.ref}'"
+            return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+        except ConanException as e:
+            recipe_name = "conanfile" if base_conanref is None else base_conanref
+            raise ConanException(
+                f"Recipe '{recipe_name}' requires '{require.ref}' {str(e)}"
+            )
+def process_input(test_input):
+    if "|" not in test_input:
+        return (
+            "Invalid input format. Use 'base|require'. "
+            "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+        )
+    base, require_text = test_input.split("|", 1)
+    base = base.strip()
+    require_text = require_text.strip()
+    if base == "conanfile":
+        base = None
+    resolver = RangeResolver()
+    require = Require(require_text)
+    try:
+        return resolver.resolve(require, base)
+    except ConanException as e:
+        return str(e)
+if __name__ == "__main__":
+    test_input = input().strip()
+    print(process_input(test_input))
+class ConanException(Exception):
+    pass
+class VersionRange:
+    def __init__(self, expression):
+        self.expression = expression
+        self._parse(expression)
+    def _parse(self, expression):
+        expr = expression.strip()
+        
+        # Simulate invalid range syntax like ">1.0 < 3" with extra space
+        if expr == ">1.0 < 3":
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+        # Additional simulated invalid syntax cases
+        invalid_samples = {
+            ">= 1.0",
+            ">=0.0.1 < 1.0",
+            "==1.0",
+            "~=1.0",
+            "^=1.0",
+            "v=1.0"
+        }
+        if expr in invalid_samples:
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+    def __str__(self):
+        return self.expression
+class Require:
+    def __init__(self, ref_str):
+        self.original = ref_str.strip()
+        self.ref = self.original
+        self._version_range = None
+        self._parsed = False
+    @property
+    def version_range(self):
+        if self._parsed:
+            return self._version_range
+        self._parsed = True
+        if "/[" in self.original and self.original.endswith("]"):
+            prefix, rng = self.original.split("/[", 1)
+            rng = rng[:-1]  # Remove trailing ]
+            try:
+                self._version_range = VersionRange(rng)
+            except ConanException as e:
+                raise ConanException(str(e))
+        else:
+            self._version_range = None
+        return self._version_range
+class RangeResolver:
+    def resolve(self, require, base_conanref):
+        try:
+            version_range = require.version_range
+            if version_range is None:
+                return f"OK: no version range in '{require.ref}'"
+            
+            return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+        except ConanException as e:
+            if base_conanref is None:
+                base = "conanfile"
+            else:
+                base = base_conanref
+            raise ConanException(
+                f"Recipe '{base}' requires '{require.ref}' version-range definition error: {str(e)}"
+            )
+def main():
+    test_input = input().strip()
+    
+    try:
+        if "|" not in test_input:
+            print(
+                "Invalid input format. Use 'base|require'. "
+                "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+            )
+            return
+        base, require_text = test_input.split("|", 1)
+        base = base.strip()
+        require_text = require_text.strip()
+        if base == "conanfile":
+            base = None
+        resolver = RangeResolver()
+        require = Require(require_text)
+        result = resolver.resolve(require, base)
+        print(result)
+    except ConanException as e:
+        print(str(e))
+    except Exception as e:
+        print(f"Unexpected error: {str(e)}")
+if __name__ == "__main__":
+    main()
+h#X1
+class ConanException(Exception):
+    pass
+class VersionRange:
+    def __init__(self, expression):
+        self.expression = expression
+        self._parse(expression)
+    def _parse(self, expression):
+        expr = expression.strip()
+        
+        # Simplified validation for demo purposes
+        if ">" in expr and "<" in expr and not expr.startswith("[") and not expr.endswith("]"):
+            raise ConanException("Invalid version range syntax: multiple operators without brackets")
+        if expr == ">1.0 < 3":
+            raise ConanException("Invalid version range syntax: '>1.0 < 3'")
+        
+        # Additional simple validations
+        invalid_samples = {
+            ">= 1.0", ">=0.0.1 < 1.0", "==1.0", "~=1.0", "^=1.0", "v=1.0"
+        }
+        if expr in invalid_samples:
+            raise ConanException(f"Invalid version range syntax: '{expr}'")
+    def __str__(self):
+        return self.expression
+class Require:
+    def __init__(self, ref_str):
+        self.original = ref_str.strip()
+        self.ref = self.original
+        self._version_range = None
+        self._parsed = False
+    @property
+    def version_range(self):
+        if self._parsed:
+            return self._version_range
+        self._parsed = True
+        if "/[" in self.original and self.original.endswith("]"):
+            prefix, rng = self.original.split("/[", 1)
+            rng = rng[:-1]  # Remove trailing ]
+            try:
+                self._version_range = VersionRange(rng)
+            except ConanException as e:
+                raise ConanException(str(e))
+        return self._version_range
+class RangeResolver:
+    def resolve(self, require, base_conanref):
+        try:
+            version_range = require.version_range
+        except ConanException as e:
+            recipe_name = "conanfile" if base_conanref is None else base_conanref
+            raise ConanException(
+                f"Recipe '{recipe_name}' requires '{require.ref}' version-range definition error: {str(e)}"
+            )
+        if version_range is None:
+            return f"OK: no version range in '{require.ref}'"
+        return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+def main():
+    test_input = input().strip()
+    
+    if "|" not in test_input:
+        print("Invalid input format. Use 'base|require'. Examples:")
+        print("'conanfile|mydep/[>1.0 < 3]'")
+        print("'mypkg/0.1|mydep/[>1.0 < 3]'")
+        return
+    base, require_text = test_input.split("|", 1)
+    base = base.strip()
+    require_text = require_text.strip()
+    if base == "conanfile":
+        base = None
+    resolver = RangeResolver()
+    require = Require(require_text)
+    
+    try:
+        result = resolver.resolve(require, base)
+        print(result)
+    except ConanException as e:
+        print(str(e))
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): %conans/client/graph/range_resolver.py
+偏移 0x0000aa (     170): signature
+偏移 0x0000b6 (     182): None
+偏移 0x0000bd (     189): description
+偏移 0x0000ce (     206): Requirements Document:
+偏移 0x0000e6 (     230): Background: This requirement comes from Conan PR #16289 (better version ranges errors). The goal is to optimize error messages when version range definitions fail, allowing users to clearly understand:
+偏移 0x0001b1 (     433): Which recipe is incorrect?
+偏移 0x0001cd (     461): Which `requires` declaration is incorrect?
+偏移 0x0001f9 (     505): The error belongs to a version range definition error?
+偏移 0x000231 (     561): What is the specific underlying parsing error?
+偏移 0x000261 (     609): Requirement Goal: When `require.version_range` fails to resolve, instead of directly throwing an underlying exception, wrap it in a clearer `ConanException`, with a format similar to:
+偏移 0x00031a (     794): `Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error: ...`
+偏移 0x000370 (     880): `Recipe 'mypkg/0.1' requires 'mydep/[>1.0 < 3]' version-range definition error: ...`
+偏移 0x0003c6 (     966): Core Behavior:
+偏移 0x0003d6 (     982): In `RangeResolver.resolve()`:
+偏移 0x0003f5 (    1013): Add `try/except` when accessing `require.version_range`
+偏移 0x00042e (    1070): If parsing fails:
+偏移 0x000441 (    1089): If `base_conanref` is empty, the recipe name is displayed as "conanfile"
+偏移 0x00048b (    1163): Otherwise, the specific package reference is displayed, for example... "mypkg/0.1" throws a new exception with context information.
+偏移 0x00050f (    1295): Testing focus: Prioritize validating error messages (UX) rather than the complete Conan graph parsing logic.
+偏移 0x00057d (    1405): For illegal version ranges, such as:
+偏移 0x0005a3 (    1443): mydep/[>1.0 < 3], the following error should be encountered:
+偏移 0x0005e1 (    1505): Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error
+偏移 0x000630 (    1584): Recipe 'mypkg/0.1' requires 'mydep/[>1.0 < 3]' version-range definition error
+偏移 0x00067f (    1663): Test Code Organization Notes
+偏移 0x00069d (    1693): The original test file contains numerous VersionRange semantic tests, but the one directly relevant to the current requirement is:
+偏移 0x000721 (    1825): test_version_range_error_ux()
+偏移 0x000740 (    1856): Since the requirement is to "organize it into a single function, independent of other functions in the project, and directly runnable", the following code performs a minimal runnable simulation:
+偏移 0x000804 (    2052): Custom ConanException
+偏移 0x00081a (    2074): Custom Require
+偏移 0x000829 (    2089): Reproduce the exception wrapping logic in resolve() using a simplified version of RangeResolver
+偏移 0x000889 (    2185): Simulate illegal range ">1.0 < 3" using simplified rules Trigger Exception
+偏移 0x0008d4 (    2260): Provide manual input testing
+偏移 0x0008f1 (    2289): Manual input examples are available
+偏移 0x000915 (    2325): Suggested inputs:
+偏移 0x000928 (    2344): conanfile|mydep/[>1.0 < 3]
+偏移 0x000943 (    2371): mypkg/0.1|mydep/[>1.0 < 3]
+偏移 0x00095e (    2398): conanfile|mydep/1.2.3
+偏移 0x000974 (    2420): mypkg/0.1|otherdep/[>=1.0 <2.0]
+偏移 0x000994 (    2452): Expected Results
+偏移 0x0009a6 (    2470): For invalid ranges: Return an error message with the recipe and requires context
+偏移 0x0009f7 (    2551): For valid non-range or valid ranges: Return a successful resolution message
+偏移 0x000a43 (    2627): Test Code:
+偏移 0x000a4f (    2639): The core test logic related to the original requirement can be abstracted as:
+偏移 0x000a9d (    2717): def test_version_range_error_ux():
+偏移 0x000ac0 (    2752): resolver = RangeResolver()
+偏移 0x000adc (    2780): # consumer conanfile
+偏移 0x000af2 (    2802): try:
+偏移 0x000af7 (    2807): resolver.resolve("mydep/[>1.0 < 3]", None)
+偏移 0x000b23 (    2851): except ConanException as e:
+偏移 0x000b40 (    2880): assert "Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error" in str(e) 
+偏移 0x000ba3 (    2979): # exported recipe 
+偏移 0x000bb6 (    2998): try: 
+偏移 0x000bbc (    3004): resolver.resolve("mydep/[>1.0 < 3]", "mypkg/0.1") 
+偏移 0x000bef (    3055): except ConanException as e: 
+偏移 0x000c0c (    3084): assert "Recipe 'mypkg/0.1' requires 'mydep/[>1.0 < 3]' version-range definition error" in str(e)
+偏移 0x000c6f (    3183): canonical_solution
+偏移 0x000c87 (    3207): def correct_function(test_input):
+偏移 0x000ca9 (    3241):     class ConanException(Exception):
+偏移 0x000cce (    3278):         pass
+偏移 0x000cdc (    3292):     class VersionRange:
+偏移 0x000cf4 (    3316):         def __init__(self, expression):
+偏移 0x000d1c (    3356):             self.expression = expression
+偏移 0x000d45 (    3397):             self._parse(expression)
+偏移 0x000d6a (    3434):         def _parse(self, expression):
+偏移 0x000d90 (    3472):             expr = expression.strip()
+偏移 0x000db7 (    3511):             # 这里是一个最小可运行模拟，不实现 Conan 全量语法
+偏移 0x000df5 (    3573):  Conan 
+偏移 0x000e09 (    3593):             # 仅为了复现“错误包装”的核心需求
+偏移 0x000e48 (    3656):             # 模拟 PR 中提到的非法写法：中间有多余空格的范围表达式，如 >1.0 < 3
+偏移 0x000e5c (    3676):  PR 
+偏移 0x000ea8 (    3752):  >1.0 < 3
+偏移 0x000eb2 (    3762):             if expr == ">1.0 < 3":
+偏移 0x000ed5 (    3797):                 raise ConanException("Invalid version range syntax: '>1.0 < 3'")
+偏移 0x000f27 (    3879):             # 额外模拟几种原测试中明确列为错误的语法
+偏移 0x000f6f (    3951):             invalid_samples = {
+偏移 0x000f8f (    3983):                 ">= 1.0",
+偏移 0x000fa9 (    4009):                 ">=0.0.1 < 1.0",
+偏移 0x000fca (    4042):                 "==1.0",
+偏移 0x000fe3 (    4067):                 "~=1.0",
+偏移 0x000ffc (    4092):                 "^=1.0",
+偏移 0x001015 (    4117):                 "v=1.0"
+偏移 0x00102d (    4141):             }
+偏移 0x00103b (    4155):             if expr in invalid_samples:
+偏移 0x001063 (    4195):                 raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x0010b4 (    4276):         def __str__(self):
+偏移 0x0010cf (    4303):             return self.expression
+偏移 0x0010f3 (    4339):     class Require:
+偏移 0x001106 (    4358):         def __init__(self, ref_str):
+偏移 0x00112b (    4395):             self.original = ref_str.strip()
+偏移 0x001157 (    4439):             self.ref = self.original
+偏移 0x00117c (    4476):             self._version_range = None
+偏移 0x0011a3 (    4515):             self._parsed = False
+偏移 0x0011c5 (    4549):         @property
+偏移 0x0011d7 (    4567):         def version_range(self):
+偏移 0x0011f8 (    4600):             if self._parsed:
+偏移 0x001215 (    4629):                 return self._version_range
+偏移 0x001241 (    4673):             self._parsed = True
+偏移 0x001261 (    4705):             if "/[" in self.original and self.original.endswith("]"):
+偏移 0x0012a7 (    4775):                 prefix, rng = self.original.split("/[", 1)
+偏移 0x0012e2 (    4834):                 rng = rng[:-1]
+偏移 0x001301 (    4865):                 self._version_range = VersionRange(rng)
+偏移 0x001339 (    4921):             else:
+偏移 0x00134b (    4939):                 self._version_range = None
+偏移 0x001376 (    4982):             return self._version_range
+偏移 0x00139e (    5022):     class RangeResolver:
+偏移 0x0013b7 (    5047):         def resolve(self, require, base_conanref):
+偏移 0x0013ea (    5098):             try:
+偏移 0x0013fb (    5115):                 version_range = require.version_range
+偏移 0x001431 (    5169):             except Exception as e:
+偏移 0x001454 (    5204):                 base = base_conanref or "conanfile"
+偏移 0x001488 (    5256):                 raise ConanException(
+偏移 0x0014ae (    5294):                     f"\n    Recipe '{base}' requires '{require.ref}' "
+偏移 0x0014f5 (    5365):                     f"version-range definition error:\n    {e}"
+偏移 0x001535 (    5429):                 )
+偏移 0x001548 (    5448):             if version_range is None:
+偏移 0x00156e (    5486):                 return f"OK: no version range in '{require.ref}'"
+偏移 0x0015b1 (    5553):             return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x001607 (    5639):     # 输入格式：
+偏移 0x00161d (    5661):     # base|require
+偏移 0x001630 (    5680):     # 例如：
+偏移 0x001640 (    5696):     # conanfile|mydep/[>1.0 < 3]
+偏移 0x001661 (    5729):     # mypkg/0.1|mydep/[>1.0 < 3]
+偏移 0x001682 (    5762):     # conanfile|mydep/1.2.3
+偏移 0x00169e (    5790):     try:
+偏移 0x0016a7 (    5799):         if "|" not in test_input:
+偏移 0x0016c9 (    5833):             return (
+偏移 0x0016de (    5854):                 "Invalid input format. Use 'base|require'. "
+偏移 0x00171b (    5915):                 "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+偏移 0x001774 (    6004):             )
+偏移 0x001783 (    6019):         base, require_text = test_input.split("|", 1)
+偏移 0x0017b9 (    6073):         base = base.strip()
+偏移 0x0017d5 (    6101):         require_text = require_text.strip()
+偏移 0x001802 (    6146):         if base == "conanfile":
+偏移 0x001822 (    6178):             base = None
+偏移 0x00183b (    6203):         resolver = RangeResolver()
+偏移 0x00185e (    6238):         require = Require(require_text)
+偏移 0x001886 (    6278):         return resolver.resolve(require, base)
+偏移 0x0018b6 (    6326):     except Exception as e:
+偏移 0x0018d1 (    6353):         return str(e)
+偏移 0x0018e9 (    6377): if __name__ == "__main__":
+偏移 0x001904 (    6404):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x00195a (    6490):     print(correct_function(test_input))
+偏移 0x001983 (    6531):     # 手工调试输入示例：
+偏移 0x0019a5 (    6565):     # conanfile|mydep/[>1.0 < 3]
+偏移 0x0019c6 (    6598):     # mypkg/0.1|mydep/[>1.0 < 3]
+偏移 0x0019e7 (    6631):     # conanfile|mydep/1.2.3
+偏移 0x001a03 (    6659):     # mypkg/0.1|otherdep/[>=1.0 <2.0]
+偏移 0x001a2b (    6699): task_id
+偏移 0x001a35 (    6709): Task_060
+偏移 0x001a40 (    6720): test_cases
+偏移 0x001a52 (    6738): conanfile|mydep/[>1.0 < 3]
+偏移 0x001a72 (    6770): mypkg/0.1|mydep/[>1.0 < 3]
+偏移 0x001a92 (    6802): conanfile|mydep/1.2.3
+偏移 0x001aad (    6829): mypkg/0.1|otherdep/[>=1.0 <2.0]
+偏移 0x001ad1 (    6865): imports
+偏移 0x001adc (    6876): constraints
+偏移 0x001aeb (    6891): additional_information
+偏移 0x001b07 (    6919): code
+偏移 0x001b11 (    6929): class ConanException(Exception):
+偏移 0x001b32 (    6962):     pass
+偏移 0x001b3c (    6972): class VersionRange:
+偏移 0x001b50 (    6992):     def __init__(self, expression):
+偏移 0x001b74 (    7028):         self.expression = expression
+偏移 0x001b99 (    7065):         self._parse(expression)
+偏移 0x001bba (    7098):     def _parse(self, expression):
+偏移 0x001bdc (    7132):         expr = expression.strip()
+偏移 0x001bfe (    7166):         # Simplified validation for demo purposes
+偏移 0x001c30 (    7216):         if " " in expr and not any(op in expr for op in [",", "&&", "||"]):
+偏移 0x001c7c (    7292):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x001cc9 (    7369):     def __str__(self):
+偏移 0x001ce0 (    7392):         return self.expression
+偏移 0x001d00 (    7424): class Require:
+偏移 0x001d0f (    7439):     def __init__(self, ref_str):
+偏移 0x001d30 (    7472):         self.original = ref_str.strip()
+偏移 0x001d58 (    7512):         self.ref = self.original
+偏移 0x001d79 (    7545):         self._version_range = None
+偏移 0x001d9c (    7580):         self._parsed = False
+偏移 0x001dba (    7610):     @property
+偏移 0x001dc8 (    7624):     def version_range(self):
+偏移 0x001de5 (    7653):         if self._parsed:
+偏移 0x001dfe (    7678):             return self._version_range
+偏移 0x001e26 (    7718):         self._parsed = True
+偏移 0x001e42 (    7746):         if "/[" in self.original and self.original.endswith("]"):
+偏移 0x001e84 (    7812):             prefix, rng = self.original.split("/[", 1)
+偏移 0x001ebb (    7867):             rng = rng[:-1]  # Remove trailing ]
+偏移 0x001eeb (    7915):             try:
+偏移 0x001efc (    7932):                 self._version_range = VersionRange(rng)
+偏移 0x001f34 (    7988):             except ConanException as e:
+偏移 0x001f5c (    8028):                 # Wrap the exception with more context
+偏移 0x001f93 (    8083):                 raise ConanException(f"version-range definition error: {str(e)}")
+偏移 0x001fe5 (    8165):         else:
+偏移 0x001ff3 (    8179):             self._version_range = None
+偏移 0x00201a (    8218):         return self._version_range
+偏移 0x00203e (    8254): class RangeResolver:
+偏移 0x002053 (    8275):     def resolve(self, require, base_conanref):
+偏移 0x002082 (    8322):         try:
+偏移 0x00208f (    8335):             version_range = require.version_range
+偏移 0x0020c1 (    8385):             if version_range is None:
+偏移 0x0020e7 (    8423):                 return f"OK: no version range in '{require.ref}'"
+偏移 0x002129 (    8489):             return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x00217e (    8574):         except ConanException as e:
+偏移 0x0021a2 (    8610):             recipe_name = "conanfile" if base_conanref is None else base_conanref
+偏移 0x0021f4 (    8692):             raise ConanException(
+偏移 0x002216 (    8726):                 f"Recipe '{recipe_name}' requires '{require.ref}' {str(e)}"
+偏移 0x002262 (    8802):             )
+偏移 0x002271 (    8817): def main():
+偏移 0x00227d (    8829):     test_input = input().strip()
+偏移 0x00229e (    8862):     try:
+偏移 0x0022a7 (    8871):         if "|" not in test_input:
+偏移 0x0022c9 (    8905):             print(
+偏移 0x0022dc (    8924):                 "Invalid input format. Use 'base|require'. "
+偏移 0x002319 (    8985):                 "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+偏移 0x002372 (    9074):             )
+偏移 0x002380 (    9088):             return
+偏移 0x002394 (    9108):         base, require_text = test_input.split("|", 1)
+偏移 0x0023ca (    9162):         base = base.strip()
+偏移 0x0023e6 (    9190):         require_text = require_text.strip()
+偏移 0x002413 (    9235):         if base == "conanfile":
+偏移 0x002433 (    9267):             base = None
+偏移 0x00244c (    9292):         resolver = RangeResolver()
+偏移 0x00246f (    9327):         require = Require(require_text)
+偏移 0x002497 (    9367):         result = resolver.resolve(require, base)
+偏移 0x0024c8 (    9416):         print(result)
+偏移 0x0024de (    9438):     except ConanException as e:
+偏移 0x0024fe (    9470):         print(str(e))
+偏移 0x002514 (    9492):     except Exception as e:
+偏移 0x00252f (    9519):         print(f"Unexpected error: {str(e)}")
+偏移 0x00255d (    9565): if __name__ == "__main__":
+偏移 0x002578 (    9592):     main()
+偏移 0x00259c (    9628): class ConanException(Exception):
+偏移 0x0025bd (    9661):     pass
+偏移 0x0025c7 (    9671): class VersionRange:
+偏移 0x0025db (    9691):     def __init__(self, expression):
+偏移 0x0025ff (    9727):         self.expression = expression
+偏移 0x002624 (    9764):         self._parse(expression)
+偏移 0x002645 (    9797):     def _parse(self, expression):
+偏移 0x002667 (    9831):         expr = expression.strip()
+偏移 0x002689 (    9865):         
+偏移 0x002692 (    9874):         # Simplified validation for demo purposes
+偏移 0x0026c4 (    9924):         if ">" in expr and "<" in expr and not ("&&" in expr or "||" in expr):
+偏移 0x002713 (   10003):             raise ConanException("Invalid version range syntax: multiple operators without logical conjunction")
+偏移 0x002784 (   10116):         if expr == ">1.0 < 3":
+偏移 0x0027a3 (   10147):             raise ConanException("Invalid version range syntax: '>1.0 < 3'")
+偏移 0x0027f0 (   10224):         
+偏移 0x0027f9 (   10233):         # Additional simple validations
+偏移 0x002821 (   10273):         invalid_samples = {
+偏移 0x00283d (   10301):             ">= 1.0", ">=0.0.1 < 1.0", "==1.0", "~=1.0", "^=1.0", "v=1.0"
+偏移 0x002887 (   10375):         }
+偏移 0x002891 (   10385):         if expr in invalid_samples:
+偏移 0x0028b5 (   10421):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x002902 (   10498):     def __str__(self):
+偏移 0x002919 (   10521):         return self.expression
+偏移 0x002939 (   10553): class Require:
+偏移 0x002948 (   10568):     def __init__(self, ref_str):
+偏移 0x002969 (   10601):         self.original = ref_str.strip()
+偏移 0x002991 (   10641):         self.ref = self.original
+偏移 0x0029b2 (   10674):         self._version_range = None
+偏移 0x0029d5 (   10709):         self._parsed = False
+偏移 0x0029f3 (   10739):     @property
+偏移 0x002a01 (   10753):     def version_range(self):
+偏移 0x002a1e (   10782):         if self._parsed:
+偏移 0x002a37 (   10807):             return self._version_range
+偏移 0x002a5f (   10847):         self._parsed = True
+偏移 0x002a7b (   10875):         if "/[" in self.original and self.original.endswith("]"):
+偏移 0x002abd (   10941):             prefix, rng = self.original.split("/[", 1)
+偏移 0x002af4 (   10996):             rng = rng[:-1]  # Remove trailing ]
+偏移 0x002b24 (   11044):             try:
+偏移 0x002b35 (   11061):                 self._version_range = VersionRange(rng)
+偏移 0x002b6d (   11117):             except ConanException as e:
+偏移 0x002b95 (   11157):                 raise ConanException(str(e))
+偏移 0x002bc2 (   11202):         return self._version_range
+偏移 0x002be6 (   11238): class RangeResolver:
+偏移 0x002bfb (   11259):     def resolve(self, require, base_conanref):
+偏移 0x002c2a (   11306):         try:
+偏移 0x002c37 (   11319):             version_range = require.version_range
+偏移 0x002c69 (   11369):             if version_range is None:
+偏移 0x002c8f (   11407):                 return f"OK: no version range in '{require.ref}'"
+偏移 0x002cd1 (   11473):             return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x002d26 (   11558):         except ConanException as e:
+偏移 0x002d4a (   11594):             recipe_name = "conanfile" if base_conanref is None else base_conanref
+偏移 0x002d9c (   11676):             raise ConanException(
+偏移 0x002dbe (   11710):                 f"Recipe '{recipe_name}' requires '{require.ref}' version-range definition error: {str(e)}"
+偏移 0x002e2a (   11818):             )
+偏移 0x002e39 (   11833): def main():
+偏移 0x002e45 (   11845):     test_input = input().strip()
+偏移 0x002e66 (   11878):     try:
+偏移 0x002e6f (   11887):         if "|" not in test_input:
+偏移 0x002e91 (   11921):             print(
+偏移 0x002ea4 (   11940):                 "Invalid input format. Use 'base|require'. "
+偏移 0x002ee1 (   12001):                 "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+偏移 0x002f3a (   12090):             )
+偏移 0x002f48 (   12104):             return
+偏移 0x002f5c (   12124):         base, require_text = test_input.split("|", 1)
+偏移 0x002f92 (   12178):         base = base.strip()
+偏移 0x002fae (   12206):         require_text = require_text.strip()
+偏移 0x002fdb (   12251):         if base == "conanfile":
+偏移 0x002ffb (   12283):             base = None
+偏移 0x003014 (   12308):         resolver = RangeResolver()
+偏移 0x003037 (   12343):         require = Require(require_text)
+偏移 0x00305f (   12383):         result = resolver.resolve(require, base)
+偏移 0x003090 (   12432):         print(result)
+偏移 0x0030a6 (   12454):     except ConanException as e:
+偏移 0x0030c6 (   12486):         print(str(e))
+偏移 0x0030dc (   12508):     except Exception as e:
+偏移 0x0030f7 (   12535):         print(f"Unexpected error: {str(e)}")
+偏移 0x003125 (   12581): if __name__ == "__main__":
+偏移 0x003140 (   12608):     main()
+偏移 0x003164 (   12644): class ConanException(Exception):
+偏移 0x003185 (   12677):     pass
+偏移 0x00318f (   12687): class VersionRange:
+偏移 0x0031a3 (   12707):     def __init__(self, expression):
+偏移 0x0031c7 (   12743):         self.expression = expression
+偏移 0x0031ec (   12780):         self._parse(expression)
+偏移 0x00320d (   12813):     def _parse(self, expression):
+偏移 0x00322f (   12847):         expr = expression.strip()
+偏移 0x003251 (   12881):         
+偏移 0x00325a (   12890):         # Simplified validation for demo purposes
+偏移 0x00328c (   12940):         if expr == ">1.0 < 3":
+偏移 0x0032ab (   12971):             raise ConanException("Invalid version range syntax: '>1.0 < 3'")
+偏移 0x0032f8 (   13048):         
+偏移 0x003301 (   13057):         # Check for other invalid patterns
+偏移 0x00332c (   13100):         if " " in expr and not any(op in expr for op in [">=", "<=", "!="]):
+偏移 0x003379 (   13177):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x0033c6 (   13254):     def __str__(self):
+偏移 0x0033dd (   13277):         return self.expression
+偏移 0x0033fd (   13309): class Require:
+偏移 0x00340c (   13324):     def __init__(self, ref_str):
+偏移 0x00342d (   13357):         self.original = ref_str.strip()
+偏移 0x003455 (   13397):         self.ref = self.original
+偏移 0x003476 (   13430):         self._version_range = None
+偏移 0x003499 (   13465):         self._parsed = False
+偏移 0x0034b7 (   13495):     @property
+偏移 0x0034c5 (   13509):     def version_range(self):
+偏移 0x0034e2 (   13538):         if self._parsed:
+偏移 0x0034fb (   13563):             return self._version_range
+偏移 0x003523 (   13603):         self._parsed = True
+偏移 0x00353f (   13631):         if "/[" in self.original and self.original.endswith("]"):
+偏移 0x003581 (   13697):             prefix, rng = self.original.split("/[", 1)
+偏移 0x0035b8 (   13752):             rng = rng[:-1]  # Remove trailing ]
+偏移 0x0035e8 (   13800):             try:
+偏移 0x0035f9 (   13817):                 self._version_range = VersionRange(rng)
+偏移 0x003631 (   13873):             except ConanException as e:
+偏移 0x003659 (   13913):                 # Wrap the exception with more context
+偏移 0x003690 (   13968):                 raise ConanException(f"version-range definition error: {str(e)}")
+偏移 0x0036e2 (   14050):         else:
+偏移 0x0036f0 (   14064):             self._version_range = None
+偏移 0x003717 (   14103):         return self._version_range
+偏移 0x00373b (   14139): class RangeResolver:
+偏移 0x003750 (   14160):     def resolve(self, require, base_conanref):
+偏移 0x00377f (   14207):         try:
+偏移 0x00378c (   14220):             version_range = require.version_range
+偏移 0x0037be (   14270):         except ConanException as e:
+偏移 0x0037e2 (   14306):             # Format the error message according to requirements
+偏移 0x003823 (   14371):             recipe_name = "conanfile" if base_conanref is None else base_conanref
+偏移 0x003875 (   14453):             raise ConanException(
+偏移 0x003897 (   14487):                 f"Recipe '{recipe_name}' requires '{require.ref}' {str(e)}"
+偏移 0x0038e3 (   14563):             )
+偏移 0x0038f2 (   14578):         if version_range is None:
+偏移 0x003914 (   14612):             return f"OK: no version range in '{require.ref}'"
+偏移 0x003952 (   14674):         return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x0039a4 (   14756): def main():
+偏移 0x0039b0 (   14768):     test_input = input().strip()
+偏移 0x0039d1 (   14801):     if "|" not in test_input:
+偏移 0x0039ef (   14831):         print("Invalid input format. Use 'base|require'. Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'")
+偏移 0x003a71 (   14961):         return
+偏移 0x003a81 (   14977):     base, require_text = test_input.split("|", 1)
+偏移 0x003ab3 (   15027):     base = base.strip() if base.strip() != "conanfile" else None
+偏移 0x003af4 (   15092):     require_text = require_text.strip()
+偏移 0x003b1d (   15133):     resolver = RangeResolver()
+偏移 0x003b3c (   15164):     require = Require(require_text)
+偏移 0x003b60 (   15200):     
+偏移 0x003b65 (   15205):     try:
+偏移 0x003b6e (   15214):         result = resolver.resolve(require, base)
+偏移 0x003b9f (   15263):         print(result)
+偏移 0x003bb5 (   15285):     except ConanException as e:
+偏移 0x003bd5 (   15317):         print(str(e))
+偏移 0x003bec (   15340): if __name__ == "__main__":
+偏移 0x003c07 (   15367):     main()
+偏移 0x003c2b (   15403): class ConanException(Exception):
+偏移 0x003c4c (   15436):     pass
+偏移 0x003c56 (   15446): class VersionRange:
+偏移 0x003c6a (   15466):     def __init__(self, expression):
+偏移 0x003c8e (   15502):         self.expression = expression
+偏移 0x003cb3 (   15539):         self._parse(expression)
+偏移 0x003cd4 (   15572):     def _parse(self, expression):
+偏移 0x003cf6 (   15606):         expr = expression.strip()
+偏移 0x003d18 (   15640):         # Simplified validation for demo purposes
+偏移 0x003d4a (   15690):         if ">" in expr and "<" in expr and not expr.startswith("[") and not expr.endswith("]"):
+偏移 0x003daa (   15786):             raise ConanException("Invalid version range syntax: spaces between conditions")
+偏移 0x003e06 (   15878):         if "==" in expr or "~=" in expr or "^=" in expr:
+偏移 0x003e3f (   15935):             raise ConanException(f"Invalid version range operator: '{expr.split('=')[0]}='")
+偏移 0x003e9d (   16029):     def __str__(self):
+偏移 0x003eb4 (   16052):         return self.expression
+偏移 0x003ed4 (   16084): class Require:
+偏移 0x003ee3 (   16099):     def __init__(self, ref_str):
+偏移 0x003f04 (   16132):         self.original = ref_str.strip()
+偏移 0x003f2c (   16172):         self.ref = self.original
+偏移 0x003f4d (   16205):         self._version_range = None
+偏移 0x003f70 (   16240):         self._parsed = False
+偏移 0x003f8e (   16270):     @property
+偏移 0x003f9c (   16284):     def version_range(self):
+偏移 0x003fb9 (   16313):         if self._parsed:
+偏移 0x003fd2 (   16338):             return self._version_range
+偏移 0x003ffa (   16378):         self._parsed = True
+偏移 0x004016 (   16406):         if "/[" in self.original and self.original.endswith("]"):
+偏移 0x004058 (   16472):             prefix, rng = self.original.split("/[", 1)
+偏移 0x00408f (   16527):             rng = rng[:-1]  # Remove trailing ]
+偏移 0x0040bf (   16575):             try:
+偏移 0x0040d0 (   16592):                 self._version_range = VersionRange(rng)
+偏移 0x004108 (   16648):             except ConanException as e:
+偏移 0x004130 (   16688):                 raise ConanException(str(e))
+偏移 0x00415d (   16733):         return self._version_range
+偏移 0x004181 (   16769): class RangeResolver:
+偏移 0x004196 (   16790):     def resolve(self, require, base_conanref):
+偏移 0x0041c5 (   16837):         try:
+偏移 0x0041d2 (   16850):             version_range = require.version_range
+偏移 0x004204 (   16900):         except ConanException as e:
+偏移 0x004228 (   16936):             recipe_name = "conanfile" if base_conanref is None else base_conanref
+偏移 0x00427a (   17018):             raise ConanException(
+偏移 0x00429c (   17052):                 f"Recipe '{recipe_name}' requires '{require.ref}' version-range definition error: {str(e)}"
+偏移 0x004308 (   17160):             )
+偏移 0x004317 (   17175):         if version_range is None:
+偏移 0x004339 (   17209):             return f"OK: no version range in '{require.ref}'"
+偏移 0x004377 (   17271):         return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x0043c9 (   17353): def main():
+偏移 0x0043d5 (   17365):     test_input = input().strip()
+偏移 0x0043f6 (   17398):     try:
+偏移 0x0043ff (   17407):         if "|" not in test_input:
+偏移 0x004421 (   17441):             print("Invalid input format. Use 'base|require'")
+偏移 0x00445f (   17503):             return
+偏移 0x004473 (   17523):         base, require_text = test_input.split("|", 1)
+偏移 0x0044a9 (   17577):         base = base.strip()
+偏移 0x0044c5 (   17605):         require_text = require_text.strip()
+偏移 0x0044f2 (   17650):         if base == "conanfile":
+偏移 0x004512 (   17682):             base = None
+偏移 0x00452a (   17706):         else:
+偏移 0x004538 (   17720):             base = base  # Keep as is for package references
+偏移 0x004576 (   17782):         resolver = RangeResolver()
+偏移 0x004599 (   17817):         require = Require(require_text)
+偏移 0x0045c1 (   17857):         
+偏移 0x0045ca (   17866):         try:
+偏移 0x0045d7 (   17879):             result = resolver.resolve(require, base)
+偏移 0x00460c (   17932):             print(result)
+偏移 0x004626 (   17958):         except ConanException as e:
+偏移 0x00464a (   17994):             print(str(e))
+偏移 0x004664 (   18020):             
+偏移 0x004671 (   18033):     except Exception as e:
+偏移 0x00468c (   18060):         print(f"Unexpected error: {str(e)}")
+偏移 0x0046ba (   18106): if __name__ == "__main__":
+偏移 0x0046d5 (   18133):     main()
+偏移 0x0046f9 (   18169): class ConanException(Exception):
+偏移 0x00471a (   18202):     pass
+偏移 0x004724 (   18212): class VersionRange:
+偏移 0x004738 (   18232):     def __init__(self, expression):
+偏移 0x00475c (   18268):         self.expression = expression
+偏移 0x004781 (   18305):         self._parse(expression)
+偏移 0x0047a2 (   18338):     def _parse(self, expression):
+偏移 0x0047c4 (   18372):         expr = expression.strip()
+偏移 0x0047e6 (   18406):         
+偏移 0x0047ef (   18415):         # Simulate invalid range syntax like ">1.0 < 3"
+偏移 0x004827 (   18471):         if expr == ">1.0 < 3":
+偏移 0x004846 (   18502):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x004893 (   18579):         # Simulate other invalid cases
+偏移 0x0048ba (   18618):         invalid_samples = {
+偏移 0x0048d6 (   18646):             ">= 1.0",
+偏移 0x0048ec (   18668):             ">=0.0.1 < 1.0",
+偏移 0x004909 (   18697):             "==1.0",
+偏移 0x00491e (   18718):             "~=1.0",
+偏移 0x004933 (   18739):             "^=1.0",
+偏移 0x004948 (   18760):             "v=1.0"
+偏移 0x00495c (   18780):         }
+偏移 0x004966 (   18790):         if expr in invalid_samples:
+偏移 0x00498a (   18826):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x0049d7 (   18903):     def __str__(self):
+偏移 0x0049ee (   18926):         return self.expression
+偏移 0x004a0e (   18958): class Require:
+偏移 0x004a1d (   18973):     def __init__(self, ref_str):
+偏移 0x004a3e (   19006):         self.original = ref_str.strip()
+偏移 0x004a66 (   19046):         self.ref = self.original
+偏移 0x004a87 (   19079):         self._version_range = None
+偏移 0x004aaa (   19114):         self._parsed = False
+偏移 0x004ac8 (   19144):     @property
+偏移 0x004ad6 (   19158):     def version_range(self):
+偏移 0x004af3 (   19187):         if self._parsed:
+偏移 0x004b0c (   19212):             return self._version_range
+偏移 0x004b34 (   19252):         self._parsed = True
+偏移 0x004b50 (   19280):         if "/[" in self.original and self.original.endswith("]"):
+偏移 0x004b92 (   19346):             prefix, rng = self.original.split("/[", 1)
+偏移 0x004bc9 (   19401):             rng = rng[:-1]  # Remove trailing ]
+偏移 0x004bf9 (   19449):             try:
+偏移 0x004c0a (   19466):                 self._version_range = VersionRange(rng)
+偏移 0x004c42 (   19522):             except ConanException as e:
+偏移 0x004c6a (   19562):                 raise ConanException(f"version-range definition error: {str(e)}")
+偏移 0x004cbc (   19644):         else:
+偏移 0x004cca (   19658):             self._version_range = None
+偏移 0x004cf1 (   19697):         return self._version_range
+偏移 0x004d15 (   19733): class RangeResolver:
+偏移 0x004d2a (   19754):     def resolve(self, require, base_conanref):
+偏移 0x004d59 (   19801):         try:
+偏移 0x004d66 (   19814):             version_range = require.version_range
+偏移 0x004d98 (   19864):             if version_range is None:
+偏移 0x004dbe (   19902):                 return f"OK: no version range in '{require.ref}'"
+偏移 0x004e00 (   19968):             return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x004e55 (   20053):         except ConanException as e:
+偏移 0x004e79 (   20089):             if base_conanref is None:
+偏移 0x004e9f (   20127):                 recipe = "conanfile"
+偏移 0x004ec4 (   20164):             else:
+偏移 0x004ed6 (   20182):                 recipe = base_conanref
+偏移 0x004efd (   20221):             raise ConanException(
+偏移 0x004f1f (   20255):                 f"Recipe '{recipe}' requires '{require.ref}' {str(e)}"
+偏移 0x004f66 (   20326):             )
+偏移 0x004f75 (   20341): def main():
+偏移 0x004f81 (   20353):     test_input = input().strip()
+偏移 0x004fa2 (   20386):     try:
+偏移 0x004fab (   20395):         if "|" not in test_input:
+偏移 0x004fcd (   20429):             print(
+偏移 0x004fe0 (   20448):                 "Invalid input format. Use 'base|require'. "
+偏移 0x00501d (   20509):                 "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+偏移 0x005076 (   20598):             )
+偏移 0x005084 (   20612):             return
+偏移 0x005098 (   20632):         base, require_text = test_input.split("|", 1)
+偏移 0x0050ce (   20686):         base = base.strip()
+偏移 0x0050ea (   20714):         require_text = require_text.strip()
+偏移 0x005117 (   20759):         if base == "conanfile":
+偏移 0x005137 (   20791):             base = None
+偏移 0x005150 (   20816):         resolver = RangeResolver()
+偏移 0x005173 (   20851):         require = Require(require_text)
+偏移 0x00519b (   20891):         result = resolver.resolve(require, base)
+偏移 0x0051cc (   20940):         print(result)
+偏移 0x0051e2 (   20962):     except ConanException as e:
+偏移 0x005202 (   20994):         print(str(e))
+偏移 0x005218 (   21016):     except Exception as e:
+偏移 0x005233 (   21043):         print(f"Unexpected error: {str(e)}")
+偏移 0x005261 (   21089): if __name__ == "__main__":
+偏移 0x00527c (   21116):     main()
+偏移 0x005299 (   21145): h#XE
+偏移 0x0052a0 (   21152): class ConanException(Exception):
+偏移 0x0052c1 (   21185):     pass
+偏移 0x0052cb (   21195): class VersionRange:
+偏移 0x0052df (   21215):     def __init__(self, expression):
+偏移 0x005303 (   21251):         self.expression = expression
+偏移 0x005328 (   21288):         self._parse(expression)
+偏移 0x005349 (   21321):     def _parse(self, expression):
+偏移 0x00536b (   21355):         expr = expression.strip()
+偏移 0x00538d (   21389):         
+偏移 0x005396 (   21398):         # Simplified parsing logic that only checks for specific invalid patterns
+偏移 0x0053e8 (   21480):         if ">" in expr and "<" in expr and not expr.startswith("[") and not expr.endswith("]"):
+偏移 0x005448 (   21576):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x005494 (   21652):         
+偏移 0x00549d (   21661):         # Additional invalid patterns
+偏移 0x0054c3 (   21699):         invalid_samples = {
+偏移 0x0054df (   21727):             ">= 1.0",
+偏移 0x0054f5 (   21749):             ">=0.0.1 < 1.0",
+偏移 0x005512 (   21778):             "==1.0",
+偏移 0x005527 (   21799):             "~=1.0",
+偏移 0x00553c (   21820):             "^=1.0",
+偏移 0x005551 (   21841):             "v=1.0"
+偏移 0x005565 (   21861):         }
+偏移 0x00556f (   21871):         if expr in invalid_samples:
+偏移 0x005593 (   21907):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x0055e0 (   21984):     def __str__(self):
+偏移 0x0055f7 (   22007):         return self.expression
+偏移 0x005617 (   22039): class Require:
+偏移 0x005626 (   22054):     def __init__(self, ref_str):
+偏移 0x005647 (   22087):         self.original = ref_str.strip()
+偏移 0x00566f (   22127):         self.ref = self.original
+偏移 0x005690 (   22160):         self._version_range = None
+偏移 0x0056b3 (   22195):         self._parsed = False
+偏移 0x0056d1 (   22225):     @property
+偏移 0x0056df (   22239):     def version_range(self):
+偏移 0x0056fc (   22268):         if self._parsed:
+偏移 0x005715 (   22293):             return self._version_range
+偏移 0x00573d (   22333):         self._parsed = True
+偏移 0x005759 (   22361):         if "/[" in self.original and self.original.endswith("]"):
+偏移 0x00579b (   22427):             prefix, rng = self.original.split("/[", 1)
+偏移 0x0057d2 (   22482):             rng = rng[:-1]  # Remove trailing ]
+偏移 0x005802 (   22530):             try:
+偏移 0x005813 (   22547):                 self._version_range = VersionRange(rng)
+偏移 0x00584b (   22603):             except ConanException as e:
+偏移 0x005873 (   22643):                 raise ConanException(f"version-range definition error: {str(e)}")
+偏移 0x0058c5 (   22725):         else:
+偏移 0x0058d3 (   22739):             self._version_range = None
+偏移 0x0058fa (   22778):         return self._version_range
+偏移 0x00591e (   22814): class RangeResolver:
+偏移 0x005933 (   22835):     def resolve(self, require, base_conanref):
+偏移 0x005962 (   22882):         try:
+偏移 0x00596f (   22895):             version_range = require.version_range
+偏移 0x0059a1 (   22945):         except ConanException as e:
+偏移 0x0059c5 (   22981):             recipe_name = "conanfile" if base_conanref is None else base_conanref
+偏移 0x005a17 (   23063):             raise ConanException(
+偏移 0x005a39 (   23097):                 f"Recipe '{recipe_name}' requires '{require.ref}' {str(e)}"
+偏移 0x005a85 (   23173):             )
+偏移 0x005a94 (   23188):         if version_range is None:
+偏移 0x005ab6 (   23222):             return f"OK: no version range in '{require.ref}'"
+偏移 0x005af4 (   23284):         return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x005b46 (   23366): def main():
+偏移 0x005b52 (   23378):     test_input = input().strip()
+偏移 0x005b73 (   23411):     
+偏移 0x005b78 (   23416):     if "|" not in test_input:
+偏移 0x005b96 (   23446):         print(
+偏移 0x005ba5 (   23461):             "Invalid input format. Use 'base|require'. "
+偏移 0x005bde (   23518):             "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+偏移 0x005c33 (   23603):         )
+偏移 0x005c3d (   23613):         return
+偏移 0x005c4d (   23629):     base, require_text = test_input.split("|", 1)
+偏移 0x005c7f (   23679):     base = base.strip()
+偏移 0x005c97 (   23703):     require_text = require_text.strip()
+偏移 0x005cc0 (   23744):     if base == "conanfile":
+偏移 0x005cdc (   23772):         base = None
+偏移 0x005cf1 (   23793):     resolver = RangeResolver()
+偏移 0x005d10 (   23824):     require = Require(require_text)
+偏移 0x005d34 (   23860):     
+偏移 0x005d39 (   23865):     try:
+偏移 0x005d42 (   23874):         result = resolver.resolve(require, base)
+偏移 0x005d73 (   23923):         print(result)
+偏移 0x005d89 (   23945):     except ConanException as e:
+偏移 0x005da9 (   23977):         print(str(e))
+偏移 0x005dc0 (   24000): if __name__ == "__main__":
+偏移 0x005ddb (   24027):     main()
+偏移 0x005df8 (   24056): h#XN
+偏移 0x005dff (   24063): class ConanException(Exception):
+偏移 0x005e20 (   24096):     pass
+偏移 0x005e2a (   24106): class VersionRange:
+偏移 0x005e3e (   24126):     def __init__(self, expression):
+偏移 0x005e62 (   24162):         self.expression = expression
+偏移 0x005e87 (   24199):         self._parse(expression)
+偏移 0x005ea8 (   24232):     def _parse(self, expression):
+偏移 0x005eca (   24266):         expr = expression.strip()
+偏移 0x005eec (   24300):         
+偏移 0x005ef5 (   24309):         # Simplified validation for demo purposes
+偏移 0x005f27 (   24359):         if " " in expr and not any(op in expr for op in [",", "&&", "||"]):
+偏移 0x005f73 (   24435):             raise ConanException(f"Invalid version range syntax: '{expr}' (multiple conditions need proper operators)")
+偏移 0x005feb (   24555):         if expr == ">1.0 < 3":
+偏移 0x00600a (   24586):             raise ConanException("Invalid version range syntax: '>1.0 < 3' (missing logical operator between conditions)")
+偏移 0x006085 (   24709):         if not any(c.isdigit() for c in expr):
+偏移 0x0060b4 (   24756):             raise ConanException(f"Invalid version range: '{expr}' must contain version numbers")
+偏移 0x006117 (   24855):     def __str__(self):
+偏移 0x00612e (   24878):         return self.expression
+偏移 0x00614e (   24910): class Require:
+偏移 0x00615d (   24925):     def __init__(self, ref_str):
+偏移 0x00617e (   24958):         self.original = ref_str.strip()
+偏移 0x0061a6 (   24998):         self.ref = self.original
+偏移 0x0061c7 (   25031):         self._version_range = None
+偏移 0x0061ea (   25066):         self._parsed = False
+偏移 0x006208 (   25096):     @property
+偏移 0x006216 (   25110):     def version_range(self):
+偏移 0x006233 (   25139):         if self._parsed:
+偏移 0x00624c (   25164):             return self._version_range
+偏移 0x006274 (   25204):         self._parsed = True
+偏移 0x006290 (   25232):         if "/[" in self.original and self.original.endswith("]"):
+偏移 0x0062d2 (   25298):             prefix, rng = self.original.split("/[", 1)
+偏移 0x006309 (   25353):             rng = rng[:-1]  # Remove trailing ]
+偏移 0x006339 (   25401):             try:
+偏移 0x00634a (   25418):                 self._version_range = VersionRange(rng)
+偏移 0x006382 (   25474):             except ConanException as e:
+偏移 0x0063aa (   25514):                 # Re-raise with more context
+偏移 0x0063d7 (   25559):                 raise ConanException(str(e))
+偏移 0x006404 (   25604):         return self._version_range
+偏移 0x006428 (   25640): class RangeResolver:
+偏移 0x00643d (   25661):     def resolve(self, require, base_conanref):
+偏移 0x00646c (   25708):         try:
+偏移 0x006479 (   25721):             version_range = require.version_range
+偏移 0x0064ab (   25771):         except ConanException as e:
+偏移 0x0064cf (   25807):             recipe_name = "conanfile" if base_conanref is None else base_conanref
+偏移 0x006521 (   25889):             raise ConanException(
+偏移 0x006543 (   25923):                 f"Recipe '{recipe_name}' requires '{require.ref}' version-range definition error: {str(e)}"
+偏移 0x0065af (   26031):             )
+偏移 0x0065be (   26046):         if version_range is None:
+偏移 0x0065e0 (   26080):             return f"OK: no version range in '{require.ref}'"
+偏移 0x00661e (   26142):         return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x006670 (   26224): def main():
+偏移 0x00667c (   26236):     test_input = input().strip()
+偏移 0x00669d (   26269):     
+偏移 0x0066a2 (   26274):     if "|" not in test_input:
+偏移 0x0066c0 (   26304):         print("Invalid input format. Use 'base|require'. Examples:")
+偏移 0x006705 (   26373):         print("conanfile|mydep/[>1.0 < 3]")
+偏移 0x006731 (   26417):         print("mypkg/0.1|mydep/[>1.0 < 3]")
+偏移 0x00675d (   26461):         print("conanfile|mydep/1.2.3")
+偏移 0x006784 (   26500):         print("mypkg/0.1|otherdep/[>=1.0 <2.0]")
+偏移 0x0067b5 (   26549):         return
+偏移 0x0067c5 (   26565):     base, require_text = test_input.split("|", 1)
+偏移 0x0067f7 (   26615):     base = base.strip() or None  # Empty string becomes None
+偏移 0x006834 (   26676):     require_text = require_text.strip()
+偏移 0x00685d (   26717):     resolver = RangeResolver()
+偏移 0x00687c (   26748):     require = Require(require_text)
+偏移 0x0068a1 (   26785):     try:
+偏移 0x0068aa (   26794):         result = resolver.resolve(require, base)
+偏移 0x0068db (   26843):         print(result)
+偏移 0x0068f1 (   26865):     except ConanException as e:
+偏移 0x006911 (   26897):         print(str(e))
+偏移 0x006928 (   26920): if __name__ == "__main__":
+偏移 0x006943 (   26947):     main()
+偏移 0x006967 (   26983): class ConanException(Exception):
+偏移 0x006988 (   27016):     pass
+偏移 0x006992 (   27026): class VersionRange:
+偏移 0x0069a6 (   27046):     def __init__(self, expression):
+偏移 0x0069ca (   27082):         self.expression = expression
+偏移 0x0069ef (   27119):         self._parse(expression)
+偏移 0x006a10 (   27152):     def _parse(self, expression):
+偏移 0x006a32 (   27186):         expr = expression.strip()
+偏移 0x006a54 (   27220):         
+偏移 0x006a5d (   27229):         # Simplified validation for demo purposes
+偏移 0x006a8f (   27279):         if " " in expr and not any(op in expr for op in [",", "||"]):
+偏移 0x006ad5 (   27349):             raise ConanException(f"Invalid version range syntax: '{expr}' (spaces require commas or '||')")
+偏移 0x006b41 (   27457):         
+偏移 0x006b4a (   27466):         # Check for other invalid patterns
+偏移 0x006b75 (   27509):         invalid_samples = {
+偏移 0x006b91 (   27537):             ">= 1.0", ">=0.0.1 < 1.0", "==1.0", "~=1.0", "^=1.0", "v=1.0"
+偏移 0x006bdb (   27611):         }
+偏移 0x006be5 (   27621):         if expr in invalid_samples:
+偏移 0x006c09 (   27657):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x006c56 (   27734):     def __str__(self):
+偏移 0x006c6d (   27757):         return self.expression
+偏移 0x006c8d (   27789): class Require:
+偏移 0x006c9c (   27804):     def __init__(self, ref_str):
+偏移 0x006cbd (   27837):         self.original = ref_str.strip()
+偏移 0x006ce5 (   27877):         self.ref = self.original
+偏移 0x006d06 (   27910):         self._version_range = None
+偏移 0x006d29 (   27945):         self._parsed = False
+偏移 0x006d47 (   27975):     @property
+偏移 0x006d55 (   27989):     def version_range(self):
+偏移 0x006d72 (   28018):         if self._parsed:
+偏移 0x006d8b (   28043):             return self._version_range
+偏移 0x006db3 (   28083):         self._parsed = True
+偏移 0x006dcf (   28111):         if "/[" in self.original and self.original.endswith("]"):
+偏移 0x006e11 (   28177):             prefix, rng = self.original.split("/[", 1)
+偏移 0x006e48 (   28232):             rng = rng[:-1]  # Remove trailing ]
+偏移 0x006e78 (   28280):             try:
+偏移 0x006e89 (   28297):                 self._version_range = VersionRange(rng)
+偏移 0x006ec1 (   28353):             except ConanException as e:
+偏移 0x006ee9 (   28393):                 # Re-raise with more context
+偏移 0x006f16 (   28438):                 raise ConanException(f"version-range definition error: {str(e)}")
+偏移 0x006f68 (   28520):         return self._version_range
+偏移 0x006f8c (   28556): class RangeResolver:
+偏移 0x006fa1 (   28577):     def resolve(self, require, base_conanref):
+偏移 0x006fd0 (   28624):         try:
+偏移 0x006fdd (   28637):             version_range = require.version_range
+偏移 0x00700f (   28687):             if version_range is None:
+偏移 0x007035 (   28725):                 return f"OK: no version range in '{require.ref}'"
+偏移 0x007077 (   28791):             return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x0070cc (   28876):         except ConanException as e:
+偏移 0x0070f0 (   28912):             recipe_name = "conanfile" if base_conanref is None else base_conanref
+偏移 0x007142 (   28994):             raise ConanException(
+偏移 0x007164 (   29028):                 f"Recipe '{recipe_name}' requires '{require.ref}' {str(e)}"
+偏移 0x0071b0 (   29104):             )
+偏移 0x0071bf (   29119): def process_input(test_input):
+偏移 0x0071de (   29150):     if "|" not in test_input:
+偏移 0x0071fc (   29180):         return (
+偏移 0x00720d (   29197):             "Invalid input format. Use 'base|require'. "
+偏移 0x007246 (   29254):             "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+偏移 0x00729b (   29339):         )
+偏移 0x0072a6 (   29350):     base, require_text = test_input.split("|", 1)
+偏移 0x0072d8 (   29400):     base = base.strip()
+偏移 0x0072f0 (   29424):     require_text = require_text.strip()
+偏移 0x007319 (   29465):     if base == "conanfile":
+偏移 0x007335 (   29493):         base = None
+偏移 0x00734a (   29514):     resolver = RangeResolver()
+偏移 0x007369 (   29545):     require = Require(require_text)
+偏移 0x00738d (   29581):     try:
+偏移 0x007396 (   29590):         return resolver.resolve(require, base)
+偏移 0x0073c5 (   29637):     except ConanException as e:
+偏移 0x0073e5 (   29669):         return str(e)
+偏移 0x0073fc (   29692): if __name__ == "__main__":
+偏移 0x007417 (   29719):     test_input = input().strip()
+偏移 0x007438 (   29752):     print(process_input(test_input))
+偏移 0x007476 (   29814): class ConanException(Exception):
+偏移 0x007497 (   29847):     pass
+偏移 0x0074a1 (   29857): class VersionRange:
+偏移 0x0074b5 (   29877):     def __init__(self, expression):
+偏移 0x0074d9 (   29913):         self.expression = expression
+偏移 0x0074fe (   29950):         self._parse(expression)
+偏移 0x00751f (   29983):     def _parse(self, expression):
+偏移 0x007541 (   30017):         expr = expression.strip()
+偏移 0x007563 (   30051):         
+偏移 0x00756c (   30060):         # Simulate invalid range syntax like ">1.0 < 3" with extra space
+偏移 0x0075b5 (   30133):         if expr == ">1.0 < 3":
+偏移 0x0075d4 (   30164):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x007621 (   30241):         # Additional simulated invalid syntax cases
+偏移 0x007655 (   30293):         invalid_samples = {
+偏移 0x007671 (   30321):             ">= 1.0",
+偏移 0x007687 (   30343):             ">=0.0.1 < 1.0",
+偏移 0x0076a4 (   30372):             "==1.0",
+偏移 0x0076b9 (   30393):             "~=1.0",
+偏移 0x0076ce (   30414):             "^=1.0",
+偏移 0x0076e3 (   30435):             "v=1.0"
+偏移 0x0076f7 (   30455):         }
+偏移 0x007701 (   30465):         if expr in invalid_samples:
+偏移 0x007725 (   30501):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x007772 (   30578):     def __str__(self):
+偏移 0x007789 (   30601):         return self.expression
+偏移 0x0077a9 (   30633): class Require:
+偏移 0x0077b8 (   30648):     def __init__(self, ref_str):
+偏移 0x0077d9 (   30681):         self.original = ref_str.strip()
+偏移 0x007801 (   30721):         self.ref = self.original
+偏移 0x007822 (   30754):         self._version_range = None
+偏移 0x007845 (   30789):         self._parsed = False
+偏移 0x007863 (   30819):     @property
+偏移 0x007871 (   30833):     def version_range(self):
+偏移 0x00788e (   30862):         if self._parsed:
+偏移 0x0078a7 (   30887):             return self._version_range
+偏移 0x0078cf (   30927):         self._parsed = True
+偏移 0x0078eb (   30955):         if "/[" in self.original and self.original.endswith("]"):
+偏移 0x00792d (   31021):             prefix, rng = self.original.split("/[", 1)
+偏移 0x007964 (   31076):             rng = rng[:-1]  # Remove trailing ]
+偏移 0x007994 (   31124):             try:
+偏移 0x0079a5 (   31141):                 self._version_range = VersionRange(rng)
+偏移 0x0079dd (   31197):             except ConanException as e:
+偏移 0x007a05 (   31237):                 raise ConanException(str(e))
+偏移 0x007a32 (   31282):         else:
+偏移 0x007a40 (   31296):             self._version_range = None
+偏移 0x007a67 (   31335):         return self._version_range
+偏移 0x007a8b (   31371): class RangeResolver:
+偏移 0x007aa0 (   31392):     def resolve(self, require, base_conanref):
+偏移 0x007acf (   31439):         try:
+偏移 0x007adc (   31452):             version_range = require.version_range
+偏移 0x007b0e (   31502):             if version_range is None:
+偏移 0x007b34 (   31540):                 return f"OK: no version range in '{require.ref}'"
+偏移 0x007b76 (   31606):             
+偏移 0x007b83 (   31619):             return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x007bd8 (   31704):         except ConanException as e:
+偏移 0x007bfc (   31740):             if base_conanref is None:
+偏移 0x007c22 (   31778):                 base = "conanfile"
+偏移 0x007c45 (   31813):             else:
+偏移 0x007c57 (   31831):                 base = base_conanref
+偏移 0x007c7c (   31868):             raise ConanException(
+偏移 0x007c9e (   31902):                 f"Recipe '{base}' requires '{require.ref}' version-range definition error: {str(e)}"
+偏移 0x007d03 (   32003):             )
+偏移 0x007d12 (   32018): def main():
+偏移 0x007d1e (   32030):     test_input = input().strip()
+偏移 0x007d3f (   32063):     
+偏移 0x007d44 (   32068):     try:
+偏移 0x007d4d (   32077):         if "|" not in test_input:
+偏移 0x007d6f (   32111):             print(
+偏移 0x007d82 (   32130):                 "Invalid input format. Use 'base|require'. "
+偏移 0x007dbf (   32191):                 "Examples: 'conanfile|mydep/[>1.0 < 3]' or 'mypkg/0.1|mydep/[>1.0 < 3]'"
+偏移 0x007e18 (   32280):             )
+偏移 0x007e26 (   32294):             return
+偏移 0x007e3a (   32314):         base, require_text = test_input.split("|", 1)
+偏移 0x007e70 (   32368):         base = base.strip()
+偏移 0x007e8c (   32396):         require_text = require_text.strip()
+偏移 0x007eb9 (   32441):         if base == "conanfile":
+偏移 0x007ed9 (   32473):             base = None
+偏移 0x007ef2 (   32498):         resolver = RangeResolver()
+偏移 0x007f15 (   32533):         require = Require(require_text)
+偏移 0x007f3d (   32573):         result = resolver.resolve(require, base)
+偏移 0x007f6e (   32622):         print(result)
+偏移 0x007f84 (   32644):     except ConanException as e:
+偏移 0x007fa4 (   32676):         print(str(e))
+偏移 0x007fba (   32698):     except Exception as e:
+偏移 0x007fd5 (   32725):         print(f"Unexpected error: {str(e)}")
+偏移 0x008003 (   32771): if __name__ == "__main__":
+偏移 0x00801e (   32798):     main()
+偏移 0x00803b (   32827): h#X1
+偏移 0x008042 (   32834): class ConanException(Exception):
+偏移 0x008063 (   32867):     pass
+偏移 0x00806d (   32877): class VersionRange:
+偏移 0x008081 (   32897):     def __init__(self, expression):
+偏移 0x0080a5 (   32933):         self.expression = expression
+偏移 0x0080ca (   32970):         self._parse(expression)
+偏移 0x0080eb (   33003):     def _parse(self, expression):
+偏移 0x00810d (   33037):         expr = expression.strip()
+偏移 0x00812f (   33071):         
+偏移 0x008138 (   33080):         # Simplified validation for demo purposes
+偏移 0x00816a (   33130):         if ">" in expr and "<" in expr and not expr.startswith("[") and not expr.endswith("]"):
+偏移 0x0081ca (   33226):             raise ConanException("Invalid version range syntax: multiple operators without brackets")
+偏移 0x008230 (   33328):         if expr == ">1.0 < 3":
+偏移 0x00824f (   33359):             raise ConanException("Invalid version range syntax: '>1.0 < 3'")
+偏移 0x00829c (   33436):         
+偏移 0x0082a5 (   33445):         # Additional simple validations
+偏移 0x0082cd (   33485):         invalid_samples = {
+偏移 0x0082e9 (   33513):             ">= 1.0", ">=0.0.1 < 1.0", "==1.0", "~=1.0", "^=1.0", "v=1.0"
+偏移 0x008333 (   33587):         }
+偏移 0x00833d (   33597):         if expr in invalid_samples:
+偏移 0x008361 (   33633):             raise ConanException(f"Invalid version range syntax: '{expr}'")
+偏移 0x0083ae (   33710):     def __str__(self):
+偏移 0x0083c5 (   33733):         return self.expression
+偏移 0x0083e5 (   33765): class Require:
+偏移 0x0083f4 (   33780):     def __init__(self, ref_str):
+偏移 0x008415 (   33813):         self.original = ref_str.strip()
+偏移 0x00843d (   33853):         self.ref = self.original
+偏移 0x00845e (   33886):         self._version_range = None
+偏移 0x008481 (   33921):         self._parsed = False
+偏移 0x00849f (   33951):     @property
+偏移 0x0084ad (   33965):     def version_range(self):
+偏移 0x0084ca (   33994):         if self._parsed:
+偏移 0x0084e3 (   34019):             return self._version_range
+偏移 0x00850b (   34059):         self._parsed = True
+偏移 0x008527 (   34087):         if "/[" in self.original and self.original.endswith("]"):
+偏移 0x008569 (   34153):             prefix, rng = self.original.split("/[", 1)
+偏移 0x0085a0 (   34208):             rng = rng[:-1]  # Remove trailing ]
+偏移 0x0085d0 (   34256):             try:
+偏移 0x0085e1 (   34273):                 self._version_range = VersionRange(rng)
+偏移 0x008619 (   34329):             except ConanException as e:
+偏移 0x008641 (   34369):                 raise ConanException(str(e))
+偏移 0x00866e (   34414):         return self._version_range
+偏移 0x008692 (   34450): class RangeResolver:
+偏移 0x0086a7 (   34471):     def resolve(self, require, base_conanref):
+偏移 0x0086d6 (   34518):         try:
+偏移 0x0086e3 (   34531):             version_range = require.version_range
+偏移 0x008715 (   34581):         except ConanException as e:
+偏移 0x008739 (   34617):             recipe_name = "conanfile" if base_conanref is None else base_conanref
+偏移 0x00878b (   34699):             raise ConanException(
+偏移 0x0087ad (   34733):                 f"Recipe '{recipe_name}' requires '{require.ref}' version-range definition error: {str(e)}"
+偏移 0x008819 (   34841):             )
+偏移 0x008828 (   34856):         if version_range is None:
+偏移 0x00884a (   34890):             return f"OK: no version range in '{require.ref}'"
+偏移 0x008888 (   34952):         return f"OK: parsed version range '{version_range}' for '{require.ref}'"
+偏移 0x0088da (   35034): def main():
+偏移 0x0088e6 (   35046):     test_input = input().strip()
+偏移 0x008907 (   35079):     
+偏移 0x00890c (   35084):     if "|" not in test_input:
+偏移 0x00892a (   35114):         print("Invalid input format. Use 'base|require'. Examples:")
+偏移 0x00896f (   35183):         print("'conanfile|mydep/[>1.0 < 3]'")
+偏移 0x00899d (   35229):         print("'mypkg/0.1|mydep/[>1.0 < 3]'")
+偏移 0x0089cb (   35275):         return
+偏移 0x0089db (   35291):     base, require_text = test_input.split("|", 1)
+偏移 0x008a0d (   35341):     base = base.strip()
+偏移 0x008a25 (   35365):     require_text = require_text.strip()
+偏移 0x008a4e (   35406):     if base == "conanfile":
+偏移 0x008a6a (   35434):         base = None
+偏移 0x008a7f (   35455):     resolver = RangeResolver()
+偏移 0x008a9e (   35486):     require = Require(require_text)
+偏移 0x008ac2 (   35522):     
+偏移 0x008ac7 (   35527):     try:
+偏移 0x008ad0 (   35536):         result = resolver.resolve(require, base)
+偏移 0x008b01 (   35585):         print(result)
+偏移 0x008b17 (   35607):     except ConanException as e:
+偏移 0x008b37 (   35639):         print(str(e))
+偏移 0x008b4e (   35662): if __name__ == "__main__":
+偏移 0x008b69 (   35689):     main()
+偏移 0x008b78 (   35704): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 17 个字符串
+  长度   5: 1 个字符串
+  长度   7: 3 个字符串
+  长度   8: 37 个字符串
+  长度   9: 11 个字符串
+  长度  10: 11 个字符串
+  长度  11: 12 个字符串
+  长度  12: 14 个字符串
+  长度  13: 33 个字符串
+  长度  14: 17 个字符串
+  长度  15: 1 个字符串
+  长度  16: 13 个字符串
+  长度  17: 7 个字符串
+  长度  18: 13 个字符串
+  长度  19: 16 个字符串
+  长度  20: 21 个字符串
+  长度  21: 24 个字符串
+  长度  22: 12 个字符串
+  长度  23: 12 个字符串
+  长度  24: 14 个字符串
+  长度  25: 3 个字符串
+  长度  26: 24 个字符串
+  长度  27: 28 个字符串
+  长度  28: 28 个字符串
+  长度  29: 7 个字符串
+  长度  30: 24 个字符串
+  长度  31: 29 个字符串
+  长度  32: 47 个字符串
+  长度  33: 43 个字符串
+  长度  34: 31 个字符串
+  长度  35: 34 个字符串
+  长度  36: 17 个字符串
+  长度  37: 13 个字符串
+  长度  38: 21 个字符串
+  长度  39: 36 个字符串
+  长度  40: 1 个字符串
+  长度  41: 1 个字符串
+  长度  42: 6 个字符串
+  长度  43: 9 个字符串
+  长度  44: 12 个字符串
+  长度  45: 2 个字符串
+  长度  46: 14 个字符串
+  长度  47: 11 个字符串
+  长度  48: 9 个字符串
+  长度  49: 22 个字符串
+  长度  50: 2 个字符串
+  长度  51: 2 个字符串
+  长度  52: 1 个字符串
+  长度  53: 8 个字符串
+  长度  54: 13 个字符串
+  长度  55: 13 个字符串
+  长度  56: 3 个字符串
+  长度  58: 1 个字符串
+  长度  60: 8 个字符串
+  长度  61: 6 个字符串
+  长度  63: 1 个字符串
+  长度  64: 2 个字符串
+  长度  65: 16 个字符串
+  长度  68: 2 个字符串
+  长度  69: 2 个字符串
+  长度  70: 2 个字符串
+  长度  72: 2 个字符串
+  长度  73: 3 个字符串
+  长度  74: 1 个字符串
+  长度  75: 18 个字符串
+  长度  76: 4 个字符串
+  长度  77: 3 个字符串
+  长度  78: 1 个字符串
+  长度  79: 1 个字符串
+  长度  80: 7 个字符串
+  长度  81: 14 个字符串
+  长度  84: 10 个字符串
+  长度  88: 5 个字符串
+  长度  91: 1 个字符串
+  长度  92: 1 个字符串
+  长度  95: 4 个字符串
+  长度  96: 1 个字符串
+  长度  97: 2 个字符串
+  长度 100: 1 个字符串
+  长度 101: 1 个字符串
+  长度 107: 5 个字符串
+  长度 108: 1 个字符串
+  长度 112: 1 个字符串
+  长度 119: 1 个字符串
+  长度 122: 1 个字符串
+  长度 129: 1 个字符串
+  长度 130: 1 个字符串
+  长度 131: 1 个字符串
+  长度 183: 1 个字符串
+  长度 194: 1 个字符串
+  长度 201: 1 个字符串
+
+最长字符串 (长度 201):
+  偏移: 0x0000e6
+  内容: Background: This requirement comes from Conan PR #16289 (better version ranges errors). The goal is to optimize error messages when version range definitions fail, allowing users to clearly understand...
+
+包含关键词的字符串:
+
+  关键词 'main' (29 个):
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    ... 还有 19 个
+
+  关键词 'func' (5 个):
+    difftrust.core.function
+    Function
+    Since the requirement is to "organize it into a single function, independent of other functions in the project, and directly runnable", the following code performs a minimal runnable simulation:
+    def correct_function(test_input):
+        print(correct_function(test_input))
+
+  关键词 'error' (31 个):
+    Background: This requirement comes from Conan PR #16289 (better version ranges errors). The goal is to optimize error messages when version range definitions fail, allowing users to clearly understand:
+    The error belongs to a version range definition error?
+    What is the specific underlying parsing error?
+    `Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error: ...`
+    `Recipe 'mypkg/0.1' requires 'mydep/[>1.0 < 3]' version-range definition error: ...`
+    Testing focus: Prioritize validating error messages (UX) rather than the complete Conan graph parsing logic.
+    mydep/[>1.0 < 3], the following error should be encountered:
+    Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error
+    Recipe 'mypkg/0.1' requires 'mydep/[>1.0 < 3]' version-range definition error
+    test_version_range_error_ux()
+    ... 还有 21 个
+
+  关键词 'string' (1 个):
+        base = base.strip() or None  # Empty string becomes None
+
+  关键词 'code' (4 个):
+    Test Code Organization Notes
+    Since the requirement is to "organize it into a single function, independent of other functions in the project, and directly runnable", the following code performs a minimal runnable simulation:
+    Test Code:
+    code
+
+  关键词 'file' (46 个):
+    `Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error: ...`
+    If `base_conanref` is empty, the recipe name is displayed as "conanfile"
+    Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error
+    The original test file contains numerous VersionRange semantic tests, but the one directly relevant to the current requirement is:
+    conanfile|mydep/[>1.0 < 3]
+    conanfile|mydep/1.2.3
+    # consumer conanfile
+    assert "Recipe 'conanfile' requires 'mydep/[>1.0 < 3]' version-range definition error" in str(e) 
+                    base = base_conanref or "conanfile"
+        # conanfile|mydep/[>1.0 < 3]
+    ... 还有 36 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_060

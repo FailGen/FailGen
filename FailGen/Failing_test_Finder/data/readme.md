@@ -1,0 +1,16 @@
+
+## 运行 find_failing_test_by_condition.py（每个文件需要具体改动的地方用了”配置Failgen运行参数“标记，,只要函数级和控制台交互级的程序都可以找到correct output和failing test即可，程序就没大问题）
+
+直接替换这四个即可，除非RQ_train_predata_1-10_subject_1-100_1这个名字改了
+Dual_adversarial_mcts
+With_ground_truth_passing_tests_mcts
+With_random_negative_samples_mcts
+Wthout_negative_sample_mcts
+修改这两个路径
+tasks_list_file = './RQ_train_predata_1-10_subject_1-100_1/train_find_failing_test_1-20.json'
+output_file = './RQ_train_predata_1-10_subject_1-100_1/find_condition_failing_test_Dual_adversarial_mcts.json'
+
+## 待优化（可不优化）
+1、当subject在第二阶段没有生成discriminator/generator condition,第三阶段是直接让大模型没有参考信息直接判断是不是correct output。
+2、过滤的时候是根据condition让大模型对全部output过滤，后续如果要优化结果（目前RQ3的结果低于RQ2）可以直接把consistent output加入结果。
+3、各个机器上的环境不同，get_model_response_local.py文件的代码也不同，问题不大，不影响结果。

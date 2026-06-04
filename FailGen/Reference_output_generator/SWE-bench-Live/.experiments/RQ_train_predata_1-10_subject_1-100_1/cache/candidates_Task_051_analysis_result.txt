@@ -1,0 +1,3899 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_051
+文件大小: 64789 字节
+提取的字符串数量: 1859
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+beancount/plugins/leafonly.py
+signature
+None
+description
+Requirements Document:
+Requirement Name: Allow balance postings on non-leaf accounts
+Requirement Background: The leafonly plugin is used to restrict: if an account is a non-leaf account (i.e., it has sub-accounts), then normally ordinary accounting entries are not allowed to be made directly on that account.
+However, this requirement requires an exception: allowing balance instructions on non-leaf accounts.
+Test Code
+@loader.load_doc(expect_errors=False)
+def test_leaf_only3(self, _, errors, __):
+plugin "beancount.plugins.leafonly"
+2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Other
+2011-05-17 * "Something"
+Expenses:Food:Restaurant 1.00 USD
+Assets:Other -1.00 USD
+2011-05-18 balance Expenses:Food 1.00 USD ;; Allowed balance posting.
+self.assertEqual(0, len(errors))
+Test Case Explanation
+Expenses:Food is a non-leaf account because sub-accounts exist. Expenses:Food:Restaurant
+Expenses:Food only has:
+open
+balance
+Therefore it should be valid and not report an error
+Expected: errors == [] Additional suggested test scenarios
+Valid: Non-leaf account only has open + balance
+Invalid: Non-leaf account appears directly in the transaction entry
+Valid: Leaf account appears in the transaction entry
+Valid: Non-leaf account exists but has no posting
+Invalid: Non-leaf account has no open but has an invalid posting, which should also report an error
+canonical_solution
+def correct_function(test_input):
+    """
+    独立可运行版本，保留原逻辑语义：
+    1. 找出非叶子账户
+    2. 收集每个账户上的 txn_postings
+ txn_postings
+    3. 对于非叶子账户：
+       - 没有 txn_postings -> 跳过
+ txn_postings -> 
+       - 全部是 open / balance -> 跳过
+ open / balance -> 
+       - 否则报错
+    4. 报错时优先关联到账户 open 指令
+ open 
+    """
+    class Open:
+        def __init__(self, date, account, raw, lineno):
+            self.date = date
+            self.account = account
+            self.raw = raw
+            self.meta = {"filename": "<input>", "lineno": lineno}
+    class Balance:
+        def __init__(self, date, account, amount, currency, raw, lineno):
+            self.date = date
+            self.account = account
+            self.amount = amount
+            self.currency = currency
+            self.raw = raw
+            self.meta = {"filename": "<input>", "lineno": lineno}
+    class Posting:
+        def __init__(self, date, account, raw, lineno):
+            self.date = date
+            self.account = account
+            self.raw = raw
+            self.meta = {"filename": "<input>", "lineno": lineno}
+    class LeafOnlyError:
+        def __init__(self, source, message, entry):
+            self.source = source
+            self.message = message
+            self.entry = entry
+        def __repr__(self):
+            return f"LeafOnlyError(source={self.source}, message={self.message!r}, entry={self.entry})"
+    class RealAccount:
+        def __init__(self, account):
+            self.account = account
+            self.children = {}
+            self.txn_postings = []
+        def __len__(self):
+            return len(self.children)
+    def new_metadata(filename, lineno):
+        return {"filename": filename, "lineno": lineno}
+    def get_account_open_close(entries):
+        result = {}
+        for entry in entries:
+            if isinstance(entry, Open):
+                result.setdefault(entry.account, [None, None])[0] = entry
+        return result
+    def realize(entries):
+        real_accounts = {}
+        def get_or_create(account_name):
+            if account_name not in real_accounts:
+                real_accounts[account_name] = RealAccount(account_name)
+            return real_accounts[account_name]
+        # 建立所有账户节点及父子关系
+        all_accounts = set()
+        for entry in entries:
+            if hasattr(entry, "account"):
+                all_accounts.add(entry.account)
+        for account in sorted(all_accounts):
+            parts = account.split(":")
+            for i in range(1, len(parts) + 1):
+                current = ":".join(parts[:i])
+                get_or_create(current)
+            for i in range(1, len(parts)):
+                parent = ":".join(parts[:i])
+                child = ":".join(parts[:i + 1])
+                real_accounts[parent].children[child] = real_accounts[child]
+        # 挂载 txn_postings
+ txn_postings
+        for entry in entries:
+            if hasattr(entry, "account"):
+                real_accounts[entry.account].txn_postings.append(entry)
+        return real_accounts
+    # -------------------------
+    # 解析输入
+    # -------------------------
+    lines = test_input.splitlines()
+    entries = []
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        lineno = i + 1
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+        # 去掉注释
+        if ";;" in line:
+            line = line.split(";;", 1)[0].rstrip()
+        if not line:
+            i += 1
+            continue
+        parts = line.split()
+        # open
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append(Open(parts[0], parts[2], raw, lineno))
+            i += 1
+            continue
+        # balance
+        if len(parts) >= 5 and parts[1] == "balance":
+            entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+            i += 1
+            continue
+        # transaction
+        if len(parts) >= 2 and parts[1] == "*":
+            txn_date = parts[0]
+            i += 1
+            while i < len(lines):
+                posting_raw = lines[i]
+                posting_lineno = i + 1
+                if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+                    break
+                posting_line = posting_raw.strip()
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;", 1)[0].rstrip()
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    if posting_parts:
+                        account = posting_parts[0]
+                        entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+                i += 1
+            continue
+        i += 1
+    # -------------------------
+    # 实现 validate_leaf_only
+ validate_leaf_only
+    # -------------------------
+    real_root = realize(entries)
+    default_meta = new_metadata("<leafonly>", 0)
+    open_close_map = None
+    errors = []
+    for account_name in sorted(real_root):
+        real_account = real_root[account_name]
+        # 对应：
+        # if len(real_account) == 0 or not real_account.txn_postings:
+        #     continue
+        if len(real_account) == 0 or not real_account.txn_postings:
+            continue
+        # 对应：
+        # allowed_types = (data.Open, data.Balance)
+        allowed_types = (Open, Balance)
+        # 对应：
+        # postings = real_account.txn_postings
+        postings = real_account.txn_postings
+        # 对应：
+        # if all(isinstance(post, allowed_types) for post in postings):
+        #     continue
+        if all(isinstance(post, allowed_types) for post in postings):
+            continue
+        # 对应：
+        # if open_close_map is None:
+        #     open_close_map = getters.get_account_open_close(entries)
+        if open_close_map is None:
+            open_close_map = get_account_open_close(entries)
+        # 对应：
+        # try:
+        #     open_entry = open_close_map[real_account.account][0]
+        # except KeyError:
+        #     open_entry = None
+        try:
+            open_entry = open_close_map[real_account.account][0]
+        except KeyError:
+            open_entry = None
+        # 对应 errors.append(...)
+ errors.append(...)
+        errors.append(
+            LeafOnlyError(
+                open_entry.meta if open_entry else default_meta,
+                "Non-leaf account '{}' has postings on it".format(real_account.account),
+                open_entry,
+            )
+        )
+    return {
+        "error_count": len(errors),
+        "errors": [
+            {
+                "source": err.source,
+                "message": err.message,
+                "entry_account": err.entry.account if err.entry else None,
+            }
+            for err in errors
+        ],
+    }
+if __name__ == "__main__":
+    test_inputs = [
+        # 1. 题目中的原始测试：应当通过，0 个错误
+        """plugin "beancount.plugins.leafonly"
+2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Other
+2011-05-17 * "Something"
+  Expenses:Food:Restaurant   1.00 USD
+  Assets:Other              -1.00 USD
+2011-05-18 balance Expenses:Food 1.00 USD  ;; Allowed balance posting.
+""",
+        # 2. 非叶子账户直接发生交易分录：应报错
+        """2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Cash
+2011-05-17 * "Bad posting"
+  Expenses:Food             1.00 USD
+  Assets:Cash              -1.00 USD
+""",
+        # 3. 叶子账户发生交易分录：应当合法
+        """2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Cash
+2011-05-17 * "Good posting"
+  Expenses:Food:Restaurant  1.00 USD
+  Assets:Cash              -1.00 USD
+""",
+        # 4. 非叶子账户只有 open，没有 balance，也没有 posting：应当合法
+ open
+ balance
+ posting
+        """2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+""",
+        # 5. 非叶子账户没有 open，但有非法 posting：也应报错
+ open
+ posting
+        """2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Cash
+2011-05-17 * "Bad posting without open"
+  Expenses:Food            1.00 USD
+  Assets:Cash             -1.00 USD
+""",
+    ]
+    print("===== 内置测试输入示例 =====")
+ =====")
+    for idx, sample in enumerate(test_inputs, 1):
+        print(f"\n--- test_input_{idx} ---")
+        print(sample)
+        print("result:")
+        print(correct_function(sample))
+    print("\n===== 手工输入模式 =====")
+ =====")
+    print("请输入多行内容，结束后按 Ctrl+D(Linux/Mac) 或 Ctrl+Z 回车(Windows)：")
+ Ctrl+D(Linux/Mac) 
+ Ctrl+Z 
+(Windows)
+    import sys
+    manual_input = sys.stdin.read()
+    if manual_input.strip():
+        print(correct_function(manual_input))
+task_id
+Task_051
+test_cases
+plugin "beancount.plugins.leafonly"
+2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Other
+2011-05-17 * "Something"
+  Expenses:Food:Restaurant   1.00 USD
+  Assets:Other              -1.00 USD
+2011-05-18 balance Expenses:Food 1.00 USD  ;; Allowed balance posting.
+2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+2011-01-01 open Assets:Cash
+2011-05-17 * "Something"
+  Expenses:Food              1.00 USD
+  Assets:Cash               -1.00 USD
+F2011-01-01 open Expenses:Food
+2011-01-01 open Expenses:Food:Restaurant
+s2011-01-01 open Liabilities:Card
+2011-01-01 open Liabilities:Card:Visa
+2011-01-02 balance Liabilities:Card 0.00 USD
+2011-01-01 open Assets:Cash
+2011-01-01 open Income:Job:Bonus
+2011-01-02 * "Bad"
+  Income:Job        -10 USD
+  Assets:Cash        10 USD
+imports
+constraints
+additional_information
+code
+import sys
+class Open:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Balance:
+    def __init__(self, date, account, amount, currency, raw, lineno):
+        self.date = date
+        self.account = account
+        self.amount = amount
+        self.currency = currency
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Posting:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class LeafOnlyError:
+    def __init__(self, source, message, entry):
+        self.source = source
+        self.message = message
+        self.entry = entry
+class RealAccount:
+    def __init__(self, account):
+        self.account = account
+        self.children = {}
+        self.txn_postings = []
+    def __len__(self):
+        return len(self.children)
+def new_metadata(filename, lineno):
+    return {"filename": filename, "lineno": lineno}
+def get_account_open_close(entries):
+    result = {}
+    for entry in entries:
+        if isinstance(entry, Open):
+            result.setdefault(entry.account, [None, None])[0] = entry
+    return result
+def realize(entries):
+    real_accounts = {}
+    def get_or_create(account_name):
+        if account_name not in real_accounts:
+            real_accounts[account_name] = RealAccount(account_name)
+        return real_accounts[account_name]
+    all_accounts = set()
+    for entry in entries:
+        if hasattr(entry, "account"):
+            all_accounts.add(entry.account)
+    for account in sorted(all_accounts):
+        parts = account.split(":")
+        for i in range(1, len(parts) + 1):
+            current = ":".join(parts[:i])
+            get_or_create(current)
+        for i in range(1, len(parts)):
+            parent = ":".join(parts[:i])
+            child = ":".join(parts[:i + 1])
+            real_accounts[parent].children[child] = real_accounts[child]
+    for entry in entries:
+        if hasattr(entry, "account"):
+            real_accounts[entry.account].txn_postings.append(entry)
+    return real_accounts
+def process_input(test_input):
+    lines = test_input.splitlines()
+    entries = []
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        lineno = i + 1
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+        if ";;" in line:
+            line = line.split(";;", 1)[0].rstrip()
+        if not line:
+            i += 1
+            continue
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append(Open(parts[0], parts[2], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 5 and parts[1] == "balance":
+            entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 2 and parts[1] == "*":
+            txn_date = parts[0]
+            i += 1
+            while i < len(lines):
+                posting_raw = lines[i]
+                posting_lineno = i + 1
+                if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+                    break
+                posting_line = posting_raw.strip()
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;", 1)[0].rstrip()
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    if posting_parts:
+                        account = posting_parts[0]
+                        entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+                i += 1
+            continue
+        i += 1
+    real_root = realize(entries)
+    default_meta = new_metadata("<leafonly>", 0)
+    open_close_map = None
+    errors = []
+    for account_name in sorted(real_root):
+        real_account = real_root[account_name]
+        if len(real_account) == 0 or not real_account.txn_postings:
+            continue
+        allowed_types = (Open, Balance)
+        postings = real_account.txn_postings
+        if all(isinstance(post, allowed_types) for post in postings):
+            continue
+        if open_close_map is None:
+            open_close_map = get_account_open_close(entries)
+        try:
+            open_entry = open_close_map[real_account.account][0]
+        except KeyError:
+            open_entry = None
+        errors.append(
+            LeafOnlyError(
+                open_entry.meta if open_entry else default_meta,
+                "Non-leaf account '{}' has postings on it".format(real_account.account),
+                open_entry,
+            )
+        )
+    return {
+        "error_count": len(errors),
+        "errors": [
+            {
+                "source": err.source,
+                "message": err.message,
+                "entry_account": err.entry.account if err.entry else None,
+            }
+            for err in errors
+        ],
+    }
+if __name__ == "__main__":
+    input_text = sys.stdin.read()
+    result = process_input(input_text)
+    print(result)
+h%X+
+import sys
+class Open:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Balance:
+    def __init__(self, date, account, amount, currency, raw, lineno):
+        self.date = date
+        self.account = account
+        self.amount = amount
+        self.currency = currency
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Posting:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class LeafOnlyError:
+    def __init__(self, source, message, entry):
+        self.source = source
+        self.message = message
+        self.entry = entry
+class RealAccount:
+    def __init__(self, account):
+        self.account = account
+        self.children = {}
+        self.txn_postings = []
+    def __len__(self):
+        return len(self.children)
+def new_metadata(filename, lineno):
+    return {"filename": filename, "lineno": lineno}
+def get_account_open_close(entries):
+    result = {}
+    for entry in entries:
+        if isinstance(entry, Open):
+            result.setdefault(entry.account, [None, None])[0] = entry
+    return result
+def realize(entries):
+    real_accounts = {}
+    def get_or_create(account_name):
+        if account_name not in real_accounts:
+            real_accounts[account_name] = RealAccount(account_name)
+        return real_accounts[account_name]
+    all_accounts = set()
+    for entry in entries:
+        if hasattr(entry, "account"):
+            all_accounts.add(entry.account)
+    for account in sorted(all_accounts):
+        parts = account.split(":")
+        for i in range(1, len(parts) + 1):
+            current = ":".join(parts[:i])
+            get_or_create(current)
+        for i in range(1, len(parts)):
+            parent = ":".join(parts[:i])
+            child = ":".join(parts[:i + 1])
+            real_accounts[parent].children[child] = real_accounts[child]
+    for entry in entries:
+        if hasattr(entry, "account"):
+            real_accounts[entry.account].txn_postings.append(entry)
+    return real_accounts
+def parse_input(input_text):
+    lines = input_text.splitlines()
+    entries = []
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        lineno = i + 1
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+        if ";;" in line:
+            line = line.split(";;", 1)[0].rstrip()
+        if not line:
+            i += 1
+            continue
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append(Open(parts[0], parts[2], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 5 and parts[1] == "balance":
+            entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 2 and parts[1] == "*":
+            txn_date = parts[0]
+            i += 1
+            while i < len(lines):
+                posting_raw = lines[i]
+                posting_lineno = i + 1
+                if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+                    break
+                posting_line = posting_raw.strip()
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;", 1)[0].rstrip()
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    if posting_parts:
+                        account = posting_parts[0]
+                        entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+                i += 1
+            continue
+        i += 1
+    return entries
+def validate_leafonly(entries):
+    real_root = realize(entries)
+    default_meta = new_metadata("<leafonly>", 0)
+    open_close_map = None
+    errors = []
+    for account_name in sorted(real_root):
+        real_account = real_root[account_name]
+        if len(real_account) == 0 or not real_account.txn_postings:
+            continue
+        allowed_types = (Open, Balance)
+        postings = real_account.txn_postings
+        if all(isinstance(post, allowed_types) for post in postings):
+            continue
+        if open_close_map is None:
+            open_close_map = get_account_open_close(entries)
+        try:
+            open_entry = open_close_map[real_account.account][0]
+        except KeyError:
+            open_entry = None
+        errors.append(
+            LeafOnlyError(
+                open_entry.meta if open_entry else default_meta,
+                "Non-leaf account '{}' has postings on it".format(real_account.account),
+                open_entry,
+            )
+        )
+    return {
+        "error_count": len(errors),
+        "errors": [
+            {
+                "source": err.source,
+                "message": err.message,
+                "entry_account": err.entry.account if err.entry else None,
+            }
+            for err in errors
+        ],
+    }
+def main():
+    input_text = sys.stdin.read()
+    entries = parse_input(input_text)
+    result = validate_leafonly(entries)
+    print(result)
+if __name__ == "__main__":
+    main()
+import sys
+from collections import defaultdict
+class LeafOnlyError:
+    def __init__(self, source, message, entry):
+        self.source = source
+        self.message = message
+        self.entry = entry
+def main():
+    # Read all input from stdin
+    input_text = sys.stdin.read()
+    
+    # Parse the input into entries
+    entries = []
+    lines = input_text.splitlines()
+    i = 0
+    
+    while i < len(lines):
+        line = lines[i].strip()
+        if not line or line.startswith('plugin '):
+            i += 1
+            continue
+        
+        # Remove comments
+        if ';;' in line:
+            line = line.split(';;', 1)[0].strip()
+        if not line:
+            i += 1
+            continue
+            
+        parts = line.split()
+        
+        # Parse open directive
+        if len(parts) >= 3 and parts[1] == 'open':
+            entries.append({
+                'type': 'open',
+                'date': parts[0],
+                'account': parts[2],
+                'raw': lines[i],
+                'lineno': i + 1
+            })
+            i += 1
+            continue
+            
+        # Parse balance directive
+        if len(parts) >= 5 and parts[1] == 'balance':
+            entries.append({
+                'type': 'balance',
+                'date': parts[0],
+                'account': parts[2],
+                'amount': parts[3],
+                'currency': parts[4],
+                'raw': lines[i],
+                'lineno': i + 1
+            })
+            i += 1
+            continue
+            
+        # Parse transaction with postings
+        if len(parts) >= 2 and parts[1] == '*':
+            txn_date = parts[0]
+            i += 1
+            while i < len(lines):
+                posting_line = lines[i].strip()
+                if not posting_line.startswith(' ') and not posting_line.startswith('\t'):
+                    break
+                    
+                # Remove comments from posting line
+                if ';;' in posting_line:
+                    posting_line = posting_line.split(';;', 1)[0].strip()
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    if posting_parts:
+                        entries.append({
+                            'type': 'posting',
+                            'date': txn_date,
+                            'account': posting_parts[0],
+                            'raw': lines[i],
+                            'lineno': i + 1
+                        })
+                i += 1
+            continue
+            
+        i += 1
+    
+    # Build account hierarchy and track postings
+    accounts = set()
+    account_children = defaultdict(set)
+    account_postings = defaultdict(list)
+    
+    # First collect all accounts from open directives
+    for entry in entries:
+        if entry['type'] == 'open':
+            account = entry['account']
+            accounts.add(account)
+            
+            # Build parent-child relationships
+            parts = account.split(':')
+            for i in range(1, len(parts)):
+                parent = ':'.join(parts[:i])
+                accounts.add(parent)
+                account_children[parent].add(account)
+    
+    # Then collect all postings (including balance directives)
+    for entry in entries:
+        if entry['type'] in ('posting', 'balance'):
+            account = entry['account']
+            account_postings[account].append(entry)
+    
+    # Validate each account
+    errors = []
+    for account in sorted(accounts):
+        # Skip leaf accounts (no children)
+        if not account_children[account]:
+            continue
+            
+        # Skip accounts with no postings
+        if not account_postings.get(account):
+            continue
+            
+        # Check if all postings are allowed types (open is already handled)
+        has_invalid_postings = False
+        for posting in account_postings[account]:
+            if posting['type'] not in ('balance', 'open'):
+                has_invalid_postings = True
+                break
+                
+        if has_invalid_postings:
+            # Find the open entry for this account to get metadata
+            open_entry = None
+            for entry in entries:
+                if entry['type'] == 'open' and entry['account'] == account:
+                    open_entry = entry
+                    break
+                    
+            meta = {
+                'filename': '<input>',
+                'lineno': open_entry['lineno'] if open_entry else 0
+            }
+            
+            errors.append(LeafOnlyError(
+                meta,
+                f"Non-leaf account '{account}' has postings on it",
+                open_entry
+            ))
+    
+    # Prepare output
+    output = {
+        'error_count': len(errors),
+        'errors': [
+            {
+                'source': err.source,
+                'message': err.message,
+                'entry_account': err.entry['account'] if err.entry else None
+            }
+            for err in errors
+        ]
+    }
+    
+    print(output)
+if __name__ == '__main__':
+    main()
+h%XK
+import sys
+from collections import defaultdict
+class Open:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Balance:
+    def __init__(self, date, account, amount, currency, raw, lineno):
+        self.date = date
+        self.account = account
+        self.amount = amount
+        self.currency = currency
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Posting:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class LeafOnlyError:
+    def __init__(self, source, message, entry):
+        self.source = source
+        self.message = message
+        self.entry = entry
+class RealAccount:
+    def __init__(self, account):
+        self.account = account
+        self.children = {}
+        self.txn_postings = []
+    def __len__(self):
+        return len(self.children)
+def new_metadata(filename, lineno):
+    return {"filename": filename, "lineno": lineno}
+def get_account_open_close(entries):
+    result = {}
+    for entry in entries:
+        if isinstance(entry, Open):
+            result.setdefault(entry.account, [None, None])[0] = entry
+    return result
+def realize(entries):
+    real_accounts = {}
+    def get_or_create(account_name):
+        if account_name not in real_accounts:
+            real_accounts[account_name] = RealAccount(account_name)
+        return real_accounts[account_name]
+    all_accounts = set()
+    for entry in entries:
+        if hasattr(entry, "account"):
+            all_accounts.add(entry.account)
+    for account in sorted(all_accounts):
+        parts = account.split(":")
+        for i in range(1, len(parts) + 1):
+            current = ":".join(parts[:i])
+            get_or_create(current)
+        for i in range(1, len(parts)):
+            parent = ":".join(parts[:i])
+            child = ":".join(parts[:i + 1])
+            real_accounts[parent].children[child] = real_accounts[child]
+    for entry in entries:
+        if hasattr(entry, "account"):
+            real_accounts[entry.account].txn_postings.append(entry)
+    return real_accounts
+def parse_input(input_text):
+    lines = input_text.splitlines()
+    entries = []
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        lineno = i + 1
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+        if ";;" in line:
+            line = line.split(";;", 1)[0].rstrip()
+        if not line:
+            i += 1
+            continue
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append(Open(parts[0], parts[2], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 5 and parts[1] == "balance":
+            entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 2 and parts[1] == "*":
+            txn_date = parts[0]
+            i += 1
+            while i < len(lines):
+                posting_raw = lines[i]
+                posting_lineno = i + 1
+                if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+                    break
+                posting_line = posting_raw.strip()
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;", 1)[0].rstrip()
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    if posting_parts:
+                        account = posting_parts[0]
+                        entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+                i += 1
+            continue
+        i += 1
+    return entries
+def check_leaf_only(entries):
+    real_root = realize(entries)
+    default_meta = new_metadata("<leafonly>", 0)
+    open_close_map = None
+    errors = []
+    for account_name in sorted(real_root):
+        real_account = real_root[account_name]
+        if len(real_account) == 0 or not real_account.txn_postings:
+            continue
+        allowed_types = (Open, Balance)
+        postings = real_account.txn_postings
+        if all(isinstance(post, allowed_types) for post in postings):
+            continue
+        if open_close_map is None:
+            open_close_map = get_account_open_close(entries)
+        try:
+            open_entry = open_close_map[real_account.account][0]
+        except KeyError:
+            open_entry = None
+        errors.append(
+            LeafOnlyError(
+                open_entry.meta if open_entry else default_meta,
+                "Non-leaf account '{}' has postings on it".format(real_account.account),
+                open_entry,
+            )
+        )
+    return {
+        "error_count": len(errors),
+        "errors": [
+            {
+                "source": err.source,
+                "message": err.message,
+                "entry_account": err.entry.account if err.entry else None,
+            }
+            for err in errors
+        ],
+    }
+def main():
+    input_text = sys.stdin.read()
+    entries = parse_input(input_text)
+    result = check_leaf_only(entries)
+    print(result)
+if __name__ == "__main__":
+    main()
+h%X-
+import sys
+class Open:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Balance:
+    def __init__(self, date, account, amount, currency, raw, lineno):
+        self.date = date
+        self.account = account
+        self.amount = amount
+        self.currency = currency
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Posting:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class LeafOnlyError:
+    def __init__(self, source, message, entry):
+        self.source = source
+        self.message = message
+        self.entry = entry
+class RealAccount:
+    def __init__(self, account):
+        self.account = account
+        self.children = {}
+        self.txn_postings = []
+    def __len__(self):
+        return len(self.children)
+def new_metadata(filename, lineno):
+    return {"filename": filename, "lineno": lineno}
+def get_account_open_close(entries):
+    result = {}
+    for entry in entries:
+        if isinstance(entry, Open):
+            result.setdefault(entry.account, [None, None])[0] = entry
+    return result
+def realize(entries):
+    real_accounts = {}
+    def get_or_create(account_name):
+        if account_name not in real_accounts:
+            real_accounts[account_name] = RealAccount(account_name)
+        return real_accounts[account_name]
+    all_accounts = set()
+    for entry in entries:
+        if hasattr(entry, "account"):
+            all_accounts.add(entry.account)
+    for account in sorted(all_accounts):
+        parts = account.split(":")
+        for i in range(1, len(parts) + 1):
+            current = ":".join(parts[:i])
+            get_or_create(current)
+        for i in range(1, len(parts)):
+            parent = ":".join(parts[:i])
+            child = ":".join(parts[:i + 1])
+            real_accounts[parent].children[child] = real_accounts[child]
+    for entry in entries:
+        if hasattr(entry, "account"):
+            real_accounts[entry.account].txn_postings.append(entry)
+    return real_accounts
+def parse_input(input_text):
+    lines = input_text.splitlines()
+    entries = []
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        lineno = i + 1
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+        if ";;" in line:
+            line = line.split(";;", 1)[0].rstrip()
+        if not line:
+            i += 1
+            continue
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append(Open(parts[0], parts[2], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 5 and parts[1] == "balance":
+            entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 2 and parts[1] == "*":
+            txn_date = parts[0]
+            i += 1
+            while i < len(lines):
+                posting_raw = lines[i]
+                posting_lineno = i + 1
+                if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+                    break
+                posting_line = posting_raw.strip()
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;", 1)[0].rstrip()
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    if posting_parts:
+                        account = posting_parts[0]
+                        entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+                i += 1
+            continue
+        i += 1
+    return entries
+def validate_leaf_only(entries):
+    real_root = realize(entries)
+    default_meta = new_metadata("<leafonly>", 0)
+    open_close_map = None
+    errors = []
+    for account_name in sorted(real_root):
+        real_account = real_root[account_name]
+        if len(real_account) == 0 or not real_account.txn_postings:
+            continue
+        allowed_types = (Open, Balance)
+        postings = real_account.txn_postings
+        if all(isinstance(post, allowed_types) for post in postings):
+            continue
+        if open_close_map is None:
+            open_close_map = get_account_open_close(entries)
+        try:
+            open_entry = open_close_map[real_account.account][0]
+        except KeyError:
+            open_entry = None
+        errors.append(
+            LeafOnlyError(
+                open_entry.meta if open_entry else default_meta,
+                "Non-leaf account '{}' has postings on it".format(real_account.account),
+                open_entry,
+            )
+        )
+    return {
+        "error_count": len(errors),
+        "errors": [
+            {
+                "source": err.source,
+                "message": err.message,
+                "entry_account": err.entry.account if err.entry else None,
+            }
+            for err in errors
+        ],
+    }
+def main():
+    input_text = sys.stdin.read()
+    entries = parse_input(input_text)
+    result = validate_leaf_only(entries)
+    print(result)
+if __name__ == "__main__":
+    main()
+import sys
+from collections import defaultdict
+class Open:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Balance:
+    def __init__(self, date, account, amount, currency, raw, lineno):
+        self.date = date
+        self.account = account
+        self.amount = amount
+        self.currency = currency
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Posting:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class LeafOnlyError:
+    def __init__(self, source, message, entry):
+        self.source = source
+        self.message = message
+        self.entry = entry
+class RealAccount:
+    def __init__(self, account):
+        self.account = account
+        self.children = {}
+        self.txn_postings = []
+    def __len__(self):
+        return len(self.children)
+def new_metadata(filename, lineno):
+    return {"filename": filename, "lineno": lineno}
+def get_account_open_close(entries):
+    result = {}
+    for entry in entries:
+        if isinstance(entry, Open):
+            result.setdefault(entry.account, [None, None])[0] = entry
+    return result
+def realize(entries):
+    real_accounts = {}
+    def get_or_create(account_name):
+        if account_name not in real_accounts:
+            real_accounts[account_name] = RealAccount(account_name)
+        return real_accounts[account_name]
+    all_accounts = set()
+    for entry in entries:
+        if hasattr(entry, "account"):
+            all_accounts.add(entry.account)
+    for account in sorted(all_accounts):
+        parts = account.split(":")
+        for i in range(1, len(parts) + 1):
+            current = ":".join(parts[:i])
+            get_or_create(current)
+        for i in range(1, len(parts)):
+            parent = ":".join(parts[:i])
+            child = ":".join(parts[:i + 1])
+            real_accounts[parent].children[child] = real_accounts[child]
+    for entry in entries:
+        if hasattr(entry, "account"):
+            real_accounts[entry.account].txn_postings.append(entry)
+    return real_accounts
+def parse_input(input_text):
+    lines = input_text.splitlines()
+    entries = []
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        lineno = i + 1
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+        if ";;" in line:
+            line = line.split(";;", 1)[0].rstrip()
+        if not line:
+            i += 1
+            continue
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append(Open(parts[0], parts[2], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 5 and parts[1] == "balance":
+            entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 2 and parts[1] == "*":
+            txn_date = parts[0]
+            i += 1
+            while i < len(lines):
+                posting_raw = lines[i]
+                posting_lineno = i + 1
+                if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+                    break
+                posting_line = posting_raw.strip()
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;", 1)[0].rstrip()
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    if posting_parts:
+                        account = posting_parts[0]
+                        entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+                i += 1
+            continue
+        i += 1
+    return entries
+def validate_leafonly(entries):
+    real_root = realize(entries)
+    default_meta = new_metadata("<leafonly>", 0)
+    open_close_map = None
+    errors = []
+    for account_name in sorted(real_root):
+        real_account = real_root[account_name]
+        if len(real_account) == 0 or not real_account.txn_postings:
+            continue
+        allowed_types = (Open, Balance)
+        postings = real_account.txn_postings
+        if all(isinstance(post, allowed_types) for post in postings):
+            continue
+        if open_close_map is None:
+            open_close_map = get_account_open_close(entries)
+        try:
+            open_entry = open_close_map[real_account.account][0]
+        except KeyError:
+            open_entry = None
+        errors.append(
+            LeafOnlyError(
+                open_entry.meta if open_entry else default_meta,
+                f"Non-leaf account '{real_account.account}' has postings on it",
+                open_entry,
+            )
+        )
+    return errors
+def main():
+    input_text = sys.stdin.read()
+    entries = parse_input(input_text)
+    errors = validate_leafonly(entries)
+    
+    print(f"error_count: {len(errors)}")
+    for error in errors:
+        print(f"Error: {error.message}")
+        if error.entry:
+            print(f"  Account: {error.entry.account}")
+        print(f"  Source: line {error.source['lineno']}")
+if __name__ == "__main__":
+    main()
+import sys
+from collections import defaultdict
+class Open:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Balance:
+    def __init__(self, date, account, amount, currency, raw, lineno):
+        self.date = date
+        self.account = account
+        self.amount = amount
+        self.currency = currency
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Transaction:
+    def __init__(self, date, payee, narration, postings, raw, lineno):
+        self.date = date
+        self.payee = payee
+        self.narration = narration
+        self.postings = postings
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Posting:
+    def __init__(self, account, amount=None, currency=None, raw=None, lineno=None):
+        self.account = account
+        self.amount = amount
+        self.currency = currency
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno} if lineno else None
+class LeafOnlyError:
+    def __init__(self, source, message, entry):
+        self.source = source
+        self.message = message
+        self.entry = entry
+def parse_input(text):
+    lines = text.splitlines()
+    entries = []
+    i = 0
+    
+    while i < len(lines):
+        line = lines[i].strip()
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+            
+        if ";;" in line:
+            line = line.split(";;")[0].strip()
+        if not line:
+            i += 1
+            continue
+            
+        parts = line.split()
+        lineno = i + 1
+        
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append(Open(parts[0], parts[2], lines[i], lineno))
+            i += 1
+        elif len(parts) >= 5 and parts[1] == "balance":
+            entries.append(Balance(parts[0], parts[2], parts[3], parts[4], lines[i], lineno))
+            i += 1
+        elif len(parts) >= 2 and parts[1] == "*":
+            date = parts[0]
+            payee = parts[2] if len(parts) > 2 else ""
+            narration = " ".join(parts[3:]) if len(parts) > 3 else ""
+            postings = []
+            i += 1
+            
+            while i < len(lines):
+                posting_line = lines[i].strip()
+                if not posting_line.startswith(" ") and not posting_line.startswith("\t"):
+                    break
+                    
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;")[0].strip()
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    account = posting_parts[0]
+                    amount = posting_parts[1] if len(posting_parts) > 1 else None
+                    currency = posting_parts[2] if len(posting_parts) > 2 else None
+                    postings.append(Posting(account, amount, currency, lines[i], i+1))
+                i += 1
+                
+            entries.append(Transaction(date, payee, narration, postings, lines[i-1], lineno))
+        else:
+            i += 1
+            
+    return entries
+def validate_leafonly(entries):
+    # Build account hierarchy and collect postings
+    accounts = set()
+    children = defaultdict(set)
+    postings = defaultdict(list)
+    
+    for entry in entries:
+        if isinstance(entry, (Open, Balance)):
+            accounts.add(entry.account)
+            postings[entry.account].append(entry)
+        elif isinstance(entry, Transaction):
+            for posting in entry.postings:
+                accounts.add(posting.account)
+                postings[posting.account].append(posting)
+    
+    # Build parent-child relationships
+    for account in sorted(accounts):
+        parts = account.split(':')
+        for i in range(1, len(parts)):
+            parent = ':'.join(parts[:i])
+            child = ':'.join(parts[:i+1])
+            children[parent].add(child)
+    
+    # Validate each account
+    errors = []
+    for account in sorted(accounts):
+        if account not in children:
+            continue  # Leaf account - no restrictions
+            
+        # Non-leaf account - check if it has invalid postings
+        allowed_types = (Open, Balance)
+        has_invalid_postings = any(
+            not isinstance(p, allowed_types) 
+            for p in postings[account]
+        )
+        
+        if has_invalid_postings:
+            # Find the first open entry for this account to attach the error to
+            open_entry = next(
+                (e for e in entries if isinstance(e, Open) and e.account == account),
+                None
+            )
+            
+            meta = open_entry.meta if open_entry else {"filename": "<input>", "lineno": 0}
+            errors.append(LeafOnlyError(
+                meta,
+                f"Non-leaf account '{account}' has postings on it",
+                open_entry
+            ))
+    
+    return errors
+def main():
+    input_text = sys.stdin.read()
+    entries = parse_input(input_text)
+    errors = validate_leafonly(entries)
+    
+    result = {
+        "error_count": len(errors),
+        "errors": [
+            {
+                "source": err.source,
+                "message": err.message,
+                "entry_account": err.entry.account if err.entry else None,
+            }
+            for err in errors
+        ]
+    }
+    
+    print(result)
+if __name__ == "__main__":
+    main()
+h%X9
+import sys
+from collections import defaultdict
+class LeafOnlyError:
+    def __init__(self, source, message, entry):
+        self.source = source
+        self.message = message
+        self.entry = entry
+def parse_input(input_text):
+    lines = input_text.splitlines()
+    entries = []
+    i = 0
+    
+    while i < len(lines):
+        line = lines[i].strip()
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+            
+        if ";;" in line:
+            line = line.split(";;", 1)[0].strip()
+            
+        parts = line.split()
+        if not parts:
+            i += 1
+            continue
+            
+        date = parts[0]
+        lineno = i + 1
+        meta = {"filename": "<input>", "lineno": lineno}
+        
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append({
+                "type": "Open",
+                "date": date,
+                "account": parts[2],
+                "meta": meta
+            })
+            i += 1
+        elif len(parts) >= 5 and parts[1] == "balance":
+            entries.append({
+                "type": "Balance",
+                "date": date,
+                "account": parts[2],
+                "amount": parts[3],
+                "currency": parts[4],
+                "meta": meta
+            })
+            i += 1
+        elif len(parts) >= 2 and parts[1] == "*":
+            # Transaction entry
+            i += 1
+            while i < len(lines):
+                posting_line = lines[i].strip()
+                if not posting_line.startswith(" ") and not posting_line.startswith("\t"):
+                    break
+                    
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;", 1)[0].strip()
+                    
+                posting_parts = posting_line.split()
+                if posting_parts:
+                    entries.append({
+                        "type": "Posting",
+                        "date": date,
+                        "account": posting_parts[0],
+                        "meta": {"filename": "<input>", "lineno": i + 1}
+                    })
+                i += 1
+        else:
+            i += 1
+            
+    return entries
+def validate_leaf_only(entries):
+    # Build account hierarchy
+    accounts = set()
+    children = defaultdict(set)
+    account_types = defaultdict(list)
+    
+    for entry in entries:
+        account = entry.get("account")
+        if account:
+            accounts.add(account)
+            parts = account.split(":")
+            for i in range(1, len(parts)):
+                parent = ":".join(parts[:i])
+                child = ":".join(parts[:i+1])
+                children[parent].add(child)
+    
+    # Classify entries by account
+    account_entries = defaultdict(list)
+    for entry in entries:
+        if "account" in entry:
+            account_entries[entry["account"]].append(entry)
+    
+    errors = []
+    
+    for account in accounts:
+        # Check if this is a non-leaf account
+        if children[account]:
+            # Get all entries for this account
+            entries_for_account = account_entries.get(account, [])
+            
+            # Check if any of them are not Open or Balance
+            has_invalid = False
+            for entry in entries_for_account:
+                if entry["type"] not in ("Open", "Balance"):
+                    has_invalid = True
+                    break
+            
+            if has_invalid:
+                # Find the open entry for this account (if exists)
+                open_entry = None
+                for entry in entries_for_account:
+                    if entry["type"] == "Open":
+                        open_entry = entry
+                        break
+                
+                if open_entry:
+                    meta = open_entry["meta"]
+                else:
+                    meta = {"filename": "<input>", "lineno": 0}
+                
+                errors.append(LeafOnlyError(
+                    meta,
+                    f"Non-leaf account '{account}' has postings on it",
+                    open_entry
+                ))
+    
+    return errors
+def main():
+    input_text = sys.stdin.read()
+    entries = parse_input(input_text)
+    errors = validate_leaf_only(entries)
+    
+    result = {
+        "error_count": len(errors),
+        "errors": [
+            {
+                "source": err.source,
+                "message": err.message,
+                "entry_account": err.entry["account"] if err.entry else None
+            }
+            for err in errors
+        ]
+    }
+    
+    print(result)
+if __name__ == "__main__":
+    main()
+import sys
+class Open:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Balance:
+    def __init__(self, date, account, amount, currency, raw, lineno):
+        self.date = date
+        self.account = account
+        self.amount = amount
+        self.currency = currency
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Posting:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class LeafOnlyError:
+    def __init__(self, source, message, entry):
+        self.source = source
+        self.message = message
+        self.entry = entry
+class RealAccount:
+    def __init__(self, account):
+        self.account = account
+        self.children = {}
+        self.txn_postings = []
+    def __len__(self):
+        return len(self.children)
+def new_metadata(filename, lineno):
+    return {"filename": filename, "lineno": lineno}
+def get_account_open_close(entries):
+    result = {}
+    for entry in entries:
+        if isinstance(entry, Open):
+            result.setdefault(entry.account, [None, None])[0] = entry
+    return result
+def realize(entries):
+    real_accounts = {}
+    def get_or_create(account_name):
+        if account_name not in real_accounts:
+            real_accounts[account_name] = RealAccount(account_name)
+        return real_accounts[account_name]
+    all_accounts = set()
+    for entry in entries:
+        if hasattr(entry, "account"):
+            all_accounts.add(entry.account)
+    for account in sorted(all_accounts):
+        parts = account.split(":")
+        for i in range(1, len(parts) + 1):
+            current = ":".join(parts[:i])
+            get_or_create(current)
+        for i in range(1, len(parts)):
+            parent = ":".join(parts[:i])
+            child = ":".join(parts[:i + 1])
+            real_accounts[parent].children[child] = real_accounts[child]
+    for entry in entries:
+        if hasattr(entry, "account"):
+            real_accounts[entry.account].txn_postings.append(entry)
+    return real_accounts
+def process_input(input_text):
+    lines = input_text.splitlines()
+    entries = []
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        lineno = i + 1
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+        if ";;" in line:
+            line = line.split(";;", 1)[0].rstrip()
+        if not line:
+            i += 1
+            continue
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append(Open(parts[0], parts[2], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 5 and parts[1] == "balance":
+            entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 2 and parts[1] == "*":
+            txn_date = parts[0]
+            i += 1
+            while i < len(lines):
+                posting_raw = lines[i]
+                posting_lineno = i + 1
+                if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+                    break
+                posting_line = posting_raw.strip()
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;", 1)[0].rstrip()
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    if posting_parts:
+                        account = posting_parts[0]
+                        entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+                i += 1
+            continue
+        i += 1
+    real_root = realize(entries)
+    default_meta = new_metadata("<leafonly>", 0)
+    open_close_map = None
+    errors = []
+    for account_name in sorted(real_root):
+        real_account = real_root[account_name]
+        if len(real_account) == 0 or not real_account.txn_postings:
+            continue
+        allowed_types = (Open, Balance)
+        postings = real_account.txn_postings
+        if all(isinstance(post, allowed_types) for post in postings):
+            continue
+        if open_close_map is None:
+            open_close_map = get_account_open_close(entries)
+        try:
+            open_entry = open_close_map[real_account.account][0]
+        except KeyError:
+            open_entry = None
+        errors.append(
+            LeafOnlyError(
+                open_entry.meta if open_entry else default_meta,
+                "Non-leaf account '{}' has postings on it".format(real_account.account),
+                open_entry,
+            )
+        )
+    return {
+        "error_count": len(errors),
+        "errors": [
+            {
+                "source": err.source,
+                "message": err.message,
+                "entry_account": err.entry.account if err.entry else None,
+            }
+            for err in errors
+        ],
+    }
+def main():
+    input_text = sys.stdin.read()
+    result = process_input(input_text)
+    print(result)
+if __name__ == "__main__":
+    main()
+import sys
+class Open:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Balance:
+    def __init__(self, date, account, amount, currency, raw, lineno):
+        self.date = date
+        self.account = account
+        self.amount = amount
+        self.currency = currency
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class Posting:
+    def __init__(self, date, account, raw, lineno):
+        self.date = date
+        self.account = account
+        self.raw = raw
+        self.meta = {"filename": "<input>", "lineno": lineno}
+class LeafOnlyError:
+    def __init__(self, source, message, entry):
+        self.source = source
+        self.message = message
+        self.entry = entry
+class RealAccount:
+    def __init__(self, account):
+        self.account = account
+        self.children = {}
+        self.txn_postings = []
+    def __len__(self):
+        return len(self.children)
+def new_metadata(filename, lineno):
+    return {"filename": filename, "lineno": lineno}
+def get_account_open_close(entries):
+    result = {}
+    for entry in entries:
+        if isinstance(entry, Open):
+            result.setdefault(entry.account, [None, None])[0] = entry
+    return result
+def realize(entries):
+    real_accounts = {}
+    def get_or_create(account_name):
+        if account_name not in real_accounts:
+            real_accounts[account_name] = RealAccount(account_name)
+        return real_accounts[account_name]
+    all_accounts = set()
+    for entry in entries:
+        if hasattr(entry, "account"):
+            all_accounts.add(entry.account)
+    for account in sorted(all_accounts):
+        parts = account.split(":")
+        for i in range(1, len(parts) + 1):
+            current = ":".join(parts[:i])
+            get_or_create(current)
+        for i in range(1, len(parts)):
+            parent = ":".join(parts[:i])
+            child = ":".join(parts[:i + 1])
+            real_accounts[parent].children[child] = real_accounts[child]
+    for entry in entries:
+        if hasattr(entry, "account"):
+            real_accounts[entry.account].txn_postings.append(entry)
+    return real_accounts
+def process_input(test_input):
+    lines = test_input.splitlines()
+    entries = []
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        lineno = i + 1
+        if not line or line.startswith("plugin "):
+            i += 1
+            continue
+        if ";;" in line:
+            line = line.split(";;", 1)[0].rstrip()
+        if not line:
+            i += 1
+            continue
+        parts = line.split()
+        if len(parts) >= 3 and parts[1] == "open":
+            entries.append(Open(parts[0], parts[2], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 5 and parts[1] == "balance":
+            entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+            i += 1
+            continue
+        if len(parts) >= 2 and parts[1] == "*":
+            txn_date = parts[0]
+            i += 1
+            while i < len(lines):
+                posting_raw = lines[i]
+                posting_lineno = i + 1
+                if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+                    break
+                posting_line = posting_raw.strip()
+                if ";;" in posting_line:
+                    posting_line = posting_line.split(";;", 1)[0].rstrip()
+                if posting_line:
+                    posting_parts = posting_line.split()
+                    if posting_parts:
+                        account = posting_parts[0]
+                        entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+                i += 1
+            continue
+        i += 1
+    real_root = realize(entries)
+    default_meta = new_metadata("<leafonly>", 0)
+    open_close_map = None
+    errors = []
+    for account_name in sorted(real_root):
+        real_account = real_root[account_name]
+        if len(real_account) == 0 or not real_account.txn_postings:
+            continue
+        allowed_types = (Open, Balance)
+        postings = real_account.txn_postings
+        if all(isinstance(post, allowed_types) for post in postings):
+            continue
+        if open_close_map is None:
+            open_close_map = get_account_open_close(entries)
+        try:
+            open_entry = open_close_map[real_account.account][0]
+        except KeyError:
+            open_entry = None
+        errors.append(
+            LeafOnlyError(
+                open_entry.meta if open_entry else default_meta,
+                "Non-leaf account '{}' has postings on it".format(real_account.account),
+                open_entry,
+            )
+        )
+    return {
+        "error_count": len(errors),
+        "errors": [
+            {
+                "source": err.source,
+                "message": err.message,
+                "entry_account": err.entry.account if err.entry else None,
+            }
+            for err in errors
+        ],
+    }
+def main():
+    print("Reading input from stdin...", file=sys.stderr)
+    input_text = sys.stdin.read()
+    result = process_input(input_text)
+    print(result)
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): beancount/plugins/leafonly.py
+偏移 0x0000a2 (     162): signature
+偏移 0x0000ae (     174): None
+偏移 0x0000b5 (     181): description
+偏移 0x0000c6 (     198): Requirements Document:
+偏移 0x0000de (     222): Requirement Name: Allow balance postings on non-leaf accounts
+偏移 0x00011d (     285): Requirement Background: The leafonly plugin is used to restrict: if an account is a non-leaf account (i.e., it has sub-accounts), then normally ordinary accounting entries are not allowed to be made directly on that account.
+偏移 0x0001ff (     511): However, this requirement requires an exception: allowing balance instructions on non-leaf accounts.
+偏移 0x000265 (     613): Test Code
+偏移 0x000270 (     624): @loader.load_doc(expect_errors=False)
+偏移 0x000297 (     663): def test_leaf_only3(self, _, errors, __):
+偏移 0x0002c6 (     710): plugin "beancount.plugins.leafonly"
+偏移 0x0002eb (     747): 2011-01-01 open Expenses:Food
+偏移 0x00030a (     778): 2011-01-01 open Expenses:Food:Restaurant
+偏移 0x000334 (     820): 2011-01-01 open Assets:Other
+偏移 0x000352 (     850): 2011-05-17 * "Something"
+偏移 0x00036c (     876): Expenses:Food:Restaurant 1.00 USD
+偏移 0x00038f (     911): Assets:Other -1.00 USD
+偏移 0x0003a7 (     935): 2011-05-18 balance Expenses:Food 1.00 USD ;; Allowed balance posting.
+偏移 0x0003f2 (    1010): self.assertEqual(0, len(errors))
+偏移 0x000413 (    1043): Test Case Explanation
+偏移 0x00042a (    1066): Expenses:Food is a non-leaf account because sub-accounts exist. Expenses:Food:Restaurant
+偏移 0x000483 (    1155): Expenses:Food only has:
+偏移 0x00049b (    1179): open
+偏移 0x0004a0 (    1184): balance
+偏移 0x0004a8 (    1192): Therefore it should be valid and not report an error
+偏移 0x0004dd (    1245): Expected: errors == [] Additional suggested test scenarios
+偏移 0x000519 (    1305): Valid: Non-leaf account only has open + balance
+偏移 0x000549 (    1353): Invalid: Non-leaf account appears directly in the transaction entry
+偏移 0x00058d (    1421): Valid: Leaf account appears in the transaction entry
+偏移 0x0005c2 (    1474): Valid: Non-leaf account exists but has no posting
+偏移 0x0005f4 (    1524): Invalid: Non-leaf account has no open but has an invalid posting, which should also report an error
+偏移 0x00065a (    1626): canonical_solution
+偏移 0x000672 (    1650): def correct_function(test_input):
+偏移 0x000694 (    1684):     """
+偏移 0x00069c (    1692):     独立可运行版本，保留原逻辑语义：
+偏移 0x0006d1 (    1745):     1. 找出非叶子账户
+偏移 0x0006ee (    1774):     2. 收集每个账户上的 txn_postings
+偏移 0x00070d (    1805):  txn_postings
+偏移 0x00071b (    1819):     3. 对于非叶子账户：
+偏移 0x00073b (    1851):        - 没有 txn_postings -> 跳过
+偏移 0x00074a (    1866):  txn_postings -> 
+偏移 0x000762 (    1890):        - 全部是 open / balance -> 跳过
+偏移 0x000774 (    1908):  open / balance -> 
+偏移 0x00078e (    1934):        - 否则报错
+偏移 0x0007a4 (    1956):     4. 报错时优先关联到账户 open 指令
+偏移 0x0007c9 (    1993):  open 
+偏移 0x0007d6 (    2006):     """
+偏移 0x0007df (    2015):     class Open:
+偏移 0x0007ef (    2031):         def __init__(self, date, account, raw, lineno):
+偏移 0x000827 (    2087):             self.date = date
+偏移 0x000844 (    2116):             self.account = account
+偏移 0x000867 (    2151):             self.raw = raw
+偏移 0x000882 (    2178):             self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x0008c5 (    2245):     class Balance:
+偏移 0x0008d8 (    2264):         def __init__(self, date, account, amount, currency, raw, lineno):
+偏移 0x000922 (    2338):             self.date = date
+偏移 0x00093f (    2367):             self.account = account
+偏移 0x000962 (    2402):             self.amount = amount
+偏移 0x000983 (    2435):             self.currency = currency
+偏移 0x0009a8 (    2472):             self.raw = raw
+偏移 0x0009c3 (    2499):             self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x000a06 (    2566):     class Posting:
+偏移 0x000a19 (    2585):         def __init__(self, date, account, raw, lineno):
+偏移 0x000a51 (    2641):             self.date = date
+偏移 0x000a6e (    2670):             self.account = account
+偏移 0x000a91 (    2705):             self.raw = raw
+偏移 0x000aac (    2732):             self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x000aef (    2799):     class LeafOnlyError:
+偏移 0x000b08 (    2824):         def __init__(self, source, message, entry):
+偏移 0x000b3c (    2876):             self.source = source
+偏移 0x000b5d (    2909):             self.message = message
+偏移 0x000b80 (    2944):             self.entry = entry
+偏移 0x000ba0 (    2976):         def __repr__(self):
+偏移 0x000bbc (    3004):             return f"LeafOnlyError(source={self.source}, message={self.message!r}, entry={self.entry})"
+偏移 0x000c25 (    3109):     class RealAccount:
+偏移 0x000c3c (    3132):         def __init__(self, account):
+偏移 0x000c61 (    3169):             self.account = account
+偏移 0x000c84 (    3204):             self.children = {}
+偏移 0x000ca3 (    3235):             self.txn_postings = []
+偏移 0x000cc7 (    3271):         def __len__(self):
+偏移 0x000ce2 (    3298):             return len(self.children)
+偏移 0x000d09 (    3337):     def new_metadata(filename, lineno):
+偏移 0x000d31 (    3377):         return {"filename": filename, "lineno": lineno}
+偏移 0x000d6a (    3434):     def get_account_open_close(entries):
+偏移 0x000d93 (    3475):         result = {}
+偏移 0x000da7 (    3495):         for entry in entries:
+偏移 0x000dc5 (    3525):             if isinstance(entry, Open):
+偏移 0x000ded (    3565):                 result.setdefault(entry.account, [None, None])[0] = entry
+偏移 0x000e37 (    3639):         return result
+偏移 0x000e4e (    3662):     def realize(entries):
+偏移 0x000e68 (    3688):         real_accounts = {}
+偏移 0x000e84 (    3716):         def get_or_create(account_name):
+偏移 0x000ead (    3757):             if account_name not in real_accounts:
+偏移 0x000edf (    3807):                 real_accounts[account_name] = RealAccount(account_name)
+偏移 0x000f27 (    3879):             return real_accounts[account_name]
+偏移 0x000f57 (    3927):         # 建立所有账户节点及父子关系
+偏移 0x000f89 (    3977):         all_accounts = set()
+偏移 0x000fa6 (    4006):         for entry in entries:
+偏移 0x000fc4 (    4036):             if hasattr(entry, "account"):
+偏移 0x000fee (    4078):                 all_accounts.add(entry.account)
+偏移 0x00101f (    4127):         for account in sorted(all_accounts):
+偏移 0x00104c (    4172):             parts = account.split(":")
+偏移 0x001073 (    4211):             for i in range(1, len(parts) + 1):
+偏移 0x0010a2 (    4258):                 current = ":".join(parts[:i])
+偏移 0x0010d0 (    4304):                 get_or_create(current)
+偏移 0x0010f7 (    4343):             for i in range(1, len(parts)):
+偏移 0x001122 (    4386):                 parent = ":".join(parts[:i])
+偏移 0x00114f (    4431):                 child = ":".join(parts[:i + 1])
+偏移 0x00117f (    4479):                 real_accounts[parent].children[child] = real_accounts[child]
+偏移 0x0011cd (    4557):         # 挂载 txn_postings
+偏移 0x0011dd (    4573):  txn_postings
+偏移 0x0011eb (    4587):         for entry in entries:
+偏移 0x001209 (    4617):             if hasattr(entry, "account"):
+偏移 0x001233 (    4659):                 real_accounts[entry.account].txn_postings.append(entry)
+偏移 0x00127c (    4732):         return real_accounts
+偏移 0x00129a (    4762):     # -------------------------
+偏移 0x0012ba (    4794):     # 解析输入
+偏移 0x0012cd (    4813):     # -------------------------
+偏移 0x0012ed (    4845):     lines = test_input.splitlines()
+偏移 0x001311 (    4881):     entries = []
+偏移 0x001323 (    4899):     i = 0
+偏移 0x00132d (    4909):     while i < len(lines):
+偏移 0x001347 (    4935):         raw = lines[i]
+偏移 0x00135e (    4958):         line = raw.strip()
+偏移 0x001379 (    4985):         lineno = i + 1
+偏移 0x001391 (    5009):         if not line or line.startswith("plugin "):
+偏移 0x0013c4 (    5060):             i += 1
+偏移 0x0013d7 (    5079):             continue
+偏移 0x0013ed (    5101):         # 去掉注释
+偏移 0x001404 (    5124):         if ";;" in line:
+偏移 0x00141d (    5149):             line = line.split(";;", 1)[0].rstrip()
+偏移 0x001451 (    5201):         if not line:
+偏移 0x001466 (    5222):             i += 1
+偏移 0x001479 (    5241):             continue
+偏移 0x00148f (    5263):         parts = line.split()
+偏移 0x0014ad (    5293):         # open
+偏移 0x0014bc (    5308):         if len(parts) >= 3 and parts[1] == "open":
+偏移 0x0014ef (    5359):             entries.append(Open(parts[0], parts[2], raw, lineno))
+偏移 0x001531 (    5425):             i += 1
+偏移 0x001544 (    5444):             continue
+偏移 0x00155a (    5466):         # balance
+偏移 0x00156c (    5484):         if len(parts) >= 5 and parts[1] == "balance":
+偏移 0x0015a2 (    5538):             entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+偏移 0x0015fb (    5627):             i += 1
+偏移 0x00160e (    5646):             continue
+偏移 0x001624 (    5668):         # transaction
+偏移 0x00163a (    5690):         if len(parts) >= 2 and parts[1] == "*":
+偏移 0x00166a (    5738):             txn_date = parts[0]
+偏移 0x00168a (    5770):             i += 1
+偏移 0x00169d (    5789):             while i < len(lines):
+偏移 0x0016bf (    5823):                 posting_raw = lines[i]
+偏移 0x0016e6 (    5862):                 posting_lineno = i + 1
+偏移 0x00170e (    5902):                 if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+偏移 0x001767 (    5991):                     break
+偏移 0x001782 (    6018):                 posting_line = posting_raw.strip()
+偏移 0x0017b5 (    6069):                 if ";;" in posting_line:
+偏移 0x0017de (    6110):                     posting_line = posting_line.split(";;", 1)[0].rstrip()
+偏移 0x00182a (    6186):                 if posting_line:
+偏移 0x00184b (    6219):                     posting_parts = posting_line.split()
+偏移 0x001884 (    6276):                     if posting_parts:
+偏移 0x0018aa (    6314):                         account = posting_parts[0]
+偏移 0x0018dd (    6365):                         entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+偏移 0x00193d (    6461):                 i += 1
+偏移 0x001954 (    6484):             continue
+偏移 0x00196a (    6506):         i += 1
+偏移 0x00197a (    6522):     # -------------------------
+偏移 0x00199a (    6554):     # 实现 validate_leaf_only
+偏移 0x0019a6 (    6566):  validate_leaf_only
+偏移 0x0019ba (    6586):     # -------------------------
+偏移 0x0019da (    6618):     real_root = realize(entries)
+偏移 0x0019fc (    6652):     default_meta = new_metadata("<leafonly>", 0)
+偏移 0x001a2d (    6701):     open_close_map = None
+偏移 0x001a47 (    6727):     errors = []
+偏移 0x001a58 (    6744):     for account_name in sorted(real_root):
+偏移 0x001a83 (    6787):         real_account = real_root[account_name]
+偏移 0x001ab3 (    6835):         # 对应：
+偏移 0x001ac7 (    6855):         # if len(real_account) == 0 or not real_account.txn_postings:
+偏移 0x001b0d (    6925):         #     continue
+偏移 0x001b24 (    6948):         if len(real_account) == 0 or not real_account.txn_postings:
+偏移 0x001b68 (    7016):             continue
+偏移 0x001b7e (    7038):         # 对应：
+偏移 0x001b92 (    7058):         # allowed_types = (data.Open, data.Balance)
+偏移 0x001bc6 (    7110):         allowed_types = (Open, Balance)
+偏移 0x001bef (    7151):         # 对应：
+偏移 0x001c03 (    7171):         # postings = real_account.txn_postings
+偏移 0x001c32 (    7218):         postings = real_account.txn_postings
+偏移 0x001c60 (    7264):         # 对应：
+偏移 0x001c74 (    7284):         # if all(isinstance(post, allowed_types) for post in postings):
+偏移 0x001cbc (    7356):         #     continue
+偏移 0x001cd3 (    7379):         if all(isinstance(post, allowed_types) for post in postings):
+偏移 0x001d19 (    7449):             continue
+偏移 0x001d2f (    7471):         # 对应：
+偏移 0x001d43 (    7491):         # if open_close_map is None:
+偏移 0x001d68 (    7528):         #     open_close_map = getters.get_account_open_close(entries)
+偏移 0x001daf (    7599):         if open_close_map is None:
+偏移 0x001dd2 (    7634):             open_close_map = get_account_open_close(entries)
+偏移 0x001e10 (    7696):         # 对应：
+偏移 0x001e24 (    7716):         # try:
+偏移 0x001e33 (    7731):         #     open_entry = open_close_map[real_account.account][0]
+偏移 0x001e76 (    7798):         # except KeyError:
+偏移 0x001e91 (    7825):         #     open_entry = None
+偏移 0x001eb1 (    7857):         try:
+偏移 0x001ebe (    7870):             open_entry = open_close_map[real_account.account][0]
+偏移 0x001eff (    7935):         except KeyError:
+偏移 0x001f18 (    7960):             open_entry = None
+偏移 0x001f37 (    7991):         # 对应 errors.append(...)
+偏移 0x001f47 (    8007):  errors.append(...)
+偏移 0x001f5b (    8027):         errors.append(
+偏移 0x001f72 (    8050):             LeafOnlyError(
+偏移 0x001f8d (    8077):                 open_entry.meta if open_entry else default_meta,
+偏移 0x001fce (    8142):                 "Non-leaf account '{}' has postings on it".format(real_account.account),
+偏移 0x002027 (    8231):                 open_entry,
+偏移 0x002043 (    8259):             )
+偏移 0x002051 (    8273):         )
+偏移 0x00205c (    8284):     return {
+偏移 0x002069 (    8297):         "error_count": len(errors),
+偏移 0x00208d (    8333):         "errors": [
+偏移 0x0020a1 (    8353):             {
+偏移 0x0020af (    8367):                 "source": err.source,
+偏移 0x0020d5 (    8405):                 "message": err.message,
+偏移 0x0020fd (    8445):                 "entry_account": err.entry.account if err.entry else None,
+偏移 0x002148 (    8520):             }
+偏移 0x002156 (    8534):             for err in errors
+偏移 0x002174 (    8564):         ],
+偏移 0x00217f (    8575):     }
+偏移 0x002187 (    8583): if __name__ == "__main__":
+偏移 0x0021a2 (    8610):     test_inputs = [
+偏移 0x0021b6 (    8630):         # 1. 题目中的原始测试：应当通过，0 个错误
+偏移 0x0021f9 (    8697):         """plugin "beancount.plugins.leafonly"
+偏移 0x002229 (    8745): 2011-01-01 open Expenses:Food
+偏移 0x002247 (    8775): 2011-01-01 open Expenses:Food:Restaurant
+偏移 0x002270 (    8816): 2011-01-01 open Assets:Other
+偏移 0x00228e (    8846): 2011-05-17 * "Something"
+偏移 0x0022a7 (    8871):   Expenses:Food:Restaurant   1.00 USD
+偏移 0x0022cd (    8909):   Assets:Other              -1.00 USD
+偏移 0x0022f4 (    8948): 2011-05-18 balance Expenses:Food 1.00 USD  ;; Allowed balance posting.
+偏移 0x00233b (    9019): """,
+偏移 0x002341 (    9025):         # 2. 非叶子账户直接发生交易分录：应报错
+偏移 0x002382 (    9090):         """2011-01-01 open Expenses:Food
+偏移 0x0023ab (    9131): 2011-01-01 open Expenses:Food:Restaurant
+偏移 0x0023d4 (    9172): 2011-01-01 open Assets:Cash
+偏移 0x0023f1 (    9201): 2011-05-17 * "Bad posting"
+偏移 0x00240c (    9228):   Expenses:Food             1.00 USD
+偏移 0x002431 (    9265):   Assets:Cash              -1.00 USD
+偏移 0x002456 (    9302): """,
+偏移 0x00245c (    9308):         # 3. 叶子账户发生交易分录：应当合法
+偏移 0x002497 (    9367):         """2011-01-01 open Expenses:Food
+偏移 0x0024c0 (    9408): 2011-01-01 open Expenses:Food:Restaurant
+偏移 0x0024e9 (    9449): 2011-01-01 open Assets:Cash
+偏移 0x002506 (    9478): 2011-05-17 * "Good posting"
+偏移 0x002522 (    9506):   Expenses:Food:Restaurant  1.00 USD
+偏移 0x002547 (    9543):   Assets:Cash              -1.00 USD
+偏移 0x00256c (    9580): """,
+偏移 0x002572 (    9586):         # 4. 非叶子账户只有 open，没有 balance，也没有 posting：应当合法
+偏移 0x002594 (    9620):  open
+偏移 0x0025a2 (    9634):  balance
+偏移 0x0025b6 (    9654):  posting
+偏移 0x0025ce (    9678):         """2011-01-01 open Expenses:Food
+偏移 0x0025f7 (    9719): 2011-01-01 open Expenses:Food:Restaurant
+偏移 0x002620 (    9760): """,
+偏移 0x002626 (    9766):         # 5. 非叶子账户没有 open，但有非法 posting：也应报错
+偏移 0x002648 (    9800):  open
+偏移 0x00265c (    9820):  posting
+偏移 0x002674 (    9844):         """2011-01-01 open Expenses:Food:Restaurant
+偏移 0x0026a8 (    9896): 2011-01-01 open Assets:Cash
+偏移 0x0026c5 (    9925): 2011-05-17 * "Bad posting without open"
+偏移 0x0026ed (    9965):   Expenses:Food            1.00 USD
+偏移 0x002711 (   10001):   Assets:Cash             -1.00 USD
+偏移 0x002735 (   10037): """,
+偏移 0x00273a (   10042):     ]
+偏移 0x002741 (   10049):     print("===== 内置测试输入示例 =====")
+偏移 0x00276a (   10090):  =====")
+偏移 0x002773 (   10099):     for idx, sample in enumerate(test_inputs, 1):
+偏移 0x0027a5 (   10149):         print(f"\n--- test_input_{idx} ---")
+偏移 0x0027d2 (   10194):         print(sample)
+偏移 0x0027e8 (   10216):         print("result:")
+偏移 0x002801 (   10241):         print(correct_function(sample))
+偏移 0x00282a (   10282):     print("\n===== 手工输入模式 =====")
+偏移 0x00284f (   10319):  =====")
+偏移 0x002858 (   10328):     print("请输入多行内容，结束后按 Ctrl+D(Linux/Mac) 或 Ctrl+Z 回车(Windows)：")
+偏移 0x002887 (   10375):  Ctrl+D(Linux/Mac) 
+偏移 0x00289d (   10397):  Ctrl+Z 
+偏移 0x0028ab (   10411): (Windows)
+偏移 0x0028ba (   10426):     import sys
+偏移 0x0028c9 (   10441):     manual_input = sys.stdin.read()
+偏移 0x0028ed (   10477):     if manual_input.strip():
+偏移 0x00290a (   10506):         print(correct_function(manual_input))
+偏移 0x00293a (   10554): task_id
+偏移 0x002944 (   10564): Task_051
+偏移 0x00294f (   10575): test_cases
+偏移 0x002964 (   10596): plugin "beancount.plugins.leafonly"
+偏移 0x002989 (   10633): 2011-01-01 open Expenses:Food
+偏移 0x0029a7 (   10663): 2011-01-01 open Expenses:Food:Restaurant
+偏移 0x0029d0 (   10704): 2011-01-01 open Assets:Other
+偏移 0x0029ee (   10734): 2011-05-17 * "Something"
+偏移 0x002a07 (   10759):   Expenses:Food:Restaurant   1.00 USD
+偏移 0x002a2d (   10797):   Assets:Other              -1.00 USD
+偏移 0x002a54 (   10836): 2011-05-18 balance Expenses:Food 1.00 USD  ;; Allowed balance posting.
+偏移 0x002aa0 (   10912): 2011-01-01 open Expenses:Food
+偏移 0x002abe (   10942): 2011-01-01 open Expenses:Food:Restaurant
+偏移 0x002ae7 (   10983): 2011-01-01 open Assets:Cash
+偏移 0x002b04 (   11012): 2011-05-17 * "Something"
+偏移 0x002b1d (   11037):   Expenses:Food              1.00 USD
+偏移 0x002b43 (   11075):   Assets:Cash               -1.00 USD
+偏移 0x002b6d (   11117): F2011-01-01 open Expenses:Food
+偏移 0x002b8c (   11148): 2011-01-01 open Expenses:Food:Restaurant
+偏移 0x002bb9 (   11193): s2011-01-01 open Liabilities:Card
+偏移 0x002bdb (   11227): 2011-01-01 open Liabilities:Card:Visa
+偏移 0x002c01 (   11265): 2011-01-02 balance Liabilities:Card 0.00 USD
+偏移 0x002c33 (   11315): 2011-01-01 open Assets:Cash
+偏移 0x002c4f (   11343): 2011-01-01 open Income:Job:Bonus
+偏移 0x002c71 (   11377): 2011-01-02 * "Bad"
+偏移 0x002c84 (   11396):   Income:Job        -10 USD
+偏移 0x002ca0 (   11424):   Assets:Cash        10 USD
+偏移 0x002cc0 (   11456): imports
+偏移 0x002ccb (   11467): constraints
+偏移 0x002cda (   11482): additional_information
+偏移 0x002cf6 (   11510): code
+偏移 0x002d00 (   11520): import sys
+偏移 0x002d0c (   11532): class Open:
+偏移 0x002d18 (   11544):     def __init__(self, date, account, raw, lineno):
+偏移 0x002d4c (   11596):         self.date = date
+偏移 0x002d65 (   11621):         self.account = account
+偏移 0x002d84 (   11652):         self.raw = raw
+偏移 0x002d9b (   11675):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x002dda (   11738): class Balance:
+偏移 0x002de9 (   11753):     def __init__(self, date, account, amount, currency, raw, lineno):
+偏移 0x002e2f (   11823):         self.date = date
+偏移 0x002e48 (   11848):         self.account = account
+偏移 0x002e67 (   11879):         self.amount = amount
+偏移 0x002e84 (   11908):         self.currency = currency
+偏移 0x002ea5 (   11941):         self.raw = raw
+偏移 0x002ebc (   11964):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x002efb (   12027): class Posting:
+偏移 0x002f0a (   12042):     def __init__(self, date, account, raw, lineno):
+偏移 0x002f3e (   12094):         self.date = date
+偏移 0x002f57 (   12119):         self.account = account
+偏移 0x002f76 (   12150):         self.raw = raw
+偏移 0x002f8d (   12173):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x002fcc (   12236): class LeafOnlyError:
+偏移 0x002fe1 (   12257):     def __init__(self, source, message, entry):
+偏移 0x003011 (   12305):         self.source = source
+偏移 0x00302e (   12334):         self.message = message
+偏移 0x00304d (   12365):         self.entry = entry
+偏移 0x003069 (   12393): class RealAccount:
+偏移 0x00307c (   12412):     def __init__(self, account):
+偏移 0x00309d (   12445):         self.account = account
+偏移 0x0030bc (   12476):         self.children = {}
+偏移 0x0030d7 (   12503):         self.txn_postings = []
+偏移 0x0030f7 (   12535):     def __len__(self):
+偏移 0x00310e (   12558):         return len(self.children)
+偏移 0x003131 (   12593): def new_metadata(filename, lineno):
+偏移 0x003155 (   12629):     return {"filename": filename, "lineno": lineno}
+偏移 0x00318a (   12682): def get_account_open_close(entries):
+偏移 0x0031af (   12719):     result = {}
+偏移 0x0031bf (   12735):     for entry in entries:
+偏移 0x0031d9 (   12761):         if isinstance(entry, Open):
+偏移 0x0031fd (   12797):             result.setdefault(entry.account, [None, None])[0] = entry
+偏移 0x003243 (   12867):     return result
+偏移 0x003256 (   12886): def realize(entries):
+偏移 0x00326c (   12908):     real_accounts = {}
+偏移 0x003284 (   12932):     def get_or_create(account_name):
+偏移 0x0032a9 (   12969):         if account_name not in real_accounts:
+偏移 0x0032d7 (   13015):             real_accounts[account_name] = RealAccount(account_name)
+偏移 0x00331b (   13083):         return real_accounts[account_name]
+偏移 0x003347 (   13127):     all_accounts = set()
+偏移 0x003360 (   13152):     for entry in entries:
+偏移 0x00337a (   13178):         if hasattr(entry, "account"):
+偏移 0x0033a0 (   13216):             all_accounts.add(entry.account)
+偏移 0x0033cd (   13261):     for account in sorted(all_accounts):
+偏移 0x0033f6 (   13302):         parts = account.split(":")
+偏移 0x003419 (   13337):         for i in range(1, len(parts) + 1):
+偏移 0x003444 (   13380):             current = ":".join(parts[:i])
+偏移 0x00346e (   13422):             get_or_create(current)
+偏移 0x003491 (   13457):         for i in range(1, len(parts)):
+偏移 0x0034b8 (   13496):             parent = ":".join(parts[:i])
+偏移 0x0034e1 (   13537):             child = ":".join(parts[:i + 1])
+偏移 0x00350d (   13581):             real_accounts[parent].children[child] = real_accounts[child]
+偏移 0x003557 (   13655):     for entry in entries:
+偏移 0x003571 (   13681):         if hasattr(entry, "account"):
+偏移 0x003597 (   13719):             real_accounts[entry.account].txn_postings.append(entry)
+偏移 0x0035dc (   13788):     return real_accounts
+偏移 0x0035f6 (   13814): def process_input(test_input):
+偏移 0x003615 (   13845):     lines = test_input.splitlines()
+偏移 0x003639 (   13881):     entries = []
+偏移 0x00364b (   13899):     i = 0
+偏移 0x003655 (   13909):     while i < len(lines):
+偏移 0x00366f (   13935):         raw = lines[i]
+偏移 0x003686 (   13958):         line = raw.strip()
+偏移 0x0036a1 (   13985):         lineno = i + 1
+偏移 0x0036b9 (   14009):         if not line or line.startswith("plugin "):
+偏移 0x0036ec (   14060):             i += 1
+偏移 0x0036ff (   14079):             continue
+偏移 0x003715 (   14101):         if ";;" in line:
+偏移 0x00372e (   14126):             line = line.split(";;", 1)[0].rstrip()
+偏移 0x003761 (   14177):         if not line:
+偏移 0x003776 (   14198):             i += 1
+偏移 0x003789 (   14217):             continue
+偏移 0x00379f (   14239):         parts = line.split()
+偏移 0x0037bd (   14269):         if len(parts) >= 3 and parts[1] == "open":
+偏移 0x0037f0 (   14320):             entries.append(Open(parts[0], parts[2], raw, lineno))
+偏移 0x003832 (   14386):             i += 1
+偏移 0x003845 (   14405):             continue
+偏移 0x00385b (   14427):         if len(parts) >= 5 and parts[1] == "balance":
+偏移 0x003891 (   14481):             entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+偏移 0x0038ea (   14570):             i += 1
+偏移 0x0038fd (   14589):             continue
+偏移 0x003913 (   14611):         if len(parts) >= 2 and parts[1] == "*":
+偏移 0x003943 (   14659):             txn_date = parts[0]
+偏移 0x003963 (   14691):             i += 1
+偏移 0x003976 (   14710):             while i < len(lines):
+偏移 0x003998 (   14744):                 posting_raw = lines[i]
+偏移 0x0039bf (   14783):                 posting_lineno = i + 1
+偏移 0x0039e6 (   14822):                 if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+偏移 0x003a3f (   14911):                     break
+偏移 0x003a59 (   14937):                 posting_line = posting_raw.strip()
+偏移 0x003a8c (   14988):                 if ";;" in posting_line:
+偏移 0x003ab5 (   15029):                     posting_line = posting_line.split(";;", 1)[0].rstrip()
+偏移 0x003b00 (   15104):                 if posting_line:
+偏移 0x003b21 (   15137):                     posting_parts = posting_line.split()
+偏移 0x003b5a (   15194):                     if posting_parts:
+偏移 0x003b80 (   15232):                         account = posting_parts[0]
+偏移 0x003bb3 (   15283):                         entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+偏移 0x003c13 (   15379):                 i += 1
+偏移 0x003c2a (   15402):             continue
+偏移 0x003c40 (   15424):         i += 1
+偏移 0x003c50 (   15440):     real_root = realize(entries)
+偏移 0x003c72 (   15474):     default_meta = new_metadata("<leafonly>", 0)
+偏移 0x003ca3 (   15523):     open_close_map = None
+偏移 0x003cbd (   15549):     errors = []
+偏移 0x003cce (   15566):     for account_name in sorted(real_root):
+偏移 0x003cf9 (   15609):         real_account = real_root[account_name]
+偏移 0x003d29 (   15657):         if len(real_account) == 0 or not real_account.txn_postings:
+偏移 0x003d6d (   15725):             continue
+偏移 0x003d83 (   15747):         allowed_types = (Open, Balance)
+偏移 0x003dab (   15787):         postings = real_account.txn_postings
+偏移 0x003dd8 (   15832):         if all(isinstance(post, allowed_types) for post in postings):
+偏移 0x003e1e (   15902):             continue
+偏移 0x003e34 (   15924):         if open_close_map is None:
+偏移 0x003e57 (   15959):             open_close_map = get_account_open_close(entries)
+偏移 0x003e95 (   16021):         try:
+偏移 0x003ea2 (   16034):             open_entry = open_close_map[real_account.account][0]
+偏移 0x003ee3 (   16099):         except KeyError:
+偏移 0x003efc (   16124):             open_entry = None
+偏移 0x003f1b (   16155):         errors.append(
+偏移 0x003f32 (   16178):             LeafOnlyError(
+偏移 0x003f4d (   16205):                 open_entry.meta if open_entry else default_meta,
+偏移 0x003f8e (   16270):                 "Non-leaf account '{}' has postings on it".format(real_account.account),
+偏移 0x003fe7 (   16359):                 open_entry,
+偏移 0x004003 (   16387):             )
+偏移 0x004011 (   16401):         )
+偏移 0x00401c (   16412):     return {
+偏移 0x004029 (   16425):         "error_count": len(errors),
+偏移 0x00404d (   16461):         "errors": [
+偏移 0x004061 (   16481):             {
+偏移 0x00406f (   16495):                 "source": err.source,
+偏移 0x004095 (   16533):                 "message": err.message,
+偏移 0x0040bd (   16573):                 "entry_account": err.entry.account if err.entry else None,
+偏移 0x004108 (   16648):             }
+偏移 0x004116 (   16662):             for err in errors
+偏移 0x004134 (   16692):         ],
+偏移 0x00413f (   16703):     }
+偏移 0x004146 (   16710): if __name__ == "__main__":
+偏移 0x004161 (   16737):     input_text = sys.stdin.read()
+偏移 0x004183 (   16771):     result = process_input(input_text)
+偏移 0x0041aa (   16810):     print(result)
+偏移 0x0041ce (   16846): h%X+
+偏移 0x0041d5 (   16853): import sys
+偏移 0x0041e1 (   16865): class Open:
+偏移 0x0041ed (   16877):     def __init__(self, date, account, raw, lineno):
+偏移 0x004221 (   16929):         self.date = date
+偏移 0x00423a (   16954):         self.account = account
+偏移 0x004259 (   16985):         self.raw = raw
+偏移 0x004270 (   17008):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x0042af (   17071): class Balance:
+偏移 0x0042be (   17086):     def __init__(self, date, account, amount, currency, raw, lineno):
+偏移 0x004304 (   17156):         self.date = date
+偏移 0x00431d (   17181):         self.account = account
+偏移 0x00433c (   17212):         self.amount = amount
+偏移 0x004359 (   17241):         self.currency = currency
+偏移 0x00437a (   17274):         self.raw = raw
+偏移 0x004391 (   17297):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x0043d0 (   17360): class Posting:
+偏移 0x0043df (   17375):     def __init__(self, date, account, raw, lineno):
+偏移 0x004413 (   17427):         self.date = date
+偏移 0x00442c (   17452):         self.account = account
+偏移 0x00444b (   17483):         self.raw = raw
+偏移 0x004462 (   17506):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x0044a1 (   17569): class LeafOnlyError:
+偏移 0x0044b6 (   17590):     def __init__(self, source, message, entry):
+偏移 0x0044e6 (   17638):         self.source = source
+偏移 0x004503 (   17667):         self.message = message
+偏移 0x004522 (   17698):         self.entry = entry
+偏移 0x00453e (   17726): class RealAccount:
+偏移 0x004551 (   17745):     def __init__(self, account):
+偏移 0x004572 (   17778):         self.account = account
+偏移 0x004591 (   17809):         self.children = {}
+偏移 0x0045ac (   17836):         self.txn_postings = []
+偏移 0x0045cc (   17868):     def __len__(self):
+偏移 0x0045e3 (   17891):         return len(self.children)
+偏移 0x004606 (   17926): def new_metadata(filename, lineno):
+偏移 0x00462a (   17962):     return {"filename": filename, "lineno": lineno}
+偏移 0x00465f (   18015): def get_account_open_close(entries):
+偏移 0x004684 (   18052):     result = {}
+偏移 0x004694 (   18068):     for entry in entries:
+偏移 0x0046ae (   18094):         if isinstance(entry, Open):
+偏移 0x0046d2 (   18130):             result.setdefault(entry.account, [None, None])[0] = entry
+偏移 0x004718 (   18200):     return result
+偏移 0x00472b (   18219): def realize(entries):
+偏移 0x004741 (   18241):     real_accounts = {}
+偏移 0x004759 (   18265):     def get_or_create(account_name):
+偏移 0x00477e (   18302):         if account_name not in real_accounts:
+偏移 0x0047ac (   18348):             real_accounts[account_name] = RealAccount(account_name)
+偏移 0x0047f0 (   18416):         return real_accounts[account_name]
+偏移 0x00481c (   18460):     all_accounts = set()
+偏移 0x004835 (   18485):     for entry in entries:
+偏移 0x00484f (   18511):         if hasattr(entry, "account"):
+偏移 0x004875 (   18549):             all_accounts.add(entry.account)
+偏移 0x0048a2 (   18594):     for account in sorted(all_accounts):
+偏移 0x0048cb (   18635):         parts = account.split(":")
+偏移 0x0048ee (   18670):         for i in range(1, len(parts) + 1):
+偏移 0x004919 (   18713):             current = ":".join(parts[:i])
+偏移 0x004943 (   18755):             get_or_create(current)
+偏移 0x004966 (   18790):         for i in range(1, len(parts)):
+偏移 0x00498d (   18829):             parent = ":".join(parts[:i])
+偏移 0x0049b6 (   18870):             child = ":".join(parts[:i + 1])
+偏移 0x0049e2 (   18914):             real_accounts[parent].children[child] = real_accounts[child]
+偏移 0x004a2c (   18988):     for entry in entries:
+偏移 0x004a46 (   19014):         if hasattr(entry, "account"):
+偏移 0x004a6c (   19052):             real_accounts[entry.account].txn_postings.append(entry)
+偏移 0x004ab1 (   19121):     return real_accounts
+偏移 0x004acb (   19147): def parse_input(input_text):
+偏移 0x004ae8 (   19176):     lines = input_text.splitlines()
+偏移 0x004b0c (   19212):     entries = []
+偏移 0x004b1e (   19230):     i = 0
+偏移 0x004b28 (   19240):     while i < len(lines):
+偏移 0x004b42 (   19266):         raw = lines[i]
+偏移 0x004b59 (   19289):         line = raw.strip()
+偏移 0x004b74 (   19316):         lineno = i + 1
+偏移 0x004b8c (   19340):         if not line or line.startswith("plugin "):
+偏移 0x004bbf (   19391):             i += 1
+偏移 0x004bd2 (   19410):             continue
+偏移 0x004be8 (   19432):         if ";;" in line:
+偏移 0x004c01 (   19457):             line = line.split(";;", 1)[0].rstrip()
+偏移 0x004c34 (   19508):         if not line:
+偏移 0x004c49 (   19529):             i += 1
+偏移 0x004c5c (   19548):             continue
+偏移 0x004c72 (   19570):         parts = line.split()
+偏移 0x004c90 (   19600):         if len(parts) >= 3 and parts[1] == "open":
+偏移 0x004cc3 (   19651):             entries.append(Open(parts[0], parts[2], raw, lineno))
+偏移 0x004d05 (   19717):             i += 1
+偏移 0x004d18 (   19736):             continue
+偏移 0x004d2e (   19758):         if len(parts) >= 5 and parts[1] == "balance":
+偏移 0x004d64 (   19812):             entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+偏移 0x004dbd (   19901):             i += 1
+偏移 0x004dd0 (   19920):             continue
+偏移 0x004de6 (   19942):         if len(parts) >= 2 and parts[1] == "*":
+偏移 0x004e16 (   19990):             txn_date = parts[0]
+偏移 0x004e36 (   20022):             i += 1
+偏移 0x004e49 (   20041):             while i < len(lines):
+偏移 0x004e6b (   20075):                 posting_raw = lines[i]
+偏移 0x004e92 (   20114):                 posting_lineno = i + 1
+偏移 0x004eb9 (   20153):                 if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+偏移 0x004f12 (   20242):                     break
+偏移 0x004f2c (   20268):                 posting_line = posting_raw.strip()
+偏移 0x004f5f (   20319):                 if ";;" in posting_line:
+偏移 0x004f88 (   20360):                     posting_line = posting_line.split(";;", 1)[0].rstrip()
+偏移 0x004fd3 (   20435):                 if posting_line:
+偏移 0x004ff4 (   20468):                     posting_parts = posting_line.split()
+偏移 0x00502d (   20525):                     if posting_parts:
+偏移 0x005053 (   20563):                         account = posting_parts[0]
+偏移 0x005086 (   20614):                         entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+偏移 0x0050e6 (   20710):                 i += 1
+偏移 0x0050fd (   20733):             continue
+偏移 0x005113 (   20755):         i += 1
+偏移 0x005123 (   20771):     return entries
+偏移 0x005137 (   20791): def validate_leafonly(entries):
+偏移 0x005157 (   20823):     real_root = realize(entries)
+偏移 0x005178 (   20856):     default_meta = new_metadata("<leafonly>", 0)
+偏移 0x0051a9 (   20905):     open_close_map = None
+偏移 0x0051c3 (   20931):     errors = []
+偏移 0x0051d4 (   20948):     for account_name in sorted(real_root):
+偏移 0x0051ff (   20991):         real_account = real_root[account_name]
+偏移 0x00522f (   21039):         if len(real_account) == 0 or not real_account.txn_postings:
+偏移 0x005273 (   21107):             continue
+偏移 0x005289 (   21129):         allowed_types = (Open, Balance)
+偏移 0x0052b1 (   21169):         postings = real_account.txn_postings
+偏移 0x0052de (   21214):         if all(isinstance(post, allowed_types) for post in postings):
+偏移 0x005324 (   21284):             continue
+偏移 0x00533a (   21306):         if open_close_map is None:
+偏移 0x00535d (   21341):             open_close_map = get_account_open_close(entries)
+偏移 0x00539b (   21403):         try:
+偏移 0x0053a8 (   21416):             open_entry = open_close_map[real_account.account][0]
+偏移 0x0053e9 (   21481):         except KeyError:
+偏移 0x005402 (   21506):             open_entry = None
+偏移 0x005421 (   21537):         errors.append(
+偏移 0x005438 (   21560):             LeafOnlyError(
+偏移 0x005453 (   21587):                 open_entry.meta if open_entry else default_meta,
+偏移 0x005494 (   21652):                 "Non-leaf account '{}' has postings on it".format(real_account.account),
+偏移 0x0054ed (   21741):                 open_entry,
+偏移 0x005509 (   21769):             )
+偏移 0x005517 (   21783):         )
+偏移 0x005522 (   21794):     return {
+偏移 0x00552f (   21807):         "error_count": len(errors),
+偏移 0x005553 (   21843):         "errors": [
+偏移 0x005567 (   21863):             {
+偏移 0x005575 (   21877):                 "source": err.source,
+偏移 0x00559b (   21915):                 "message": err.message,
+偏移 0x0055c3 (   21955):                 "entry_account": err.entry.account if err.entry else None,
+偏移 0x00560e (   22030):             }
+偏移 0x00561c (   22044):             for err in errors
+偏移 0x00563a (   22074):         ],
+偏移 0x005645 (   22085):     }
+偏移 0x00564c (   22092): def main():
+偏移 0x005658 (   22104):     input_text = sys.stdin.read()
+偏移 0x00567a (   22138):     entries = parse_input(input_text)
+偏移 0x0056a0 (   22176):     result = validate_leafonly(entries)
+偏移 0x0056c8 (   22216):     print(result)
+偏移 0x0056db (   22235): if __name__ == "__main__":
+偏移 0x0056f6 (   22262):     main()
+偏移 0x00571a (   22298): import sys
+偏移 0x005725 (   22309): from collections import defaultdict
+偏移 0x00574a (   22346): class LeafOnlyError:
+偏移 0x00575f (   22367):     def __init__(self, source, message, entry):
+偏移 0x00578f (   22415):         self.source = source
+偏移 0x0057ac (   22444):         self.message = message
+偏移 0x0057cb (   22475):         self.entry = entry
+偏移 0x0057e7 (   22503): def main():
+偏移 0x0057f3 (   22515):     # Read all input from stdin
+偏移 0x005813 (   22547):     input_text = sys.stdin.read()
+偏移 0x005835 (   22581):     
+偏移 0x00583a (   22586):     # Parse the input into entries
+偏移 0x00585d (   22621):     entries = []
+偏移 0x00586e (   22638):     lines = input_text.splitlines()
+偏移 0x005892 (   22674):     i = 0
+偏移 0x00589c (   22684):     
+偏移 0x0058a1 (   22689):     while i < len(lines):
+偏移 0x0058bb (   22715):         line = lines[i].strip()
+偏移 0x0058db (   22747):         if not line or line.startswith('plugin '):
+偏移 0x00590e (   22798):             i += 1
+偏移 0x005921 (   22817):             continue
+偏移 0x005936 (   22838):         
+偏移 0x00593f (   22847):         # Remove comments
+偏移 0x005959 (   22873):         if ';;' in line:
+偏移 0x005972 (   22898):             line = line.split(';;', 1)[0].strip()
+偏移 0x0059a4 (   22948):         if not line:
+偏移 0x0059b9 (   22969):             i += 1
+偏移 0x0059cc (   22988):             continue
+偏移 0x0059e1 (   23009):             
+偏移 0x0059ee (   23022):         parts = line.split()
+偏移 0x005a0b (   23051):         
+偏移 0x005a14 (   23060):         # Parse open directive
+偏移 0x005a33 (   23091):         if len(parts) >= 3 and parts[1] == 'open':
+偏移 0x005a66 (   23142):             entries.append({
+偏移 0x005a83 (   23171):                 'type': 'open',
+偏移 0x005aa3 (   23203):                 'date': parts[0],
+偏移 0x005ac5 (   23237):                 'account': parts[2],
+偏移 0x005aea (   23274):                 'raw': lines[i],
+偏移 0x005b0b (   23307):                 'lineno': i + 1
+偏移 0x005b2b (   23339):             })
+偏移 0x005b3a (   23354):             i += 1
+偏移 0x005b4d (   23373):             continue
+偏移 0x005b62 (   23394):             
+偏移 0x005b6f (   23407):         # Parse balance directive
+偏移 0x005b91 (   23441):         if len(parts) >= 5 and parts[1] == 'balance':
+偏移 0x005bc7 (   23495):             entries.append({
+偏移 0x005be4 (   23524):                 'type': 'balance',
+偏移 0x005c07 (   23559):                 'date': parts[0],
+偏移 0x005c29 (   23593):                 'account': parts[2],
+偏移 0x005c4e (   23630):                 'amount': parts[3],
+偏移 0x005c72 (   23666):                 'currency': parts[4],
+偏移 0x005c98 (   23704):                 'raw': lines[i],
+偏移 0x005cb9 (   23737):                 'lineno': i + 1
+偏移 0x005cd9 (   23769):             })
+偏移 0x005ce8 (   23784):             i += 1
+偏移 0x005cfb (   23803):             continue
+偏移 0x005d10 (   23824):             
+偏移 0x005d1d (   23837):         # Parse transaction with postings
+偏移 0x005d47 (   23879):         if len(parts) >= 2 and parts[1] == '*':
+偏移 0x005d77 (   23927):             txn_date = parts[0]
+偏移 0x005d97 (   23959):             i += 1
+偏移 0x005daa (   23978):             while i < len(lines):
+偏移 0x005dcc (   24012):                 posting_line = lines[i].strip()
+偏移 0x005dfc (   24060):                 if not posting_line.startswith(' ') and not posting_line.startswith('\t'):
+偏移 0x005e57 (   24151):                     break
+偏移 0x005e71 (   24177):                     
+偏移 0x005e86 (   24198):                 # Remove comments from posting line
+偏移 0x005eba (   24250):                 if ';;' in posting_line:
+偏移 0x005ee3 (   24291):                     posting_line = posting_line.split(';;', 1)[0].strip()
+偏移 0x005f2d (   24365):                 if posting_line:
+偏移 0x005f4e (   24398):                     posting_parts = posting_line.split()
+偏移 0x005f87 (   24455):                     if posting_parts:
+偏移 0x005fad (   24493):                         entries.append({
+偏移 0x005fd6 (   24534):                             'type': 'posting',
+偏移 0x006005 (   24581):                             'date': txn_date,
+偏移 0x006033 (   24627):                             'account': posting_parts[0],
+偏移 0x00606c (   24684):                             'raw': lines[i],
+偏移 0x006099 (   24729):                             'lineno': i + 1
+偏移 0x0060c5 (   24773):                         })
+偏移 0x0060e0 (   24800):                 i += 1
+偏移 0x0060f7 (   24823):             continue
+偏移 0x00610c (   24844):             
+偏移 0x006119 (   24857):         i += 1
+偏移 0x006128 (   24872):     
+偏移 0x00612d (   24877):     # Build account hierarchy and track postings
+偏移 0x00615e (   24926):     accounts = set()
+偏移 0x006173 (   24947):     account_children = defaultdict(set)
+偏移 0x00619b (   24987):     account_postings = defaultdict(list)
+偏移 0x0061c4 (   25028):     
+偏移 0x0061c9 (   25033):     # First collect all accounts from open directives
+偏移 0x0061ff (   25087):     for entry in entries:
+偏移 0x006219 (   25113):         if entry['type'] == 'open':
+偏移 0x00623d (   25149):             account = entry['account']
+偏移 0x006264 (   25188):             accounts.add(account)
+偏移 0x006286 (   25222):             
+偏移 0x006293 (   25235):             # Build parent-child relationships
+偏移 0x0062c2 (   25282):             parts = account.split(':')
+偏移 0x0062e9 (   25321):             for i in range(1, len(parts)):
+偏移 0x006314 (   25364):                 parent = ':'.join(parts[:i])
+偏移 0x006341 (   25409):                 accounts.add(parent)
+偏移 0x006366 (   25446):                 account_children[parent].add(account)
+偏移 0x00639c (   25500):     
+偏移 0x0063a1 (   25505):     # Then collect all postings (including balance directives)
+偏移 0x0063e0 (   25568):     for entry in entries:
+偏移 0x0063fa (   25594):         if entry['type'] in ('posting', 'balance'):
+偏移 0x00642e (   25646):             account = entry['account']
+偏移 0x006455 (   25685):             account_postings[account].append(entry)
+偏移 0x006489 (   25737):     
+偏移 0x00648e (   25742):     # Validate each account
+偏移 0x0064aa (   25770):     errors = []
+偏移 0x0064ba (   25786):     for account in sorted(accounts):
+偏移 0x0064df (   25823):         # Skip leaf accounts (no children)
+偏移 0x00650a (   25866):         if not account_children[account]:
+偏移 0x006534 (   25908):             continue
+偏移 0x006549 (   25929):             
+偏移 0x006556 (   25942):         # Skip accounts with no postings
+偏移 0x00657f (   25983):         if not account_postings.get(account):
+偏移 0x0065ad (   26029):             continue
+偏移 0x0065c2 (   26050):             
+偏移 0x0065cf (   26063):         # Check if all postings are allowed types (open is already handled)
+偏移 0x00661b (   26139):         has_invalid_postings = False
+偏移 0x006640 (   26176):         for posting in account_postings[account]:
+偏移 0x006672 (   26226):             if posting['type'] not in ('balance', 'open'):
+偏移 0x0066ad (   26285):                 has_invalid_postings = True
+偏移 0x0066d9 (   26329):                 break
+偏移 0x0066ef (   26351):                 
+偏移 0x006700 (   26368):         if has_invalid_postings:
+偏移 0x006721 (   26401):             # Find the open entry for this account to get metadata
+偏移 0x006764 (   26468):             open_entry = None
+偏移 0x006782 (   26498):             for entry in entries:
+偏移 0x0067a4 (   26532):                 if entry['type'] == 'open' and entry['account'] == account:
+偏移 0x0067f0 (   26608):                     open_entry = entry
+偏移 0x006817 (   26647):                     break
+偏移 0x006831 (   26673):                     
+偏移 0x006846 (   26694):             meta = {
+偏移 0x00685b (   26715):                 'filename': '<input>',
+偏移 0x006882 (   26754):                 'lineno': open_entry['lineno'] if open_entry else 0
+偏移 0x0068c6 (   26822):             }
+偏移 0x0068d4 (   26836):             
+偏移 0x0068e1 (   26849):             errors.append(LeafOnlyError(
+偏移 0x00690a (   26890):                 meta,
+偏移 0x006920 (   26912):                 f"Non-leaf account '{account}' has postings on it",
+偏移 0x006964 (   26980):                 open_entry
+偏移 0x00697f (   27007):             ))
+偏移 0x00698e (   27022):     
+偏移 0x006993 (   27027):     # Prepare output
+偏移 0x0069a8 (   27048):     output = {
+偏移 0x0069b7 (   27063):         'error_count': len(errors),
+偏移 0x0069db (   27099):         'errors': [
+偏移 0x0069ef (   27119):             {
+偏移 0x0069fd (   27133):                 'source': err.source,
+偏移 0x006a23 (   27171):                 'message': err.message,
+偏移 0x006a4b (   27211):                 'entry_account': err.entry['account'] if err.entry else None
+偏移 0x006a98 (   27288):             }
+偏移 0x006aa6 (   27302):             for err in errors
+偏移 0x006ac4 (   27332):         ]
+偏移 0x006ace (   27342):     }
+偏移 0x006ad4 (   27348):     
+偏移 0x006ad9 (   27353):     print(output)
+偏移 0x006aec (   27372): if __name__ == '__main__':
+偏移 0x006b07 (   27399):     main()
+偏移 0x006b24 (   27428): h%XK
+偏移 0x006b2b (   27435): import sys
+偏移 0x006b36 (   27446): from collections import defaultdict
+偏移 0x006b5b (   27483): class Open:
+偏移 0x006b67 (   27495):     def __init__(self, date, account, raw, lineno):
+偏移 0x006b9b (   27547):         self.date = date
+偏移 0x006bb4 (   27572):         self.account = account
+偏移 0x006bd3 (   27603):         self.raw = raw
+偏移 0x006bea (   27626):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x006c29 (   27689): class Balance:
+偏移 0x006c38 (   27704):     def __init__(self, date, account, amount, currency, raw, lineno):
+偏移 0x006c7e (   27774):         self.date = date
+偏移 0x006c97 (   27799):         self.account = account
+偏移 0x006cb6 (   27830):         self.amount = amount
+偏移 0x006cd3 (   27859):         self.currency = currency
+偏移 0x006cf4 (   27892):         self.raw = raw
+偏移 0x006d0b (   27915):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x006d4a (   27978): class Posting:
+偏移 0x006d59 (   27993):     def __init__(self, date, account, raw, lineno):
+偏移 0x006d8d (   28045):         self.date = date
+偏移 0x006da6 (   28070):         self.account = account
+偏移 0x006dc5 (   28101):         self.raw = raw
+偏移 0x006ddc (   28124):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x006e1b (   28187): class LeafOnlyError:
+偏移 0x006e30 (   28208):     def __init__(self, source, message, entry):
+偏移 0x006e60 (   28256):         self.source = source
+偏移 0x006e7d (   28285):         self.message = message
+偏移 0x006e9c (   28316):         self.entry = entry
+偏移 0x006eb8 (   28344): class RealAccount:
+偏移 0x006ecb (   28363):     def __init__(self, account):
+偏移 0x006eec (   28396):         self.account = account
+偏移 0x006f0b (   28427):         self.children = {}
+偏移 0x006f26 (   28454):         self.txn_postings = []
+偏移 0x006f46 (   28486):     def __len__(self):
+偏移 0x006f5d (   28509):         return len(self.children)
+偏移 0x006f80 (   28544): def new_metadata(filename, lineno):
+偏移 0x006fa4 (   28580):     return {"filename": filename, "lineno": lineno}
+偏移 0x006fd9 (   28633): def get_account_open_close(entries):
+偏移 0x006ffe (   28670):     result = {}
+偏移 0x00700e (   28686):     for entry in entries:
+偏移 0x007028 (   28712):         if isinstance(entry, Open):
+偏移 0x00704c (   28748):             result.setdefault(entry.account, [None, None])[0] = entry
+偏移 0x007092 (   28818):     return result
+偏移 0x0070a5 (   28837): def realize(entries):
+偏移 0x0070bb (   28859):     real_accounts = {}
+偏移 0x0070d3 (   28883):     def get_or_create(account_name):
+偏移 0x0070f8 (   28920):         if account_name not in real_accounts:
+偏移 0x007126 (   28966):             real_accounts[account_name] = RealAccount(account_name)
+偏移 0x00716a (   29034):         return real_accounts[account_name]
+偏移 0x007196 (   29078):     all_accounts = set()
+偏移 0x0071af (   29103):     for entry in entries:
+偏移 0x0071c9 (   29129):         if hasattr(entry, "account"):
+偏移 0x0071ef (   29167):             all_accounts.add(entry.account)
+偏移 0x00721c (   29212):     for account in sorted(all_accounts):
+偏移 0x007245 (   29253):         parts = account.split(":")
+偏移 0x007268 (   29288):         for i in range(1, len(parts) + 1):
+偏移 0x007293 (   29331):             current = ":".join(parts[:i])
+偏移 0x0072bd (   29373):             get_or_create(current)
+偏移 0x0072e0 (   29408):         for i in range(1, len(parts)):
+偏移 0x007307 (   29447):             parent = ":".join(parts[:i])
+偏移 0x007330 (   29488):             child = ":".join(parts[:i + 1])
+偏移 0x00735c (   29532):             real_accounts[parent].children[child] = real_accounts[child]
+偏移 0x0073a6 (   29606):     for entry in entries:
+偏移 0x0073c0 (   29632):         if hasattr(entry, "account"):
+偏移 0x0073e6 (   29670):             real_accounts[entry.account].txn_postings.append(entry)
+偏移 0x00742b (   29739):     return real_accounts
+偏移 0x007445 (   29765): def parse_input(input_text):
+偏移 0x007462 (   29794):     lines = input_text.splitlines()
+偏移 0x007486 (   29830):     entries = []
+偏移 0x007498 (   29848):     i = 0
+偏移 0x0074a2 (   29858):     while i < len(lines):
+偏移 0x0074bc (   29884):         raw = lines[i]
+偏移 0x0074d3 (   29907):         line = raw.strip()
+偏移 0x0074ee (   29934):         lineno = i + 1
+偏移 0x007506 (   29958):         if not line or line.startswith("plugin "):
+偏移 0x007539 (   30009):             i += 1
+偏移 0x00754c (   30028):             continue
+偏移 0x007562 (   30050):         if ";;" in line:
+偏移 0x00757b (   30075):             line = line.split(";;", 1)[0].rstrip()
+偏移 0x0075ae (   30126):         if not line:
+偏移 0x0075c3 (   30147):             i += 1
+偏移 0x0075d6 (   30166):             continue
+偏移 0x0075ec (   30188):         parts = line.split()
+偏移 0x00760a (   30218):         if len(parts) >= 3 and parts[1] == "open":
+偏移 0x00763d (   30269):             entries.append(Open(parts[0], parts[2], raw, lineno))
+偏移 0x00767f (   30335):             i += 1
+偏移 0x007692 (   30354):             continue
+偏移 0x0076a8 (   30376):         if len(parts) >= 5 and parts[1] == "balance":
+偏移 0x0076de (   30430):             entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+偏移 0x007737 (   30519):             i += 1
+偏移 0x00774a (   30538):             continue
+偏移 0x007760 (   30560):         if len(parts) >= 2 and parts[1] == "*":
+偏移 0x007790 (   30608):             txn_date = parts[0]
+偏移 0x0077b0 (   30640):             i += 1
+偏移 0x0077c3 (   30659):             while i < len(lines):
+偏移 0x0077e5 (   30693):                 posting_raw = lines[i]
+偏移 0x00780c (   30732):                 posting_lineno = i + 1
+偏移 0x007833 (   30771):                 if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+偏移 0x00788c (   30860):                     break
+偏移 0x0078a6 (   30886):                 posting_line = posting_raw.strip()
+偏移 0x0078d9 (   30937):                 if ";;" in posting_line:
+偏移 0x007902 (   30978):                     posting_line = posting_line.split(";;", 1)[0].rstrip()
+偏移 0x00794d (   31053):                 if posting_line:
+偏移 0x00796e (   31086):                     posting_parts = posting_line.split()
+偏移 0x0079a7 (   31143):                     if posting_parts:
+偏移 0x0079cd (   31181):                         account = posting_parts[0]
+偏移 0x007a00 (   31232):                         entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+偏移 0x007a60 (   31328):                 i += 1
+偏移 0x007a77 (   31351):             continue
+偏移 0x007a8d (   31373):         i += 1
+偏移 0x007a9d (   31389):     return entries
+偏移 0x007ab1 (   31409): def check_leaf_only(entries):
+偏移 0x007acf (   31439):     real_root = realize(entries)
+偏移 0x007af0 (   31472):     default_meta = new_metadata("<leafonly>", 0)
+偏移 0x007b21 (   31521):     open_close_map = None
+偏移 0x007b3b (   31547):     errors = []
+偏移 0x007b4c (   31564):     for account_name in sorted(real_root):
+偏移 0x007b77 (   31607):         real_account = real_root[account_name]
+偏移 0x007ba7 (   31655):         if len(real_account) == 0 or not real_account.txn_postings:
+偏移 0x007beb (   31723):             continue
+偏移 0x007c01 (   31745):         allowed_types = (Open, Balance)
+偏移 0x007c29 (   31785):         postings = real_account.txn_postings
+偏移 0x007c56 (   31830):         if all(isinstance(post, allowed_types) for post in postings):
+偏移 0x007c9c (   31900):             continue
+偏移 0x007cb2 (   31922):         if open_close_map is None:
+偏移 0x007cd5 (   31957):             open_close_map = get_account_open_close(entries)
+偏移 0x007d13 (   32019):         try:
+偏移 0x007d20 (   32032):             open_entry = open_close_map[real_account.account][0]
+偏移 0x007d61 (   32097):         except KeyError:
+偏移 0x007d7a (   32122):             open_entry = None
+偏移 0x007d99 (   32153):         errors.append(
+偏移 0x007db0 (   32176):             LeafOnlyError(
+偏移 0x007dcb (   32203):                 open_entry.meta if open_entry else default_meta,
+偏移 0x007e0c (   32268):                 "Non-leaf account '{}' has postings on it".format(real_account.account),
+偏移 0x007e65 (   32357):                 open_entry,
+偏移 0x007e81 (   32385):             )
+偏移 0x007e8f (   32399):         )
+偏移 0x007e9a (   32410):     return {
+偏移 0x007ea7 (   32423):         "error_count": len(errors),
+偏移 0x007ecb (   32459):         "errors": [
+偏移 0x007edf (   32479):             {
+偏移 0x007eed (   32493):                 "source": err.source,
+偏移 0x007f13 (   32531):                 "message": err.message,
+偏移 0x007f3b (   32571):                 "entry_account": err.entry.account if err.entry else None,
+偏移 0x007f86 (   32646):             }
+偏移 0x007f94 (   32660):             for err in errors
+偏移 0x007fb2 (   32690):         ],
+偏移 0x007fbd (   32701):     }
+偏移 0x007fc4 (   32708): def main():
+偏移 0x007fd0 (   32720):     input_text = sys.stdin.read()
+偏移 0x007ff2 (   32754):     entries = parse_input(input_text)
+偏移 0x008018 (   32792):     result = check_leaf_only(entries)
+偏移 0x00803e (   32830):     print(result)
+偏移 0x008051 (   32849): if __name__ == "__main__":
+偏移 0x00806c (   32876):     main()
+偏移 0x008089 (   32905): h%X-
+偏移 0x008090 (   32912): import sys
+偏移 0x00809c (   32924): class Open:
+偏移 0x0080a8 (   32936):     def __init__(self, date, account, raw, lineno):
+偏移 0x0080dc (   32988):         self.date = date
+偏移 0x0080f5 (   33013):         self.account = account
+偏移 0x008114 (   33044):         self.raw = raw
+偏移 0x00812b (   33067):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00816a (   33130): class Balance:
+偏移 0x008179 (   33145):     def __init__(self, date, account, amount, currency, raw, lineno):
+偏移 0x0081bf (   33215):         self.date = date
+偏移 0x0081d8 (   33240):         self.account = account
+偏移 0x0081f7 (   33271):         self.amount = amount
+偏移 0x008214 (   33300):         self.currency = currency
+偏移 0x008235 (   33333):         self.raw = raw
+偏移 0x00824c (   33356):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00828b (   33419): class Posting:
+偏移 0x00829a (   33434):     def __init__(self, date, account, raw, lineno):
+偏移 0x0082ce (   33486):         self.date = date
+偏移 0x0082e7 (   33511):         self.account = account
+偏移 0x008306 (   33542):         self.raw = raw
+偏移 0x00831d (   33565):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00835c (   33628): class LeafOnlyError:
+偏移 0x008371 (   33649):     def __init__(self, source, message, entry):
+偏移 0x0083a1 (   33697):         self.source = source
+偏移 0x0083be (   33726):         self.message = message
+偏移 0x0083dd (   33757):         self.entry = entry
+偏移 0x0083f9 (   33785): class RealAccount:
+偏移 0x00840c (   33804):     def __init__(self, account):
+偏移 0x00842d (   33837):         self.account = account
+偏移 0x00844c (   33868):         self.children = {}
+偏移 0x008467 (   33895):         self.txn_postings = []
+偏移 0x008487 (   33927):     def __len__(self):
+偏移 0x00849e (   33950):         return len(self.children)
+偏移 0x0084c1 (   33985): def new_metadata(filename, lineno):
+偏移 0x0084e5 (   34021):     return {"filename": filename, "lineno": lineno}
+偏移 0x00851a (   34074): def get_account_open_close(entries):
+偏移 0x00853f (   34111):     result = {}
+偏移 0x00854f (   34127):     for entry in entries:
+偏移 0x008569 (   34153):         if isinstance(entry, Open):
+偏移 0x00858d (   34189):             result.setdefault(entry.account, [None, None])[0] = entry
+偏移 0x0085d3 (   34259):     return result
+偏移 0x0085e6 (   34278): def realize(entries):
+偏移 0x0085fc (   34300):     real_accounts = {}
+偏移 0x008614 (   34324):     def get_or_create(account_name):
+偏移 0x008639 (   34361):         if account_name not in real_accounts:
+偏移 0x008667 (   34407):             real_accounts[account_name] = RealAccount(account_name)
+偏移 0x0086ab (   34475):         return real_accounts[account_name]
+偏移 0x0086d7 (   34519):     all_accounts = set()
+偏移 0x0086f0 (   34544):     for entry in entries:
+偏移 0x00870a (   34570):         if hasattr(entry, "account"):
+偏移 0x008730 (   34608):             all_accounts.add(entry.account)
+偏移 0x00875d (   34653):     for account in sorted(all_accounts):
+偏移 0x008786 (   34694):         parts = account.split(":")
+偏移 0x0087a9 (   34729):         for i in range(1, len(parts) + 1):
+偏移 0x0087d4 (   34772):             current = ":".join(parts[:i])
+偏移 0x0087fe (   34814):             get_or_create(current)
+偏移 0x008821 (   34849):         for i in range(1, len(parts)):
+偏移 0x008848 (   34888):             parent = ":".join(parts[:i])
+偏移 0x008871 (   34929):             child = ":".join(parts[:i + 1])
+偏移 0x00889d (   34973):             real_accounts[parent].children[child] = real_accounts[child]
+偏移 0x0088e7 (   35047):     for entry in entries:
+偏移 0x008901 (   35073):         if hasattr(entry, "account"):
+偏移 0x008927 (   35111):             real_accounts[entry.account].txn_postings.append(entry)
+偏移 0x00896c (   35180):     return real_accounts
+偏移 0x008986 (   35206): def parse_input(input_text):
+偏移 0x0089a3 (   35235):     lines = input_text.splitlines()
+偏移 0x0089c7 (   35271):     entries = []
+偏移 0x0089d9 (   35289):     i = 0
+偏移 0x0089e3 (   35299):     while i < len(lines):
+偏移 0x0089fd (   35325):         raw = lines[i]
+偏移 0x008a14 (   35348):         line = raw.strip()
+偏移 0x008a2f (   35375):         lineno = i + 1
+偏移 0x008a47 (   35399):         if not line or line.startswith("plugin "):
+偏移 0x008a7a (   35450):             i += 1
+偏移 0x008a8d (   35469):             continue
+偏移 0x008aa3 (   35491):         if ";;" in line:
+偏移 0x008abc (   35516):             line = line.split(";;", 1)[0].rstrip()
+偏移 0x008aef (   35567):         if not line:
+偏移 0x008b04 (   35588):             i += 1
+偏移 0x008b17 (   35607):             continue
+偏移 0x008b2d (   35629):         parts = line.split()
+偏移 0x008b4b (   35659):         if len(parts) >= 3 and parts[1] == "open":
+偏移 0x008b7e (   35710):             entries.append(Open(parts[0], parts[2], raw, lineno))
+偏移 0x008bc0 (   35776):             i += 1
+偏移 0x008bd3 (   35795):             continue
+偏移 0x008be9 (   35817):         if len(parts) >= 5 and parts[1] == "balance":
+偏移 0x008c1f (   35871):             entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+偏移 0x008c78 (   35960):             i += 1
+偏移 0x008c8b (   35979):             continue
+偏移 0x008ca1 (   36001):         if len(parts) >= 2 and parts[1] == "*":
+偏移 0x008cd1 (   36049):             txn_date = parts[0]
+偏移 0x008cf1 (   36081):             i += 1
+偏移 0x008d04 (   36100):             while i < len(lines):
+偏移 0x008d26 (   36134):                 posting_raw = lines[i]
+偏移 0x008d4d (   36173):                 posting_lineno = i + 1
+偏移 0x008d74 (   36212):                 if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+偏移 0x008dcd (   36301):                     break
+偏移 0x008de7 (   36327):                 posting_line = posting_raw.strip()
+偏移 0x008e1a (   36378):                 if ";;" in posting_line:
+偏移 0x008e43 (   36419):                     posting_line = posting_line.split(";;", 1)[0].rstrip()
+偏移 0x008e8e (   36494):                 if posting_line:
+偏移 0x008eaf (   36527):                     posting_parts = posting_line.split()
+偏移 0x008ee8 (   36584):                     if posting_parts:
+偏移 0x008f0e (   36622):                         account = posting_parts[0]
+偏移 0x008f41 (   36673):                         entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+偏移 0x008fa1 (   36769):                 i += 1
+偏移 0x008fb8 (   36792):             continue
+偏移 0x008fce (   36814):         i += 1
+偏移 0x008fde (   36830):     return entries
+偏移 0x008ff2 (   36850): def validate_leaf_only(entries):
+偏移 0x009013 (   36883):     real_root = realize(entries)
+偏移 0x009034 (   36916):     default_meta = new_metadata("<leafonly>", 0)
+偏移 0x009065 (   36965):     open_close_map = None
+偏移 0x00907f (   36991):     errors = []
+偏移 0x009090 (   37008):     for account_name in sorted(real_root):
+偏移 0x0090bb (   37051):         real_account = real_root[account_name]
+偏移 0x0090eb (   37099):         if len(real_account) == 0 or not real_account.txn_postings:
+偏移 0x00912f (   37167):             continue
+偏移 0x009145 (   37189):         allowed_types = (Open, Balance)
+偏移 0x00916d (   37229):         postings = real_account.txn_postings
+偏移 0x00919a (   37274):         if all(isinstance(post, allowed_types) for post in postings):
+偏移 0x0091e0 (   37344):             continue
+偏移 0x0091f6 (   37366):         if open_close_map is None:
+偏移 0x009219 (   37401):             open_close_map = get_account_open_close(entries)
+偏移 0x009257 (   37463):         try:
+偏移 0x009264 (   37476):             open_entry = open_close_map[real_account.account][0]
+偏移 0x0092a5 (   37541):         except KeyError:
+偏移 0x0092be (   37566):             open_entry = None
+偏移 0x0092dd (   37597):         errors.append(
+偏移 0x0092f4 (   37620):             LeafOnlyError(
+偏移 0x00930f (   37647):                 open_entry.meta if open_entry else default_meta,
+偏移 0x009350 (   37712):                 "Non-leaf account '{}' has postings on it".format(real_account.account),
+偏移 0x0093a9 (   37801):                 open_entry,
+偏移 0x0093c5 (   37829):             )
+偏移 0x0093d3 (   37843):         )
+偏移 0x0093de (   37854):     return {
+偏移 0x0093eb (   37867):         "error_count": len(errors),
+偏移 0x00940f (   37903):         "errors": [
+偏移 0x009423 (   37923):             {
+偏移 0x009431 (   37937):                 "source": err.source,
+偏移 0x009457 (   37975):                 "message": err.message,
+偏移 0x00947f (   38015):                 "entry_account": err.entry.account if err.entry else None,
+偏移 0x0094ca (   38090):             }
+偏移 0x0094d8 (   38104):             for err in errors
+偏移 0x0094f6 (   38134):         ],
+偏移 0x009501 (   38145):     }
+偏移 0x009508 (   38152): def main():
+偏移 0x009514 (   38164):     input_text = sys.stdin.read()
+偏移 0x009536 (   38198):     entries = parse_input(input_text)
+偏移 0x00955c (   38236):     result = validate_leaf_only(entries)
+偏移 0x009585 (   38277):     print(result)
+偏移 0x009598 (   38296): if __name__ == "__main__":
+偏移 0x0095b3 (   38323):     main()
+偏移 0x0095d7 (   38359): import sys
+偏移 0x0095e2 (   38370): from collections import defaultdict
+偏移 0x009607 (   38407): class Open:
+偏移 0x009613 (   38419):     def __init__(self, date, account, raw, lineno):
+偏移 0x009647 (   38471):         self.date = date
+偏移 0x009660 (   38496):         self.account = account
+偏移 0x00967f (   38527):         self.raw = raw
+偏移 0x009696 (   38550):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x0096d5 (   38613): class Balance:
+偏移 0x0096e4 (   38628):     def __init__(self, date, account, amount, currency, raw, lineno):
+偏移 0x00972a (   38698):         self.date = date
+偏移 0x009743 (   38723):         self.account = account
+偏移 0x009762 (   38754):         self.amount = amount
+偏移 0x00977f (   38783):         self.currency = currency
+偏移 0x0097a0 (   38816):         self.raw = raw
+偏移 0x0097b7 (   38839):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x0097f6 (   38902): class Posting:
+偏移 0x009805 (   38917):     def __init__(self, date, account, raw, lineno):
+偏移 0x009839 (   38969):         self.date = date
+偏移 0x009852 (   38994):         self.account = account
+偏移 0x009871 (   39025):         self.raw = raw
+偏移 0x009888 (   39048):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x0098c7 (   39111): class LeafOnlyError:
+偏移 0x0098dc (   39132):     def __init__(self, source, message, entry):
+偏移 0x00990c (   39180):         self.source = source
+偏移 0x009929 (   39209):         self.message = message
+偏移 0x009948 (   39240):         self.entry = entry
+偏移 0x009964 (   39268): class RealAccount:
+偏移 0x009977 (   39287):     def __init__(self, account):
+偏移 0x009998 (   39320):         self.account = account
+偏移 0x0099b7 (   39351):         self.children = {}
+偏移 0x0099d2 (   39378):         self.txn_postings = []
+偏移 0x0099f2 (   39410):     def __len__(self):
+偏移 0x009a09 (   39433):         return len(self.children)
+偏移 0x009a2c (   39468): def new_metadata(filename, lineno):
+偏移 0x009a50 (   39504):     return {"filename": filename, "lineno": lineno}
+偏移 0x009a85 (   39557): def get_account_open_close(entries):
+偏移 0x009aaa (   39594):     result = {}
+偏移 0x009aba (   39610):     for entry in entries:
+偏移 0x009ad4 (   39636):         if isinstance(entry, Open):
+偏移 0x009af8 (   39672):             result.setdefault(entry.account, [None, None])[0] = entry
+偏移 0x009b3e (   39742):     return result
+偏移 0x009b51 (   39761): def realize(entries):
+偏移 0x009b67 (   39783):     real_accounts = {}
+偏移 0x009b7f (   39807):     def get_or_create(account_name):
+偏移 0x009ba4 (   39844):         if account_name not in real_accounts:
+偏移 0x009bd2 (   39890):             real_accounts[account_name] = RealAccount(account_name)
+偏移 0x009c16 (   39958):         return real_accounts[account_name]
+偏移 0x009c42 (   40002):     all_accounts = set()
+偏移 0x009c5b (   40027):     for entry in entries:
+偏移 0x009c75 (   40053):         if hasattr(entry, "account"):
+偏移 0x009c9b (   40091):             all_accounts.add(entry.account)
+偏移 0x009cc8 (   40136):     for account in sorted(all_accounts):
+偏移 0x009cf1 (   40177):         parts = account.split(":")
+偏移 0x009d14 (   40212):         for i in range(1, len(parts) + 1):
+偏移 0x009d3f (   40255):             current = ":".join(parts[:i])
+偏移 0x009d69 (   40297):             get_or_create(current)
+偏移 0x009d8c (   40332):         for i in range(1, len(parts)):
+偏移 0x009db3 (   40371):             parent = ":".join(parts[:i])
+偏移 0x009ddc (   40412):             child = ":".join(parts[:i + 1])
+偏移 0x009e08 (   40456):             real_accounts[parent].children[child] = real_accounts[child]
+偏移 0x009e52 (   40530):     for entry in entries:
+偏移 0x009e6c (   40556):         if hasattr(entry, "account"):
+偏移 0x009e92 (   40594):             real_accounts[entry.account].txn_postings.append(entry)
+偏移 0x009ed7 (   40663):     return real_accounts
+偏移 0x009ef1 (   40689): def parse_input(input_text):
+偏移 0x009f0e (   40718):     lines = input_text.splitlines()
+偏移 0x009f32 (   40754):     entries = []
+偏移 0x009f44 (   40772):     i = 0
+偏移 0x009f4e (   40782):     while i < len(lines):
+偏移 0x009f68 (   40808):         raw = lines[i]
+偏移 0x009f7f (   40831):         line = raw.strip()
+偏移 0x009f9a (   40858):         lineno = i + 1
+偏移 0x009fb2 (   40882):         if not line or line.startswith("plugin "):
+偏移 0x009fe5 (   40933):             i += 1
+偏移 0x009ff8 (   40952):             continue
+偏移 0x00a00e (   40974):         if ";;" in line:
+偏移 0x00a027 (   40999):             line = line.split(";;", 1)[0].rstrip()
+偏移 0x00a05a (   41050):         if not line:
+偏移 0x00a06f (   41071):             i += 1
+偏移 0x00a082 (   41090):             continue
+偏移 0x00a098 (   41112):         parts = line.split()
+偏移 0x00a0b6 (   41142):         if len(parts) >= 3 and parts[1] == "open":
+偏移 0x00a0e9 (   41193):             entries.append(Open(parts[0], parts[2], raw, lineno))
+偏移 0x00a12b (   41259):             i += 1
+偏移 0x00a13e (   41278):             continue
+偏移 0x00a154 (   41300):         if len(parts) >= 5 and parts[1] == "balance":
+偏移 0x00a18a (   41354):             entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+偏移 0x00a1e3 (   41443):             i += 1
+偏移 0x00a1f6 (   41462):             continue
+偏移 0x00a20c (   41484):         if len(parts) >= 2 and parts[1] == "*":
+偏移 0x00a23c (   41532):             txn_date = parts[0]
+偏移 0x00a25c (   41564):             i += 1
+偏移 0x00a26f (   41583):             while i < len(lines):
+偏移 0x00a291 (   41617):                 posting_raw = lines[i]
+偏移 0x00a2b8 (   41656):                 posting_lineno = i + 1
+偏移 0x00a2df (   41695):                 if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+偏移 0x00a338 (   41784):                     break
+偏移 0x00a352 (   41810):                 posting_line = posting_raw.strip()
+偏移 0x00a385 (   41861):                 if ";;" in posting_line:
+偏移 0x00a3ae (   41902):                     posting_line = posting_line.split(";;", 1)[0].rstrip()
+偏移 0x00a3f9 (   41977):                 if posting_line:
+偏移 0x00a41a (   42010):                     posting_parts = posting_line.split()
+偏移 0x00a453 (   42067):                     if posting_parts:
+偏移 0x00a479 (   42105):                         account = posting_parts[0]
+偏移 0x00a4ac (   42156):                         entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+偏移 0x00a50c (   42252):                 i += 1
+偏移 0x00a523 (   42275):             continue
+偏移 0x00a539 (   42297):         i += 1
+偏移 0x00a549 (   42313):     return entries
+偏移 0x00a55d (   42333): def validate_leafonly(entries):
+偏移 0x00a57d (   42365):     real_root = realize(entries)
+偏移 0x00a59e (   42398):     default_meta = new_metadata("<leafonly>", 0)
+偏移 0x00a5cf (   42447):     open_close_map = None
+偏移 0x00a5e9 (   42473):     errors = []
+偏移 0x00a5fa (   42490):     for account_name in sorted(real_root):
+偏移 0x00a625 (   42533):         real_account = real_root[account_name]
+偏移 0x00a655 (   42581):         if len(real_account) == 0 or not real_account.txn_postings:
+偏移 0x00a699 (   42649):             continue
+偏移 0x00a6af (   42671):         allowed_types = (Open, Balance)
+偏移 0x00a6d7 (   42711):         postings = real_account.txn_postings
+偏移 0x00a704 (   42756):         if all(isinstance(post, allowed_types) for post in postings):
+偏移 0x00a74a (   42826):             continue
+偏移 0x00a760 (   42848):         if open_close_map is None:
+偏移 0x00a783 (   42883):             open_close_map = get_account_open_close(entries)
+偏移 0x00a7c1 (   42945):         try:
+偏移 0x00a7ce (   42958):             open_entry = open_close_map[real_account.account][0]
+偏移 0x00a80f (   43023):         except KeyError:
+偏移 0x00a828 (   43048):             open_entry = None
+偏移 0x00a847 (   43079):         errors.append(
+偏移 0x00a85e (   43102):             LeafOnlyError(
+偏移 0x00a879 (   43129):                 open_entry.meta if open_entry else default_meta,
+偏移 0x00a8ba (   43194):                 f"Non-leaf account '{real_account.account}' has postings on it",
+偏移 0x00a90b (   43275):                 open_entry,
+偏移 0x00a927 (   43303):             )
+偏移 0x00a935 (   43317):         )
+偏移 0x00a940 (   43328):     return errors
+偏移 0x00a953 (   43347): def main():
+偏移 0x00a95f (   43359):     input_text = sys.stdin.read()
+偏移 0x00a981 (   43393):     entries = parse_input(input_text)
+偏移 0x00a9a7 (   43431):     errors = validate_leafonly(entries)
+偏移 0x00a9cf (   43471):     
+偏移 0x00a9d4 (   43476):     print(f"error_count: {len(errors)}")
+偏移 0x00a9fd (   43517):     for error in errors:
+偏移 0x00aa16 (   43542):         print(f"Error: {error.message}")
+偏移 0x00aa3f (   43583):         if error.entry:
+偏移 0x00aa57 (   43607):             print(f"  Account: {error.entry.account}")
+偏移 0x00aa8e (   43662):         print(f"  Source: line {error.source['lineno']}")
+偏移 0x00aac9 (   43721): if __name__ == "__main__":
+偏移 0x00aae4 (   43748):     main()
+偏移 0x00ab08 (   43784): import sys
+偏移 0x00ab13 (   43795): from collections import defaultdict
+偏移 0x00ab38 (   43832): class Open:
+偏移 0x00ab44 (   43844):     def __init__(self, date, account, raw, lineno):
+偏移 0x00ab78 (   43896):         self.date = date
+偏移 0x00ab91 (   43921):         self.account = account
+偏移 0x00abb0 (   43952):         self.raw = raw
+偏移 0x00abc7 (   43975):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00ac06 (   44038): class Balance:
+偏移 0x00ac15 (   44053):     def __init__(self, date, account, amount, currency, raw, lineno):
+偏移 0x00ac5b (   44123):         self.date = date
+偏移 0x00ac74 (   44148):         self.account = account
+偏移 0x00ac93 (   44179):         self.amount = amount
+偏移 0x00acb0 (   44208):         self.currency = currency
+偏移 0x00acd1 (   44241):         self.raw = raw
+偏移 0x00ace8 (   44264):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00ad27 (   44327): class Transaction:
+偏移 0x00ad3a (   44346):     def __init__(self, date, payee, narration, postings, raw, lineno):
+偏移 0x00ad81 (   44417):         self.date = date
+偏移 0x00ad9a (   44442):         self.payee = payee
+偏移 0x00adb5 (   44469):         self.narration = narration
+偏移 0x00add8 (   44504):         self.postings = postings
+偏移 0x00adf9 (   44537):         self.raw = raw
+偏移 0x00ae10 (   44560):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00ae4f (   44623): class Posting:
+偏移 0x00ae5e (   44638):     def __init__(self, account, amount=None, currency=None, raw=None, lineno=None):
+偏移 0x00aeb2 (   44722):         self.account = account
+偏移 0x00aed1 (   44753):         self.amount = amount
+偏移 0x00aeee (   44782):         self.currency = currency
+偏移 0x00af0f (   44815):         self.raw = raw
+偏移 0x00af26 (   44838):         self.meta = {"filename": "<input>", "lineno": lineno} if lineno else None
+偏移 0x00af79 (   44921): class LeafOnlyError:
+偏移 0x00af8e (   44942):     def __init__(self, source, message, entry):
+偏移 0x00afbe (   44990):         self.source = source
+偏移 0x00afdb (   45019):         self.message = message
+偏移 0x00affa (   45050):         self.entry = entry
+偏移 0x00b016 (   45078): def parse_input(text):
+偏移 0x00b02d (   45101):     lines = text.splitlines()
+偏移 0x00b04b (   45131):     entries = []
+偏移 0x00b05c (   45148):     i = 0
+偏移 0x00b066 (   45158):     
+偏移 0x00b06b (   45163):     while i < len(lines):
+偏移 0x00b085 (   45189):         line = lines[i].strip()
+偏移 0x00b0a5 (   45221):         if not line or line.startswith("plugin "):
+偏移 0x00b0d8 (   45272):             i += 1
+偏移 0x00b0eb (   45291):             continue
+偏移 0x00b100 (   45312):             
+偏移 0x00b10d (   45325):         if ";;" in line:
+偏移 0x00b126 (   45350):             line = line.split(";;")[0].strip()
+偏移 0x00b155 (   45397):         if not line:
+偏移 0x00b16a (   45418):             i += 1
+偏移 0x00b17d (   45437):             continue
+偏移 0x00b192 (   45458):             
+偏移 0x00b19f (   45471):         parts = line.split()
+偏移 0x00b1bc (   45500):         lineno = i + 1
+偏移 0x00b1d3 (   45523):         
+偏移 0x00b1dc (   45532):         if len(parts) >= 3 and parts[1] == "open":
+偏移 0x00b20f (   45583):             entries.append(Open(parts[0], parts[2], lines[i], lineno))
+偏移 0x00b256 (   45654):             i += 1
+偏移 0x00b269 (   45673):         elif len(parts) >= 5 and parts[1] == "balance":
+偏移 0x00b2a1 (   45729):             entries.append(Balance(parts[0], parts[2], parts[3], parts[4], lines[i], lineno))
+偏移 0x00b2ff (   45823):             i += 1
+偏移 0x00b312 (   45842):         elif len(parts) >= 2 and parts[1] == "*":
+偏移 0x00b344 (   45892):             date = parts[0]
+偏移 0x00b360 (   45920):             payee = parts[2] if len(parts) > 2 else ""
+偏移 0x00b397 (   45975):             narration = " ".join(parts[3:]) if len(parts) > 3 else ""
+偏移 0x00b3dd (   46045):             postings = []
+偏移 0x00b3f7 (   46071):             i += 1
+偏移 0x00b40a (   46090):             
+偏移 0x00b417 (   46103):             while i < len(lines):
+偏移 0x00b439 (   46137):                 posting_line = lines[i].strip()
+偏移 0x00b469 (   46185):                 if not posting_line.startswith(" ") and not posting_line.startswith("\t"):
+偏移 0x00b4c4 (   46276):                     break
+偏移 0x00b4de (   46302):                     
+偏移 0x00b4f3 (   46323):                 if ";;" in posting_line:
+偏移 0x00b51c (   46364):                     posting_line = posting_line.split(";;")[0].strip()
+偏移 0x00b563 (   46435):                 if posting_line:
+偏移 0x00b584 (   46468):                     posting_parts = posting_line.split()
+偏移 0x00b5bd (   46525):                     account = posting_parts[0]
+偏移 0x00b5ec (   46572):                     amount = posting_parts[1] if len(posting_parts) > 1 else None
+偏移 0x00b63e (   46654):                     currency = posting_parts[2] if len(posting_parts) > 2 else None
+偏移 0x00b692 (   46738):                     postings.append(Posting(account, amount, currency, lines[i], i+1))
+偏移 0x00b6e9 (   46825):                 i += 1
+偏移 0x00b700 (   46848):                 
+偏移 0x00b711 (   46865):             entries.append(Transaction(date, payee, narration, postings, lines[i-1], lineno))
+偏移 0x00b76f (   46959):         else:
+偏移 0x00b77d (   46973):             i += 1
+偏移 0x00b790 (   46992):             
+偏移 0x00b79d (   47005):     return entries
+偏移 0x00b7b1 (   47025): def validate_leafonly(entries):
+偏移 0x00b7d1 (   47057):     # Build account hierarchy and collect postings
+偏移 0x00b804 (   47108):     accounts = set()
+偏移 0x00b819 (   47129):     children = defaultdict(set)
+偏移 0x00b839 (   47161):     postings = defaultdict(list)
+偏移 0x00b85a (   47194):     
+偏移 0x00b85f (   47199):     for entry in entries:
+偏移 0x00b879 (   47225):         if isinstance(entry, (Open, Balance)):
+偏移 0x00b8a8 (   47272):             accounts.add(entry.account)
+偏移 0x00b8d0 (   47312):             postings[entry.account].append(entry)
+偏移 0x00b902 (   47362):         elif isinstance(entry, Transaction):
+偏移 0x00b92f (   47407):             for posting in entry.postings:
+偏移 0x00b95a (   47450):                 accounts.add(posting.account)
+偏移 0x00b988 (   47496):                 postings[posting.account].append(posting)
+偏移 0x00b9c2 (   47554):     
+偏移 0x00b9c7 (   47559):     # Build parent-child relationships
+偏移 0x00b9ee (   47598):     for account in sorted(accounts):
+偏移 0x00ba13 (   47635):         parts = account.split(':')
+偏移 0x00ba36 (   47670):         for i in range(1, len(parts)):
+偏移 0x00ba5d (   47709):             parent = ':'.join(parts[:i])
+偏移 0x00ba86 (   47750):             child = ':'.join(parts[:i+1])
+偏移 0x00bab0 (   47792):             children[parent].add(child)
+偏移 0x00bad8 (   47832):     
+偏移 0x00badd (   47837):     # Validate each account
+偏移 0x00baf9 (   47865):     errors = []
+偏移 0x00bb09 (   47881):     for account in sorted(accounts):
+偏移 0x00bb2e (   47918):         if account not in children:
+偏移 0x00bb52 (   47954):             continue  # Leaf account - no restrictions
+偏移 0x00bb89 (   48009):             
+偏移 0x00bb96 (   48022):         # Non-leaf account - check if it has invalid postings
+偏移 0x00bbd4 (   48084):         allowed_types = (Open, Balance)
+偏移 0x00bbfc (   48124):         has_invalid_postings = any(
+偏移 0x00bc20 (   48160):             not isinstance(p, allowed_types) 
+偏移 0x00bc4e (   48206):             for p in postings[account]
+偏移 0x00bc75 (   48245):         )
+偏移 0x00bc7f (   48255):         
+偏移 0x00bc88 (   48264):         if has_invalid_postings:
+偏移 0x00bca9 (   48297):             # Find the first open entry for this account to attach the error to
+偏移 0x00bcf9 (   48377):             open_entry = next(
+偏移 0x00bd18 (   48408):                 (e for e in entries if isinstance(e, Open) and e.account == account),
+偏移 0x00bd6e (   48494):                 None
+偏移 0x00bd83 (   48515):             )
+偏移 0x00bd91 (   48529):             
+偏移 0x00bd9e (   48542):             meta = open_entry.meta if open_entry else {"filename": "<input>", "lineno": 0}
+偏移 0x00bdf9 (   48633):             errors.append(LeafOnlyError(
+偏移 0x00be22 (   48674):                 meta,
+偏移 0x00be38 (   48696):                 f"Non-leaf account '{account}' has postings on it",
+偏移 0x00be7c (   48764):                 open_entry
+偏移 0x00be97 (   48791):             ))
+偏移 0x00bea6 (   48806):     
+偏移 0x00beab (   48811):     return errors
+偏移 0x00bebe (   48830): def main():
+偏移 0x00beca (   48842):     input_text = sys.stdin.read()
+偏移 0x00beec (   48876):     entries = parse_input(input_text)
+偏移 0x00bf12 (   48914):     errors = validate_leafonly(entries)
+偏移 0x00bf3a (   48954):     
+偏移 0x00bf3f (   48959):     result = {
+偏移 0x00bf4e (   48974):         "error_count": len(errors),
+偏移 0x00bf72 (   49010):         "errors": [
+偏移 0x00bf86 (   49030):             {
+偏移 0x00bf94 (   49044):                 "source": err.source,
+偏移 0x00bfba (   49082):                 "message": err.message,
+偏移 0x00bfe2 (   49122):                 "entry_account": err.entry.account if err.entry else None,
+偏移 0x00c02d (   49197):             }
+偏移 0x00c03b (   49211):             for err in errors
+偏移 0x00c059 (   49241):         ]
+偏移 0x00c063 (   49251):     }
+偏移 0x00c069 (   49257):     
+偏移 0x00c06e (   49262):     print(result)
+偏移 0x00c081 (   49281): if __name__ == "__main__":
+偏移 0x00c09c (   49308):     main()
+偏移 0x00c0b9 (   49337): h%X9
+偏移 0x00c0c0 (   49344): import sys
+偏移 0x00c0cb (   49355): from collections import defaultdict
+偏移 0x00c0f0 (   49392): class LeafOnlyError:
+偏移 0x00c105 (   49413):     def __init__(self, source, message, entry):
+偏移 0x00c135 (   49461):         self.source = source
+偏移 0x00c152 (   49490):         self.message = message
+偏移 0x00c171 (   49521):         self.entry = entry
+偏移 0x00c18d (   49549): def parse_input(input_text):
+偏移 0x00c1aa (   49578):     lines = input_text.splitlines()
+偏移 0x00c1ce (   49614):     entries = []
+偏移 0x00c1df (   49631):     i = 0
+偏移 0x00c1e9 (   49641):     
+偏移 0x00c1ee (   49646):     while i < len(lines):
+偏移 0x00c208 (   49672):         line = lines[i].strip()
+偏移 0x00c228 (   49704):         if not line or line.startswith("plugin "):
+偏移 0x00c25b (   49755):             i += 1
+偏移 0x00c26e (   49774):             continue
+偏移 0x00c283 (   49795):             
+偏移 0x00c290 (   49808):         if ";;" in line:
+偏移 0x00c2a9 (   49833):             line = line.split(";;", 1)[0].strip()
+偏移 0x00c2db (   49883):             
+偏移 0x00c2e8 (   49896):         parts = line.split()
+偏移 0x00c305 (   49925):         if not parts:
+偏移 0x00c31b (   49947):             i += 1
+偏移 0x00c32e (   49966):             continue
+偏移 0x00c343 (   49987):             
+偏移 0x00c350 (   50000):         date = parts[0]
+偏移 0x00c368 (   50024):         lineno = i + 1
+偏移 0x00c37f (   50047):         meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00c3b8 (   50104):         
+偏移 0x00c3c1 (   50113):         if len(parts) >= 3 and parts[1] == "open":
+偏移 0x00c3f4 (   50164):             entries.append({
+偏移 0x00c411 (   50193):                 "type": "Open",
+偏移 0x00c431 (   50225):                 "date": date,
+偏移 0x00c44f (   50255):                 "account": parts[2],
+偏移 0x00c474 (   50292):                 "meta": meta
+偏移 0x00c491 (   50321):             })
+偏移 0x00c4a0 (   50336):             i += 1
+偏移 0x00c4b3 (   50355):         elif len(parts) >= 5 and parts[1] == "balance":
+偏移 0x00c4eb (   50411):             entries.append({
+偏移 0x00c508 (   50440):                 "type": "Balance",
+偏移 0x00c52b (   50475):                 "date": date,
+偏移 0x00c549 (   50505):                 "account": parts[2],
+偏移 0x00c56e (   50542):                 "amount": parts[3],
+偏移 0x00c592 (   50578):                 "currency": parts[4],
+偏移 0x00c5b8 (   50616):                 "meta": meta
+偏移 0x00c5d5 (   50645):             })
+偏移 0x00c5e4 (   50660):             i += 1
+偏移 0x00c5f7 (   50679):         elif len(parts) >= 2 and parts[1] == "*":
+偏移 0x00c629 (   50729):             # Transaction entry
+偏移 0x00c649 (   50761):             i += 1
+偏移 0x00c65c (   50780):             while i < len(lines):
+偏移 0x00c67e (   50814):                 posting_line = lines[i].strip()
+偏移 0x00c6ae (   50862):                 if not posting_line.startswith(" ") and not posting_line.startswith("\t"):
+偏移 0x00c709 (   50953):                     break
+偏移 0x00c723 (   50979):                     
+偏移 0x00c738 (   51000):                 if ";;" in posting_line:
+偏移 0x00c761 (   51041):                     posting_line = posting_line.split(";;", 1)[0].strip()
+偏移 0x00c7ab (   51115):                     
+偏移 0x00c7c0 (   51136):                 posting_parts = posting_line.split()
+偏移 0x00c7f5 (   51189):                 if posting_parts:
+偏移 0x00c817 (   51223):                     entries.append({
+偏移 0x00c83c (   51260):                         "type": "Posting",
+偏移 0x00c867 (   51303):                         "date": date,
+偏移 0x00c88d (   51341):                         "account": posting_parts[0],
+偏移 0x00c8c2 (   51394):                         "meta": {"filename": "<input>", "lineno": i + 1}
+偏移 0x00c90b (   51467):                     })
+偏移 0x00c922 (   51490):                 i += 1
+偏移 0x00c939 (   51513):         else:
+偏移 0x00c947 (   51527):             i += 1
+偏移 0x00c95a (   51546):             
+偏移 0x00c967 (   51559):     return entries
+偏移 0x00c97b (   51579): def validate_leaf_only(entries):
+偏移 0x00c99c (   51612):     # Build account hierarchy
+偏移 0x00c9ba (   51642):     accounts = set()
+偏移 0x00c9cf (   51663):     children = defaultdict(set)
+偏移 0x00c9ef (   51695):     account_types = defaultdict(list)
+偏移 0x00ca15 (   51733):     
+偏移 0x00ca1a (   51738):     for entry in entries:
+偏移 0x00ca34 (   51764):         account = entry.get("account")
+偏移 0x00ca5b (   51803):         if account:
+偏移 0x00ca6f (   51823):             accounts.add(account)
+偏移 0x00ca91 (   51857):             parts = account.split(":")
+偏移 0x00cab8 (   51896):             for i in range(1, len(parts)):
+偏移 0x00cae3 (   51939):                 parent = ":".join(parts[:i])
+偏移 0x00cb10 (   51984):                 child = ":".join(parts[:i+1])
+偏移 0x00cb3e (   52030):                 children[parent].add(child)
+偏移 0x00cb6a (   52074):     
+偏移 0x00cb6f (   52079):     # Classify entries by account
+偏移 0x00cb91 (   52113):     account_entries = defaultdict(list)
+偏移 0x00cbb9 (   52153):     for entry in entries:
+偏移 0x00cbd3 (   52179):         if "account" in entry:
+偏移 0x00cbf2 (   52210):             account_entries[entry["account"]].append(entry)
+偏移 0x00cc2e (   52270):     
+偏移 0x00cc33 (   52275):     errors = []
+偏移 0x00cc43 (   52291):     
+偏移 0x00cc48 (   52296):     for account in accounts:
+偏移 0x00cc65 (   52325):         # Check if this is a non-leaf account
+偏移 0x00cc93 (   52371):         if children[account]:
+偏移 0x00ccb1 (   52401):             # Get all entries for this account
+偏移 0x00cce0 (   52448):             entries_for_account = account_entries.get(account, [])
+偏移 0x00cd23 (   52515):             
+偏移 0x00cd30 (   52528):             # Check if any of them are not Open or Balance
+偏移 0x00cd6b (   52587):             has_invalid = False
+偏移 0x00cd8b (   52619):             for entry in entries_for_account:
+偏移 0x00cdb9 (   52665):                 if entry["type"] not in ("Open", "Balance"):
+偏移 0x00cdf6 (   52726):                     has_invalid = True
+偏移 0x00ce1d (   52765):                     break
+偏移 0x00ce37 (   52791):             
+偏移 0x00ce44 (   52804):             if has_invalid:
+偏移 0x00ce60 (   52832):                 # Find the open entry for this account (if exists)
+偏移 0x00cea3 (   52899):                 open_entry = None
+偏移 0x00cec5 (   52933):                 for entry in entries_for_account:
+偏移 0x00cef7 (   52983):                     if entry["type"] == "Open":
+偏移 0x00cf27 (   53031):                         open_entry = entry
+偏移 0x00cf52 (   53074):                         break
+偏移 0x00cf70 (   53104):                 
+偏移 0x00cf81 (   53121):                 if open_entry:
+偏移 0x00cfa0 (   53152):                     meta = open_entry["meta"]
+偏移 0x00cfce (   53198):                 else:
+偏移 0x00cfe4 (   53220):                     meta = {"filename": "<input>", "lineno": 0}
+偏移 0x00d024 (   53284):                 
+偏移 0x00d035 (   53301):                 errors.append(LeafOnlyError(
+偏移 0x00d062 (   53346):                     meta,
+偏移 0x00d07c (   53372):                     f"Non-leaf account '{account}' has postings on it",
+偏移 0x00d0c4 (   53444):                     open_entry
+偏移 0x00d0e3 (   53475):                 ))
+偏移 0x00d0f6 (   53494):     
+偏移 0x00d0fb (   53499):     return errors
+偏移 0x00d10e (   53518): def main():
+偏移 0x00d11a (   53530):     input_text = sys.stdin.read()
+偏移 0x00d13c (   53564):     entries = parse_input(input_text)
+偏移 0x00d162 (   53602):     errors = validate_leaf_only(entries)
+偏移 0x00d18b (   53643):     
+偏移 0x00d190 (   53648):     result = {
+偏移 0x00d19f (   53663):         "error_count": len(errors),
+偏移 0x00d1c3 (   53699):         "errors": [
+偏移 0x00d1d7 (   53719):             {
+偏移 0x00d1e5 (   53733):                 "source": err.source,
+偏移 0x00d20b (   53771):                 "message": err.message,
+偏移 0x00d233 (   53811):                 "entry_account": err.entry["account"] if err.entry else None
+偏移 0x00d280 (   53888):             }
+偏移 0x00d28e (   53902):             for err in errors
+偏移 0x00d2ac (   53932):         ]
+偏移 0x00d2b6 (   53942):     }
+偏移 0x00d2bc (   53948):     
+偏移 0x00d2c1 (   53953):     print(result)
+偏移 0x00d2d4 (   53972): if __name__ == "__main__":
+偏移 0x00d2ef (   53999):     main()
+偏移 0x00d313 (   54035): import sys
+偏移 0x00d31f (   54047): class Open:
+偏移 0x00d32b (   54059):     def __init__(self, date, account, raw, lineno):
+偏移 0x00d35f (   54111):         self.date = date
+偏移 0x00d378 (   54136):         self.account = account
+偏移 0x00d397 (   54167):         self.raw = raw
+偏移 0x00d3ae (   54190):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00d3ed (   54253): class Balance:
+偏移 0x00d3fc (   54268):     def __init__(self, date, account, amount, currency, raw, lineno):
+偏移 0x00d442 (   54338):         self.date = date
+偏移 0x00d45b (   54363):         self.account = account
+偏移 0x00d47a (   54394):         self.amount = amount
+偏移 0x00d497 (   54423):         self.currency = currency
+偏移 0x00d4b8 (   54456):         self.raw = raw
+偏移 0x00d4cf (   54479):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00d50e (   54542): class Posting:
+偏移 0x00d51d (   54557):     def __init__(self, date, account, raw, lineno):
+偏移 0x00d551 (   54609):         self.date = date
+偏移 0x00d56a (   54634):         self.account = account
+偏移 0x00d589 (   54665):         self.raw = raw
+偏移 0x00d5a0 (   54688):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00d5df (   54751): class LeafOnlyError:
+偏移 0x00d5f4 (   54772):     def __init__(self, source, message, entry):
+偏移 0x00d624 (   54820):         self.source = source
+偏移 0x00d641 (   54849):         self.message = message
+偏移 0x00d660 (   54880):         self.entry = entry
+偏移 0x00d67c (   54908): class RealAccount:
+偏移 0x00d68f (   54927):     def __init__(self, account):
+偏移 0x00d6b0 (   54960):         self.account = account
+偏移 0x00d6cf (   54991):         self.children = {}
+偏移 0x00d6ea (   55018):         self.txn_postings = []
+偏移 0x00d70a (   55050):     def __len__(self):
+偏移 0x00d721 (   55073):         return len(self.children)
+偏移 0x00d744 (   55108): def new_metadata(filename, lineno):
+偏移 0x00d768 (   55144):     return {"filename": filename, "lineno": lineno}
+偏移 0x00d79d (   55197): def get_account_open_close(entries):
+偏移 0x00d7c2 (   55234):     result = {}
+偏移 0x00d7d2 (   55250):     for entry in entries:
+偏移 0x00d7ec (   55276):         if isinstance(entry, Open):
+偏移 0x00d810 (   55312):             result.setdefault(entry.account, [None, None])[0] = entry
+偏移 0x00d856 (   55382):     return result
+偏移 0x00d869 (   55401): def realize(entries):
+偏移 0x00d87f (   55423):     real_accounts = {}
+偏移 0x00d897 (   55447):     def get_or_create(account_name):
+偏移 0x00d8bc (   55484):         if account_name not in real_accounts:
+偏移 0x00d8ea (   55530):             real_accounts[account_name] = RealAccount(account_name)
+偏移 0x00d92e (   55598):         return real_accounts[account_name]
+偏移 0x00d95a (   55642):     all_accounts = set()
+偏移 0x00d973 (   55667):     for entry in entries:
+偏移 0x00d98d (   55693):         if hasattr(entry, "account"):
+偏移 0x00d9b3 (   55731):             all_accounts.add(entry.account)
+偏移 0x00d9e0 (   55776):     for account in sorted(all_accounts):
+偏移 0x00da09 (   55817):         parts = account.split(":")
+偏移 0x00da2c (   55852):         for i in range(1, len(parts) + 1):
+偏移 0x00da57 (   55895):             current = ":".join(parts[:i])
+偏移 0x00da81 (   55937):             get_or_create(current)
+偏移 0x00daa4 (   55972):         for i in range(1, len(parts)):
+偏移 0x00dacb (   56011):             parent = ":".join(parts[:i])
+偏移 0x00daf4 (   56052):             child = ":".join(parts[:i + 1])
+偏移 0x00db20 (   56096):             real_accounts[parent].children[child] = real_accounts[child]
+偏移 0x00db6a (   56170):     for entry in entries:
+偏移 0x00db84 (   56196):         if hasattr(entry, "account"):
+偏移 0x00dbaa (   56234):             real_accounts[entry.account].txn_postings.append(entry)
+偏移 0x00dbef (   56303):     return real_accounts
+偏移 0x00dc09 (   56329): def process_input(input_text):
+偏移 0x00dc28 (   56360):     lines = input_text.splitlines()
+偏移 0x00dc4c (   56396):     entries = []
+偏移 0x00dc5e (   56414):     i = 0
+偏移 0x00dc68 (   56424):     while i < len(lines):
+偏移 0x00dc82 (   56450):         raw = lines[i]
+偏移 0x00dc99 (   56473):         line = raw.strip()
+偏移 0x00dcb4 (   56500):         lineno = i + 1
+偏移 0x00dccc (   56524):         if not line or line.startswith("plugin "):
+偏移 0x00dcff (   56575):             i += 1
+偏移 0x00dd12 (   56594):             continue
+偏移 0x00dd28 (   56616):         if ";;" in line:
+偏移 0x00dd41 (   56641):             line = line.split(";;", 1)[0].rstrip()
+偏移 0x00dd74 (   56692):         if not line:
+偏移 0x00dd89 (   56713):             i += 1
+偏移 0x00dd9c (   56732):             continue
+偏移 0x00ddb2 (   56754):         parts = line.split()
+偏移 0x00ddd0 (   56784):         if len(parts) >= 3 and parts[1] == "open":
+偏移 0x00de03 (   56835):             entries.append(Open(parts[0], parts[2], raw, lineno))
+偏移 0x00de45 (   56901):             i += 1
+偏移 0x00de58 (   56920):             continue
+偏移 0x00de6e (   56942):         if len(parts) >= 5 and parts[1] == "balance":
+偏移 0x00dea4 (   56996):             entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+偏移 0x00defd (   57085):             i += 1
+偏移 0x00df10 (   57104):             continue
+偏移 0x00df26 (   57126):         if len(parts) >= 2 and parts[1] == "*":
+偏移 0x00df56 (   57174):             txn_date = parts[0]
+偏移 0x00df76 (   57206):             i += 1
+偏移 0x00df89 (   57225):             while i < len(lines):
+偏移 0x00dfab (   57259):                 posting_raw = lines[i]
+偏移 0x00dfd2 (   57298):                 posting_lineno = i + 1
+偏移 0x00dff9 (   57337):                 if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+偏移 0x00e052 (   57426):                     break
+偏移 0x00e06c (   57452):                 posting_line = posting_raw.strip()
+偏移 0x00e09f (   57503):                 if ";;" in posting_line:
+偏移 0x00e0c8 (   57544):                     posting_line = posting_line.split(";;", 1)[0].rstrip()
+偏移 0x00e113 (   57619):                 if posting_line:
+偏移 0x00e134 (   57652):                     posting_parts = posting_line.split()
+偏移 0x00e16d (   57709):                     if posting_parts:
+偏移 0x00e193 (   57747):                         account = posting_parts[0]
+偏移 0x00e1c6 (   57798):                         entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+偏移 0x00e226 (   57894):                 i += 1
+偏移 0x00e23d (   57917):             continue
+偏移 0x00e253 (   57939):         i += 1
+偏移 0x00e263 (   57955):     real_root = realize(entries)
+偏移 0x00e284 (   57988):     default_meta = new_metadata("<leafonly>", 0)
+偏移 0x00e2b5 (   58037):     open_close_map = None
+偏移 0x00e2cf (   58063):     errors = []
+偏移 0x00e2e0 (   58080):     for account_name in sorted(real_root):
+偏移 0x00e30b (   58123):         real_account = real_root[account_name]
+偏移 0x00e33b (   58171):         if len(real_account) == 0 or not real_account.txn_postings:
+偏移 0x00e37f (   58239):             continue
+偏移 0x00e395 (   58261):         allowed_types = (Open, Balance)
+偏移 0x00e3bd (   58301):         postings = real_account.txn_postings
+偏移 0x00e3ea (   58346):         if all(isinstance(post, allowed_types) for post in postings):
+偏移 0x00e430 (   58416):             continue
+偏移 0x00e446 (   58438):         if open_close_map is None:
+偏移 0x00e469 (   58473):             open_close_map = get_account_open_close(entries)
+偏移 0x00e4a7 (   58535):         try:
+偏移 0x00e4b4 (   58548):             open_entry = open_close_map[real_account.account][0]
+偏移 0x00e4f5 (   58613):         except KeyError:
+偏移 0x00e50e (   58638):             open_entry = None
+偏移 0x00e52d (   58669):         errors.append(
+偏移 0x00e544 (   58692):             LeafOnlyError(
+偏移 0x00e55f (   58719):                 open_entry.meta if open_entry else default_meta,
+偏移 0x00e5a0 (   58784):                 "Non-leaf account '{}' has postings on it".format(real_account.account),
+偏移 0x00e5f9 (   58873):                 open_entry,
+偏移 0x00e615 (   58901):             )
+偏移 0x00e623 (   58915):         )
+偏移 0x00e62e (   58926):     return {
+偏移 0x00e63b (   58939):         "error_count": len(errors),
+偏移 0x00e65f (   58975):         "errors": [
+偏移 0x00e673 (   58995):             {
+偏移 0x00e681 (   59009):                 "source": err.source,
+偏移 0x00e6a7 (   59047):                 "message": err.message,
+偏移 0x00e6cf (   59087):                 "entry_account": err.entry.account if err.entry else None,
+偏移 0x00e71a (   59162):             }
+偏移 0x00e728 (   59176):             for err in errors
+偏移 0x00e746 (   59206):         ],
+偏移 0x00e751 (   59217):     }
+偏移 0x00e758 (   59224): def main():
+偏移 0x00e764 (   59236):     input_text = sys.stdin.read()
+偏移 0x00e786 (   59270):     result = process_input(input_text)
+偏移 0x00e7ad (   59309):     print(result)
+偏移 0x00e7c0 (   59328): if __name__ == "__main__":
+偏移 0x00e7db (   59355):     main()
+偏移 0x00e7ff (   59391): import sys
+偏移 0x00e80b (   59403): class Open:
+偏移 0x00e817 (   59415):     def __init__(self, date, account, raw, lineno):
+偏移 0x00e84b (   59467):         self.date = date
+偏移 0x00e864 (   59492):         self.account = account
+偏移 0x00e883 (   59523):         self.raw = raw
+偏移 0x00e89a (   59546):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00e8d9 (   59609): class Balance:
+偏移 0x00e8e8 (   59624):     def __init__(self, date, account, amount, currency, raw, lineno):
+偏移 0x00e92e (   59694):         self.date = date
+偏移 0x00e947 (   59719):         self.account = account
+偏移 0x00e966 (   59750):         self.amount = amount
+偏移 0x00e983 (   59779):         self.currency = currency
+偏移 0x00e9a4 (   59812):         self.raw = raw
+偏移 0x00e9bb (   59835):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00e9fa (   59898): class Posting:
+偏移 0x00ea09 (   59913):     def __init__(self, date, account, raw, lineno):
+偏移 0x00ea3d (   59965):         self.date = date
+偏移 0x00ea56 (   59990):         self.account = account
+偏移 0x00ea75 (   60021):         self.raw = raw
+偏移 0x00ea8c (   60044):         self.meta = {"filename": "<input>", "lineno": lineno}
+偏移 0x00eacb (   60107): class LeafOnlyError:
+偏移 0x00eae0 (   60128):     def __init__(self, source, message, entry):
+偏移 0x00eb10 (   60176):         self.source = source
+偏移 0x00eb2d (   60205):         self.message = message
+偏移 0x00eb4c (   60236):         self.entry = entry
+偏移 0x00eb68 (   60264): class RealAccount:
+偏移 0x00eb7b (   60283):     def __init__(self, account):
+偏移 0x00eb9c (   60316):         self.account = account
+偏移 0x00ebbb (   60347):         self.children = {}
+偏移 0x00ebd6 (   60374):         self.txn_postings = []
+偏移 0x00ebf6 (   60406):     def __len__(self):
+偏移 0x00ec0d (   60429):         return len(self.children)
+偏移 0x00ec30 (   60464): def new_metadata(filename, lineno):
+偏移 0x00ec54 (   60500):     return {"filename": filename, "lineno": lineno}
+偏移 0x00ec89 (   60553): def get_account_open_close(entries):
+偏移 0x00ecae (   60590):     result = {}
+偏移 0x00ecbe (   60606):     for entry in entries:
+偏移 0x00ecd8 (   60632):         if isinstance(entry, Open):
+偏移 0x00ecfc (   60668):             result.setdefault(entry.account, [None, None])[0] = entry
+偏移 0x00ed42 (   60738):     return result
+偏移 0x00ed55 (   60757): def realize(entries):
+偏移 0x00ed6b (   60779):     real_accounts = {}
+偏移 0x00ed83 (   60803):     def get_or_create(account_name):
+偏移 0x00eda8 (   60840):         if account_name not in real_accounts:
+偏移 0x00edd6 (   60886):             real_accounts[account_name] = RealAccount(account_name)
+偏移 0x00ee1a (   60954):         return real_accounts[account_name]
+偏移 0x00ee46 (   60998):     all_accounts = set()
+偏移 0x00ee5f (   61023):     for entry in entries:
+偏移 0x00ee79 (   61049):         if hasattr(entry, "account"):
+偏移 0x00ee9f (   61087):             all_accounts.add(entry.account)
+偏移 0x00eecc (   61132):     for account in sorted(all_accounts):
+偏移 0x00eef5 (   61173):         parts = account.split(":")
+偏移 0x00ef18 (   61208):         for i in range(1, len(parts) + 1):
+偏移 0x00ef43 (   61251):             current = ":".join(parts[:i])
+偏移 0x00ef6d (   61293):             get_or_create(current)
+偏移 0x00ef90 (   61328):         for i in range(1, len(parts)):
+偏移 0x00efb7 (   61367):             parent = ":".join(parts[:i])
+偏移 0x00efe0 (   61408):             child = ":".join(parts[:i + 1])
+偏移 0x00f00c (   61452):             real_accounts[parent].children[child] = real_accounts[child]
+偏移 0x00f056 (   61526):     for entry in entries:
+偏移 0x00f070 (   61552):         if hasattr(entry, "account"):
+偏移 0x00f096 (   61590):             real_accounts[entry.account].txn_postings.append(entry)
+偏移 0x00f0db (   61659):     return real_accounts
+偏移 0x00f0f5 (   61685): def process_input(test_input):
+偏移 0x00f114 (   61716):     lines = test_input.splitlines()
+偏移 0x00f138 (   61752):     entries = []
+偏移 0x00f14a (   61770):     i = 0
+偏移 0x00f154 (   61780):     while i < len(lines):
+偏移 0x00f16e (   61806):         raw = lines[i]
+偏移 0x00f185 (   61829):         line = raw.strip()
+偏移 0x00f1a0 (   61856):         lineno = i + 1
+偏移 0x00f1b8 (   61880):         if not line or line.startswith("plugin "):
+偏移 0x00f1eb (   61931):             i += 1
+偏移 0x00f1fe (   61950):             continue
+偏移 0x00f214 (   61972):         if ";;" in line:
+偏移 0x00f22d (   61997):             line = line.split(";;", 1)[0].rstrip()
+偏移 0x00f260 (   62048):         if not line:
+偏移 0x00f275 (   62069):             i += 1
+偏移 0x00f288 (   62088):             continue
+偏移 0x00f29e (   62110):         parts = line.split()
+偏移 0x00f2bc (   62140):         if len(parts) >= 3 and parts[1] == "open":
+偏移 0x00f2ef (   62191):             entries.append(Open(parts[0], parts[2], raw, lineno))
+偏移 0x00f331 (   62257):             i += 1
+偏移 0x00f344 (   62276):             continue
+偏移 0x00f35a (   62298):         if len(parts) >= 5 and parts[1] == "balance":
+偏移 0x00f390 (   62352):             entries.append(Balance(parts[0], parts[2], parts[3], parts[4], raw, lineno))
+偏移 0x00f3e9 (   62441):             i += 1
+偏移 0x00f3fc (   62460):             continue
+偏移 0x00f412 (   62482):         if len(parts) >= 2 and parts[1] == "*":
+偏移 0x00f442 (   62530):             txn_date = parts[0]
+偏移 0x00f462 (   62562):             i += 1
+偏移 0x00f475 (   62581):             while i < len(lines):
+偏移 0x00f497 (   62615):                 posting_raw = lines[i]
+偏移 0x00f4be (   62654):                 posting_lineno = i + 1
+偏移 0x00f4e5 (   62693):                 if not posting_raw.startswith(" ") and not posting_raw.startswith("\t"):
+偏移 0x00f53e (   62782):                     break
+偏移 0x00f558 (   62808):                 posting_line = posting_raw.strip()
+偏移 0x00f58b (   62859):                 if ";;" in posting_line:
+偏移 0x00f5b4 (   62900):                     posting_line = posting_line.split(";;", 1)[0].rstrip()
+偏移 0x00f5ff (   62975):                 if posting_line:
+偏移 0x00f620 (   63008):                     posting_parts = posting_line.split()
+偏移 0x00f659 (   63065):                     if posting_parts:
+偏移 0x00f67f (   63103):                         account = posting_parts[0]
+偏移 0x00f6b2 (   63154):                         entries.append(Posting(txn_date, account, posting_raw, posting_lineno))
+偏移 0x00f712 (   63250):                 i += 1
+偏移 0x00f729 (   63273):             continue
+偏移 0x00f73f (   63295):         i += 1
+偏移 0x00f74f (   63311):     real_root = realize(entries)
+偏移 0x00f771 (   63345):     default_meta = new_metadata("<leafonly>", 0)
+偏移 0x00f7a2 (   63394):     open_close_map = None
+偏移 0x00f7bc (   63420):     errors = []
+偏移 0x00f7cd (   63437):     for account_name in sorted(real_root):
+偏移 0x00f7f8 (   63480):         real_account = real_root[account_name]
+偏移 0x00f828 (   63528):         if len(real_account) == 0 or not real_account.txn_postings:
+偏移 0x00f86c (   63596):             continue
+偏移 0x00f882 (   63618):         allowed_types = (Open, Balance)
+偏移 0x00f8aa (   63658):         postings = real_account.txn_postings
+偏移 0x00f8d7 (   63703):         if all(isinstance(post, allowed_types) for post in postings):
+偏移 0x00f91d (   63773):             continue
+偏移 0x00f933 (   63795):         if open_close_map is None:
+偏移 0x00f956 (   63830):             open_close_map = get_account_open_close(entries)
+偏移 0x00f994 (   63892):         try:
+偏移 0x00f9a1 (   63905):             open_entry = open_close_map[real_account.account][0]
+偏移 0x00f9e2 (   63970):         except KeyError:
+偏移 0x00f9fb (   63995):             open_entry = None
+偏移 0x00fa1a (   64026):         errors.append(
+偏移 0x00fa31 (   64049):             LeafOnlyError(
+偏移 0x00fa4c (   64076):                 open_entry.meta if open_entry else default_meta,
+偏移 0x00fa8d (   64141):                 "Non-leaf account '{}' has postings on it".format(real_account.account),
+偏移 0x00fae6 (   64230):                 open_entry,
+偏移 0x00fb02 (   64258):             )
+偏移 0x00fb10 (   64272):         )
+偏移 0x00fb1b (   64283):     return {
+偏移 0x00fb28 (   64296):         "error_count": len(errors),
+偏移 0x00fb4c (   64332):         "errors": [
+偏移 0x00fb60 (   64352):             {
+偏移 0x00fb6e (   64366):                 "source": err.source,
+偏移 0x00fb94 (   64404):                 "message": err.message,
+偏移 0x00fbbc (   64444):                 "entry_account": err.entry.account if err.entry else None,
+偏移 0x00fc07 (   64519):             }
+偏移 0x00fc15 (   64533):             for err in errors
+偏移 0x00fc33 (   64563):         ],
+偏移 0x00fc3e (   64574):     }
+偏移 0x00fc45 (   64581): def main():
+偏移 0x00fc51 (   64593):     print("Reading input from stdin...", file=sys.stderr)
+偏移 0x00fc8b (   64651):     input_text = sys.stdin.read()
+偏移 0x00fcad (   64685):     result = process_input(input_text)
+偏移 0x00fcd4 (   64724):     print(result)
+偏移 0x00fce7 (   64743): if __name__ == "__main__":
+偏移 0x00fd02 (   64770):     main()
+偏移 0x00fd11 (   64785): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 39 个字符串
+  长度   5: 13 个字符串
+  长度   6: 1 个字符串
+  长度   7: 5 个字符串
+  长度   8: 13 个字符串
+  长度   9: 26 个字符串
+  长度  10: 28 个字符串
+  长度  11: 19 个字符串
+  长度  12: 35 个字符串
+  长度  13: 42 个字符串
+  长度  14: 39 个字符串
+  长度  15: 20 个字符串
+  长度  16: 15 个字符串
+  长度  17: 21 个字符串
+  长度  18: 76 个字符串
+  长度  19: 17 个字符串
+  长度  20: 99 个字符串
+  长度  21: 16 个字符串
+  长度  22: 84 个字符串
+  长度  23: 5 个字符串
+  长度  24: 64 个字符串
+  长度  25: 64 个字符串
+  长度  26: 55 个字符串
+  长度  27: 22 个字符串
+  长度  28: 54 个字符串
+  长度  29: 34 个字符串
+  长度  30: 61 个字符串
+  长度  31: 30 个字符串
+  长度  32: 47 个字符串
+  长度  33: 43 个字符串
+  长度  34: 33 个字符串
+  长度  35: 49 个字符串
+  长度  36: 31 个字符串
+  长度  37: 53 个字符串
+  长度  38: 39 个字符串
+  长度  39: 30 个字符串
+  长度  40: 48 个字符串
+  长度  41: 13 个字符串
+  长度  42: 29 个字符串
+  长度  43: 18 个字符串
+  长度  44: 17 个字符串
+  长度  45: 17 个字符串
+  长度  46: 18 个字符串
+  长度  47: 26 个字符串
+  长度  48: 9 个字符串
+  长度  49: 10 个字符串
+  长度  50: 47 个字符串
+  长度  51: 28 个字符串
+  长度  52: 4 个字符串
+  长度  53: 12 个字符串
+  长度  54: 3 个字符串
+  长度  55: 5 个字符串
+  长度  56: 12 个字符串
+  长度  57: 3 个字符串
+  长度  58: 3 个字符串
+  长度  59: 1 个字符串
+  长度  60: 9 个字符串
+  长度  61: 26 个字符串
+  长度  62: 1 个字符串
+  长度  63: 1 个字符串
+  长度  64: 16 个字符串
+  长度  65: 12 个字符串
+  长度  66: 4 个字符串
+  长度  67: 26 个字符串
+  长度  69: 26 个字符串
+  长度  70: 6 个字符串
+  长度  71: 4 个字符串
+  长度  72: 8 个字符串
+  长度  73: 4 个字符串
+  长度  74: 16 个字符串
+  长度  75: 2 个字符串
+  长度  76: 3 个字符串
+  长度  79: 1 个字符串
+  长度  80: 1 个字符串
+  长度  81: 2 个字符串
+  长度  83: 2 个字符串
+  长度  85: 1 个字符串
+  长度  86: 1 个字符串
+  长度  88: 24 个字符串
+  长度  90: 4 个字符串
+  长度  93: 2 个字符串
+  长度  95: 8 个字符串
+  长度  99: 1 个字符串
+  长度 100: 1 个字符串
+  长度 103: 1 个字符串
+  长度 224: 1 个字符串
+
+最长字符串 (长度 224):
+  偏移: 0x00011d
+  内容: Requirement Background: The leafonly plugin is used to restrict: if an account is a non-leaf account (i.e., it has sub-accounts), then normally ordinary accounting entries are not allowed to be made d...
+
+包含关键词的字符串:
+
+  关键词 'main' (29 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == '__main__':
+        main()
+    def main():
+    if __name__ == "__main__":
+    ... 还有 19 个
+
+  关键词 'func' (5 个):
+    difftrust.core.function
+    Function
+    def correct_function(test_input):
+            print(correct_function(sample))
+            print(correct_function(manual_input))
+
+  关键词 'error' (102 个):
+    @loader.load_doc(expect_errors=False)
+    def test_leaf_only3(self, _, errors, __):
+    self.assertEqual(0, len(errors))
+    Therefore it should be valid and not report an error
+    Expected: errors == [] Additional suggested test scenarios
+    Invalid: Non-leaf account has no open but has an invalid posting, which should also report an error
+        class LeafOnlyError:
+                return f"LeafOnlyError(source={self.source}, message={self.message!r}, entry={self.entry})"
+        errors = []
+            # except KeyError:
+    ... 还有 92 个
+
+  关键词 'data' (18 个):
+        def new_metadata(filename, lineno):
+        default_meta = new_metadata("<leafonly>", 0)
+            # allowed_types = (data.Open, data.Balance)
+    def new_metadata(filename, lineno):
+        default_meta = new_metadata("<leafonly>", 0)
+    def new_metadata(filename, lineno):
+        default_meta = new_metadata("<leafonly>", 0)
+                # Find the open entry for this account to get metadata
+    def new_metadata(filename, lineno):
+        default_meta = new_metadata("<leafonly>", 0)
+    ... 还有 8 个
+
+  关键词 'code' (2 个):
+    Test Code
+    code
+
+  关键词 'file' (50 个):
+                self.meta = {"filename": "<input>", "lineno": lineno}
+                self.meta = {"filename": "<input>", "lineno": lineno}
+                self.meta = {"filename": "<input>", "lineno": lineno}
+        def new_metadata(filename, lineno):
+            return {"filename": filename, "lineno": lineno}
+            self.meta = {"filename": "<input>", "lineno": lineno}
+            self.meta = {"filename": "<input>", "lineno": lineno}
+            self.meta = {"filename": "<input>", "lineno": lineno}
+    def new_metadata(filename, lineno):
+        return {"filename": filename, "lineno": lineno}
+    ... 还有 40 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_051

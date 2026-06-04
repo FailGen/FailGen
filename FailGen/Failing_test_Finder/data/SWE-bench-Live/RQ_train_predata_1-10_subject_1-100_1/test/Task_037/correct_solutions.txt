@@ -1,0 +1,229 @@
+def correct_function(test_input=None):
+    import os
+    import sys
+    import tempfile
+    import shutil
+    import builtins
+    from types import SimpleNamespace
+
+    def walk_to_root(path):
+        path = os.path.abspath(path)
+        while True:
+            yield path
+            parent = os.path.dirname(path)
+            if parent == path:
+                break
+            path = parent
+
+    def find_dotenv(
+        filename=".env",
+        raise_error_if_not_found=False,
+        usecwd=False,
+    ):
+        """
+        Search in increasingly higher folders for the given file.
+        Returns path to the file if found, or an empty string otherwise.
+        """
+
+        def _is_interactive():
+            if hasattr(sys, "ps1") or hasattr(sys, "ps2"):
+                return True
+            try:
+                main = __import__("__main__", None, None, fromlist=["__file__"])
+            except ModuleNotFoundError:
+                return False
+            return not hasattr(main, "__file__")
+
+        def _is_debugger():
+            try:
+                return sys.gettrace() is not None
+            except Exception:
+                return False
+
+        if usecwd or _is_interactive() or _is_debugger() or getattr(sys, "frozen", False):
+            path = os.getcwd()
+        else:
+            frame = sys._getframe()
+            current_file = __file__ if "__file__" in globals() else ""
+            while frame and (
+                frame.f_code.co_filename == current_file
+                or not os.path.exists(frame.f_code.co_filename)
+            ):
+                if frame.f_back is None:
+                    break
+                frame = frame.f_back
+            frame_filename = frame.f_code.co_filename if frame else os.getcwd()
+            path = os.path.dirname(os.path.abspath(frame_filename))
+
+        for dirname in walk_to_root(path):
+            check_path = os.path.join(dirname, filename)
+            if os.path.isfile(check_path):
+                return check_path
+
+        if raise_error_if_not_found:
+            raise IOError("File not found")
+
+        return ""
+
+    if test_input is None:
+        return "请输入测试编号"
+
+    case = str(test_input).strip()
+    temp_dir = tempfile.mkdtemp(prefix="dotenv_test_")
+    old_cwd = os.getcwd()
+
+    original_import = builtins.__import__
+    had_ps1 = hasattr(sys, "ps1")
+    had_ps2 = hasattr(sys, "ps2")
+    old_ps1 = getattr(sys, "ps1", None)
+    old_ps2 = getattr(sys, "ps2", None)
+    old_gettrace = getattr(sys, "gettrace", None)
+    old_frozen = getattr(sys, "frozen", None) if hasattr(sys, "frozen") else None
+    had_frozen = hasattr(sys, "frozen")
+
+    def cleanup():
+        os.chdir(old_cwd)
+        builtins.__import__ = original_import
+        if had_ps1:
+            sys.ps1 = old_ps1
+        elif hasattr(sys, "ps1"):
+            delattr(sys, "ps1")
+        if had_ps2:
+            sys.ps2 = old_ps2
+        elif hasattr(sys, "ps2"):
+            delattr(sys, "ps2")
+        if old_gettrace is not None:
+            sys.gettrace = old_gettrace
+        if had_frozen:
+            sys.frozen = old_frozen
+        elif hasattr(sys, "frozen"):
+            delattr(sys, "frozen")
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+    try:
+        root_env = os.path.join(temp_dir, ".env")
+        with open(root_env, "w", encoding="utf-8") as f:
+            f.write("TEST=value\n")
+
+        subdir = os.path.join(temp_dir, "subdir")
+        os.makedirs(subdir, exist_ok=True)
+
+        if hasattr(sys, "ps1"):
+            delattr(sys, "ps1")
+        if hasattr(sys, "ps2"):
+            delattr(sys, "ps2")
+        sys.gettrace = lambda: None
+
+        if case == "1":
+            # test_is_interactive_with_ps1
+            sys.ps1 = ">>> "
+            os.chdir(subdir)
+            return find_dotenv()
+
+        elif case == "2":
+            # test_is_interactive_with_ps2
+            sys.ps2 = "... "
+            os.chdir(subdir)
+            return find_dotenv()
+
+        elif case == "3":
+            # test_is_interactive_main_module_not_found
+            def mock_import(name, *args, **kwargs):
+                if name == "__main__":
+                    raise ModuleNotFoundError("No module named '__main__'")
+                return original_import(name, *args, **kwargs)
+            builtins.__import__ = mock_import
+            os.chdir(temp_dir)
+            return find_dotenv()
+
+        elif case == "4":
+            # test_is_interactive_main_without_file
+            mock_main = SimpleNamespace()
+            def mock_import(name, *args, **kwargs):
+                if name == "__main__":
+                    return mock_main
+                return original_import(name, *args, **kwargs)
+            builtins.__import__ = mock_import
+            os.chdir(subdir)
+            return find_dotenv()
+
+        elif case == "5":
+            # test_is_interactive_main_with_file
+            mock_main = SimpleNamespace(__file__="/path/to/script.py")
+            def mock_import(name, *args, **kwargs):
+                if name == "__main__":
+                    return mock_main
+                return original_import(name, *args, **kwargs)
+            builtins.__import__ = mock_import
+            os.chdir(temp_dir)
+            return find_dotenv()
+
+        elif case == "6":
+            # test_is_interactive_precedence_ps1_over_main
+            sys.ps1 = ">>> "
+            mock_main = SimpleNamespace(__file__="/path/to/script.py")
+            def mock_import(name, *args, **kwargs):
+                if name == "__main__":
+                    return mock_main
+                return original_import(name, *args, **kwargs)
+            builtins.__import__ = mock_import
+            os.chdir(subdir)
+            return find_dotenv()
+
+        elif case == "7":
+            # test_is_interactive_ps1_and_ps2_both_exist
+            sys.ps1 = ">>> "
+            sys.ps2 = "... "
+            os.chdir(subdir)
+            return find_dotenv()
+
+        elif case == "8":
+            # test_is_interactive_main_module_with_file_attribute_none
+            mock_main = SimpleNamespace(__file__=None)
+            def mock_import(name, *args, **kwargs):
+                if name == "__main__":
+                    return mock_main
+                return original_import(name, *args, **kwargs)
+            builtins.__import__ = mock_import
+            os.chdir(temp_dir)
+            return find_dotenv()
+
+        elif case == "9":
+            # test_is_interactive_no_ps_attributes_and_normal_execution
+            os.chdir(temp_dir)
+            return find_dotenv()
+
+        elif case == "10":
+            # test_is_interactive_with_usecwd_override
+            mock_main = SimpleNamespace(__file__="/path/to/script.py")
+            def mock_import(name, *args, **kwargs):
+                if name == "__main__":
+                    return mock_main
+                return original_import(name, *args, **kwargs)
+            builtins.__import__ = mock_import
+            os.chdir(subdir)
+            return find_dotenv(usecwd=True)
+
+        else:
+            return (
+                "无效测试输入。\n"
+                "可用输入:\n"
+                "1  -> ps1 存在\n"
+                "2  -> ps2 存在\n"
+                "3  -> __main__ 导入失败\n"
+                "4  -> __main__ 无 __file__\n"
+                "5  -> __main__ 有 __file__\n"
+                "6  -> ps1 优先级高于 __main__.__file__\n"
+                "7  -> ps1 和 ps2 同时存在\n"
+                "8  -> __main__.__file__ = None\n"
+                "9  -> 普通非交互执行\n"
+                "10 -> usecwd=True 覆盖默认行为"
+            )
+    finally:
+        result = locals().get("root_env", "")
+        cleanup()
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))

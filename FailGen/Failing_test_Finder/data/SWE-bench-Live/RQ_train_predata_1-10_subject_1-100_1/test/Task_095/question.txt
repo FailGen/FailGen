@@ -1,0 +1,130 @@
+Requirements Document:
+
+Background Issue
+In WeasyPrint's running tables scenario, the `table` element generates two types of boxes: a `table wrapper box` and a `table box`. According to the CSS table model, some non-inherited properties should apply to the `wrapper`, and others should apply to the `table`. This issue occurs in subsequent pages of pagination: because the style dictionary is shared, `table.style` is rewritten to its initial value during the first wrapping, causing the calculated value to be lost when reused in subsequent pages.
+
+Root Cause of the Problem:
+
+In `wrap_table(box, children)`:
+
+`table = box.copy_with_children(row_groups)` does not deeply copy the style.
+
+Subsequent execution:
+
+`for name in properties.TABLE_WRAPPER_BOX_PROPERTIES:
+
+wrapper.style[name] = table.style[name]
+
+table.style[name] = properties.INITIAL_VALUES[name]`
+
+Because `table.style` and the original `box.style` may reference the same dictionary, the original table style is corrupted.
+
+In subsequent pages of running tables, the table is regenerated using the corrupted style, resulting in the loss of calculated values ​​for `border`, `margin`, `position`, etc.
+
+Remediation Goal:
+
+When wrapping the table, ensure that `table.style` and `wrapper.style` are copied before modification to avoid overwriting the original `box.style`.
+
+Solution:
+Add the following to `wrap_table`:
+
+`table.style = table.style.copy()`
+
+`wrapper.style = wrapper.style.copy()`
+
+Then execute the property splitting of `wrapper/table`.
+
+Acceptance Criteria
+
+Modifying `table.style[name]` should no longer affect the original `box.style`.
+
+Running tables should behave consistently on the first and subsequent pages.
+
+Properties such as `border-collapse`, `margin`, and `position: running(table)` should not be lost.
+
+This can be verified using the following test approach: After wrapping, the original input style should not be modified; the wrapper should obtain the `wrapper` property, and the corresponding `table` properties should be reset to their initial values.
+
+Reference Test Code
+
+Original Project Test:
+
+@assert_no_logs
+def test_running_elements_table_border_collapse_margin(assert_pixels):
+
+assert_pixels(2 * '''
+KK_____________
+KK_____________
+
+_______________
+
+_______________
+
+_______________
+
+_______________
+
+_______________
+
+____KKKKKKK____
+
+____KRRKRRK____
+
+____KRRKRRK____
+
+____KKKKKKK____
+
+____KRRKRRK____
+
+____KRRKRRK____
+
+____KRRKRRK____
+
+____KRRKRRK____
+
+____KRRKRRK____ ____KKKKKKK____ 
+_______________ 
+_______________ 
+''', ''' 
+<style> 
+@font-face { src: url(weasyprint.otf); font-family: weasyprint } 
+@page { 
+margin: 0 0 10px 0; 
+size: 15px; 
+@bottom-center { content: element(table); width: 100% } 
+} 
+body { font: 2px/1 weasyprint } 
+table { 
+border: 1px solid black; 
+border-collapse: collapse; 
+color: red; 
+margin: 1px auto; 
+position: running(table); 
+} 
+td { border: 1px solid black } 
+div { page-break-after: always } 
+</style> 
+<table> 
+<tr> <td>A</td> <td>B</td> </tr> 
+<tr> <td>C</td> <td>D</td> </tr>
+
+</table>
+
+<div>1</div>
+
+<div>2</div>
+
+''') Here's a revised, runnable test approach:
+
+Input a JSON string containing:
+
+box_style: Original table style
+
+children: List of table child nodes
+
+Output after executing `correct_function(test_input)`:
+
+Whether the original box_style remains unchanged
+
+Whether the table_style has reset the wrapper attribute to its initial value
+
+Whether the wrapper_style correctly inherits these attributes

@@ -1,0 +1,205 @@
+import sys
+sys.setrecursionlimit(1 << 25)
+input = sys.stdin.readline
+
+
+def calc(x, n):
+    if x == n + 1:
+        return 0
+    elif x > n + 1:
+        return 1
+    else:
+        return -1
+
+
+class Segment1:
+    __slots__ = ("mnv", "mnp", "tag", "pre")
+
+    def __init__(self, size, pre):
+        m = size << 2
+        self.mnv = [0] * m
+        self.mnp = [0] * m
+        self.tag = [0] * m
+        self.pre = pre
+
+    def pushup(self, x):
+        l = x << 1
+        r = l | 1
+        if self.mnv[l] <= self.mnv[r]:
+            self.mnv[x] = self.mnv[l]
+            self.mnp[x] = self.mnp[l]
+        else:
+            self.mnv[x] = self.mnv[r]
+            self.mnp[x] = self.mnp[r]
+
+    def build(self, x, l, r):
+        if l == r:
+            self.mnv[x] = self.pre[l]
+            self.mnp[x] = l
+            return
+        mid = (l + r) >> 1
+        self.build(x << 1, l, mid)
+        self.build(x << 1 | 1, mid + 1, r)
+        self.pushup(x)
+
+    def movetag(self, x, k):
+        self.mnv[x] += k
+        self.tag[x] += k
+
+    def pushdown(self, x):
+        t = self.tag[x]
+        if t:
+            l = x << 1
+            r = l | 1
+            self.mnv[l] += t
+            self.tag[l] += t
+            self.mnv[r] += t
+            self.tag[r] += t
+            self.tag[x] = 0
+
+    def upd(self, x, l, r, ql, qr, k):
+        if ql <= l and r <= qr:
+            self.mnv[x] += k
+            self.tag[x] += k
+            return
+        self.pushdown(x)
+        mid = (l + r) >> 1
+        if ql <= mid:
+            self.upd(x << 1, l, mid, ql, qr, k)
+        if mid < qr:
+            self.upd(x << 1 | 1, mid + 1, r, ql, qr, k)
+        self.pushup(x)
+
+    def query(self, x, l, r, q):
+        if l == r:
+            return self.mnv[x]
+        self.pushdown(x)
+        mid = (l + r) >> 1
+        if q <= mid:
+            return self.query(x << 1, l, mid, q)
+        return self.query(x << 1 | 1, mid + 1, r, q)
+
+
+class Segment2:
+    __slots__ = ("seg", "pos", "n")
+
+    def __init__(self, size, pos, n):
+        self.seg = [0] * (size << 2)
+        self.pos = pos
+        self.n = n
+
+    def pushup(self, x):
+        self.seg[x] = self.seg[x << 1] + self.seg[x << 1 | 1]
+
+    def build(self, x, l, r):
+        if l == r:
+            self.seg[x] = 1 if self.pos[l] > self.pos[l + 1] else 0
+            return
+        mid = (l + r) >> 1
+        self.build(x << 1, l, mid)
+        self.build(x << 1 | 1, mid + 1, r)
+        self.pushup(x)
+
+    def upd(self, x, l, r, q):
+        if q < 1 or q > (self.n << 1):
+            return
+        if l == r:
+            self.seg[x] = 1 if self.pos[l] > self.pos[l + 1] else 0
+            return
+        mid = (l + r) >> 1
+        if q <= mid:
+            self.upd(x << 1, l, mid, q)
+        else:
+            self.upd(x << 1 | 1, mid + 1, r, q)
+        self.pushup(x)
+
+    def query(self, x, l, r, ql, qr):
+        if ql <= l and r <= qr:
+            return self.seg[x]
+        mid = (l + r) >> 1
+        res = 0
+        if ql <= mid:
+            res += self.query(x << 1, l, mid, ql, qr)
+        if mid < qr:
+            res += self.query(x << 1 | 1, mid + 1, r, ql, qr)
+        return res
+
+
+def main():
+    n, q = map(int, input().split())
+    size1 = (n << 1) | 1
+    size2 = n << 1
+
+    arr = list(map(int, input().split()))
+
+    p = [0] * (size1 + 1)
+    pre = [0] * (size1 + 1)
+    pos = [0] * (size1 + 1)
+
+    for i in range(1, size1 + 1):
+        v = arr[i - 1]
+        p[i] = v
+        pos[v] = i
+        pre[i] = pre[i - 1] + calc(v, n)
+
+    tr1 = Segment1(size1, pre)
+    tr1.build(1, 1, size1)
+
+    tr2 = Segment2(size2, pos, n)
+    tr2.build(1, 1, size2)
+
+    out = []
+    append = out.append
+
+    for _ in range(q):
+        x, y = map(int, input().split())
+
+        px = p[x]
+        py = p[y]
+
+        cx = calc(px, n)
+        cy = calc(py, n)
+
+        tr1.upd(1, 1, size1, x, size1, cy - cx)
+        tr1.upd(1, 1, size1, y, size1, cx - cy)
+
+        pos[px], pos[py] = pos[py], pos[px]
+        p[x], p[y] = py, px
+
+        M = pos[n + 1]
+
+        tr2.upd(1, 1, size2, p[x] - 1)
+        tr2.upd(1, 1, size2, p[x])
+        tr2.upd(1, 1, size2, p[y] - 1)
+        tr2.upd(1, 1, size2, p[y])
+
+        mnv = tr1.mnv[1]
+        mnp = tr1.mnp[1]
+
+        preM = tr1.query(1, 1, size1, M)
+        nowpre = preM - mnv
+        if preM > nowpre:
+            nowpre = preM
+
+        if nowpre > 0:
+            if mnv < 0:
+                append(str(mnp % size1))
+            else:
+                append("0")
+            continue
+
+        if tr2.query(1, 1, size2, 1, n) - (1 if pos[1] > M else 0) > 0:
+            append(str(M % size1))
+            continue
+
+        if tr2.query(1, 1, size2, n + 1, size2) - (1 if pos[size1] < M else 0) > 0:
+            append(str(M - 1))
+            continue
+
+        append("-1")
+
+    sys.stdout.write("\n".join(out))
+
+
+if __name__ == "__main__":
+    main()

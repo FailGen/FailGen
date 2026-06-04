@@ -1,0 +1,178 @@
+import sys
+
+sys.setrecursionlimit(1 << 25)
+input = sys.stdin.readline
+
+MAXN = 200005
+
+n, q = 0, 0
+
+
+class BTree:
+    def __init__(self, n):
+        self.n = n
+        self.sum = [0] * (4 * n + 5)
+        self.lazy = [0] * (4 * n + 5)
+
+    def push_down(self, node, L, R):
+        if self.lazy[node] != 0:
+            mid = (L + R) // 2
+            val = self.lazy[node]
+
+            self.sum[node * 2] += val * (mid - L + 1)
+            self.lazy[node * 2] += val
+
+            self.sum[node * 2 + 1] += val * (R - mid)
+            self.lazy[node * 2 + 1] += val
+
+            self.lazy[node] = 0
+
+    def range_add(self, node, L, R, qL, qR, val):
+        if qL > qR or L > qR or R < qL:
+            return
+        if qL <= L and R <= qR:
+            self.sum[node] += val * (R - L + 1)
+            self.lazy[node] += val
+            return
+        self.push_down(node, L, R)
+        mid = (L + R) // 2
+        self.range_add(node * 2, L, mid, qL, qR, val)
+        self.range_add(node * 2 + 1, mid + 1, R, qL, qR, val)
+        self.sum[node] = self.sum[node * 2] + self.sum[node * 2 + 1]
+
+    def query(self, node, L, R, qL, qR):
+        if qL > qR or L > qR or R < qL:
+            return 0
+        if qL <= L and R <= qR:
+            return self.sum[node]
+        self.push_down(node, L, R)
+        mid = (L + R) // 2
+        return self.query(node * 2, L, mid, qL, qR) + self.query(node * 2 + 1, mid + 1, R, qL, qR)
+
+
+max1 = []
+max2 = []
+cnt1 = []
+b_tree = None
+
+
+def update_m(node):
+    l = node * 2
+    r = node * 2 + 1
+    if max1[l] == max1[r]:
+        max1[node] = max1[l]
+        max2[node] = max(max2[l], max2[r])
+        cnt1[node] = cnt1[l] + cnt1[r]
+    elif max1[l] > max1[r]:
+        max1[node] = max1[l]
+        max2[node] = max(max2[l], max1[r])
+        cnt1[node] = cnt1[l]
+    else:
+        max1[node] = max1[r]
+        max2[node] = max(max1[l], max2[r])
+        cnt1[node] = cnt1[r]
+
+
+def push_down_m(node):
+    v = max1[node]
+    if max1[node * 2] > v:
+        max1[node * 2] = v
+    if max1[node * 2 + 1] > v:
+        max1[node * 2 + 1] = v
+
+
+def build_m_tree(node, L, R):
+    if L == R:
+        max1[node] = L
+        max2[node] = -1
+        cnt1[node] = 1
+        return
+    mid = (L + R) // 2
+    build_m_tree(node * 2, L, mid)
+    build_m_tree(node * 2 + 1, mid + 1, R)
+    update_m(node)
+
+
+def range_chmin(node, L, R, qL, qR, X):
+    if qL > qR or L > qR or R < qL or max1[node] <= X:
+        return
+    if qL <= L and R <= qR and max2[node] < X:
+        b_tree.range_add(1, 1, n, X + 1, max1[node], -cnt1[node])
+        max1[node] = X
+        return
+    push_down_m(node)
+    mid = (L + R) // 2
+    range_chmin(node * 2, L, mid, qL, qR, X)
+    range_chmin(node * 2 + 1, mid + 1, R, qL, qR, X)
+    update_m(node)
+
+
+def point_update_m(node, L, R, idx, val):
+    if L == R:
+        max1[node] = val
+        max2[node] = -1
+        cnt1[node] = 1
+        return
+    push_down_m(node)
+    mid = (L + R) // 2
+    if idx <= mid:
+        point_update_m(node * 2, L, mid, idx, val)
+    else:
+        point_update_m(node * 2 + 1, mid + 1, R, idx, val)
+    update_m(node)
+
+
+def query_point_m(node, L, R, idx):
+    if L == R:
+        return max1[node]
+    push_down_m(node)
+    mid = (L + R) // 2
+    if idx <= mid:
+        return query_point_m(node * 2, L, mid, idx)
+    else:
+        return query_point_m(node * 2 + 1, mid + 1, R, idx)
+
+
+def main():
+    global n, q, max1, max2, cnt1, b_tree
+
+    data = input().split()
+    if not data:
+        return
+    n, q = map(int, data)
+
+    max1 = [0] * (4 * n + 5)
+    max2 = [0] * (4 * n + 5)
+    cnt1 = [0] * (4 * n + 5)
+
+    b_tree = BTree(n)
+
+    build_m_tree(1, 1, n)
+    b_tree.range_add(1, 1, n, 1, n, 1)
+
+    out = []
+
+    for _ in range(q):
+        tmp = list(map(int, input().split()))
+        typ = tmp[0]
+
+        if typ == 1:
+            c, g = tmp[1], tmp[2]
+            range_chmin(1, 1, n, 1, c - 1, c - 1)
+
+            old_mc = query_point_m(1, 1, n, c)
+            if old_mc < g:
+                b_tree.range_add(1, 1, n, old_mc + 1, g, 1)
+            elif old_mc > g:
+                b_tree.range_add(1, 1, n, g + 1, old_mc, -1)
+
+            point_update_m(1, 1, n, c, g)
+        else:
+            l, r = tmp[1], tmp[2]
+            out.append(str(b_tree.query(1, 1, n, l, r)))
+
+    sys.stdout.write("\n".join(out))
+
+
+if __name__ == "__main__":
+    main()

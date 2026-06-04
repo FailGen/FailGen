@@ -1,0 +1,89 @@
+Requirements Document:
+
+Requirement Background
+The `assign` logic in the Keras optimizer needs to support TensorFlow's sparse update function `tf.IndexedSlices`.
+
+Previously, the optimizer supported `scatter_add` and `scatter_sub`, but lacked TensorFlow support for `scatter_update`, causing it to fail to correctly perform sparse updates on variables when `IndexedSlices` type values ​​were passed in.
+
+Requirement Goal: Add the following behavior to `assign(variable, value)` in the optimizer:
+
+If `variable` is a `KerasVariable`, first retrieve its underlying value.
+
+Convert `value` to a type consistent with `variable.dtype`.
+
+If `value` is a sparse structure `IndexedSlices`, call `variable.scatter_update(value)`.
+
+Otherwise, call the normal `variable.assign(value)`.
+
+Function Rules: The logic of `assign(variable, value)` should be equivalent to:
+
+def assign(self, variable, value):
+
+if isinstance(variable, `KerasVariable`):
+
+variable = variable.value
+
+value = tf.cast(value, variable.dtype)
+
+if isinstance(value, tf.IndexedSlices):
+
+variable.scatter_update(value)
+
+else:
+
+variable.assign(value)
+
+The core points are:
+
+Support `IndexedSlices` input
+
+Perform normal assignment for ordinary values
+
+Handle compatible processing for wrapper variables `KerasVariable`.
+
+Testing Concerns:
+The following scenarios should be covered:
+
+Ordinary variable + Normal value: Execute assign
+KerasVariable wrapper variable + normal value: Unwrap first then execute assign
+Normal variable + IndexedSlices: Execute scatter_update
+KerasVariable wrapper variable + IndexedSlices: Unwrap first then execute scatter_update
+Test code summary
+
+def test_assign_normal_value():
+
+variable = MockVariable([1, 2, 3], dtype="float32")
+
+result = correct_function({
+"variable": {"wrapped": False, "data": [1, 2, 3], "dtype": "float32"},
+
+"value": [7, 8, 9]
+
+})
+
+assert result["data"] == [7.0, 8.0, 9.0]
+
+assert result["last_op"] == "assign"
+
+def test_assign_indexed_slices():
+
+result = correct_function({
+
+"variable": {"wrapped": False, "data": [10, 20, 30, 40], "dtype": "float32"}, 
+"value": { 
+"type": "IndexedSlices", 
+"indices": [1, 3], 
+"values": [200, 400] 
+} 
+}) 
+assert result["data"] == [10, 200.0, 30, 400.0] 
+assert result["last_op"] == "scatter_update"
+
+
+def test_assign_wrapped_variable(): 
+result = correct_function({ 
+"variable": {"wrapped": True, "data": [1, 2], "dtype": "float32"}, 
+"value": [9, 10] 
+}) 
+assert result["data"] == [9.0, 10.0] 
+assert result["last_op"] == "assign"

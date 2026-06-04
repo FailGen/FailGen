@@ -1,0 +1,2 @@
+1. Correct Output Condition: `output == 'merlinite' or output == 'mixtral' or output.startswith('ConfigException: ')`
+2. Incorrect Output Condition: `output != 'merlinite' and output != 'mixtral' and not output.startswith('ConfigException: ')`

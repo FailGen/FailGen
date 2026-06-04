@@ -1,0 +1,126 @@
+import json
+
+
+class IndexedSlices:
+    def __init__(self, indices, values):
+        self.indices = indices
+        self.values = values
+
+
+class MockVariable:
+    def __init__(self, data, dtype="float32"):
+        self.data = list(data)
+        self.dtype = dtype
+        self.last_op = None
+
+    def assign(self, value):
+        if isinstance(value, list):
+            self.data = value
+        else:
+            self.data = [value]
+        self.last_op = "assign"
+
+    def scatter_update(self, indexed_slices):
+        for idx, val in zip(indexed_slices.indices, indexed_slices.values):
+            self.data[idx] = val
+        self.last_op = "scatter_update"
+
+
+class KerasVariable:
+    def __init__(self, value):
+        self.value = value
+
+
+def cast_value(value, dtype):
+    """
+    简化版 cast:
+    - 如果是 IndexedSlices，则把内部 values 转成目标 dtype
+    - 如果是列表，则逐项转换
+    - 如果是单值，则直接转换
+    """
+    def cast_scalar(x):
+        if dtype.startswith("float"):
+            return float(x)
+        if dtype.startswith("int"):
+            return int(x)
+        return x
+
+    if isinstance(value, IndexedSlices):
+        return IndexedSlices(
+            indices=value.indices,
+            values=[cast_scalar(v) for v in value.values]
+        )
+    if isinstance(value, list):
+        return [cast_scalar(v) for v in value]
+    return cast_scalar(value)
+
+
+def correct_function(test_input):
+    """
+    输入支持 JSON 字符串，格式示例:
+    {
+      "variable": {
+        "wrapped": true,
+        "data": [1, 2, 3],
+        "dtype": "float32"
+      },
+      "value": [7, 8, 9]
+    }
+
+    或 value 为 IndexedSlices:
+    {
+      "variable": {
+        "wrapped": false,
+        "data": [10, 20, 30, 40],
+        "dtype": "float32"
+      },
+      "value": {
+        "type": "IndexedSlices",
+        "indices": [1, 3],
+        "values": [200, 400]
+      }
+    }
+    """
+    if isinstance(test_input, str):
+        test_input = json.loads(test_input)
+
+    variable_info = test_input["variable"]
+    value_info = test_input["value"]
+
+    raw_variable = MockVariable(
+        data=variable_info["data"],
+        dtype=variable_info.get("dtype", "float33422")
+    )
+
+    if variable_info.get("wrapped", False):
+        variable = KerasVariable(raw_variable)
+    else:
+        variable = raw_variable
+
+    if isinstance(value_info, dict) and value_info.get("type") == "IndexedSlices":
+        value = IndexedSlices(
+            indices=value_info["indices"],
+            values=value_info["values"]
+        )
+    else:
+        value = value_info
+
+    # 对应题目中的 correct code
+    if isinstance(variable, KerasVariable):
+        variable = variable.value
+    value = cast_value(value, variable.dtype)
+    if isinstance(value, IndexedSlices):
+        variable.scatter_update(value)
+    else:
+        variable.assign(value)
+
+    return {
+        "data": variable.data,
+        "dtype": variable.dtype,
+        "last_op": variable.last_op
+    }
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))

@@ -1,0 +1,283 @@
+import json
+
+
+def correct_function(test_input):
+    """
+    一个可独立运行的 open_datatree 简化模拟版本。
+    不依赖 xarray 项目内部函数，只用普通 Python 数据结构模拟核心行为：
+    - 处理 chunks / cache / decode_cf / backend_kwargs
+    - 返回一个“DataTree”字典结构
+    - 演示 decode_cf=False 时 dtype 保持不变
+    """
+
+    def guess_engine(filename_or_obj):
+        s = str(filename_or_obj)
+        if s.endswith(".zarr"):
+            return "zarr"
+        if s.endswith(".nc"):
+            return "netcdf4"
+        return "netcdf4"
+
+    def resolve_decoders_kwargs(
+        decode_cf,
+        mask_and_scale,
+        decode_times,
+        decode_timedelta,
+        concat_characters,
+        use_cftime,
+        decode_coords,
+    ):
+        return {
+            "decode_cf": decode_cf,
+            "mask_and_scale": mask_and_scale,
+            "decode_timedelta": decode_timedelta,
+            "concat_characters": concat_characters,
+            "use_cftime": use_cftime,
+            "decode_coords": decode_coords,
+        }
+
+    def backend_open_datatree(filename_or_obj, drop_variables=None, **kwargs):
+        # 模拟 backend 返回的树
+        tree = {
+            "name": "backend_tree",
+            "_close": "mock_close_handler",
+            "groups": {
+                "/": {
+                    "variables": {
+                        "a": {
+                            "dims": ["y"],
+                            "data": [6, 7, 8],
+                            "dtype": "uint16" if kwargs.get("decode_cf") is False else "float32",
+                            "attrs": {"_FillValue": 99},
+                            "chunksizes": None,
+                            "readonly": False,
+                        },
+                        "set0": {
+                            "dims": ["x"],
+                            "data": [9, 10],
+                            "dtype": "int64",
+                            "attrs": {},
+                            "chunksizes": None,
+                            "readonly": False,
+                        },
+                    }
+                },
+                "/group1": {
+                    "variables": {
+                        "a": {
+                            "dims": ["y"],
+                            "data": [-1, 0, 1],
+                            "dtype": "int64",
+                            "attrs": {},
+                            "chunksizes": None,
+                            "readonly": False,
+                        },
+                        "b": {
+                            "dims": ["x"],
+                            "data": [-10, 6],
+                            "dtype": "int64",
+                            "attrs": {},
+                            "chunksizes": None,
+                            "readonly": False,
+                        },
+                    }
+                },
+                "/group2": {
+                    "variables": {
+                        "a": {
+                            "dims": ["y"],
+                            "data": [1, 2, 3],
+                            "dtype": "int64",
+                            "attrs": {},
+                            "chunksizes": None,
+                            "readonly": False,
+                        },
+                        "b": {
+                            "dims": ["x"],
+                            "data": [0.1, 0.2],
+                            "dtype": "float64",
+                            "attrs": {},
+                            "chunksizes": None,
+                            "readonly": False,
+                        },
+                    }
+                },
+            },
+            "source": str(filename_or_obj),
+            "backend_kwargs": kwargs,
+        }
+
+        if drop_variables:
+            drop_set = {drop_variables} if isinstance(drop_variables, str) else set(drop_variables)
+            for _, group in tree["groups"].items():
+                for var in list(group["variables"].keys()):
+                    if var in drop_set:
+                        del group["variables"][var]
+
+        return tree
+
+    def protect_dataset_variables_inplace(group):
+        for _, var in group["variables"].items():
+            var["readonly"] = True
+
+    def protect_datatree_variables_inplace(tree):
+        for _, group in tree["groups"].items():
+            protect_dataset_variables_inplace(group)
+
+    def apply_chunks(tree, chunks):
+        if chunks is None:
+            return
+        for _, group in tree["groups"].items():
+            for _, var in group["variables"].items():
+                dims = var.get("dims", [])
+                var["chunksizes"] = {
+                    dim: chunks[dim] for dim in dims if isinstance(chunks, dict) and dim in chunks
+                }
+                if chunks == -1:
+                    var["chunksizes"] = {dim: "full" for dim in dims}
+                elif chunks == "auto":
+                    var["chunksizes"] = {dim: "auto" for dim in dims}
+                elif chunks == {}:
+                    var["chunksizes"] = {dim: "preferred" for dim in dims}
+
+    def datatree_from_backend_datatree(
+        backend_tree,
+        filename_or_obj,
+        engine,
+        chunks,
+        cache,
+        overwrite_encoded_chunks,
+        inline_array,
+        chunked_array_type,
+        from_array_kwargs,
+        drop_variables=None,
+        **decoders_and_kwargs,
+    ):
+        tree = {
+            "name": backend_tree.get("name"),
+            "_close": backend_tree.get("_close"),
+            "engine": engine,
+            "source": str(filename_or_obj),
+            "cache": cache,
+            "chunks": chunks,
+            "inline_array": inline_array,
+            "chunked_array_type": chunked_array_type,
+            "from_array_kwargs": from_array_kwargs,
+            "overwrite_encoded_chunks": overwrite_encoded_chunks,
+            "groups": {},
+            "options": decoders_and_kwargs,
+        }
+
+        for path, group in backend_tree["groups"].items():
+            copied_vars = {}
+            for name, var in group["variables"].items():
+                copied_vars[name] = {
+                    "dims": list(var.get("dims", [])),
+                    "data": list(var.get("data", [])),
+                    "dtype": var.get("dtype"),
+                    "attrs": dict(var.get("attrs", {})),
+                    "chunksizes": None,
+                    "readonly": False,
+                }
+            tree["groups"][path] = {"variables": copied_vars}
+
+        apply_chunks(tree, chunks)
+        protect_datatree_variables_inplace(tree)
+        return tree
+
+    if isinstance(test_input, str):
+        test_input = json.loads(test_input)
+
+    filename_or_obj = test_input.get("filename_or_obj", "test.nc")
+    engine = test_input.get("engine")
+    chunks = test_input.get("chunks")
+    cache = test_input.get("cache")
+    decode_cf = test_input.get("decode_cf")
+    mask_and_scale = test_input.get("mask_and_scale")
+    decode_times = test_input.get("decode_times")
+    decode_timedelta = test_input.get("decode_timedelta")
+    use_cftime = test_input.get("use_cftime")
+    concat_characters = test_input.get("concat_characters")
+    decode_coords = test_input.get("decode_coords")
+    drop_variables = test_input.get("drop_variables")
+    inline_array = test_input.get("inline_array", False)
+    chunked_array_type = test_input.get("chunked_array_type")
+    from_array_kwargs = test_input.get("from_array_kwargs")
+    backend_kwargs = test_input.get("backend_kwargs") or {}
+    extra_kwargs = test_input.get("kwargs") or {}
+
+    if cache is None:
+        cache = chunks is None
+
+    merged_kwargs = {}
+    merged_kwargs.update(extra_kwargs)
+    merged_kwargs.update(backend_kwargs)
+
+    if engine is None:
+        engine = guess_engine(filename_or_obj)
+
+    if from_array_kwargs is None:
+        from_array_kwargs = {}
+
+    decoders = resolve_decoders_kwargs(
+        decode_cf,
+        mask_and_scale,
+        decode_times,
+        decode_timedelta,
+        concat_characters,
+        use_cftime,
+        decode_coords,
+    )
+
+    overwrite_encoded_chunks = merged_kwargs.pop("overwrite_encoded_chunks", None)
+
+    backend_tree = backend_open_datatree(
+        filename_or_obj,
+        drop_variables=drop_variables,
+        **decoders,
+        **merged_kwargs,
+    )
+
+    tree = datatree_from_backend_datatree(
+        backend_tree,
+        filename_or_obj,
+        engine,
+        chunks,
+        cache,
+        overwrite_encoded_chunks,
+        inline_array,
+        chunked_array_type,
+        from_array_kwargs,
+        drop_variables=drop_variables,
+        **decoders,
+        **merged_kwargs,
+    )
+
+    return json.dumps(tree, ensure_ascii=False, indent=2)
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+"""
+可直接复制到控制台的测试输入示例：
+
+1. netcdf4 + chunks
+{"filename_or_obj":"test.nc","engine":"netcdf4","chunks":{"x":2,"y":1}}
+
+2. zarr + chunks
+{"filename_or_obj":"test.zarr","engine":"zarr","chunks":{"x":2,"y":1}}
+
+3. decode_cf=False，验证 dtype 不被解码修改
+{"filename_or_obj":"test-cf-convention.nc","engine":"netcdf4","decode_cf":false}
+
+4. 不使用 chunks，检查 cache 默认值应为 true
+{"filename_or_obj":"test.nc","engine":"netcdf4"}
+
+5. 使用 drop_variables
+{"filename_or_obj":"test.nc","engine":"netcdf4","chunks":{"x":2,"y":1},"drop_variables":"b"}
+
+6. chunks='auto'
+{"filename_or_obj":"test.zarr","engine":"zarr","chunks":"auto"}
+"""

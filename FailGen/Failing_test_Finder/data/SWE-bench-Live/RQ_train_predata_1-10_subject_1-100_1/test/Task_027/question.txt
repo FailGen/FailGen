@@ -1,0 +1,118 @@
+Requirements Document:
+
+Requirement Background
+
+Change Source: CMakeConfigDeps adds CMAKE_PREFER_CONFIG / [incubating][CMakeDeps] Adding more CMake paths #17668 The goal is to:
+
+Set CMAKE_FIND_PACKAGE_PREFER_CONFIG ON when generating conan_cmakedeps_paths.cmake
+
+Add more CMake search paths:
+
+CMAKE_PROGRAM_PATH
+
+CMAKE_LIBRARY_PATH
+
+CMAKE_INCLUDE_PATH
+
+CMAKE_FRAMEWORK_PATH
+
+CMAKE_MODULE_PATH
+
+Generate <PkgName>_DIR for packages
+
+Generate CONAN_RUNTIME_LIB_DIRS and CMAKE_VS_DEBUGGER_ENVIRONMENT if a runtime directory exists
+
+Core Functionality Requirements
+
+The generated CMake content must include:
+
+set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)
+
+For each dependency package, if it is a CMakeDeps... For build mode, write: `set(<pkg_name>_DIR "${CMAKE_CURRENT_LIST_DIR}")`
+If `find_mode=none`, then if `<name>-config.cmake` or `<name>Config.cmake` exists in its directory, write it to that directory.
+
+CMAKE_PROGRAM_PATH
+
+Collects only bindirs from direct build/tool ​​dependencies
+
+CMAKE_LIBRARY_PATH
+Collects libdirs from host/test dependencies
+
+CMAKE_INCLUDE_PATH
+Collects includedirs from host/test dependencies
+
+CMAKE_FRAMEWORK_PATH
+Collects frameworkdirs from host/test dependencies
+
+CMAKE_MODULE_PATH
+Collects builddirs from all dependencies
+Path Collection Rules
+
+host_test_reqs = host + test
+
+all_reqs = host + test + direct_build
+
+CMAKE_PROGRAM_PATH only comes from bindirs of dependencies where req.direct == True in all_reqs
+
+CMAKE_LIBRARY_PATH, CMAKE_INCLUDE_PATH, and CMAKE_FRAMEWORK_PATH only come from host_test_reqs
+
+CMAKE_MODULE_PATH comes from all_reqs
+Key Test Point
+
+find_program() can pass CMAKE_PROGRAM_PATH Utility Programs
+
+`find_file()` can find header files via `CMAKE_INCLUDE_PATH`
+
+`find_library()` can find library files via `CMAKE_LIBRARY_PATH`
+
+Direct dependency paths are correctly written
+
+Transitive dependencies:
+
+`CMAKE_LIBRARY_PATH` / `CMAKE_INCLUDE_PATH` allow transitive dependencies
+
+`CMAKE_PROGRAM_PATH` only contains direct entries, not transitive dependencies
+
+Test Code Summary
+
+Test 1: find_program path
+
+class TestCMakeDepsPaths:
+
+@pytest.mark.parametrize("requires, tool_requires", [(True, False), (False, True), (True, True)])
+
+def test_find_program_path(self, requires, tool_requires):
+
+...
+assert "Found hello prog" in c.out
+
+if requires and tool_requires:
+
+assert "There is already a 'tool/1.0' package contributing to Test 2: Finding file/find library paths
+
+def test_find_include_and_lib_paths(self):
+
+...
+assert "Found hello header" in c.out
+
+assert "Found hello lib" in c.out
+
+Test 3: Direct dependency path writing
+
+def test_cmakedeps_direct_deps_paths():
+
+...
+assert re.search(r"list\(PREPEND CMAKE_PROGRAM_PATH \".*/bin\"", cmake_paths)
+
+assert re.search(r"list\(PREPEND CMAKE_LIBRARY_PATH \".*/mylib\"", cmake_paths)
+
+assert re.search(r"list\(PREPEND CMAKE_INCLUDE_PATH \".*/myincludes\"", cmake_paths)
+
+Test 4: Transitive dependency path writing
+
+def test_cmakedeps_transitive_paths(): 
+... 
+assert re.search(r"list\(PREPEND CMAKE_PROGRAM_PATH \".*/libb.*/p/binb\"\)", cmake_paths) 
+assert not re.search(r"list\(PREPEND CMAKE_PROGRAM_PATH /bina\"", cmake_paths) 
+assert re.search(r"list\(PREPEND CMAKE_LIBRARY_PATH \".*/libb.*/p/libb\" \".*/liba.*/p/liba\"\)", cmake_paths) 
+assert re.search(r"list\(PREPEND CMAKE_INCLUDE_PATH \".*/libb.*/p/includeb\" \".*/liba.*/p/includea\"\)", cmake_paths)

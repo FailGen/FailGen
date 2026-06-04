@@ -1,0 +1,173 @@
+def correct_function(test_input):
+    import os
+    import json
+    import getopt
+
+    class Options:
+        def __init__(self, rawOptions, numFiles):
+            self.listTables = False
+            self.outputFile = None
+            self.outputDir = None
+            self.overWrite = False
+            self.flavor = None
+            self.tables = []
+
+            for opt, val in rawOptions:
+                if opt == "-l":
+                    self.listTables = True
+                elif opt == "-o":
+                    self.outputFile = val
+                elif opt == "-d":
+                    self.outputDir = val
+                elif opt == "-f":
+                    self.overWrite = True
+                elif opt == "-t":
+                    self.tables.append(val)
+                elif opt == "--flavor":
+                    self.flavor = val
+
+        def to_dict(self):
+            return {
+                "listTables": self.listTables,
+                "outputFile": self.outputFile,
+                "outputDir": self.outputDir,
+                "overWrite": self.overWrite,
+                "flavor": self.flavor,
+                "tables": self.tables,
+            }
+
+    def guessFileType(path):
+        ext = os.path.splitext(path)[1].lower()
+        mapping = {
+            ".ttf": "TTF",
+            ".otf": "OTF",
+            ".ttc": "TTC",
+            ".woff": "WOFF",
+            ".woff2": "WOFF2",
+            ".ttx": "TTX",
+            ".otx": "OTX",
+        }
+        return mapping.get(ext, "UNKNOWN")
+
+    def ttList(*args, **kwargs):
+        return "ttList"
+
+    def ttDump(*args, **kwargs):
+        return "ttDump"
+
+    def ttCompile(*args, **kwargs):
+        return "ttCompile"
+
+    def makeOutputFileName(input_file, outputDir, extension, overWrite):
+        base = os.path.splitext(os.path.basename(input_file))[0] + extension
+        if outputDir:
+            return os.path.join(outputDir, base)
+        return os.path.join(os.path.dirname(input_file) or ".", base)
+
+    def parseOptions(args):
+        rawOptions, files = getopt.getopt(
+            args,
+            "ld:o:fvqht:x:sgim:z:baey:",
+            [
+                "unicodedata=",
+                "recalc-timestamp",
+                "no-recalc-timestamp",
+                "flavor=",
+                "version",
+                "with-zopfli",
+                "newline=",
+            ],
+        )
+
+        options = Options(rawOptions, len(files))
+        jobs = []
+
+        if not files:
+            raise getopt.GetoptError("Must specify at least one input file")
+
+        for input_file in files:
+            if input_file != "-" and not os.path.isfile(input_file):
+                raise getopt.GetoptError('File not found: "%s"' % input_file)
+            tp = guessFileType(input_file)
+            if tp in ("OTF", "TTF", "TTC", "WOFF", "WOFF2"):
+                extension = ".ttx"
+                if options.listTables:
+                    action = ttList
+                else:
+                    action = ttDump
+            elif tp == "TTX":
+                extension = "." + options.flavor if options.flavor else ".ttf"
+                action = ttCompile
+            elif tp == "OTX":
+                extension = "." + options.flavor if options.flavor else ".otf"
+                action = ttCompile
+            else:
+                raise getopt.GetoptError('Unknown file type: "%s"' % input_file)
+
+            if options.outputFile:
+                output = options.outputFile
+            else:
+                if input_file == "-":
+                    raise getopt.GetoptError("Must provide -o when reading from stdin")
+                output = makeOutputFileName(
+                    input_file, options.outputDir, extension, options.overWrite
+                )
+                if action != ttList:
+                    out_dir = os.path.dirname(output)
+                    if out_dir:
+                        os.makedirs(out_dir, exist_ok=True)
+                    open(output, "a").close()
+            jobs.append((action.__name__, input_file, output))
+        return jobs, options
+
+    try:
+        args = json.loads(test_input)
+
+        for item in args:
+            if isinstance(item, str) and item.lower().endswith(
+                (".ttf", ".otf", ".ttc", ".woff", ".woff2", ".ttx", ".otx")
+            ):
+                if item != "-":
+                    folder = os.path.dirname(item)
+                    if folder:
+                        os.makedirs(folder, exist_ok=True)
+                    if not os.path.exists(item):
+                        with open(item, "w", encoding="utf-8") as f:
+                            f.write("dummy")
+
+        jobs, options = parseOptions(args)
+        return json.dumps(
+            {
+                "jobs": jobs,
+                "options": options.to_dict()
+            },
+            indent=2,
+            ensure_ascii=False
+        )
+    except Exception as e:
+        return f"{type(e).__name__}: {e}"
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+"""
+测试输入1：交错参数，改为 getopt 后可观察行为
+["-t", "cmap", "Tests/ttx/data/TestTTF.ttf", "-o", "tmp/TestTTF.ttx"]
+
+测试输入2：标准写法，通常更稳妥
+["-t", "cmap", "-o", "tmp/TestTTF.ttx", "Tests/ttx/data/TestTTF.ttf"]
+
+测试输入3：普通导出
+["Tests/ttx/data/TestTTF.ttf"]
+
+测试输入4：list tables
+["-l", "Tests/ttx/data/TestTTF.ttf"]
+
+测试输入5：编译 TTX
+["Tests/ttx/data/TestFont.ttx"]
+
+测试输入6：文件在前，选项在后，观察 getopt 行为
+["Tests/ttx/data/TestTTF.ttf", "-o", "tmp/out.ttx"]
+"""

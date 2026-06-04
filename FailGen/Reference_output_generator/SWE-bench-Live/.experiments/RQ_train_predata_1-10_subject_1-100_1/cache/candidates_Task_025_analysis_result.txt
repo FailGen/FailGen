@@ -1,0 +1,2619 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_025
+文件大小: 46043 字节
+提取的字符串数量: 1217
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
++src/cfnlint/rules/functions/GetAttFormat.py
+signature
+None
+description
+Requirements Document:
+Based on the merged change Add CloudFormationProvisionedProduct to exceptions #3481, the GetAttFormat validation logic needs to be supplemented and organized into a standalone, single-function version for easy manual debugging.
+I. Background
+In the original logic, Fn::GetAtt performs consistency checks based on the format of the target field and the format of the source resource attribute.
+However, the return value of GetAtt for certain resource types has special characteristics and cannot be strictly validated according to the format of a normal resource schema; otherwise, it will falsely report E1040.
+Previously, skipping GetAtt format validation for the following resource types was supported:
+AWS::CloudFormation::CustomResource
+AWS::CloudFormation::Stack
+This requirement adds:
+AWS::ServiceCatalog::CloudFormationProvisionedProduct
+II. Requirement Description
+When the resource type of Fn::GetAtt belongs to the following exception resources, skip GetAtt format validation without reporting an error:
+AWS::CloudFormation::CustomResource
+AWS::CloudFormation::Stack
+AWS::ServiceCatalog::CloudFormationProvisionedProduct
+While retaining the original format exceptions:
+AWS::EC2::SecurityGroup.GroupId
+AWS::EC2::SecurityGroup.GroupIds
+III. Testing Requirements
+The following scenarios should be covered:
+1. Passing normally
+["MyVpc", "VpcId"] corresponds to the format AWS::EC2::VPC.Id, and should pass.
+2. Custom Resource validation skipped
+["MyCustomResource", [ImageId] should pass even if the schema format does not match.
+3. CloudFormation Stack skips validation
+["MySubTemplate", "Outputs.ImageId"] should pass.
+4. ServiceCatalog ProvisionedProduct skips validation
+["MyProvisionedProduct", "Outputs.VpcId"] should pass.
+5. Format exception skips validation
+Should pass when the schema format is AWS::EC2::SecurityGroup.GroupId.
+6. Error for non-exceptional format mismatch
+["MyBucket", "Arn"] should report an error for schema format AWS::EC2::VPC.Id.
+IV. Test Input Example The following resource and attribute mappings can be used for simulation:
+Resources
+MyBucket: AWS::S3::Bucket
+MyVpc: AWS::EC2::VPC
+MySecurityGroup: AWS::EC2::SecurityGroup
+MyCustomResource: Custom::CustomResource
+MySubTemplate: AWS::CloudFormation::Stack
+MyProvisionedProduct: AWS::ServiceCatalog::CloudFormationProvisionedProduct
+Property format mapping example
+AWS::S3::Bucket.Arn -> AWS::S3::Bucket.Arn
+AWS::EC2::VPC.VpcId -> AWS::EC2::VPC.Id
+AWS::EC2::SecurityGroup.GroupId -> AWS::EC2::SecurityGroup.GroupId
+canonical_solution
+import json
+def correct_function(test_input):
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+        def __repr__(self):
+            return f"ValidationError({self.message!r})"
+    # 模拟模板中的 Resources
+ Resources
+    resources = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {
+            "Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"
+        },
+    }
+    # 模拟各资源属性的 format 定义
+ format 
+    resource_attr_formats = {
+        "AWS::S3::Bucket": {
+            "Arn": "AWS::S3::Bucket.Arn",
+        },
+        "AWS::EC2::VPC": {
+            "VpcId": "AWS::EC2::VPC.Id",
+        },
+        "AWS::EC2::SecurityGroup": {
+            "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+        },
+        # 下面这些类型即使有属性，也按例外处理，不做 format 校验
+ format 
+        "Custom::CustomResource": {
+            "ImageId": "AWS::EC2::Image.Id",
+        },
+        "AWS::CloudFormation::Stack": {
+            "Outputs.ImageId": "AWS::EC2::Image.Id",
+        },
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct": {
+            "Outputs.VpcId": "AWS::EC2::VPC.Id",
+        },
+    }
+    exceptions = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds",
+    ]
+    resource_type_exceptions = [
+        "AWS::CloudFormation::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+        # 为了兼容测试里的 Custom::CustomResource，一并视为自定义资源例外
+ Custom::CustomResource
+        "Custom::CustomResource",
+    ]
+    try:
+        data = json.loads(test_input)
+    except Exception:
+        return {
+            "success": False,
+            "error": "输入必须是合法 JSON",
+ JSON",
+            "example": {
+                "instance": ["MyVpc", "VpcId"],
+                "schema": {"format": "AWS::EC2::VPC.Id"}
+            }
+        }
+    instance = data.get("instance")
+    schema = data.get("schema", {})
+    fmt = schema.get("format")
+    if not isinstance(instance, list) or len(instance) < 2:
+        return {
+            "success": False,
+            "error": "instance 必须是至少包含两个元素的列表，例如 ['MyVpc', 'VpcId']"
+ ['MyVpc', 'VpcId']"
+        }
+    if not fmt or fmt in exceptions:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": "schema.format 为空或属于 format 例外，跳过校验"
+ format 
+        }
+    resource, attr = instance[0], instance[1]
+    if resource not in resources:
+        return {
+            "success": False,
+            "error": f"资源 {resource!r} 不存在"
+ {resource!r} 
+        }
+    resource_type = resources[resource]["Type"]
+    if resource_type in resource_type_exceptions:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": f"资源类型 {resource_type!r} 属于例外类型，跳过 GetAtt format 校验"
+ {resource_type!r} 
+ GetAtt format 
+        }
+    actual_format = resource_attr_formats.get(resource_type, {}).get(attr)
+    if actual_format != fmt:
+        err = str(
+            ValidationError(
+                f"{{'Fn::GetAtt': {instance!r}}} that does not match {fmt!r}"
+            )
+        )
+        return {
+            "success": False,
+            "errors": [err]
+        }
+    return {
+        "success": True,
+        "errors": []
+    }
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+    # 可手工调试用的测试输入示例：
+    # 1. 正常通过
+    # {"instance": ["MyVpc", "VpcId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+    #
+    # 2. Custom Resource 跳过校验
+    # {"instance": ["MyCustomResource", "ImageId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+    #
+    # 3. CloudFormation Stack 跳过校验
+    # {"instance": ["MySubTemplate", "Outputs.ImageId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+    #
+    # 4. ProvisionedProduct 跳过校验
+    # {"instance": ["MyProvisionedProduct", "Outputs.VpcId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+    #
+    # 5. format 例外跳过校验
+    # {"instance": ["MyBucket", "Arn"], "schema": {"format": "AWS::EC2::SecurityGroup.GroupId"}}
+    #
+    # 6. 非例外情况格式不匹配，报错
+    # {"instance": ["MyBucket", "Arn"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+task_id
+Task_025
+test_cases
+J{"instance": ["MyVpc", "VpcId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+W{"instance": ["MyCustomResource", "ImageId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+\{"instance": ["MySubTemplate", "Outputs.ImageId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+a{"instance": ["MyProvisionedProduct", "Outputs.VpcId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+Z{"instance": ["MyBucket", "Arn"], "schema": {"format": "AWS::EC2::SecurityGroup.GroupId"}}
+K{"instance": ["MyBucket", "Arn"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+imports
+constraints
+additional_information
+code
+import json
+def validate_getatt_format():
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+        def __repr__(self):
+            return f"ValidationError({self.message!r})"
+    # Resource definitions
+    resources = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+    }
+    # Resource attribute format mappings
+    resource_attr_formats = {
+        "AWS::S3::Bucket": {
+            "Arn": "AWS::S3::Bucket.Arn",
+        },
+        "AWS::EC2::VPC": {
+            "VpcId": "AWS::EC2::VPC.Id",
+        },
+        "AWS::EC2::SecurityGroup": {
+            "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+            "GroupIds": "AWS::EC2::SecurityGroup.GroupIds",
+        },
+    }
+    # Format exceptions that skip validation
+    format_exceptions = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds",
+    ]
+    # Resource type exceptions that skip validation
+    resource_type_exceptions = [
+        "AWS::CloudFormation::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+        "Custom::CustomResource",  # Also treat custom resources as exceptions
+    ]
+    # Read input
+    try:
+        input_data = input()
+        data = json.loads(input_data)
+    except json.JSONDecodeError:
+        print(json.dumps({
+            "success": False,
+            "error": "Invalid JSON input",
+            "example": {
+                "instance": ["MyVpc", "VpcId"],
+                "schema": {"format": "AWS::EC2::VPC.Id"}
+            }
+        }))
+        return
+    # Validate input structure
+    if not isinstance(data, dict) or "instance" not in data:
+        print(json.dumps({
+            "success": False,
+            "error": "Input must contain 'instance' field",
+            "example": {
+                "instance": ["MyVpc", "VpcId"],
+                "schema": {"format": "AWS::EC2::VPC.Id"}
+            }
+        }))
+        return
+    instance = data["instance"]
+    schema = data.get("schema", {})
+    fmt = schema.get("format")
+    # Validate instance format
+    if not isinstance(instance, list) or len(instance) < 2:
+        print(json.dumps({
+            "success": False,
+            "error": "instance must be a list with at least 2 elements, e.g. ['MyVpc', 'VpcId']"
+        }))
+        return
+    resource_name, attribute = instance[0], instance[1]
+    # Check if format is in exceptions or empty
+    if not fmt or fmt in format_exceptions:
+        print(json.dumps({
+            "success": True,
+            "errors": [],
+            "reason": "Skipped validation: format is empty or in exceptions"
+        }))
+        return
+    # Check if resource exists
+    if resource_name not in resources:
+        print(json.dumps({
+            "success": False,
+            "error": f"Resource '{resource_name}' not found"
+        }))
+        return
+    resource_type = resources[resource_name]["Type"]
+    # Check if resource type is in exceptions
+    if resource_type in resource_type_exceptions:
+        print(json.dumps({
+            "success": True,
+            "errors": [],
+            "reason": f"Skipped validation: resource type '{resource_type}' is in exceptions"
+        }))
+        return
+    # Get actual format for the attribute
+    actual_format = resource_attr_formats.get(resource_type, {}).get(attribute)
+    # Validate format match
+    if actual_format != fmt:
+        error_msg = str(ValidationError(
+            f"{{'Fn::GetAtt': {instance!r}}} does not match format {fmt!r}"
+        ))
+        print(json.dumps({
+            "success": False,
+            "errors": [error_msg]
+        }))
+        return
+    # If all checks pass
+    print(json.dumps({
+        "success": True,
+        "errors": []
+    }))
+if __name__ == "__main__":
+    validate_getatt_format()
+h'XJ
+import json
+def validate_getatt_format(test_input):
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+    # Resource definitions
+    resources = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+    }
+    # Resource attribute format mappings
+    resource_attr_formats = {
+        "AWS::S3::Bucket": {
+            "Arn": "AWS::S3::Bucket.Arn",
+        },
+        "AWS::EC2::VPC": {
+            "VpcId": "AWS::EC2::VPC.Id",
+        },
+        "AWS::EC2::SecurityGroup": {
+            "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+            "GroupIds": "AWS::EC2::SecurityGroup.GroupIds",
+        },
+    }
+    # Format exceptions that should skip validation
+    format_exceptions = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds",
+    ]
+    # Resource types that should skip validation
+    resource_type_exceptions = [
+        "AWS::CloudFormation::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+        "Custom::CustomResource",  # For backward compatibility
+    ]
+    try:
+        data = json.loads(test_input)
+    except json.JSONDecodeError:
+        return {
+            "success": False,
+            "error": "Invalid JSON input",
+            "example": {
+                "instance": ["MyVpc", "VpcId"],
+                "schema": {"format": "AWS::EC2::VPC.Id"}
+            }
+        }
+    instance = data.get("instance")
+    schema = data.get("schema", {})
+    expected_format = schema.get("format")
+    # Validate input structure
+    if not isinstance(instance, list) or len(instance) < 2:
+        return {
+            "success": False,
+            "error": "instance must be a list with at least 2 elements"
+        }
+    # Skip validation if no format specified or it's in exceptions
+    if not expected_format or expected_format in format_exceptions:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": "Skipped validation (format exception or no format specified)"
+        }
+    resource_name, attribute = instance[0], instance[1]
+    # Check if resource exists
+    if resource_name not in resources:
+        return {
+            "success": False,
+            "error": f"Resource '{resource_name}' not found"
+        }
+    resource_type = resources[resource_name]["Type"]
+    # Skip validation for exception resource types
+    if resource_type in resource_type_exceptions:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": f"Skipped validation for resource type '{resource_type}'"
+        }
+    # Get actual format for the attribute
+    type_formats = resource_attr_formats.get(resource_type, {})
+    actual_format = type_formats.get(attribute)
+    # Validate format match
+    if actual_format != expected_format:
+        error = str(ValidationError(
+            f"Fn::GetAtt {instance} format does not match expected format {expected_format}"
+        ))
+        return {
+            "success": False,
+            "errors": [error]
+        }
+    return {
+        "success": True,
+        "errors": []
+    }
+if __name__ == "__main__":
+    try:
+        input_data = input().strip()
+        result = validate_getatt_format(input_data)
+        print(json.dumps(result, indent=2))
+    except Exception as e:
+        print(json.dumps({
+            "success": False,
+            "error": f"Unexpected error: {str(e)}"
+        }, indent=2))
+import json
+def main():
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+    # Resource definitions
+    resources = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+    }
+    # Resource attribute formats
+    resource_attr_formats = {
+        "AWS::S3::Bucket": {
+            "Arn": "AWS::S3::Bucket.Arn",
+        },
+        "AWS::EC2::VPC": {
+            "VpcId": "AWS::EC2::VPC.Id",
+        },
+        "AWS::EC2::SecurityGroup": {
+            "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+            "GroupIds": "AWS::EC2::SecurityGroup.GroupIds",
+        },
+    }
+    # Format exceptions that should skip validation
+    format_exceptions = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds",
+    ]
+    # Resource types that should skip validation
+    resource_type_exceptions = [
+        "AWS::CloudFormation::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+        "Custom::CustomResource",  # For backward compatibility
+    ]
+    # Read input
+    try:
+        input_data = input()
+        data = json.loads(input_data)
+    except json.JSONDecodeError:
+        print(json.dumps({
+            "success": False,
+            "error": "Invalid JSON input"
+        }))
+        return
+    except Exception as e:
+        print(json.dumps({
+            "success": False,
+            "error": str(e)
+        }))
+        return
+    # Validate input structure
+    if not isinstance(data, dict) or "instance" not in data:
+        print(json.dumps({
+            "success": False,
+            "error": "Input must contain 'instance' field"
+        }))
+        return
+    instance = data.get("instance")
+    schema = data.get("schema", {})
+    schema_format = schema.get("format")
+    # Check instance format
+    if not isinstance(instance, list) or len(instance) < 2:
+        print(json.dumps({
+            "success": False,
+            "error": "instance must be a list with at least 2 elements"
+        }))
+        return
+    resource_name, attribute = instance[0], instance[1]
+    # Skip validation if no format specified or in format exceptions
+    if not schema_format or schema_format in format_exceptions:
+        print(json.dumps({
+            "success": True,
+            "errors": [],
+            "reason": "Skipped validation (format exception or no format specified)"
+        }))
+        return
+    # Check if resource exists
+    if resource_name not in resources:
+        print(json.dumps({
+            "success": False,
+            "error": f"Resource '{resource_name}' not found"
+        }))
+        return
+    resource_type = resources[resource_name]["Type"]
+    # Skip validation for exception resource types
+    if resource_type in resource_type_exceptions:
+        print(json.dumps({
+            "success": True,
+            "errors": [],
+            "reason": f"Skipped validation for resource type '{resource_type}'"
+        }))
+        return
+    # Get actual format for the attribute
+    actual_format = resource_attr_formats.get(resource_type, {}).get(attribute)
+    # Validate format
+    if actual_format != schema_format:
+        error = str(ValidationError(
+            f"Fn::GetAtt {instance} does not match format {schema_format}"
+        ))
+        print(json.dumps({
+            "success": False,
+            "errors": [error]
+        }))
+    else:
+        print(json.dumps({
+            "success": True,
+            "errors": []
+        }))
+if __name__ == "__main__":
+    main()
+h'XV
+import json
+def validate_getatt_format(test_input):
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+    # Resource type exceptions that skip validation
+    RESOURCE_TYPE_EXCEPTIONS = {
+        "AWS::CloudFormation::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+        "Custom::CustomResource"  # Also treat custom resources as exceptions
+    }
+    # Format exceptions that skip validation
+    FORMAT_EXCEPTIONS = {
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds"
+    }
+    # Mock resource definitions
+    RESOURCES = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+    }
+    # Mock attribute format mappings
+    ATTRIBUTE_FORMATS = {
+        "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+        "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+        "AWS::EC2::SecurityGroup": {"GroupId": "AWS::EC2::SecurityGroup.GroupId"},
+        "Custom::CustomResource": {"ImageId": "AWS::EC2::Image.Id"},
+        "AWS::CloudFormation::Stack": {"Outputs.ImageId": "AWS::EC2::Image.Id"},
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct": {"Outputs.VpcId": "AWS::EC2::VPC.Id"},
+    }
+    try:
+        data = json.loads(test_input)
+    except json.JSONDecodeError:
+        return {
+            "success": False,
+            "error": "Invalid JSON input",
+            "example": {
+                "instance": ["MyVpc", "VpcId"],
+                "schema": {"format": "AWS::EC2::VPC.Id"}
+            }
+        }
+    instance = data.get("instance")
+    schema = data.get("schema", {})
+    schema_format = schema.get("format")
+    if not isinstance(instance, list) or len(instance) < 2:
+        return {
+            "success": False,
+            "error": "instance must be a list with at least 2 elements"
+        }
+    # Skip validation if schema format is empty or in exceptions
+    if not schema_format or schema_format in FORMAT_EXCEPTIONS:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": "Skipped validation (empty format or format exception)"
+        }
+    resource_name, attribute = instance[0], instance[1]
+    if resource_name not in RESOURCES:
+        return {
+            "success": False,
+            "error": f"Resource '{resource_name}' not found"
+        }
+    resource_type = RESOURCES[resource_name]["Type"]
+    # Skip validation for exception resource types
+    if resource_type in RESOURCE_TYPE_EXCEPTIONS:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": f"Skipped validation for resource type '{resource_type}'"
+        }
+    # Get the expected format for this resource's attribute
+    type_formats = ATTRIBUTE_FORMATS.get(resource_type, {})
+    actual_format = type_formats.get(attribute)
+    if actual_format != schema_format:
+        error = str(ValidationError(
+            f"Fn::GetAtt {instance} does not match format {schema_format}"
+        ))
+        return {
+            "success": False,
+            "errors": [error]
+        }
+    return {
+        "success": True,
+        "errors": []
+    }
+if __name__ == "__main__":
+    try:
+        input_data = input()
+        result = validate_getatt_format(input_data)
+        print(json.dumps(result, indent=2))
+    except Exception as e:
+        print(json.dumps({
+            "success": False,
+            "error": f"Unexpected error: {str(e)}"
+        }, indent=2))
+import json
+def validate_getatt_format(test_input):
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+    # Resource definitions
+    resources = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+    }
+    # Resource attribute format mappings
+    resource_attr_formats = {
+        "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+        "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+        "AWS::EC2::SecurityGroup": {
+            "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+            "GroupIds": "AWS::EC2::SecurityGroup.GroupIds"
+        },
+    }
+    # Resource types that skip validation
+    resource_type_exceptions = [
+        "AWS::CloudFormation::CustomResource",
+        "Custom::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+    ]
+    # Format exceptions that skip validation
+    format_exceptions = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds",
+    ]
+    try:
+        data = json.loads(test_input)
+    except json.JSONDecodeError:
+        return {"success": False, "error": "Invalid JSON input"}
+    instance = data.get("instance")
+    schema = data.get("schema", {})
+    schema_format = schema.get("format")
+    if not isinstance(instance, list) or len(instance) < 2:
+        return {"success": False, "error": "Instance must be a list with at least 2 elements"}
+    resource_name, attribute = instance[0], instance[1]
+    if resource_name not in resources:
+        return {"success": False, "error": f"Resource '{resource_name}' not found"}
+    resource_type = resources[resource_name]["Type"]
+    # Skip validation for exceptional resource types
+    if resource_type in resource_type_exceptions:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": f"Skipped validation for exceptional resource type: {resource_type}"
+        }
+    # Skip validation if schema format is empty or in exceptions
+    if not schema_format or schema_format in format_exceptions:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": "Skipped validation (empty format or format exception)"
+        }
+    # Get the expected format for this resource's attribute
+    expected_format = resource_attr_formats.get(resource_type, {}).get(attribute)
+    if expected_format != schema_format:
+        error = str(ValidationError(
+            f"Fn::GetAtt {instance} format does not match expected format {schema_format}"
+        ))
+        return {"success": False, "errors": [error]}
+    return {"success": True, "errors": []}
+if __name__ == "__main__":
+    test_input = input().strip()
+    result = validate_getatt_format(test_input)
+    print(json.dumps(result, indent=2))
+import json
+def validate_getatt_format(test_input):
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+    # Resource types that should skip GetAtt format validation
+    EXCEPTION_RESOURCE_TYPES = [
+        "AWS::CloudFormation::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+        "Custom::CustomResource"  # Included for backward compatibility
+    ]
+    # Format exceptions that should skip validation
+    FORMAT_EXCEPTIONS = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds"
+    ]
+    # Mock resource definitions
+    RESOURCES = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+    }
+    # Mock attribute format mappings
+    ATTRIBUTE_FORMATS = {
+        "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+        "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+        "AWS::EC2::SecurityGroup": {
+            "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+            "GroupIds": "AWS::EC2::SecurityGroup.GroupIds"
+        },
+        "Custom::CustomResource": {"ImageId": "AWS::EC2::Image.Id"},
+        "AWS::CloudFormation::Stack": {"Outputs.ImageId": "AWS::EC2::Image.Id"},
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct": {
+            "Outputs.VpcId": "AWS::EC2::VPC.Id"
+        },
+    }
+    try:
+        data = json.loads(test_input)
+    except json.JSONDecodeError:
+        return {
+            "success": False,
+            "error": "Invalid JSON input",
+            "example": {
+                "instance": ["MyVpc", "VpcId"],
+                "schema": {"format": "AWS::EC2::VPC.Id"}
+            }
+        }
+    instance = data.get("instance")
+    schema = data.get("schema", {})
+    expected_format = schema.get("format")
+    # Validate input structure
+    if not isinstance(instance, list) or len(instance) < 2:
+        return {
+            "success": False,
+            "error": "instance must be a list with at least 2 elements"
+        }
+    resource_name, attribute = instance[0], instance[1]
+    # Check if resource exists
+    if resource_name not in RESOURCES:
+        return {
+            "success": False,
+            "error": f"Resource '{resource_name}' not found"
+        }
+    resource_type = RESOURCES[resource_name]["Type"]
+    # Skip validation for exception cases
+    if not expected_format or expected_format in FORMAT_EXCEPTIONS:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": "Skipped validation (format exception or no format specified)"
+        }
+    if resource_type in EXCEPTION_RESOURCE_TYPES:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": f"Skipped validation (exception resource type: {resource_type})"
+        }
+    # Get actual format for the attribute
+    actual_format = ATTRIBUTE_FORMATS.get(resource_type, {}).get(attribute)
+    if actual_format != expected_format:
+        error = str(ValidationError(
+            f"Fn::GetAtt {instance} format does not match expected format {expected_format}"
+        ))
+        return {
+            "success": False,
+            "errors": [error]
+        }
+    return {
+        "success": True,
+        "errors": []
+    }
+if __name__ == "__main__":
+    try:
+        input_data = input()
+        result = validate_getatt_format(input_data)
+        print(json.dumps(result, indent=2))
+    except Exception as e:
+        print(json.dumps({
+            "success": False,
+            "error": f"Unexpected error: {str(e)}"
+        }, indent=2))
+import json
+def validate_getatt_format():
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+    # Resource types that should skip GetAtt format validation
+    EXCEPTION_RESOURCE_TYPES = [
+        "AWS::CloudFormation::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+        "Custom::CustomResource"  # Included for backward compatibility
+    ]
+    # Format exceptions that should skip validation
+    FORMAT_EXCEPTIONS = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds"
+    ]
+    # Mock resource definitions
+    RESOURCES = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"}
+    }
+    # Mock attribute format mappings
+    ATTRIBUTE_FORMATS = {
+        "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+        "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+        "AWS::EC2::SecurityGroup": {"GroupId": "AWS::EC2::SecurityGroup.GroupId"},
+        "Custom::CustomResource": {"ImageId": "AWS::EC2::Image.Id"},
+        "AWS::CloudFormation::Stack": {"Outputs.ImageId": "AWS::EC2::Image.Id"},
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct": {"Outputs.VpcId": "AWS::EC2::VPC.Id"}
+    }
+    try:
+        # Read input from stdin
+        input_data = input().strip()
+        data = json.loads(input_data)
+        
+        instance = data.get("instance")
+        schema = data.get("schema", {})
+        schema_format = schema.get("format")
+        # Validate input structure
+        if not isinstance(instance, list) or len(instance) < 2:
+            return {
+                "success": False,
+                "error": "Invalid instance format: must be a list with at least 2 elements"
+            }
+        resource_name, attribute = instance[0], instance[1]
+        # Check if resource exists
+        if resource_name not in RESOURCES:
+            return {
+                "success": False,
+                "error": f"Resource '{resource_name}' not found"
+            }
+        resource_type = RESOURCES[resource_name]["Type"]
+        # Skip validation for exception resource types
+        if resource_type in EXCEPTION_RESOURCE_TYPES:
+            return {
+                "success": True,
+                "reason": f"Skipping validation for exception resource type: {resource_type}"
+            }
+        # Skip validation if schema format is empty or in exceptions
+        if not schema_format or schema_format in FORMAT_EXCEPTIONS:
+            return {
+                "success": True,
+                "reason": "Skipping validation: empty schema format or format exception"
+            }
+        # Get actual format for the attribute
+        actual_format = ATTRIBUTE_FORMATS.get(resource_type, {}).get(attribute)
+        # Validate format match
+        if actual_format != schema_format:
+            error_msg = str(ValidationError(
+                f"Fn::GetAtt {instance} does not match expected format {schema_format}"
+            ))
+            return {
+                "success": False,
+                "errors": [error_msg]
+            }
+        return {
+            "success": True,
+            "reason": "Format validation passed"
+        }
+    except json.JSONDecodeError:
+        return {
+            "success": False,
+            "error": "Invalid JSON input"
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error": f"Unexpected error: {str(e)}"
+        }
+if __name__ == "__main__":
+    result = validate_getatt_format()
+    print(json.dumps(result, indent=2))
+import json
+def validate_getatt_format(test_input):
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+        def __repr__(self):
+            return f"ValidationError({self.message!r})"
+    # Resource definitions
+    resources = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {
+            "Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"
+        },
+    }
+    # Resource attribute format mappings
+    resource_attr_formats = {
+        "AWS::S3::Bucket": {
+            "Arn": "AWS::S3::Bucket.Arn",
+        },
+        "AWS::EC2::VPC": {
+            "VpcId": "AWS::EC2::VPC.Id",
+        },
+        "AWS::EC2::SecurityGroup": {
+            "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+            "GroupIds": "AWS::EC2::SecurityGroup.GroupIds",
+        },
+    }
+    # Format exceptions that should skip validation
+    format_exceptions = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds",
+    ]
+    # Resource types that should skip validation
+    resource_type_exceptions = [
+        "AWS::CloudFormation::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+        "Custom::CustomResource",  # For backward compatibility
+    ]
+    try:
+        data = json.loads(test_input)
+    except json.JSONDecodeError:
+        return {
+            "success": False,
+            "error": "Invalid JSON input",
+            "example": {
+                "instance": ["MyVpc", "VpcId"],
+                "schema": {"format": "AWS::EC2::VPC.Id"}
+            }
+        }
+    instance = data.get("instance")
+    schema = data.get("schema", {})
+    fmt = schema.get("format")
+    if not isinstance(instance, list) or len(instance) < 2:
+        return {
+            "success": False,
+            "error": "instance must be a list with at least 2 elements"
+        }
+    if not fmt or fmt in format_exceptions:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": "Skipped validation (format exception or no format specified)"
+        }
+    resource_name, attribute = instance[0], instance[1]
+    if resource_name not in resources:
+        return {
+            "success": False,
+            "error": f"Resource '{resource_name}' not found"
+        }
+    resource_type = resources[resource_name]["Type"]
+    if resource_type in resource_type_exceptions:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": f"Skipped validation (resource type '{resource_type}' is exception)"
+        }
+    type_formats = resource_attr_formats.get(resource_type, {})
+    actual_format = type_formats.get(attribute)
+    if actual_format != fmt:
+        error_msg = str(
+            ValidationError(
+                f"Fn::GetAtt {instance} format does not match expected format {fmt}"
+            )
+        )
+        return {
+            "success": False,
+            "errors": [error_msg]
+        }
+    return {
+        "success": True,
+        "errors": []
+    }
+if __name__ == "__main__":
+    try:
+        input_data = input().strip()
+        result = validate_getatt_format(input_data)
+        print(json.dumps(result, indent=2))
+    except Exception as e:
+        print(json.dumps({
+            "success": False,
+            "error": f"Unexpected error: {str(e)}"
+        }, indent=2))
+h'XO
+import json
+def validate_getatt_format():
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+    # Resource definitions
+    resources = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+    }
+    # Resource attribute format mappings
+    resource_attr_formats = {
+        "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+        "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+        "AWS::EC2::SecurityGroup": {
+            "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+            "GroupIds": "AWS::EC2::SecurityGroup.GroupIds"
+        },
+    }
+    # Resource types that skip validation
+    skip_validation_types = [
+        "AWS::CloudFormation::CustomResource",
+        "Custom::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct"
+    ]
+    # Format exceptions that skip validation
+    format_exceptions = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds"
+    ]
+    try:
+        input_data = json.loads(input())
+    except json.JSONDecodeError:
+        print(json.dumps({
+            "success": False,
+            "error": "Invalid JSON input"
+        }))
+        return
+    instance = input_data.get("instance")
+    schema = input_data.get("schema", {})
+    schema_format = schema.get("format")
+    if not isinstance(instance, list) or len(instance) < 2:
+        print(json.dumps({
+            "success": False,
+            "error": "Instance must be a list with at least 2 elements"
+        }))
+        return
+    resource_name, attribute = instance[0], instance[1]
+    if resource_name not in resources:
+        print(json.dumps({
+            "success": False,
+            "error": f"Resource '{resource_name}' not found"
+        }))
+        return
+    resource_type = resources[resource_name]["Type"]
+    # Skip validation for special cases
+    if not schema_format or schema_format in format_exceptions:
+        print(json.dumps({
+            "success": True,
+            "errors": [],
+            "reason": "Skipped validation (format exception or no format specified)"
+        }))
+        return
+    if resource_type in skip_validation_types:
+        print(json.dumps({
+            "success": True,
+            "errors": [],
+            "reason": f"Skipped validation for resource type '{resource_type}'"
+        }))
+        return
+    # Get expected format from resource type and attribute
+    expected_format = resource_attr_formats.get(resource_type, {}).get(attribute)
+    if expected_format != schema_format:
+        error = str(ValidationError(
+            f"Fn::GetAtt format mismatch for {instance}. Expected {schema_format}, found {expected_format}"
+        ))
+        print(json.dumps({
+            "success": False,
+            "errors": [error]
+        }))
+        return
+    print(json.dumps({
+        "success": True,
+        "errors": []
+    }))
+if __name__ == "__main__":
+    validate_getatt_format()
+import json
+def validate_getatt_format(test_input):
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+        def __str__(self):
+            return self.message
+    # Resource definitions
+    resources = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+    }
+    # Resource attribute format mappings
+    resource_attr_formats = {
+        "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+        "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+        "AWS::EC2::SecurityGroup": {
+            "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+            "GroupIds": "AWS::EC2::SecurityGroup.GroupIds"
+        },
+    }
+    # Resource types that skip validation
+    resource_type_exceptions = [
+        "AWS::CloudFormation::CustomResource",
+        "Custom::CustomResource",
+        "AWS::CloudFormation::Stack",
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+    ]
+    # Format exceptions that skip validation
+    format_exceptions = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds",
+    ]
+    try:
+        data = json.loads(test_input)
+    except json.JSONDecodeError:
+        return {"success": False, "error": "Invalid JSON input"}
+    instance = data.get("instance")
+    schema = data.get("schema", {})
+    expected_format = schema.get("format")
+    if not isinstance(instance, list) or len(instance) < 2:
+        return {"success": False, "error": "Instance must be a list with at least 2 elements"}
+    resource_name, attribute = instance[0], instance[1]
+    if resource_name not in resources:
+        return {"success": False, "error": f"Resource '{resource_name}' not found"}
+    resource_type = resources[resource_name]["Type"]
+    # Skip validation for exception cases
+    if not expected_format or expected_format in format_exceptions:
+        return {"success": True, "errors": []}
+    
+    if resource_type in resource_type_exceptions:
+        return {"success": True, "errors": []}
+    # Get the actual format for this resource's attribute
+    actual_format = None
+    if resource_type in resource_attr_formats:
+        actual_format = resource_attr_formats[resource_type].get(attribute)
+    if actual_format != expected_format:
+        error = str(ValidationError(
+            f"Fn::GetAtt {instance} format does not match expected format {expected_format}"
+        ))
+        return {"success": False, "errors": [error]}
+    return {"success": True, "errors": []}
+if __name__ == "__main__":
+    try:
+        input_data = input()
+        result = validate_getatt_format(input_data)
+        print(json.dumps(result, indent=2))
+    except Exception as e:
+        print(json.dumps({"success": False, "error": str(e)}))
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): +src/cfnlint/rules/functions/GetAttFormat.py
+偏移 0x0000b0 (     176): signature
+偏移 0x0000bc (     188): None
+偏移 0x0000c3 (     195): description
+偏移 0x0000d4 (     212): Requirements Document:
+偏移 0x0000ec (     236): Based on the merged change Add CloudFormationProvisionedProduct to exceptions #3481, the GetAttFormat validation logic needs to be supplemented and organized into a standalone, single-function version for easy manual debugging.
+偏移 0x0001d1 (     465): I. Background
+偏移 0x0001df (     479): In the original logic, Fn::GetAtt performs consistency checks based on the format of the target field and the format of the source resource attribute.
+偏移 0x000277 (     631): However, the return value of GetAtt for certain resource types has special characteristics and cannot be strictly validated according to the format of a normal resource schema; otherwise, it will falsely report E1040.
+偏移 0x000352 (     850): Previously, skipping GetAtt format validation for the following resource types was supported:
+偏移 0x0003b1 (     945): AWS::CloudFormation::CustomResource
+偏移 0x0003d5 (     981): AWS::CloudFormation::Stack
+偏移 0x0003f0 (    1008): This requirement adds:
+偏移 0x000408 (    1032): AWS::ServiceCatalog::CloudFormationProvisionedProduct
+偏移 0x00043e (    1086): II. Requirement Description
+偏移 0x00045a (    1114): When the resource type of Fn::GetAtt belongs to the following exception resources, skip GetAtt format validation without reporting an error:
+偏移 0x0004e8 (    1256): AWS::CloudFormation::CustomResource
+偏移 0x00050c (    1292): AWS::CloudFormation::Stack
+偏移 0x000527 (    1319): AWS::ServiceCatalog::CloudFormationProvisionedProduct
+偏移 0x00055d (    1373): While retaining the original format exceptions:
+偏移 0x00058e (    1422): AWS::EC2::SecurityGroup.GroupId
+偏移 0x0005ae (    1454): AWS::EC2::SecurityGroup.GroupIds
+偏移 0x0005cf (    1487): III. Testing Requirements
+偏移 0x0005e9 (    1513): The following scenarios should be covered:
+偏移 0x000615 (    1557): 1. Passing normally
+偏移 0x00062a (    1578): ["MyVpc", "VpcId"] corresponds to the format AWS::EC2::VPC.Id, and should pass.
+偏移 0x00067b (    1659): 2. Custom Resource validation skipped
+偏移 0x0006a2 (    1698): ["MyCustomResource", [ImageId] should pass even if the schema format does not match.
+偏移 0x0006f8 (    1784): 3. CloudFormation Stack skips validation
+偏移 0x000722 (    1826): ["MySubTemplate", "Outputs.ImageId"] should pass.
+偏移 0x000755 (    1877): 4. ServiceCatalog ProvisionedProduct skips validation
+偏移 0x00078c (    1932): ["MyProvisionedProduct", "Outputs.VpcId"] should pass.
+偏移 0x0007c4 (    1988): 5. Format exception skips validation
+偏移 0x0007ea (    2026): Should pass when the schema format is AWS::EC2::SecurityGroup.GroupId.
+偏移 0x000832 (    2098): 6. Error for non-exceptional format mismatch
+偏移 0x000860 (    2144): ["MyBucket", "Arn"] should report an error for schema format AWS::EC2::VPC.Id.
+偏移 0x0008b0 (    2224): IV. Test Input Example The following resource and attribute mappings can be used for simulation:
+偏移 0x000912 (    2322): Resources
+偏移 0x00091d (    2333): MyBucket: AWS::S3::Bucket
+偏移 0x000938 (    2360): MyVpc: AWS::EC2::VPC
+偏移 0x00094e (    2382): MySecurityGroup: AWS::EC2::SecurityGroup
+偏移 0x000978 (    2424): MyCustomResource: Custom::CustomResource
+偏移 0x0009a1 (    2465): MySubTemplate: AWS::CloudFormation::Stack
+偏移 0x0009cb (    2507): MyProvisionedProduct: AWS::ServiceCatalog::CloudFormationProvisionedProduct
+偏移 0x000a17 (    2583): Property format mapping example
+偏移 0x000a37 (    2615): AWS::S3::Bucket.Arn -> AWS::S3::Bucket.Arn
+偏移 0x000a62 (    2658): AWS::EC2::VPC.VpcId -> AWS::EC2::VPC.Id
+偏移 0x000a8a (    2698): AWS::EC2::SecurityGroup.GroupId -> AWS::EC2::SecurityGroup.GroupId
+偏移 0x000acf (    2767): canonical_solution
+偏移 0x000ae7 (    2791): import json
+偏移 0x000af4 (    2804): def correct_function(test_input):
+偏移 0x000b16 (    2838):     class ValidationError(Exception):
+偏移 0x000b3c (    2876):         def __init__(self, message):
+偏移 0x000b61 (    2913):             self.message = message
+偏移 0x000b85 (    2949):         def __str__(self):
+偏移 0x000ba0 (    2976):             return self.message
+偏移 0x000bc1 (    3009):         def __repr__(self):
+偏移 0x000bdd (    3037):             return f"ValidationError({self.message!r})"
+偏移 0x000c16 (    3094):     # 模拟模板中的 Resources
+偏移 0x000c2e (    3118):  Resources
+偏移 0x000c39 (    3129):     resources = {
+偏移 0x000c4b (    3147):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x000c7c (    3196):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x000ca8 (    3240):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x000ce8 (    3304):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x000d28 (    3368):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x000d69 (    3433):         "MyProvisionedProduct": {
+偏移 0x000d8b (    3467):             "Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"
+偏移 0x000dd7 (    3543):         },
+偏移 0x000de2 (    3554):     }
+偏移 0x000de9 (    3561):     # 模拟各资源属性的 format 定义
+偏移 0x000e07 (    3591):  format 
+偏移 0x000e16 (    3606):     resource_attr_formats = {
+偏移 0x000e34 (    3636):         "AWS::S3::Bucket": {
+偏移 0x000e51 (    3665):             "Arn": "AWS::S3::Bucket.Arn",
+偏移 0x000e7b (    3707):         },
+偏移 0x000e86 (    3718):         "AWS::EC2::VPC": {
+偏移 0x000ea1 (    3745):             "VpcId": "AWS::EC2::VPC.Id",
+偏移 0x000eca (    3786):         },
+偏移 0x000ed5 (    3797):         "AWS::EC2::SecurityGroup": {
+偏移 0x000efa (    3834):             "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x000f34 (    3892):         },
+偏移 0x000f3f (    3903):         # 下面这些类型即使有属性，也按例外处理，不做 format 校验
+偏移 0x000f88 (    3976):  format 
+偏移 0x000f97 (    3991):         "Custom::CustomResource": {
+偏移 0x000fbb (    4027):             "ImageId": "AWS::EC2::Image.Id",
+偏移 0x000fe8 (    4072):         },
+偏移 0x000ff3 (    4083):         "AWS::CloudFormation::Stack": {
+偏移 0x00101b (    4123):             "Outputs.ImageId": "AWS::EC2::Image.Id",
+偏移 0x001050 (    4176):         },
+偏移 0x00105b (    4187):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct": {
+偏移 0x00109e (    4254):             "Outputs.VpcId": "AWS::EC2::VPC.Id",
+偏移 0x0010cf (    4303):         },
+偏移 0x0010da (    4314):     }
+偏移 0x0010e1 (    4321):     exceptions = [
+偏移 0x0010f4 (    4340):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x00111f (    4383):         "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x00114b (    4427):     ]
+偏移 0x001152 (    4434):     resource_type_exceptions = [
+偏移 0x001173 (    4467):         "AWS::CloudFormation::CustomResource",
+偏移 0x0011a2 (    4514):         "AWS::CloudFormation::Stack",
+偏移 0x0011c8 (    4552):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+偏移 0x001209 (    4617):         # 为了兼容测试里的 Custom::CustomResource，一并视为自定义资源例外
+偏移 0x00122b (    4651):  Custom::CustomResource
+偏移 0x001267 (    4711):         "Custom::CustomResource",
+偏移 0x001289 (    4745):     ]
+偏移 0x001290 (    4752):     try:
+偏移 0x001299 (    4761):         data = json.loads(test_input)
+偏移 0x0012bf (    4799):     except Exception:
+偏移 0x0012d5 (    4821):         return {
+偏移 0x0012e6 (    4838):             "success": False,
+偏移 0x001304 (    4868):             "error": "输入必须是合法 JSON",
+偏移 0x00132f (    4911):  JSON",
+偏移 0x001337 (    4919):             "example": {
+偏移 0x001350 (    4944):                 "instance": ["MyVpc", "VpcId"],
+偏移 0x001380 (    4992):                 "schema": {"format": "AWS::EC2::VPC.Id"}
+偏移 0x0013b9 (    5049):             }
+偏移 0x0013c7 (    5063):         }
+偏移 0x0013d2 (    5074):     instance = data.get("instance")
+偏移 0x0013f6 (    5110):     schema = data.get("schema", {})
+偏移 0x00141a (    5146):     fmt = schema.get("format")
+偏移 0x00143a (    5178):     if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x001476 (    5238):         return {
+偏移 0x001487 (    5255):             "success": False,
+偏移 0x0014a5 (    5285):             "error": "instance 必须是至少包含两个元素的列表，例如 ['MyVpc', 'VpcId']"
+偏移 0x0014f7 (    5367):  ['MyVpc', 'VpcId']"
+偏移 0x00150c (    5388):         }
+偏移 0x001517 (    5399):     if not fmt or fmt in exceptions:
+偏移 0x00153c (    5436):         return {
+偏移 0x00154d (    5453):             "success": True,
+偏移 0x00156a (    5482):             "errors": [],
+偏移 0x001584 (    5508):             "reason": "schema.format 为空或属于 format 例外，跳过校验"
+偏移 0x0015b8 (    5560):  format 
+偏移 0x0015d7 (    5591):         }
+偏移 0x0015e2 (    5602):     resource, attr = instance[0], instance[1]
+偏移 0x001611 (    5649):     if resource not in resources:
+偏移 0x001633 (    5683):         return {
+偏移 0x001644 (    5700):             "success": False,
+偏移 0x001662 (    5730):             "error": f"资源 {resource!r} 不存在"
+偏移 0x00167f (    5759):  {resource!r} 
+偏移 0x001698 (    5784):         }
+偏移 0x0016a3 (    5795):     resource_type = resources[resource]["Type"]
+偏移 0x0016d4 (    5844):     if resource_type in resource_type_exceptions:
+偏移 0x001706 (    5894):         return {
+偏移 0x001717 (    5911):             "success": True,
+偏移 0x001734 (    5940):             "errors": [],
+偏移 0x00174e (    5966):             "reason": f"资源类型 {resource_type!r} 属于例外类型，跳过 GetAtt format 校验"
+偏移 0x001772 (    6002):  {resource_type!r} 
+偏移 0x0017a0 (    6048):  GetAtt format 
+偏移 0x0017b7 (    6071):         }
+偏移 0x0017c2 (    6082):     actual_format = resource_attr_formats.get(resource_type, {}).get(attr)
+偏移 0x00180e (    6158):     if actual_format != fmt:
+偏移 0x00182b (    6187):         err = str(
+偏移 0x00183e (    6206):             ValidationError(
+偏移 0x00185b (    6235):                 f"{{'Fn::GetAtt': {instance!r}}} that does not match {fmt!r}"
+偏移 0x0018a9 (    6313):             )
+偏移 0x0018b7 (    6327):         )
+偏移 0x0018c1 (    6337):         return {
+偏移 0x0018d2 (    6354):             "success": False,
+偏移 0x0018f0 (    6384):             "errors": [err]
+偏移 0x00190c (    6412):         }
+偏移 0x001917 (    6423):     return {
+偏移 0x001924 (    6436):         "success": True,
+偏移 0x00193d (    6461):         "errors": []
+偏移 0x001952 (    6482):     }
+偏移 0x00195a (    6490): if __name__ == "__main__":
+偏移 0x001975 (    6517):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x0019cb (    6603):     print(correct_function(test_input))
+偏移 0x0019f4 (    6644):     # 可手工调试用的测试输入示例：
+偏移 0x001a25 (    6693):     # 1. 正常通过
+偏移 0x001a3b (    6715):     # {"instance": ["MyVpc", "VpcId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+偏移 0x001a8c (    6796):     #
+偏移 0x001a92 (    6802):     # 2. Custom Resource 跳过校验
+偏移 0x001ab8 (    6840):     # {"instance": ["MyCustomResource", "ImageId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+偏移 0x001b16 (    6934):     #
+偏移 0x001b1c (    6940):     # 3. CloudFormation Stack 跳过校验
+偏移 0x001b47 (    6983):     # {"instance": ["MySubTemplate", "Outputs.ImageId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+偏移 0x001baa (    7082):     #
+偏移 0x001bb0 (    7088):     # 4. ProvisionedProduct 跳过校验
+偏移 0x001bd9 (    7129):     # {"instance": ["MyProvisionedProduct", "Outputs.VpcId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+偏移 0x001c41 (    7233):     #
+偏移 0x001c47 (    7239):     # 5. format 例外跳过校验
+偏移 0x001c6a (    7274):     # {"instance": ["MyBucket", "Arn"], "schema": {"format": "AWS::EC2::SecurityGroup.GroupId"}}
+偏移 0x001ccb (    7371):     #
+偏移 0x001cd1 (    7377):     # 6. 非例外情况格式不匹配，报错
+偏移 0x001d02 (    7426):     # {"instance": ["MyBucket", "Arn"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+偏移 0x001d56 (    7510): task_id
+偏移 0x001d60 (    7520): Task_025
+偏移 0x001d6b (    7531): test_cases
+偏移 0x001d7c (    7548): J{"instance": ["MyVpc", "VpcId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+偏移 0x001dcc (    7628): W{"instance": ["MyCustomResource", "ImageId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+偏移 0x001e29 (    7721): \{"instance": ["MySubTemplate", "Outputs.ImageId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+偏移 0x001e8b (    7819): a{"instance": ["MyProvisionedProduct", "Outputs.VpcId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+偏移 0x001ef2 (    7922): Z{"instance": ["MyBucket", "Arn"], "schema": {"format": "AWS::EC2::SecurityGroup.GroupId"}}
+偏移 0x001f52 (    8018): K{"instance": ["MyBucket", "Arn"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+偏移 0x001fa3 (    8099): imports
+偏移 0x001fae (    8110): constraints
+偏移 0x001fbd (    8125): additional_information
+偏移 0x001fd9 (    8153): code
+偏移 0x001fe3 (    8163): import json
+偏移 0x001ff0 (    8176): def validate_getatt_format():
+偏移 0x00200e (    8206):     class ValidationError(Exception):
+偏移 0x002034 (    8244):         def __init__(self, message):
+偏移 0x002059 (    8281):             self.message = message
+偏移 0x00207d (    8317):         def __str__(self):
+偏移 0x002098 (    8344):             return self.message
+偏移 0x0020b9 (    8377):         def __repr__(self):
+偏移 0x0020d5 (    8405):             return f"ValidationError({self.message!r})"
+偏移 0x00210e (    8462):     # Resource definitions
+偏移 0x002129 (    8489):     resources = {
+偏移 0x00213b (    8507):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x00216c (    8556):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x002198 (    8600):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x0021d8 (    8664):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x002218 (    8728):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x002259 (    8793):         "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+偏移 0x0022bc (    8892):     }
+偏移 0x0022c3 (    8899):     # Resource attribute format mappings
+偏移 0x0022ec (    8940):     resource_attr_formats = {
+偏移 0x00230a (    8970):         "AWS::S3::Bucket": {
+偏移 0x002327 (    8999):             "Arn": "AWS::S3::Bucket.Arn",
+偏移 0x002351 (    9041):         },
+偏移 0x00235c (    9052):         "AWS::EC2::VPC": {
+偏移 0x002377 (    9079):             "VpcId": "AWS::EC2::VPC.Id",
+偏移 0x0023a0 (    9120):         },
+偏移 0x0023ab (    9131):         "AWS::EC2::SecurityGroup": {
+偏移 0x0023d0 (    9168):             "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x00240a (    9226):             "GroupIds": "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x002446 (    9286):         },
+偏移 0x002451 (    9297):     }
+偏移 0x002458 (    9304):     # Format exceptions that skip validation
+偏移 0x002485 (    9349):     format_exceptions = [
+偏移 0x00249f (    9375):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x0024ca (    9418):         "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x0024f6 (    9462):     ]
+偏移 0x0024fd (    9469):     # Resource type exceptions that skip validation
+偏移 0x002531 (    9521):     resource_type_exceptions = [
+偏移 0x002552 (    9554):         "AWS::CloudFormation::CustomResource",
+偏移 0x002581 (    9601):         "AWS::CloudFormation::Stack",
+偏移 0x0025a7 (    9639):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+偏移 0x0025e8 (    9704):         "Custom::CustomResource",  # Also treat custom resources as exceptions
+偏移 0x002637 (    9783):     ]
+偏移 0x00263e (    9790):     # Read input
+偏移 0x00264f (    9807):     try:
+偏移 0x002658 (    9816):         input_data = input()
+偏移 0x002675 (    9845):         data = json.loads(input_data)
+偏移 0x00269b (    9883):     except json.JSONDecodeError:
+偏移 0x0026bc (    9916):         print(json.dumps({
+偏移 0x0026d7 (    9943):             "success": False,
+偏移 0x0026f5 (    9973):             "error": "Invalid JSON input",
+偏移 0x002720 (   10016):             "example": {
+偏移 0x002739 (   10041):                 "instance": ["MyVpc", "VpcId"],
+偏移 0x002769 (   10089):                 "schema": {"format": "AWS::EC2::VPC.Id"}
+偏移 0x0027a2 (   10146):             }
+偏移 0x0027b0 (   10160):         }))
+偏移 0x0027bc (   10172):         return
+偏移 0x0027cc (   10188):     # Validate input structure
+偏移 0x0027eb (   10219):     if not isinstance(data, dict) or "instance" not in data:
+偏移 0x002828 (   10280):         print(json.dumps({
+偏移 0x002843 (   10307):             "success": False,
+偏移 0x002861 (   10337):             "error": "Input must contain 'instance' field",
+偏移 0x00289d (   10397):             "example": {
+偏移 0x0028b6 (   10422):                 "instance": ["MyVpc", "VpcId"],
+偏移 0x0028e6 (   10470):                 "schema": {"format": "AWS::EC2::VPC.Id"}
+偏移 0x00291f (   10527):             }
+偏移 0x00292d (   10541):         }))
+偏移 0x002939 (   10553):         return
+偏移 0x002949 (   10569):     instance = data["instance"]
+偏移 0x002969 (   10601):     schema = data.get("schema", {})
+偏移 0x00298d (   10637):     fmt = schema.get("format")
+偏移 0x0029ad (   10669):     # Validate instance format
+偏移 0x0029cc (   10700):     if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x002a08 (   10760):         print(json.dumps({
+偏移 0x002a23 (   10787):             "success": False,
+偏移 0x002a41 (   10817):             "error": "instance must be a list with at least 2 elements, e.g. ['MyVpc', 'VpcId']"
+偏移 0x002aa2 (   10914):         }))
+偏移 0x002aae (   10926):         return
+偏移 0x002abe (   10942):     resource_name, attribute = instance[0], instance[1]
+偏移 0x002af7 (   10999):     # Check if format is in exceptions or empty
+偏移 0x002b27 (   11047):     if not fmt or fmt in format_exceptions:
+偏移 0x002b53 (   11091):         print(json.dumps({
+偏移 0x002b6e (   11118):             "success": True,
+偏移 0x002b8b (   11147):             "errors": [],
+偏移 0x002ba5 (   11173):             "reason": "Skipped validation: format is empty or in exceptions"
+偏移 0x002bf2 (   11250):         }))
+偏移 0x002bfe (   11262):         return
+偏移 0x002c0e (   11278):     # Check if resource exists
+偏移 0x002c2d (   11309):     if resource_name not in resources:
+偏移 0x002c54 (   11348):         print(json.dumps({
+偏移 0x002c6f (   11375):             "success": False,
+偏移 0x002c8d (   11405):             "error": f"Resource '{resource_name}' not found"
+偏移 0x002cca (   11466):         }))
+偏移 0x002cd6 (   11478):         return
+偏移 0x002ce6 (   11494):     resource_type = resources[resource_name]["Type"]
+偏移 0x002d1c (   11548):     # Check if resource type is in exceptions
+偏移 0x002d4a (   11594):     if resource_type in resource_type_exceptions:
+偏移 0x002d7c (   11644):         print(json.dumps({
+偏移 0x002d97 (   11671):             "success": True,
+偏移 0x002db4 (   11700):             "errors": [],
+偏移 0x002dce (   11726):             "reason": f"Skipped validation: resource type '{resource_type}' is in exceptions"
+偏移 0x002e2c (   11820):         }))
+偏移 0x002e38 (   11832):         return
+偏移 0x002e48 (   11848):     # Get actual format for the attribute
+偏移 0x002e72 (   11890):     actual_format = resource_attr_formats.get(resource_type, {}).get(attribute)
+偏移 0x002ec3 (   11971):     # Validate format match
+偏移 0x002edf (   11999):     if actual_format != fmt:
+偏移 0x002efc (   12028):         error_msg = str(ValidationError(
+偏移 0x002f25 (   12069):             f"{{'Fn::GetAtt': {instance!r}}} does not match format {fmt!r}"
+偏移 0x002f71 (   12145):         ))
+偏移 0x002f7c (   12156):         print(json.dumps({
+偏移 0x002f97 (   12183):             "success": False,
+偏移 0x002fb5 (   12213):             "errors": [error_msg]
+偏移 0x002fd7 (   12247):         }))
+偏移 0x002fe3 (   12259):         return
+偏移 0x002ff3 (   12275):     # If all checks pass
+偏移 0x00300c (   12300):     print(json.dumps({
+偏移 0x003023 (   12323):         "success": True,
+偏移 0x00303c (   12348):         "errors": []
+偏移 0x003051 (   12369):     }))
+偏移 0x00305a (   12378): if __name__ == "__main__":
+偏移 0x003075 (   12405):     validate_getatt_format()
+偏移 0x0030a4 (   12452): h'XJ
+偏移 0x0030ab (   12459): import json
+偏移 0x0030b8 (   12472): def validate_getatt_format(test_input):
+偏移 0x0030e0 (   12512):     class ValidationError(Exception):
+偏移 0x003106 (   12550):         def __init__(self, message):
+偏移 0x00312b (   12587):             self.message = message
+偏移 0x00314f (   12623):         def __str__(self):
+偏移 0x00316a (   12650):             return self.message
+偏移 0x00318b (   12683):     # Resource definitions
+偏移 0x0031a6 (   12710):     resources = {
+偏移 0x0031b8 (   12728):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x0031e9 (   12777):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x003215 (   12821):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x003255 (   12885):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x003295 (   12949):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x0032d6 (   13014):         "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+偏移 0x003339 (   13113):     }
+偏移 0x003340 (   13120):     # Resource attribute format mappings
+偏移 0x003369 (   13161):     resource_attr_formats = {
+偏移 0x003387 (   13191):         "AWS::S3::Bucket": {
+偏移 0x0033a4 (   13220):             "Arn": "AWS::S3::Bucket.Arn",
+偏移 0x0033ce (   13262):         },
+偏移 0x0033d9 (   13273):         "AWS::EC2::VPC": {
+偏移 0x0033f4 (   13300):             "VpcId": "AWS::EC2::VPC.Id",
+偏移 0x00341d (   13341):         },
+偏移 0x003428 (   13352):         "AWS::EC2::SecurityGroup": {
+偏移 0x00344d (   13389):             "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x003487 (   13447):             "GroupIds": "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x0034c3 (   13507):         },
+偏移 0x0034ce (   13518):     }
+偏移 0x0034d5 (   13525):     # Format exceptions that should skip validation
+偏移 0x003509 (   13577):     format_exceptions = [
+偏移 0x003523 (   13603):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x00354e (   13646):         "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x00357a (   13690):     ]
+偏移 0x003581 (   13697):     # Resource types that should skip validation
+偏移 0x0035b2 (   13746):     resource_type_exceptions = [
+偏移 0x0035d3 (   13779):         "AWS::CloudFormation::CustomResource",
+偏移 0x003602 (   13826):         "AWS::CloudFormation::Stack",
+偏移 0x003628 (   13864):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+偏移 0x003669 (   13929):         "Custom::CustomResource",  # For backward compatibility
+偏移 0x0036a9 (   13993):     ]
+偏移 0x0036b0 (   14000):     try:
+偏移 0x0036b9 (   14009):         data = json.loads(test_input)
+偏移 0x0036df (   14047):     except json.JSONDecodeError:
+偏移 0x003700 (   14080):         return {
+偏移 0x003711 (   14097):             "success": False,
+偏移 0x00372f (   14127):             "error": "Invalid JSON input",
+偏移 0x00375a (   14170):             "example": {
+偏移 0x003773 (   14195):                 "instance": ["MyVpc", "VpcId"],
+偏移 0x0037a3 (   14243):                 "schema": {"format": "AWS::EC2::VPC.Id"}
+偏移 0x0037dc (   14300):             }
+偏移 0x0037ea (   14314):         }
+偏移 0x0037f5 (   14325):     instance = data.get("instance")
+偏移 0x003819 (   14361):     schema = data.get("schema", {})
+偏移 0x00383d (   14397):     expected_format = schema.get("format")
+偏移 0x003869 (   14441):     # Validate input structure
+偏移 0x003888 (   14472):     if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x0038c4 (   14532):         return {
+偏移 0x0038d5 (   14549):             "success": False,
+偏移 0x0038f3 (   14579):             "error": "instance must be a list with at least 2 elements"
+偏移 0x00393b (   14651):         }
+偏移 0x003946 (   14662):     # Skip validation if no format specified or it's in exceptions
+偏移 0x003989 (   14729):     if not expected_format or expected_format in format_exceptions:
+偏移 0x0039cd (   14797):         return {
+偏移 0x0039de (   14814):             "success": True,
+偏移 0x0039fb (   14843):             "errors": [],
+偏移 0x003a15 (   14869):             "reason": "Skipped validation (format exception or no format specified)"
+偏移 0x003a6a (   14954):         }
+偏移 0x003a75 (   14965):     resource_name, attribute = instance[0], instance[1]
+偏移 0x003aae (   15022):     # Check if resource exists
+偏移 0x003acd (   15053):     if resource_name not in resources:
+偏移 0x003af4 (   15092):         return {
+偏移 0x003b05 (   15109):             "success": False,
+偏移 0x003b23 (   15139):             "error": f"Resource '{resource_name}' not found"
+偏移 0x003b60 (   15200):         }
+偏移 0x003b6b (   15211):     resource_type = resources[resource_name]["Type"]
+偏移 0x003ba1 (   15265):     # Skip validation for exception resource types
+偏移 0x003bd4 (   15316):     if resource_type in resource_type_exceptions:
+偏移 0x003c06 (   15366):         return {
+偏移 0x003c17 (   15383):             "success": True,
+偏移 0x003c34 (   15412):             "errors": [],
+偏移 0x003c4e (   15438):             "reason": f"Skipped validation for resource type '{resource_type}'"
+偏移 0x003c9e (   15518):         }
+偏移 0x003ca9 (   15529):     # Get actual format for the attribute
+偏移 0x003cd3 (   15571):     type_formats = resource_attr_formats.get(resource_type, {})
+偏移 0x003d13 (   15635):     actual_format = type_formats.get(attribute)
+偏移 0x003d44 (   15684):     # Validate format match
+偏移 0x003d60 (   15712):     if actual_format != expected_format:
+偏移 0x003d89 (   15753):         error = str(ValidationError(
+偏移 0x003dae (   15790):             f"Fn::GetAtt {instance} format does not match expected format {expected_format}"
+偏移 0x003e0b (   15883):         ))
+偏移 0x003e16 (   15894):         return {
+偏移 0x003e27 (   15911):             "success": False,
+偏移 0x003e45 (   15941):             "errors": [error]
+偏移 0x003e63 (   15971):         }
+偏移 0x003e6e (   15982):     return {
+偏移 0x003e7b (   15995):         "success": True,
+偏移 0x003e94 (   16020):         "errors": []
+偏移 0x003ea9 (   16041):     }
+偏移 0x003eb0 (   16048): if __name__ == "__main__":
+偏移 0x003ecb (   16075):     try:
+偏移 0x003ed4 (   16084):         input_data = input().strip()
+偏移 0x003ef9 (   16121):         result = validate_getatt_format(input_data)
+偏移 0x003f2d (   16173):         print(json.dumps(result, indent=2))
+偏移 0x003f59 (   16217):     except Exception as e:
+偏移 0x003f74 (   16244):         print(json.dumps({
+偏移 0x003f8f (   16271):             "success": False,
+偏移 0x003fad (   16301):             "error": f"Unexpected error: {str(e)}"
+偏移 0x003fe0 (   16352):         }, indent=2))
+偏移 0x00400f (   16399): import json
+偏移 0x00401c (   16412): def main():
+偏移 0x004028 (   16424):     class ValidationError(Exception):
+偏移 0x00404e (   16462):         def __init__(self, message):
+偏移 0x004073 (   16499):             self.message = message
+偏移 0x004097 (   16535):         def __str__(self):
+偏移 0x0040b2 (   16562):             return self.message
+偏移 0x0040d3 (   16595):     # Resource definitions
+偏移 0x0040ee (   16622):     resources = {
+偏移 0x004100 (   16640):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x004131 (   16689):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x00415d (   16733):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x00419d (   16797):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x0041dd (   16861):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x00421e (   16926):         "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+偏移 0x004281 (   17025):     }
+偏移 0x004288 (   17032):     # Resource attribute formats
+偏移 0x0042a9 (   17065):     resource_attr_formats = {
+偏移 0x0042c7 (   17095):         "AWS::S3::Bucket": {
+偏移 0x0042e4 (   17124):             "Arn": "AWS::S3::Bucket.Arn",
+偏移 0x00430e (   17166):         },
+偏移 0x004319 (   17177):         "AWS::EC2::VPC": {
+偏移 0x004334 (   17204):             "VpcId": "AWS::EC2::VPC.Id",
+偏移 0x00435d (   17245):         },
+偏移 0x004368 (   17256):         "AWS::EC2::SecurityGroup": {
+偏移 0x00438d (   17293):             "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x0043c7 (   17351):             "GroupIds": "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x004403 (   17411):         },
+偏移 0x00440e (   17422):     }
+偏移 0x004415 (   17429):     # Format exceptions that should skip validation
+偏移 0x004449 (   17481):     format_exceptions = [
+偏移 0x004463 (   17507):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x00448e (   17550):         "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x0044ba (   17594):     ]
+偏移 0x0044c1 (   17601):     # Resource types that should skip validation
+偏移 0x0044f2 (   17650):     resource_type_exceptions = [
+偏移 0x004513 (   17683):         "AWS::CloudFormation::CustomResource",
+偏移 0x004542 (   17730):         "AWS::CloudFormation::Stack",
+偏移 0x004568 (   17768):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+偏移 0x0045a9 (   17833):         "Custom::CustomResource",  # For backward compatibility
+偏移 0x0045e9 (   17897):     ]
+偏移 0x0045f0 (   17904):     # Read input
+偏移 0x004601 (   17921):     try:
+偏移 0x00460a (   17930):         input_data = input()
+偏移 0x004627 (   17959):         data = json.loads(input_data)
+偏移 0x00464d (   17997):     except json.JSONDecodeError:
+偏移 0x00466e (   18030):         print(json.dumps({
+偏移 0x004689 (   18057):             "success": False,
+偏移 0x0046a7 (   18087):             "error": "Invalid JSON input"
+偏移 0x0046d1 (   18129):         }))
+偏移 0x0046dd (   18141):         return
+偏移 0x0046ec (   18156):     except Exception as e:
+偏移 0x004707 (   18183):         print(json.dumps({
+偏移 0x004722 (   18210):             "success": False,
+偏移 0x004740 (   18240):             "error": str(e)
+偏移 0x00475c (   18268):         }))
+偏移 0x004768 (   18280):         return
+偏移 0x004778 (   18296):     # Validate input structure
+偏移 0x004797 (   18327):     if not isinstance(data, dict) or "instance" not in data:
+偏移 0x0047d4 (   18388):         print(json.dumps({
+偏移 0x0047ef (   18415):             "success": False,
+偏移 0x00480d (   18445):             "error": "Input must contain 'instance' field"
+偏移 0x004848 (   18504):         }))
+偏移 0x004854 (   18516):         return
+偏移 0x004864 (   18532):     instance = data.get("instance")
+偏移 0x004888 (   18568):     schema = data.get("schema", {})
+偏移 0x0048ac (   18604):     schema_format = schema.get("format")
+偏移 0x0048d6 (   18646):     # Check instance format
+偏移 0x0048f2 (   18674):     if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x00492e (   18734):         print(json.dumps({
+偏移 0x004949 (   18761):             "success": False,
+偏移 0x004967 (   18791):             "error": "instance must be a list with at least 2 elements"
+偏移 0x0049af (   18863):         }))
+偏移 0x0049bb (   18875):         return
+偏移 0x0049cb (   18891):     resource_name, attribute = instance[0], instance[1]
+偏移 0x004a04 (   18948):     # Skip validation if no format specified or in format exceptions
+偏移 0x004a49 (   19017):     if not schema_format or schema_format in format_exceptions:
+偏移 0x004a89 (   19081):         print(json.dumps({
+偏移 0x004aa4 (   19108):             "success": True,
+偏移 0x004ac1 (   19137):             "errors": [],
+偏移 0x004adb (   19163):             "reason": "Skipped validation (format exception or no format specified)"
+偏移 0x004b30 (   19248):         }))
+偏移 0x004b3c (   19260):         return
+偏移 0x004b4c (   19276):     # Check if resource exists
+偏移 0x004b6b (   19307):     if resource_name not in resources:
+偏移 0x004b92 (   19346):         print(json.dumps({
+偏移 0x004bad (   19373):             "success": False,
+偏移 0x004bcb (   19403):             "error": f"Resource '{resource_name}' not found"
+偏移 0x004c08 (   19464):         }))
+偏移 0x004c14 (   19476):         return
+偏移 0x004c24 (   19492):     resource_type = resources[resource_name]["Type"]
+偏移 0x004c5a (   19546):     # Skip validation for exception resource types
+偏移 0x004c8d (   19597):     if resource_type in resource_type_exceptions:
+偏移 0x004cbf (   19647):         print(json.dumps({
+偏移 0x004cda (   19674):             "success": True,
+偏移 0x004cf7 (   19703):             "errors": [],
+偏移 0x004d11 (   19729):             "reason": f"Skipped validation for resource type '{resource_type}'"
+偏移 0x004d61 (   19809):         }))
+偏移 0x004d6d (   19821):         return
+偏移 0x004d7d (   19837):     # Get actual format for the attribute
+偏移 0x004da7 (   19879):     actual_format = resource_attr_formats.get(resource_type, {}).get(attribute)
+偏移 0x004df8 (   19960):     # Validate format
+偏移 0x004e0e (   19982):     if actual_format != schema_format:
+偏移 0x004e35 (   20021):         error = str(ValidationError(
+偏移 0x004e5a (   20058):             f"Fn::GetAtt {instance} does not match format {schema_format}"
+偏移 0x004ea5 (   20133):         ))
+偏移 0x004eb0 (   20144):         print(json.dumps({
+偏移 0x004ecb (   20171):             "success": False,
+偏移 0x004ee9 (   20201):             "errors": [error]
+偏移 0x004f07 (   20231):         }))
+偏移 0x004f13 (   20243):     else:
+偏移 0x004f1d (   20253):         print(json.dumps({
+偏移 0x004f38 (   20280):             "success": True,
+偏移 0x004f55 (   20309):             "errors": []
+偏移 0x004f6e (   20334):         }))
+偏移 0x004f7b (   20347): if __name__ == "__main__":
+偏移 0x004f96 (   20374):     main()
+偏移 0x004fb3 (   20403): h'XV
+偏移 0x004fba (   20410): import json
+偏移 0x004fc7 (   20423): def validate_getatt_format(test_input):
+偏移 0x004fef (   20463):     class ValidationError(Exception):
+偏移 0x005015 (   20501):         def __init__(self, message):
+偏移 0x00503a (   20538):             self.message = message
+偏移 0x00505e (   20574):         def __str__(self):
+偏移 0x005079 (   20601):             return self.message
+偏移 0x00509a (   20634):     # Resource type exceptions that skip validation
+偏移 0x0050ce (   20686):     RESOURCE_TYPE_EXCEPTIONS = {
+偏移 0x0050ef (   20719):         "AWS::CloudFormation::CustomResource",
+偏移 0x00511e (   20766):         "AWS::CloudFormation::Stack",
+偏移 0x005144 (   20804):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+偏移 0x005185 (   20869):         "Custom::CustomResource"  # Also treat custom resources as exceptions
+偏移 0x0051d3 (   20947):     }
+偏移 0x0051da (   20954):     # Format exceptions that skip validation
+偏移 0x005207 (   20999):     FORMAT_EXCEPTIONS = {
+偏移 0x005221 (   21025):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x00524c (   21068):         "AWS::EC2::SecurityGroup.GroupIds"
+偏移 0x005277 (   21111):     }
+偏移 0x00527e (   21118):     # Mock resource definitions
+偏移 0x00529e (   21150):     RESOURCES = {
+偏移 0x0052b0 (   21168):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x0052e1 (   21217):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x00530d (   21261):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x00534d (   21325):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x00538d (   21389):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x0053ce (   21454):         "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+偏移 0x005431 (   21553):     }
+偏移 0x005438 (   21560):     # Mock attribute format mappings
+偏移 0x00545d (   21597):     ATTRIBUTE_FORMATS = {
+偏移 0x005477 (   21623):         "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+偏移 0x0054b2 (   21682):         "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+偏移 0x0054ea (   21738):         "AWS::EC2::SecurityGroup": {"GroupId": "AWS::EC2::SecurityGroup.GroupId"},
+偏移 0x00553d (   21821):         "Custom::CustomResource": {"ImageId": "AWS::EC2::Image.Id"},
+偏移 0x005582 (   21890):         "AWS::CloudFormation::Stack": {"Outputs.ImageId": "AWS::EC2::Image.Id"},
+偏移 0x0055d3 (   21971):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct": {"Outputs.VpcId": "AWS::EC2::VPC.Id"},
+偏移 0x00563b (   22075):     }
+偏移 0x005642 (   22082):     try:
+偏移 0x00564b (   22091):         data = json.loads(test_input)
+偏移 0x005671 (   22129):     except json.JSONDecodeError:
+偏移 0x005692 (   22162):         return {
+偏移 0x0056a3 (   22179):             "success": False,
+偏移 0x0056c1 (   22209):             "error": "Invalid JSON input",
+偏移 0x0056ec (   22252):             "example": {
+偏移 0x005705 (   22277):                 "instance": ["MyVpc", "VpcId"],
+偏移 0x005735 (   22325):                 "schema": {"format": "AWS::EC2::VPC.Id"}
+偏移 0x00576e (   22382):             }
+偏移 0x00577c (   22396):         }
+偏移 0x005787 (   22407):     instance = data.get("instance")
+偏移 0x0057ab (   22443):     schema = data.get("schema", {})
+偏移 0x0057cf (   22479):     schema_format = schema.get("format")
+偏移 0x0057f9 (   22521):     if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x005835 (   22581):         return {
+偏移 0x005846 (   22598):             "success": False,
+偏移 0x005864 (   22628):             "error": "instance must be a list with at least 2 elements"
+偏移 0x0058ac (   22700):         }
+偏移 0x0058b7 (   22711):     # Skip validation if schema format is empty or in exceptions
+偏移 0x0058f8 (   22776):     if not schema_format or schema_format in FORMAT_EXCEPTIONS:
+偏移 0x005938 (   22840):         return {
+偏移 0x005949 (   22857):             "success": True,
+偏移 0x005966 (   22886):             "errors": [],
+偏移 0x005980 (   22912):             "reason": "Skipped validation (empty format or format exception)"
+偏移 0x0059ce (   22990):         }
+偏移 0x0059d9 (   23001):     resource_name, attribute = instance[0], instance[1]
+偏移 0x005a12 (   23058):     if resource_name not in RESOURCES:
+偏移 0x005a39 (   23097):         return {
+偏移 0x005a4a (   23114):             "success": False,
+偏移 0x005a68 (   23144):             "error": f"Resource '{resource_name}' not found"
+偏移 0x005aa5 (   23205):         }
+偏移 0x005ab0 (   23216):     resource_type = RESOURCES[resource_name]["Type"]
+偏移 0x005ae6 (   23270):     # Skip validation for exception resource types
+偏移 0x005b19 (   23321):     if resource_type in RESOURCE_TYPE_EXCEPTIONS:
+偏移 0x005b4b (   23371):         return {
+偏移 0x005b5c (   23388):             "success": True,
+偏移 0x005b79 (   23417):             "errors": [],
+偏移 0x005b93 (   23443):             "reason": f"Skipped validation for resource type '{resource_type}'"
+偏移 0x005be3 (   23523):         }
+偏移 0x005bee (   23534):     # Get the expected format for this resource's attribute
+偏移 0x005c2a (   23594):     type_formats = ATTRIBUTE_FORMATS.get(resource_type, {})
+偏移 0x005c66 (   23654):     actual_format = type_formats.get(attribute)
+偏移 0x005c97 (   23703):     if actual_format != schema_format:
+偏移 0x005cbe (   23742):         error = str(ValidationError(
+偏移 0x005ce3 (   23779):             f"Fn::GetAtt {instance} does not match format {schema_format}"
+偏移 0x005d2e (   23854):         ))
+偏移 0x005d39 (   23865):         return {
+偏移 0x005d4a (   23882):             "success": False,
+偏移 0x005d68 (   23912):             "errors": [error]
+偏移 0x005d86 (   23942):         }
+偏移 0x005d91 (   23953):     return {
+偏移 0x005d9e (   23966):         "success": True,
+偏移 0x005db7 (   23991):         "errors": []
+偏移 0x005dcc (   24012):     }
+偏移 0x005dd3 (   24019): if __name__ == "__main__":
+偏移 0x005dee (   24046):     try:
+偏移 0x005df7 (   24055):         input_data = input()
+偏移 0x005e14 (   24084):         result = validate_getatt_format(input_data)
+偏移 0x005e48 (   24136):         print(json.dumps(result, indent=2))
+偏移 0x005e74 (   24180):     except Exception as e:
+偏移 0x005e8f (   24207):         print(json.dumps({
+偏移 0x005eaa (   24234):             "success": False,
+偏移 0x005ec8 (   24264):             "error": f"Unexpected error: {str(e)}"
+偏移 0x005efb (   24315):         }, indent=2))
+偏移 0x005f2a (   24362): import json
+偏移 0x005f37 (   24375): def validate_getatt_format(test_input):
+偏移 0x005f5f (   24415):     class ValidationError(Exception):
+偏移 0x005f85 (   24453):         def __init__(self, message):
+偏移 0x005faa (   24490):             self.message = message
+偏移 0x005fce (   24526):         def __str__(self):
+偏移 0x005fe9 (   24553):             return self.message
+偏移 0x00600a (   24586):     # Resource definitions
+偏移 0x006025 (   24613):     resources = {
+偏移 0x006037 (   24631):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x006068 (   24680):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x006094 (   24724):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x0060d4 (   24788):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x006114 (   24852):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x006155 (   24917):         "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+偏移 0x0061b8 (   25016):     }
+偏移 0x0061bf (   25023):     # Resource attribute format mappings
+偏移 0x0061e8 (   25064):     resource_attr_formats = {
+偏移 0x006206 (   25094):         "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+偏移 0x006241 (   25153):         "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+偏移 0x006279 (   25209):         "AWS::EC2::SecurityGroup": {
+偏移 0x00629e (   25246):             "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x0062d8 (   25304):             "GroupIds": "AWS::EC2::SecurityGroup.GroupIds"
+偏移 0x006313 (   25363):         },
+偏移 0x00631e (   25374):     }
+偏移 0x006325 (   25381):     # Resource types that skip validation
+偏移 0x00634f (   25423):     resource_type_exceptions = [
+偏移 0x006370 (   25456):         "AWS::CloudFormation::CustomResource",
+偏移 0x00639f (   25503):         "Custom::CustomResource",
+偏移 0x0063c1 (   25537):         "AWS::CloudFormation::Stack",
+偏移 0x0063e7 (   25575):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+偏移 0x006428 (   25640):     ]
+偏移 0x00642f (   25647):     # Format exceptions that skip validation
+偏移 0x00645c (   25692):     format_exceptions = [
+偏移 0x006476 (   25718):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x0064a1 (   25761):         "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x0064cd (   25805):     ]
+偏移 0x0064d4 (   25812):     try:
+偏移 0x0064dd (   25821):         data = json.loads(test_input)
+偏移 0x006503 (   25859):     except json.JSONDecodeError:
+偏移 0x006524 (   25892):         return {"success": False, "error": "Invalid JSON input"}
+偏移 0x006566 (   25958):     instance = data.get("instance")
+偏移 0x00658a (   25994):     schema = data.get("schema", {})
+偏移 0x0065ae (   26030):     schema_format = schema.get("format")
+偏移 0x0065d8 (   26072):     if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x006614 (   26132):         return {"success": False, "error": "Instance must be a list with at least 2 elements"}
+偏移 0x006674 (   26228):     resource_name, attribute = instance[0], instance[1]
+偏移 0x0066ad (   26285):     if resource_name not in resources:
+偏移 0x0066d4 (   26324):         return {"success": False, "error": f"Resource '{resource_name}' not found"}
+偏移 0x006729 (   26409):     resource_type = resources[resource_name]["Type"]
+偏移 0x00675f (   26463):     # Skip validation for exceptional resource types
+偏移 0x006794 (   26516):     if resource_type in resource_type_exceptions:
+偏移 0x0067c6 (   26566):         return {
+偏移 0x0067d7 (   26583):             "success": True,
+偏移 0x0067f4 (   26612):             "errors": [],
+偏移 0x00680e (   26638):             "reason": f"Skipped validation for exceptional resource type: {resource_type}"
+偏移 0x006869 (   26729):         }
+偏移 0x006874 (   26740):     # Skip validation if schema format is empty or in exceptions
+偏移 0x0068b5 (   26805):     if not schema_format or schema_format in format_exceptions:
+偏移 0x0068f5 (   26869):         return {
+偏移 0x006906 (   26886):             "success": True,
+偏移 0x006923 (   26915):             "errors": [],
+偏移 0x00693d (   26941):             "reason": "Skipped validation (empty format or format exception)"
+偏移 0x00698b (   27019):         }
+偏移 0x006996 (   27030):     # Get the expected format for this resource's attribute
+偏移 0x0069d2 (   27090):     expected_format = resource_attr_formats.get(resource_type, {}).get(attribute)
+偏移 0x006a25 (   27173):     if expected_format != schema_format:
+偏移 0x006a4e (   27214):         error = str(ValidationError(
+偏移 0x006a73 (   27251):             f"Fn::GetAtt {instance} format does not match expected format {schema_format}"
+偏移 0x006ace (   27342):         ))
+偏移 0x006ad9 (   27353):         return {"success": False, "errors": [error]}
+偏移 0x006b0f (   27407):     return {"success": True, "errors": []}
+偏移 0x006b3b (   27451): if __name__ == "__main__":
+偏移 0x006b56 (   27478):     test_input = input().strip()
+偏移 0x006b77 (   27511):     result = validate_getatt_format(test_input)
+偏移 0x006ba7 (   27559):     print(json.dumps(result, indent=2))
+偏移 0x006be8 (   27624): import json
+偏移 0x006bf5 (   27637): def validate_getatt_format(test_input):
+偏移 0x006c1d (   27677):     class ValidationError(Exception):
+偏移 0x006c43 (   27715):         def __init__(self, message):
+偏移 0x006c68 (   27752):             self.message = message
+偏移 0x006c8c (   27788):         def __str__(self):
+偏移 0x006ca7 (   27815):             return self.message
+偏移 0x006cc8 (   27848):     # Resource types that should skip GetAtt format validation
+偏移 0x006d07 (   27911):     EXCEPTION_RESOURCE_TYPES = [
+偏移 0x006d28 (   27944):         "AWS::CloudFormation::CustomResource",
+偏移 0x006d57 (   27991):         "AWS::CloudFormation::Stack",
+偏移 0x006d7d (   28029):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+偏移 0x006dbe (   28094):         "Custom::CustomResource"  # Included for backward compatibility
+偏移 0x006e06 (   28166):     ]
+偏移 0x006e0d (   28173):     # Format exceptions that should skip validation
+偏移 0x006e41 (   28225):     FORMAT_EXCEPTIONS = [
+偏移 0x006e5b (   28251):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x006e86 (   28294):         "AWS::EC2::SecurityGroup.GroupIds"
+偏移 0x006eb1 (   28337):     ]
+偏移 0x006eb8 (   28344):     # Mock resource definitions
+偏移 0x006ed8 (   28376):     RESOURCES = {
+偏移 0x006eea (   28394):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x006f1b (   28443):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x006f47 (   28487):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x006f87 (   28551):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x006fc7 (   28615):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x007008 (   28680):         "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+偏移 0x00706b (   28779):     }
+偏移 0x007072 (   28786):     # Mock attribute format mappings
+偏移 0x007097 (   28823):     ATTRIBUTE_FORMATS = {
+偏移 0x0070b1 (   28849):         "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+偏移 0x0070ec (   28908):         "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+偏移 0x007124 (   28964):         "AWS::EC2::SecurityGroup": {
+偏移 0x007149 (   29001):             "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x007183 (   29059):             "GroupIds": "AWS::EC2::SecurityGroup.GroupIds"
+偏移 0x0071be (   29118):         },
+偏移 0x0071c9 (   29129):         "Custom::CustomResource": {"ImageId": "AWS::EC2::Image.Id"},
+偏移 0x00720e (   29198):         "AWS::CloudFormation::Stack": {"Outputs.ImageId": "AWS::EC2::Image.Id"},
+偏移 0x00725f (   29279):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct": {
+偏移 0x0072a2 (   29346):             "Outputs.VpcId": "AWS::EC2::VPC.Id"
+偏移 0x0072d2 (   29394):         },
+偏移 0x0072dd (   29405):     }
+偏移 0x0072e4 (   29412):     try:
+偏移 0x0072ed (   29421):         data = json.loads(test_input)
+偏移 0x007313 (   29459):     except json.JSONDecodeError:
+偏移 0x007334 (   29492):         return {
+偏移 0x007345 (   29509):             "success": False,
+偏移 0x007363 (   29539):             "error": "Invalid JSON input",
+偏移 0x00738e (   29582):             "example": {
+偏移 0x0073a7 (   29607):                 "instance": ["MyVpc", "VpcId"],
+偏移 0x0073d7 (   29655):                 "schema": {"format": "AWS::EC2::VPC.Id"}
+偏移 0x007410 (   29712):             }
+偏移 0x00741e (   29726):         }
+偏移 0x007429 (   29737):     instance = data.get("instance")
+偏移 0x00744d (   29773):     schema = data.get("schema", {})
+偏移 0x007471 (   29809):     expected_format = schema.get("format")
+偏移 0x00749d (   29853):     # Validate input structure
+偏移 0x0074bc (   29884):     if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x0074f8 (   29944):         return {
+偏移 0x007509 (   29961):             "success": False,
+偏移 0x007527 (   29991):             "error": "instance must be a list with at least 2 elements"
+偏移 0x00756f (   30063):         }
+偏移 0x00757a (   30074):     resource_name, attribute = instance[0], instance[1]
+偏移 0x0075b3 (   30131):     # Check if resource exists
+偏移 0x0075d2 (   30162):     if resource_name not in RESOURCES:
+偏移 0x0075f9 (   30201):         return {
+偏移 0x00760a (   30218):             "success": False,
+偏移 0x007628 (   30248):             "error": f"Resource '{resource_name}' not found"
+偏移 0x007665 (   30309):         }
+偏移 0x007670 (   30320):     resource_type = RESOURCES[resource_name]["Type"]
+偏移 0x0076a6 (   30374):     # Skip validation for exception cases
+偏移 0x0076d0 (   30416):     if not expected_format or expected_format in FORMAT_EXCEPTIONS:
+偏移 0x007714 (   30484):         return {
+偏移 0x007725 (   30501):             "success": True,
+偏移 0x007742 (   30530):             "errors": [],
+偏移 0x00775c (   30556):             "reason": "Skipped validation (format exception or no format specified)"
+偏移 0x0077b1 (   30641):         }
+偏移 0x0077bc (   30652):     if resource_type in EXCEPTION_RESOURCE_TYPES:
+偏移 0x0077ee (   30702):         return {
+偏移 0x0077ff (   30719):             "success": True,
+偏移 0x00781c (   30748):             "errors": [],
+偏移 0x007836 (   30774):             "reason": f"Skipped validation (exception resource type: {resource_type})"
+偏移 0x00788d (   30861):         }
+偏移 0x007898 (   30872):     # Get actual format for the attribute
+偏移 0x0078c2 (   30914):     actual_format = ATTRIBUTE_FORMATS.get(resource_type, {}).get(attribute)
+偏移 0x00790f (   30991):     if actual_format != expected_format:
+偏移 0x007938 (   31032):         error = str(ValidationError(
+偏移 0x00795d (   31069):             f"Fn::GetAtt {instance} format does not match expected format {expected_format}"
+偏移 0x0079ba (   31162):         ))
+偏移 0x0079c5 (   31173):         return {
+偏移 0x0079d6 (   31190):             "success": False,
+偏移 0x0079f4 (   31220):             "errors": [error]
+偏移 0x007a12 (   31250):         }
+偏移 0x007a1d (   31261):     return {
+偏移 0x007a2a (   31274):         "success": True,
+偏移 0x007a43 (   31299):         "errors": []
+偏移 0x007a58 (   31320):     }
+偏移 0x007a5f (   31327): if __name__ == "__main__":
+偏移 0x007a7a (   31354):     try:
+偏移 0x007a83 (   31363):         input_data = input()
+偏移 0x007aa0 (   31392):         result = validate_getatt_format(input_data)
+偏移 0x007ad4 (   31444):         print(json.dumps(result, indent=2))
+偏移 0x007b00 (   31488):     except Exception as e:
+偏移 0x007b1b (   31515):         print(json.dumps({
+偏移 0x007b36 (   31542):             "success": False,
+偏移 0x007b54 (   31572):             "error": f"Unexpected error: {str(e)}"
+偏移 0x007b87 (   31623):         }, indent=2))
+偏移 0x007bb6 (   31670): import json
+偏移 0x007bc3 (   31683): def validate_getatt_format():
+偏移 0x007be1 (   31713):     class ValidationError(Exception):
+偏移 0x007c07 (   31751):         def __init__(self, message):
+偏移 0x007c2c (   31788):             self.message = message
+偏移 0x007c50 (   31824):         def __str__(self):
+偏移 0x007c6b (   31851):             return self.message
+偏移 0x007c8c (   31884):     # Resource types that should skip GetAtt format validation
+偏移 0x007ccb (   31947):     EXCEPTION_RESOURCE_TYPES = [
+偏移 0x007cec (   31980):         "AWS::CloudFormation::CustomResource",
+偏移 0x007d1b (   32027):         "AWS::CloudFormation::Stack",
+偏移 0x007d41 (   32065):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+偏移 0x007d82 (   32130):         "Custom::CustomResource"  # Included for backward compatibility
+偏移 0x007dca (   32202):     ]
+偏移 0x007dd1 (   32209):     # Format exceptions that should skip validation
+偏移 0x007e05 (   32261):     FORMAT_EXCEPTIONS = [
+偏移 0x007e1f (   32287):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x007e4a (   32330):         "AWS::EC2::SecurityGroup.GroupIds"
+偏移 0x007e75 (   32373):     ]
+偏移 0x007e7c (   32380):     # Mock resource definitions
+偏移 0x007e9c (   32412):     RESOURCES = {
+偏移 0x007eae (   32430):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x007edf (   32479):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x007f0b (   32523):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x007f4b (   32587):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x007f8b (   32651):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x007fcc (   32716):         "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"}
+偏移 0x00802e (   32814):     }
+偏移 0x008035 (   32821):     # Mock attribute format mappings
+偏移 0x00805a (   32858):     ATTRIBUTE_FORMATS = {
+偏移 0x008074 (   32884):         "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+偏移 0x0080af (   32943):         "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+偏移 0x0080e7 (   32999):         "AWS::EC2::SecurityGroup": {"GroupId": "AWS::EC2::SecurityGroup.GroupId"},
+偏移 0x00813a (   33082):         "Custom::CustomResource": {"ImageId": "AWS::EC2::Image.Id"},
+偏移 0x00817f (   33151):         "AWS::CloudFormation::Stack": {"Outputs.ImageId": "AWS::EC2::Image.Id"},
+偏移 0x0081d0 (   33232):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct": {"Outputs.VpcId": "AWS::EC2::VPC.Id"}
+偏移 0x008237 (   33335):     }
+偏移 0x00823e (   33342):     try:
+偏移 0x008247 (   33351):         # Read input from stdin
+偏移 0x008267 (   33383):         input_data = input().strip()
+偏移 0x00828c (   33420):         data = json.loads(input_data)
+偏移 0x0082b2 (   33458):         
+偏移 0x0082bb (   33467):         instance = data.get("instance")
+偏移 0x0082e3 (   33507):         schema = data.get("schema", {})
+偏移 0x00830b (   33547):         schema_format = schema.get("format")
+偏移 0x008339 (   33593):         # Validate input structure
+偏移 0x00835c (   33628):         if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x00839c (   33692):             return {
+偏移 0x0083b1 (   33713):                 "success": False,
+偏移 0x0083d3 (   33747):                 "error": "Invalid instance format: must be a list with at least 2 elements"
+偏移 0x00842f (   33839):             }
+偏移 0x00843e (   33854):         resource_name, attribute = instance[0], instance[1]
+偏移 0x00847b (   33915):         # Check if resource exists
+偏移 0x00849e (   33950):         if resource_name not in RESOURCES:
+偏移 0x0084c9 (   33993):             return {
+偏移 0x0084de (   34014):                 "success": False,
+偏移 0x008500 (   34048):                 "error": f"Resource '{resource_name}' not found"
+偏移 0x008541 (   34113):             }
+偏移 0x008550 (   34128):         resource_type = RESOURCES[resource_name]["Type"]
+偏移 0x00858a (   34186):         # Skip validation for exception resource types
+偏移 0x0085c1 (   34241):         if resource_type in EXCEPTION_RESOURCE_TYPES:
+偏移 0x0085f7 (   34295):             return {
+偏移 0x00860c (   34316):                 "success": True,
+偏移 0x00862d (   34349):                 "reason": f"Skipping validation for exception resource type: {resource_type}"
+偏移 0x00868b (   34443):             }
+偏移 0x00869a (   34458):         # Skip validation if schema format is empty or in exceptions
+偏移 0x0086df (   34527):         if not schema_format or schema_format in FORMAT_EXCEPTIONS:
+偏移 0x008723 (   34595):             return {
+偏移 0x008738 (   34616):                 "success": True,
+偏移 0x008759 (   34649):                 "reason": "Skipping validation: empty schema format or format exception"
+偏移 0x0087b2 (   34738):             }
+偏移 0x0087c1 (   34753):         # Get actual format for the attribute
+偏移 0x0087ef (   34799):         actual_format = ATTRIBUTE_FORMATS.get(resource_type, {}).get(attribute)
+偏移 0x008840 (   34880):         # Validate format match
+偏移 0x008860 (   34912):         if actual_format != schema_format:
+偏移 0x00888b (   34955):             error_msg = str(ValidationError(
+偏移 0x0088b8 (   35000):                 f"Fn::GetAtt {instance} does not match expected format {schema_format}"
+偏移 0x008910 (   35088):             ))
+偏移 0x00891f (   35103):             return {
+偏移 0x008934 (   35124):                 "success": False,
+偏移 0x008956 (   35158):                 "errors": [error_msg]
+偏移 0x00897c (   35196):             }
+偏移 0x00898b (   35211):         return {
+偏移 0x00899c (   35228):             "success": True,
+偏移 0x0089b9 (   35257):             "reason": "Format validation passed"
+偏移 0x0089ea (   35306):         }
+偏移 0x0089f5 (   35317):     except json.JSONDecodeError:
+偏移 0x008a16 (   35350):         return {
+偏移 0x008a27 (   35367):             "success": False,
+偏移 0x008a45 (   35397):             "error": "Invalid JSON input"
+偏移 0x008a6f (   35439):         }
+偏移 0x008a79 (   35449):     except Exception as e:
+偏移 0x008a94 (   35476):         return {
+偏移 0x008aa5 (   35493):             "success": False,
+偏移 0x008ac3 (   35523):             "error": f"Unexpected error: {str(e)}"
+偏移 0x008af6 (   35574):         }
+偏移 0x008b01 (   35585): if __name__ == "__main__":
+偏移 0x008b1c (   35612):     result = validate_getatt_format()
+偏移 0x008b42 (   35650):     print(json.dumps(result, indent=2))
+偏移 0x008b83 (   35715): import json
+偏移 0x008b90 (   35728): def validate_getatt_format(test_input):
+偏移 0x008bb8 (   35768):     class ValidationError(Exception):
+偏移 0x008bde (   35806):         def __init__(self, message):
+偏移 0x008c03 (   35843):             self.message = message
+偏移 0x008c27 (   35879):         def __str__(self):
+偏移 0x008c42 (   35906):             return self.message
+偏移 0x008c63 (   35939):         def __repr__(self):
+偏移 0x008c7f (   35967):             return f"ValidationError({self.message!r})"
+偏移 0x008cb8 (   36024):     # Resource definitions
+偏移 0x008cd3 (   36051):     resources = {
+偏移 0x008ce5 (   36069):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x008d16 (   36118):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x008d42 (   36162):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x008d82 (   36226):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x008dc2 (   36290):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x008e03 (   36355):         "MyProvisionedProduct": {
+偏移 0x008e25 (   36389):             "Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"
+偏移 0x008e71 (   36465):         },
+偏移 0x008e7c (   36476):     }
+偏移 0x008e83 (   36483):     # Resource attribute format mappings
+偏移 0x008eac (   36524):     resource_attr_formats = {
+偏移 0x008eca (   36554):         "AWS::S3::Bucket": {
+偏移 0x008ee7 (   36583):             "Arn": "AWS::S3::Bucket.Arn",
+偏移 0x008f11 (   36625):         },
+偏移 0x008f1c (   36636):         "AWS::EC2::VPC": {
+偏移 0x008f37 (   36663):             "VpcId": "AWS::EC2::VPC.Id",
+偏移 0x008f60 (   36704):         },
+偏移 0x008f6b (   36715):         "AWS::EC2::SecurityGroup": {
+偏移 0x008f90 (   36752):             "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x008fca (   36810):             "GroupIds": "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x009006 (   36870):         },
+偏移 0x009011 (   36881):     }
+偏移 0x009018 (   36888):     # Format exceptions that should skip validation
+偏移 0x00904c (   36940):     format_exceptions = [
+偏移 0x009066 (   36966):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x009091 (   37009):         "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x0090bd (   37053):     ]
+偏移 0x0090c4 (   37060):     # Resource types that should skip validation
+偏移 0x0090f5 (   37109):     resource_type_exceptions = [
+偏移 0x009116 (   37142):         "AWS::CloudFormation::CustomResource",
+偏移 0x009145 (   37189):         "AWS::CloudFormation::Stack",
+偏移 0x00916b (   37227):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+偏移 0x0091ac (   37292):         "Custom::CustomResource",  # For backward compatibility
+偏移 0x0091ec (   37356):     ]
+偏移 0x0091f3 (   37363):     try:
+偏移 0x0091fc (   37372):         data = json.loads(test_input)
+偏移 0x009222 (   37410):     except json.JSONDecodeError:
+偏移 0x009243 (   37443):         return {
+偏移 0x009254 (   37460):             "success": False,
+偏移 0x009272 (   37490):             "error": "Invalid JSON input",
+偏移 0x00929d (   37533):             "example": {
+偏移 0x0092b6 (   37558):                 "instance": ["MyVpc", "VpcId"],
+偏移 0x0092e6 (   37606):                 "schema": {"format": "AWS::EC2::VPC.Id"}
+偏移 0x00931f (   37663):             }
+偏移 0x00932d (   37677):         }
+偏移 0x009338 (   37688):     instance = data.get("instance")
+偏移 0x00935c (   37724):     schema = data.get("schema", {})
+偏移 0x009380 (   37760):     fmt = schema.get("format")
+偏移 0x0093a0 (   37792):     if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x0093dc (   37852):         return {
+偏移 0x0093ed (   37869):             "success": False,
+偏移 0x00940b (   37899):             "error": "instance must be a list with at least 2 elements"
+偏移 0x009453 (   37971):         }
+偏移 0x00945e (   37982):     if not fmt or fmt in format_exceptions:
+偏移 0x00948a (   38026):         return {
+偏移 0x00949b (   38043):             "success": True,
+偏移 0x0094b8 (   38072):             "errors": [],
+偏移 0x0094d2 (   38098):             "reason": "Skipped validation (format exception or no format specified)"
+偏移 0x009527 (   38183):         }
+偏移 0x009532 (   38194):     resource_name, attribute = instance[0], instance[1]
+偏移 0x00956b (   38251):     if resource_name not in resources:
+偏移 0x009592 (   38290):         return {
+偏移 0x0095a3 (   38307):             "success": False,
+偏移 0x0095c1 (   38337):             "error": f"Resource '{resource_name}' not found"
+偏移 0x0095fe (   38398):         }
+偏移 0x009609 (   38409):     resource_type = resources[resource_name]["Type"]
+偏移 0x00963f (   38463):     if resource_type in resource_type_exceptions:
+偏移 0x009671 (   38513):         return {
+偏移 0x009682 (   38530):             "success": True,
+偏移 0x00969f (   38559):             "errors": [],
+偏移 0x0096b9 (   38585):             "reason": f"Skipped validation (resource type '{resource_type}' is exception)"
+偏移 0x009714 (   38676):         }
+偏移 0x00971f (   38687):     type_formats = resource_attr_formats.get(resource_type, {})
+偏移 0x00975f (   38751):     actual_format = type_formats.get(attribute)
+偏移 0x009790 (   38800):     if actual_format != fmt:
+偏移 0x0097ad (   38829):         error_msg = str(
+偏移 0x0097c6 (   38854):             ValidationError(
+偏移 0x0097e3 (   38883):                 f"Fn::GetAtt {instance} format does not match expected format {fmt}"
+偏移 0x009838 (   38968):             )
+偏移 0x009846 (   38982):         )
+偏移 0x009850 (   38992):         return {
+偏移 0x009861 (   39009):             "success": False,
+偏移 0x00987f (   39039):             "errors": [error_msg]
+偏移 0x0098a1 (   39073):         }
+偏移 0x0098ac (   39084):     return {
+偏移 0x0098b9 (   39097):         "success": True,
+偏移 0x0098d2 (   39122):         "errors": []
+偏移 0x0098e7 (   39143):     }
+偏移 0x0098ee (   39150): if __name__ == "__main__":
+偏移 0x009909 (   39177):     try:
+偏移 0x009912 (   39186):         input_data = input().strip()
+偏移 0x009937 (   39223):         result = validate_getatt_format(input_data)
+偏移 0x00996b (   39275):         print(json.dumps(result, indent=2))
+偏移 0x009997 (   39319):     except Exception as e:
+偏移 0x0099b2 (   39346):         print(json.dumps({
+偏移 0x0099cd (   39373):             "success": False,
+偏移 0x0099eb (   39403):             "error": f"Unexpected error: {str(e)}"
+偏移 0x009a1e (   39454):         }, indent=2))
+偏移 0x009a46 (   39494): h'XO
+偏移 0x009a4d (   39501): import json
+偏移 0x009a5a (   39514): def validate_getatt_format():
+偏移 0x009a78 (   39544):     class ValidationError(Exception):
+偏移 0x009a9e (   39582):         def __init__(self, message):
+偏移 0x009ac3 (   39619):             self.message = message
+偏移 0x009ae7 (   39655):         def __str__(self):
+偏移 0x009b02 (   39682):             return self.message
+偏移 0x009b23 (   39715):     # Resource definitions
+偏移 0x009b3e (   39742):     resources = {
+偏移 0x009b50 (   39760):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x009b81 (   39809):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x009bad (   39853):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x009bed (   39917):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x009c2d (   39981):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x009c6e (   40046):         "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+偏移 0x009cd1 (   40145):     }
+偏移 0x009cd8 (   40152):     # Resource attribute format mappings
+偏移 0x009d01 (   40193):     resource_attr_formats = {
+偏移 0x009d1f (   40223):         "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+偏移 0x009d5a (   40282):         "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+偏移 0x009d92 (   40338):         "AWS::EC2::SecurityGroup": {
+偏移 0x009db7 (   40375):             "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x009df1 (   40433):             "GroupIds": "AWS::EC2::SecurityGroup.GroupIds"
+偏移 0x009e2c (   40492):         },
+偏移 0x009e37 (   40503):     }
+偏移 0x009e3e (   40510):     # Resource types that skip validation
+偏移 0x009e68 (   40552):     skip_validation_types = [
+偏移 0x009e86 (   40582):         "AWS::CloudFormation::CustomResource",
+偏移 0x009eb5 (   40629):         "Custom::CustomResource",
+偏移 0x009ed7 (   40663):         "AWS::CloudFormation::Stack",
+偏移 0x009efd (   40701):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct"
+偏移 0x009f3d (   40765):     ]
+偏移 0x009f44 (   40772):     # Format exceptions that skip validation
+偏移 0x009f71 (   40817):     format_exceptions = [
+偏移 0x009f8b (   40843):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x009fb6 (   40886):         "AWS::EC2::SecurityGroup.GroupIds"
+偏移 0x009fe1 (   40929):     ]
+偏移 0x009fe8 (   40936):     try:
+偏移 0x009ff1 (   40945):         input_data = json.loads(input())
+偏移 0x00a01a (   40986):     except json.JSONDecodeError:
+偏移 0x00a03b (   41019):         print(json.dumps({
+偏移 0x00a056 (   41046):             "success": False,
+偏移 0x00a074 (   41076):             "error": "Invalid JSON input"
+偏移 0x00a09e (   41118):         }))
+偏移 0x00a0aa (   41130):         return
+偏移 0x00a0ba (   41146):     instance = input_data.get("instance")
+偏移 0x00a0e4 (   41188):     schema = input_data.get("schema", {})
+偏移 0x00a10e (   41230):     schema_format = schema.get("format")
+偏移 0x00a138 (   41272):     if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x00a174 (   41332):         print(json.dumps({
+偏移 0x00a18f (   41359):             "success": False,
+偏移 0x00a1ad (   41389):             "error": "Instance must be a list with at least 2 elements"
+偏移 0x00a1f5 (   41461):         }))
+偏移 0x00a201 (   41473):         return
+偏移 0x00a211 (   41489):     resource_name, attribute = instance[0], instance[1]
+偏移 0x00a24a (   41546):     if resource_name not in resources:
+偏移 0x00a271 (   41585):         print(json.dumps({
+偏移 0x00a28c (   41612):             "success": False,
+偏移 0x00a2aa (   41642):             "error": f"Resource '{resource_name}' not found"
+偏移 0x00a2e7 (   41703):         }))
+偏移 0x00a2f3 (   41715):         return
+偏移 0x00a303 (   41731):     resource_type = resources[resource_name]["Type"]
+偏移 0x00a339 (   41785):     # Skip validation for special cases
+偏移 0x00a361 (   41825):     if not schema_format or schema_format in format_exceptions:
+偏移 0x00a3a1 (   41889):         print(json.dumps({
+偏移 0x00a3bc (   41916):             "success": True,
+偏移 0x00a3d9 (   41945):             "errors": [],
+偏移 0x00a3f3 (   41971):             "reason": "Skipped validation (format exception or no format specified)"
+偏移 0x00a448 (   42056):         }))
+偏移 0x00a454 (   42068):         return
+偏移 0x00a464 (   42084):     if resource_type in skip_validation_types:
+偏移 0x00a493 (   42131):         print(json.dumps({
+偏移 0x00a4ae (   42158):             "success": True,
+偏移 0x00a4cb (   42187):             "errors": [],
+偏移 0x00a4e5 (   42213):             "reason": f"Skipped validation for resource type '{resource_type}'"
+偏移 0x00a535 (   42293):         }))
+偏移 0x00a541 (   42305):         return
+偏移 0x00a551 (   42321):     # Get expected format from resource type and attribute
+偏移 0x00a58c (   42380):     expected_format = resource_attr_formats.get(resource_type, {}).get(attribute)
+偏移 0x00a5df (   42463):     if expected_format != schema_format:
+偏移 0x00a608 (   42504):         error = str(ValidationError(
+偏移 0x00a62d (   42541):             f"Fn::GetAtt format mismatch for {instance}. Expected {schema_format}, found {expected_format}"
+偏移 0x00a699 (   42649):         ))
+偏移 0x00a6a4 (   42660):         print(json.dumps({
+偏移 0x00a6bf (   42687):             "success": False,
+偏移 0x00a6dd (   42717):             "errors": [error]
+偏移 0x00a6fb (   42747):         }))
+偏移 0x00a707 (   42759):         return
+偏移 0x00a717 (   42775):     print(json.dumps({
+偏移 0x00a72e (   42798):         "success": True,
+偏移 0x00a747 (   42823):         "errors": []
+偏移 0x00a75c (   42844):     }))
+偏移 0x00a765 (   42853): if __name__ == "__main__":
+偏移 0x00a780 (   42880):     validate_getatt_format()
+偏移 0x00a7b6 (   42934): import json
+偏移 0x00a7c3 (   42947): def validate_getatt_format(test_input):
+偏移 0x00a7eb (   42987):     class ValidationError(Exception):
+偏移 0x00a811 (   43025):         def __init__(self, message):
+偏移 0x00a836 (   43062):             self.message = message
+偏移 0x00a85a (   43098):         def __str__(self):
+偏移 0x00a875 (   43125):             return self.message
+偏移 0x00a896 (   43158):     # Resource definitions
+偏移 0x00a8b1 (   43185):     resources = {
+偏移 0x00a8c3 (   43203):         "MyBucket": {"Type": "AWS::S3::Bucket"},
+偏移 0x00a8f4 (   43252):         "MyVpc": {"Type": "AWS::EC2::VPC"},
+偏移 0x00a920 (   43296):         "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+偏移 0x00a960 (   43360):         "MyCustomResource": {"Type": "Custom::CustomResource"},
+偏移 0x00a9a0 (   43424):         "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+偏移 0x00a9e1 (   43489):         "MyProvisionedProduct": {"Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"},
+偏移 0x00aa44 (   43588):     }
+偏移 0x00aa4b (   43595):     # Resource attribute format mappings
+偏移 0x00aa74 (   43636):     resource_attr_formats = {
+偏移 0x00aa92 (   43666):         "AWS::S3::Bucket": {"Arn": "AWS::S3::Bucket.Arn"},
+偏移 0x00aacd (   43725):         "AWS::EC2::VPC": {"VpcId": "AWS::EC2::VPC.Id"},
+偏移 0x00ab05 (   43781):         "AWS::EC2::SecurityGroup": {
+偏移 0x00ab2a (   43818):             "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x00ab64 (   43876):             "GroupIds": "AWS::EC2::SecurityGroup.GroupIds"
+偏移 0x00ab9f (   43935):         },
+偏移 0x00abaa (   43946):     }
+偏移 0x00abb1 (   43953):     # Resource types that skip validation
+偏移 0x00abdb (   43995):     resource_type_exceptions = [
+偏移 0x00abfc (   44028):         "AWS::CloudFormation::CustomResource",
+偏移 0x00ac2b (   44075):         "Custom::CustomResource",
+偏移 0x00ac4d (   44109):         "AWS::CloudFormation::Stack",
+偏移 0x00ac73 (   44147):         "AWS::ServiceCatalog::CloudFormationProvisionedProduct",
+偏移 0x00acb4 (   44212):     ]
+偏移 0x00acbb (   44219):     # Format exceptions that skip validation
+偏移 0x00ace8 (   44264):     format_exceptions = [
+偏移 0x00ad02 (   44290):         "AWS::EC2::SecurityGroup.GroupId",
+偏移 0x00ad2d (   44333):         "AWS::EC2::SecurityGroup.GroupIds",
+偏移 0x00ad59 (   44377):     ]
+偏移 0x00ad60 (   44384):     try:
+偏移 0x00ad69 (   44393):         data = json.loads(test_input)
+偏移 0x00ad8f (   44431):     except json.JSONDecodeError:
+偏移 0x00adb0 (   44464):         return {"success": False, "error": "Invalid JSON input"}
+偏移 0x00adf2 (   44530):     instance = data.get("instance")
+偏移 0x00ae16 (   44566):     schema = data.get("schema", {})
+偏移 0x00ae3a (   44602):     expected_format = schema.get("format")
+偏移 0x00ae66 (   44646):     if not isinstance(instance, list) or len(instance) < 2:
+偏移 0x00aea2 (   44706):         return {"success": False, "error": "Instance must be a list with at least 2 elements"}
+偏移 0x00af02 (   44802):     resource_name, attribute = instance[0], instance[1]
+偏移 0x00af3b (   44859):     if resource_name not in resources:
+偏移 0x00af62 (   44898):         return {"success": False, "error": f"Resource '{resource_name}' not found"}
+偏移 0x00afb7 (   44983):     resource_type = resources[resource_name]["Type"]
+偏移 0x00afed (   45037):     # Skip validation for exception cases
+偏移 0x00b017 (   45079):     if not expected_format or expected_format in format_exceptions:
+偏移 0x00b05b (   45147):         return {"success": True, "errors": []}
+偏移 0x00b08a (   45194):     
+偏移 0x00b08f (   45199):     if resource_type in resource_type_exceptions:
+偏移 0x00b0c1 (   45249):         return {"success": True, "errors": []}
+偏移 0x00b0f1 (   45297):     # Get the actual format for this resource's attribute
+偏移 0x00b12b (   45355):     actual_format = None
+偏移 0x00b144 (   45380):     if resource_type in resource_attr_formats:
+偏移 0x00b173 (   45427):         actual_format = resource_attr_formats[resource_type].get(attribute)
+偏移 0x00b1c0 (   45504):     if actual_format != expected_format:
+偏移 0x00b1e9 (   45545):         error = str(ValidationError(
+偏移 0x00b20e (   45582):             f"Fn::GetAtt {instance} format does not match expected format {expected_format}"
+偏移 0x00b26b (   45675):         ))
+偏移 0x00b276 (   45686):         return {"success": False, "errors": [error]}
+偏移 0x00b2ac (   45740):     return {"success": True, "errors": []}
+偏移 0x00b2d8 (   45784): if __name__ == "__main__":
+偏移 0x00b2f3 (   45811):     try:
+偏移 0x00b2fc (   45820):         input_data = input()
+偏移 0x00b319 (   45849):         result = validate_getatt_format(input_data)
+偏移 0x00b34d (   45901):         print(json.dumps(result, indent=2))
+偏移 0x00b379 (   45945):     except Exception as e:
+偏移 0x00b394 (   45972):         print(json.dumps({"success": False, "error": str(e)}))
+偏移 0x00b3d7 (   46039): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 9 个字符串
+  长度   5: 54 个字符串
+  长度   7: 5 个字符串
+  长度   8: 22 个字符串
+  长度   9: 40 个字符串
+  长度  10: 36 个字符串
+  长度  11: 36 个字符串
+  长度  12: 5 个字符串
+  长度  13: 17 个字符串
+  长度  14: 22 个字符串
+  长度  15: 1 个字符串
+  长度  16: 37 个字符串
+  长度  17: 11 个字符串
+  长度  18: 3 个字符串
+  长度  19: 2 个字符串
+  长度  20: 15 个字符串
+  长度  21: 6 个字符串
+  长度  22: 8 个字符串
+  长度  23: 2 个字符串
+  长度  24: 19 个字符串
+  长度  25: 33 个字符串
+  长度  26: 69 个字符串
+  长度  27: 9 个字符串
+  长度  28: 38 个字符串
+  长度  29: 59 个字符串
+  长度  30: 12 个字符串
+  长度  31: 19 个字符串
+  长度  32: 26 个字符串
+  长度  33: 13 个字符串
+  长度  34: 14 个字符串
+  长度  35: 20 个字符串
+  长度  36: 36 个字符串
+  长度  37: 35 个字符串
+  长度  38: 11 个字符串
+  长度  39: 14 个字符串
+  长度  40: 25 个字符串
+  长度  41: 21 个字符串
+  长度  42: 29 个字符串
+  长度  43: 26 个字符串
+  长度  44: 10 个字符串
+  长度  45: 3 个字符串
+  长度  46: 15 个字符串
+  长度  47: 16 个字符串
+  长度  48: 16 个字符串
+  长度  49: 10 个字符串
+  长度  50: 8 个字符串
+  长度  51: 12 个字符串
+  长度  52: 13 个字符串
+  长度  53: 5 个字符串
+  长度  54: 2 个字符串
+  长度  55: 18 个字符串
+  长度  56: 8 个字符串
+  长度  57: 10 个字符串
+  长度  58: 13 个字符串
+  长度  59: 19 个字符串
+  长度  60: 9 个字符串
+  长度  62: 3 个字符串
+  长度  63: 33 个字符串
+  长度  64: 26 个字符串
+  长度  66: 4 个字符串
+  长度  67: 4 个字符串
+  长度  68: 6 个字符串
+  长度  70: 1 个字符串
+  长度  71: 8 个字符串
+  长度  74: 4 个字符串
+  长度  75: 7 个字符串
+  长度  76: 2 个字符串
+  长度  77: 4 个字符串
+  长度  78: 2 个字符串
+  长度  79: 8 个字符串
+  长度  80: 4 个字符串
+  长度  81: 3 个字符串
+  长度  82: 2 个字符串
+  长度  83: 2 个字符串
+  长度  84: 7 个字符串
+  长度  86: 1 个字符串
+  长度  87: 1 个字符串
+  长度  88: 2 个字符串
+  长度  90: 3 个字符串
+  长度  91: 2 个字符串
+  长度  92: 3 个字符串
+  长度  93: 5 个字符串
+  长度  94: 2 个字符串
+  长度  96: 3 个字符串
+  长度  97: 1 个字符串
+  长度  98: 10 个字符串
+  长度 102: 1 个字符串
+  长度 103: 2 个字符串
+  长度 107: 1 个字符串
+  长度 140: 1 个字符串
+  长度 150: 1 个字符串
+  长度 217: 1 个字符串
+  长度 227: 1 个字符串
+
+最长字符串 (长度 227):
+  偏移: 0x0000ec
+  内容: Based on the merged change Add CloudFormationProvisionedProduct to exceptions #3481, the GetAttFormat validation logic needs to be supplemented and organized into a standalone, single-function version...
+
+包含关键词的字符串:
+
+  关键词 'main' (13 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 3 个
+
+  关键词 'func' (6 个):
+    difftrust.core.function
+    Function
+    +src/cfnlint/rules/functions/GetAttFormat.py
+    Based on the merged change Add CloudFormationProvisionedProduct to exceptions #3481, the GetAttFormat validation logic needs to be supplemented and organized into a standalone, single-function version for easy manual debugging.
+    def correct_function(test_input):
+        print(correct_function(test_input))
+
+  关键词 'error' (122 个):
+    When the resource type of Fn::GetAtt belongs to the following exception resources, skip GetAtt format validation without reporting an error:
+    6. Error for non-exceptional format mismatch
+    ["MyBucket", "Arn"] should report an error for schema format AWS::EC2::VPC.Id.
+        class ValidationError(Exception):
+                return f"ValidationError({self.message!r})"
+                "error": "输入必须是合法 JSON",
+                "error": "instance 必须是至少包含两个元素的列表，例如 ['MyVpc', 'VpcId']"
+                "errors": [],
+                "error": f"资源 {resource!r} 不存在"
+                "errors": [],
+    ... 还有 112 个
+
+  关键词 'data' (48 个):
+            data = json.loads(test_input)
+        instance = data.get("instance")
+        schema = data.get("schema", {})
+            input_data = input()
+            data = json.loads(input_data)
+        if not isinstance(data, dict) or "instance" not in data:
+        instance = data["instance"]
+        schema = data.get("schema", {})
+            data = json.loads(test_input)
+        instance = data.get("instance")
+    ... 还有 38 个
+
+  关键词 'code' (11 个):
+    code
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+    ... 还有 1 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_025

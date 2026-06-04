@@ -1,0 +1,167 @@
+def correct_function(test_input=None):
+    from copy import deepcopy
+
+    class ResolveError(Exception):
+        pass
+
+    class RefValue:
+        def __init__(self, name):
+            self.name = name
+
+        def value(self, cfn, params=None, only_params=False):
+            params = params or {}
+            if self.name in params:
+                return params[self.name]
+            raise ResolveError(f"Can't resolve Ref: {self.name}")
+
+    class LiteralValue:
+        def __init__(self, v):
+            self.v = v
+
+        def value(self, cfn, params=None, only_params=False):
+            return self.v
+
+    class ForEachValue:
+        @staticmethod
+        def create(obj):
+            if isinstance(obj, dict) and "Ref" in obj:
+                return RefValue(obj["Ref"])
+            return LiteralValue(obj)
+
+    class Cfn:
+        def __init__(self, template):
+            self.template = template
+
+    class ForEachValueFnFindInMap:
+        def __init__(self, name, map_data):
+            self._name = name
+            self._map = [ForEachValue.create(x) for x in map_data]
+            self._obj = map_data
+
+        def value(
+            self,
+            cfn,
+            params=None,
+            only_params=False,
+            default_on_resolver_failure=True,
+        ):
+            if params is None:
+                params = {}
+            t_map = deepcopy(self._map)
+            mapping = None
+            try:
+                mapping = cfn.template.get("Mappings", {}).get(
+                    t_map[0].value(cfn, params, only_params)
+                )
+            except Exception:
+                if len(cfn.template.get("Mappings", {}).keys()) == 1:
+                    mapping = cfn.template.get("Mappings", {}).get(
+                        list(cfn.template.get("Mappings", {}).keys())[0]
+                    )
+
+            try:
+                if mapping is None and isinstance(
+                    t_map[1].value(cfn, params, only_params), str
+                ):
+                    for k, v in cfn.template.get("Mappings", {}).items():
+                        if isinstance(v, dict):
+                            if t_map[1].value(cfn, params, only_params) in v:
+                                t_map[0] = ForEachValue.create(k)
+                                mapping = v
+                                break
+            except ResolveError:
+                pass
+
+            try:
+                if mapping is None and isinstance(
+                    t_map[2].value(cfn, params, only_params), str
+                ):
+                    for m1, mv1 in cfn.template.get("Mappings", {}).items():
+                        if isinstance(mv1, dict):
+                            for k1, kv1 in mv1.items():
+                                if isinstance(kv1, dict):
+                                    if t_map[2].value(cfn, params, only_params) in kv1:
+                                        t_map[1] = ForEachValue.create(k1)
+                                        t_map[0] = ForEachValue.create(m1)
+                                        mapping = mv1
+                                        break
+            except ResolveError:
+                pass
+
+            if mapping:
+                try:
+                    t_map[1].value(cfn)
+                except ResolveError:
+                    try:
+                        t_map[2].value(cfn, params, only_params)
+                        for k, v in mapping.items():
+                            if isinstance(v, dict):
+                                if t_map[2].value(cfn, params, only_params) in v:
+                                    t_map[1] = ForEachValue.create(k)
+                    except ResolveError:
+                        pass
+
+            if mapping:
+                try:
+                    return mapping.get(t_map[1].value(cfn, params, only_params), {}).get(
+                        t_map[2].value(cfn, params, only_params)
+                    )
+                except ResolveError as e:
+                    if len(self._map) == 4 and default_on_resolver_failure:
+                        return self._map[3].value(cfn, params, only_params)
+                    try:
+                        for _, v in mapping.get(
+                            t_map[1].value(cfn, params, only_params), {}
+                        ).items():
+                            if isinstance(v, list):
+                                return v
+                    except ResolveError:
+                        pass
+                    raise ResolveError("Can't resolve Fn::FindInMap") from e
+
+            if len(self._map) == 4 and default_on_resolver_failure:
+                return self._map[3].value(cfn, params, only_params)
+            raise ResolveError("Can't resolve Fn::FindInMap")
+
+    template = {
+        "Mappings": {
+            "Config": {
+                "DBInstances": {
+                    "Production": ["1", "2", "3"],
+                },
+                "Instances": {
+                    "Production": ["A", "B", "C"],
+                },
+            }
+        }
+    }
+
+    cfn = Cfn(template)
+
+    if test_input is None or test_input == "":
+        test_cases = [
+            {"Value": "DBInstances"},
+            {"Value": "Instances"},
+        ]
+        results = []
+        finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+        for case in test_cases:
+            results.append(
+                {
+                    "input": case,
+                    "output": finder.value(cfn, case, False, True),
+                }
+            )
+        return results
+
+    value = test_input.strip()
+    finder = ForEachValueFnFindInMap("a", ["Config", {"Ref": "Value"}, "Production"])
+    return finder.value(cfn, {"Value": value}, False, True)
+
+
+if __name__ == "__main__":
+    test_input = input()  # 可直接输入以下测试值之一：
+                         # DBInstances
+                         # Instances
+                         # 直接回车（会跑内置全部测试用例）
+    print(correct_function(test_input))

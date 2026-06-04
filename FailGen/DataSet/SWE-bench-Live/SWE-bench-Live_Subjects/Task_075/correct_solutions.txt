@@ -1,0 +1,210 @@
+def correct_function(test_input):
+    import os
+    import json
+    import shutil
+    from pathlib import Path
+
+    class StoreGitError(Exception):
+        pass
+
+    class StoreGitCloneError(Exception):
+        pass
+
+    class InvalidGitRepositoryError(Exception):
+        pass
+
+    class NoSuchPathError(Exception):
+        pass
+
+    class GitCommandError(Exception):
+        def __init__(self, command=""):
+            super().__init__(command)
+            self.command = command
+
+    class FakeRepo:
+        def __init__(self, path):
+            self.path = path
+
+    class GitRepo:
+        def __init__(self, path, url):
+            self.path = Path(path)
+            self.raw_url = url
+            self.repo = None
+            self.clone_called = 0
+            self.repo_load_called = 0
+            self.last_clone_args = None
+
+            if "#" in url:
+                self.url, self.branch = url.split("#", 1)
+            else:
+                self.url, self.branch = url, None
+
+        def clone(self, simulate_error=None):
+            git_args = {
+                "recursive": True,
+                "depth": 1,
+                "shallow-submodules": True,
+            }
+            if self.branch is not None:
+                git_args["branch"] = self.branch
+
+            try:
+                if simulate_error == "InvalidGitRepositoryError":
+                    raise InvalidGitRepositoryError()
+                if simulate_error == "NoSuchPathError":
+                    raise NoSuchPathError()
+                if simulate_error == "GitCommandError":
+                    raise GitCommandError("clone")
+                if simulate_error == "UnicodeDecodeError":
+                    raise UnicodeDecodeError("decode", b"", 0, 0, "")
+
+                self.clone_called += 1
+                self.last_clone_args = {
+                    "url": self.url,
+                    "path": str(self.path),
+                    "kwargs": git_args,
+                }
+
+                self.path.mkdir(parents=True, exist_ok=True)
+                (self.path / ".git").mkdir(exist_ok=True)
+                self.repo = FakeRepo(str(self.path))
+
+                return {
+                    "action": "clone",
+                    "clone_called": self.clone_called,
+                    "repo_load_called": self.repo_load_called,
+                    "clone_args": self.last_clone_args,
+                    "git_dir_exists": (self.path / ".git").is_dir(),
+                    "checked_condition": 'if not (self.path / ".git").is_dir():',
+                }
+
+            except (
+                InvalidGitRepositoryError,
+                NoSuchPathError,
+                GitCommandError,
+                UnicodeDecodeError,
+            ) as err:
+                raise StoreGitCloneError(str(err))
+
+        def load(self, simulate_error=None):
+            # 必须保留这段判断逻辑
+            if not (self.path / ".git").is_dir():
+                return self.clone(simulate_error=simulate_error)
+
+            try:
+                if simulate_error == "InvalidGitRepositoryError":
+                    raise InvalidGitRepositoryError()
+                if simulate_error == "NoSuchPathError":
+                    raise NoSuchPathError()
+                if simulate_error == "GitCommandError_init":
+                    raise GitCommandError("init")
+                if simulate_error == "UnicodeDecodeError":
+                    raise UnicodeDecodeError("decode", b"", 0, 0, "")
+                if simulate_error == "GitCommandError_fsck":
+                    raise GitCommandError("fsck")
+
+                self.repo_load_called += 1
+                self.repo = FakeRepo(str(self.path))
+
+                return {
+                    "action": "load",
+                    "clone_called": self.clone_called,
+                    "repo_load_called": self.repo_load_called,
+                    "git_dir_exists": (self.path / ".git").is_dir(),
+                    "checked_condition": 'if not (self.path / ".git").is_dir():',
+                }
+
+            except (
+                InvalidGitRepositoryError,
+                NoSuchPathError,
+                GitCommandError,
+                UnicodeDecodeError,
+            ) as err:
+                raise StoreGitError(str(err))
+
+    try:
+        data = json.loads(test_input)
+        mode = data.get("mode", "load")
+        path = data.get("path", "./tmp_repo")
+        url = data.get("url", "https://github.com/awesome-developer/awesome-repo")
+        setup = data.get("setup", "")
+        simulate_error = data.get("simulate_error")
+
+        p = Path(path)
+
+        if setup == "missing_root":
+            if p.exists():
+                shutil.rmtree(p)
+        elif setup == "empty_root":
+            if p.exists():
+                shutil.rmtree(p)
+            p.mkdir(parents=True, exist_ok=True)
+        elif setup == "with_git":
+            if p.exists():
+                shutil.rmtree(p)
+            (p / ".git").mkdir(parents=True, exist_ok=True)
+
+        repo = GitRepo(path, url)
+
+        if mode == "clone":
+            result = repo.clone(simulate_error=simulate_error)
+        else:
+            result = repo.load(simulate_error=simulate_error)
+
+        return json.dumps(
+            {
+                "success": True,
+                "result": result,
+            },
+            ensure_ascii=False,
+        )
+
+    except StoreGitCloneError as e:
+        return json.dumps(
+            {
+                "success": False,
+                "error_type": "StoreGitCloneError",
+                "message": str(e),
+            },
+            ensure_ascii=False,
+        )
+    except StoreGitError as e:
+        return json.dumps(
+            {
+                "success": False,
+                "error_type": "StoreGitError",
+                "message": str(e),
+            },
+            ensure_ascii=False,
+        )
+    except Exception as e:
+        return json.dumps(
+            {
+                "success": False,
+                "error_type": type(e).__name__,
+                "message": str(e),
+            },
+            ensure_ascii=False,
+        )
+
+
+if __name__ == "__main__":
+    # 这里给出几个测试输入，直接回车可依次跑默认测试
+    test_cases = [
+        '{"mode":"load","path":"./case1_repo","url":"https://github.com/awesome-developer/awesome-repo","setup":"missing_root"}',
+        '{"mode":"load","path":"./case2_repo","url":"https://github.com/awesome-developer/awesome-repo","setup":"empty_root"}',
+        '{"mode":"load","path":"./case3_repo","url":"https://github.com/awesome-developer/awesome-repo","setup":"with_git"}',
+        '{"mode":"clone","path":"./case4_repo","url":"https://github.com/awesome-developer/awesome-repo#dev","setup":"missing_root"}',
+        '{"mode":"clone","path":"./case5_repo","url":"https://github.com/awesome-developer/awesome-repo","setup":"missing_root","simulate_error":"GitCommandError"}',
+        '{"mode":"load","path":"./case6_repo","url":"https://github.com/awesome-developer/awesome-repo","setup":"with_git","simulate_error":"GitCommandError_fsck"}'
+    ]
+
+    test_input = input().strip()
+
+    if test_input:
+        print(correct_function(test_input))
+    else:
+        for i, case in enumerate(test_cases, 1):
+            print(f"--- test case {i} ---")
+            print(case)
+            print(correct_function(case))

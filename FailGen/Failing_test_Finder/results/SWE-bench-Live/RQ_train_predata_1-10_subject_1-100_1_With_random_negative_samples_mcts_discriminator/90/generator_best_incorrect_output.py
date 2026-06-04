@@ -1,0 +1,1 @@
+{"manual_test_inputs": ["list", "tuple", "dict", "all"], "result": {"case": "dict", "config_output_type": "dict", "restored_outputs_type": "dict", "eager_output_type": "dict", "symbolic_output_type": "dict", "pass": true}, "new_manual_test_inputs": ["list", "tuple", "dict", "all"]}

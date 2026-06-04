@@ -1,0 +1,87 @@
+import os
+import re
+import json
+import tempfile
+import shutil
+import platform
+
+
+def correct_function(test_input):
+    """
+    独立可运行版本：
+    - 输入一个 JSON 字符串
+    - 按照输入创建测试目录和文件/符号链接
+    - 执行“不解析 symlink 的库文件匹配逻辑”
+    - 返回匹配结果
+
+    输入格式示例：
+    {
+      "pattern": "^libpng\\.so$",
+      "files": [
+        {"name": "libpng16.so.16.44.0", "type": "real"},
+        {"name": "libpng16.so.16", "type": "symlink", "target": "libpng16.so.16.44.0"},
+        {"name": "libpng16.so", "type": "symlink", "target": "libpng16.so.16"},
+        {"name": "libpng.so", "type": "symlink", "target": "libpng16.so"}
+      ]
+    }
+    """
+
+    def _lib_match_by_regex(dir_, pattern):
+        ret = set()
+        files = os.listdir(dir_)
+        for file_name in files:
+            full_path = os.path.join(dir_, file_name)
+            if os.path.isfile(full_path) and pattern.match(file_name):
+                # File name could be a symlink, e.g., mylib.1.0.0.so -> mylib.so
+                if os.path.islink(full_path):
+                    # Important! os.path.realpath returns the final path of the symlink even if it points
+                    # to another symlink, i.e., libmylib.dylib -> libmylib.1.dylib -> libmylib.1.0.0.dylib
+                    # then os.path.realpath("libmylib.1.0.0.dylib") == "libmylib.dylib"
+                    # Note: os.readlink() returns the path which the symbolic link points to.
+                    real_path = os.path.realpath(full_path)
+                    ret.add(real_path)
+                else:
+                    ret.add(full_path)
+        return sorted(list(ret))
+
+    data = json.loads(test_input)
+    pattern = re.compile(data["pattern"])
+    files = data["files"]
+
+    root = tempfile.mkdtemp(prefix="deduce_lib_test_")
+    libdir = os.path.join(root, "libdir")
+    os.makedirs(libdir, exist_ok=True)
+
+    try:
+        # 先创建真实文件
+        for item in files:
+            if item["type"] == "real":
+                path = os.path.join(libdir, item["name"])
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("")
+
+        # 再创建符号链接
+        for item in files:
+            if item["type"] == "symlink":
+                if platform.system() == "Windows":
+                    return {
+                        "error": "Windows 默认不便于直接测试 symlink，此测试建议在 Linux/macOS 下执行"
+                    }
+                link_path = os.path.join(libdir, item["name"])
+                target_path = os.path.join(libdir, item["target"])
+                os.symlink(target_path, link_path)
+
+        matched = _lib_match_by_regex(libdir, pattern)
+
+        return {
+            "root": root,
+            "libdir": libdir,
+            "matched": matched
+        }
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))

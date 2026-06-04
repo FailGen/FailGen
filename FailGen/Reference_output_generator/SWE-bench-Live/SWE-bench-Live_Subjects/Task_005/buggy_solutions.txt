@@ -1,0 +1,178 @@
+import numpy as np
+from collections import OrderedDict
+from copy import deepcopy
+from datetime import datetime
+
+
+class MockInferenceData:
+  """模拟 InferenceData，仅包含 _groups 列表和动态组属性。"""
+  def __init__(self, **groups):
+    self._groups = list(groups.keys())
+    for name, data in groups.items():
+      setattr(self, name, data)
+
+
+def concat(*args, dim=None, copy=True, inplace=False, reset_dim=True):
+  """独立完整的 InferenceData.concat 实现（包含修复后的 dim=None 路径）。"""
+  # 参数预处理
+  if len(args) == 0:
+    if inplace:
+      return
+    return MockInferenceData()
+
+  if len(args) == 1 and isinstance(args[0], (list, tuple)):
+    args = args[0]
+
+  # 类型检查
+  for i, arg in enumerate(args):
+    if not isinstance(arg, MockInferenceData):
+      raise TypeError(
+        "Concatenating is supported only between InferenceData objects. "
+        "Input arg {} is {}".format(i, type(arg))
+      )
+
+  if dim is not None and dim.lower() not in {"group", "chain", "draw"}:
+    msg = "Invalid `dim`: {}. Valid `dim` are {}".format(dim, '{"group", "chain", "draw"}')
+    raise TypeError(msg)
+  dim = dim.lower() if dim is not None else dim
+
+  if len(args) == 1 and isinstance(args[0], MockInferenceData):
+    if inplace:
+      return None
+    else:
+      if copy:
+        return deepcopy(args[0])
+      else:
+        return args[0]
+
+  current_time = str(datetime.now())
+
+  if not inplace:
+    inference_data_dict = OrderedDict()
+
+  # ------------------- dim=None：按唯一组合并（核心修复区） -------------------
+  if dim is None:
+    arg0 = args[0]
+    arg0_groups = arg0._groups[:]
+    args_groups = OrderedDict()          # 修复：用同一个字典收纳所有组
+
+    # 登记 arg0 的组（inplace 时稍后处理）
+    if not inplace:
+      for group in arg0_groups:
+        group_data = getattr(arg0, group)
+        args_groups[group] = deepcopy(group_data) if copy else group_data
+
+    # 遍历后续对象，检测重叠并登记新组
+    for arg in args[1:]:
+      for group in arg._groups:
+        if group in args_groups:
+          raise TypeError(
+            "Concatenating overlapping groups is not supported unless `dim` is defined. "
+            "Valid dimensions are `chain` and `draw`."
+          )
+      group_data = getattr(arg, group)
+      args_groups[group] = deepcopy(group_data) if copy else group_data
+
+    if inplace:
+      arg0._groups.clear()
+      for group, data in args_groups.items():
+        setattr(arg0, group, data)
+        arg0._groups.append(group)
+      return None
+
+    # 按基础顺序重排
+    basic_order = [
+      "posterior", "posterior_predictive", "sample_stats", "prior",
+      "prior_predictive", "sample_stats_prior", "observed_data"
+    ]
+    other_groups = [g for g in args_groups if g not in basic_order]
+    ordered = [g for g in basic_order + other_groups if g in args_groups]
+
+    for group in ordered:
+      inference_data_dict[group] = args_groups[group]
+
+    return MockInferenceData(**inference_data_dict)
+
+  # ------------ dim="chain"/"draw" 分支（简化模拟，保留结构） ------------
+  arg0 = args[0]
+  arg0_groups = arg0._groups
+
+  for arg in args[1:]:
+    for group0 in arg0_groups:
+      if group0 not in arg._groups and group0 != "observed_data":
+        raise TypeError("Mismatch between the groups.")
+    for group in arg._groups:
+      if group != "observed_data":
+        if group not in arg0_groups:
+          raise TypeError("Mismatch between the groups.")
+        group_data = getattr(arg, group)
+        group0_data = (inference_data_dict.get(group) if not inplace and group in inference_data_dict
+                       else getattr(arg0, group))
+        concatenated = np.concatenate([group0_data, group_data]) if isinstance(group0_data, np.ndarray) \
+          else group0_data + group_data
+        if inplace:
+          setattr(arg0, group, concatenated)
+        else:
+          inference_data_dict[group] = concatenated
+      else:  # observed_data 简单合并
+        if group not in arg0_groups:
+          setattr(arg0, group, deepcopy(group_data) if copy else group_data)
+          arg0._groups.append(group)
+          continue
+        group_data = getattr(arg, group)
+        group0_data = getattr(arg0, group)
+        merged = np.concatenate([group0_data, group_data]) if isinstance(group0_data, np.ndarray) \
+          else group0_data + group_data
+        if inplace:
+          setattr(arg0, group, merged)
+        else:
+          inference_data_dict[group] = merged
+
+  return None if inplace else MockInferenceData(**inference_data_dict)
+
+
+# ================= 测试入口（使用 input 选择测试用例） =================
+if __name__ == "__main__":
+  print("InferenceData concat 测试")
+  print("1: 基本保留分组测试（期望保留全部四个组）")
+  print("2: 重叠分组异常测试（期望抛出 TypeError）")
+  choice = input("请输入测试编号 (1/2): ").strip()
+
+  if choice == "1":
+    # 构造两个对象：idata1 包含 posterior 和 sample_stats
+    idata1 = MockInferenceData(
+      posterior=np.array([1, 2, 3, 4]),
+      sample_stats=np.array([2, 3, 4, 5])
+    )
+    # idata2 包含 prior 和 observed_data
+    idata2 = MockInferenceData(
+      prior=np.array([1, 2, 3, 4]),
+      observed_data=np.array([2, 3, 4, 5])
+    )
+
+    print("输入对象1的组:", idata1._groups)
+    print("输入对象2的组:", idata2._groups)
+
+    result = concat(idata1, idata2)
+    print("合并后的组:", result._groups)
+    expected = {"posterior", "sample_stats", "prior", "observed_data"}
+    if set(result._groups) == expected:
+      print("✓ 修复验证通过：所有组均已保留！")
+    else:
+      print("✗ 错误：缺失组", expected - set(result._groups))
+
+  elif choice == "2":
+    # 构造重叠组：两个对象都包含 posterior
+    idata1 = MockInferenceData(posterior=np.array([1, 2, 3]))
+    idata2 = MockInferenceData(posterior=np.array([4, 5, 6]))
+    print("输入对象1的组:", idata1._groups)
+    print("输入对象2的组:", idata2._groups)
+
+    try:
+      concat(idata1, idata2)
+      print("✗ 未触发异常，测试失败！")
+    except TypeError as e:
+      print("✓ 正确抛出 TypeError:", e)
+
+  else:
+    print("无效选择，请运行并输入 1 或 2。")

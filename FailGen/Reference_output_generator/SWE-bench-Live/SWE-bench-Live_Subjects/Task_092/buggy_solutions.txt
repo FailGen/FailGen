@@ -1,0 +1,143 @@
+def correct_function(test_input):
+    import ast
+
+    class Tensor:
+        def __init__(self, data):
+            self.data = data
+
+        def __repr__(self):
+            return f"Tensor({self.data})"
+
+    class KerasTensor:
+        def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+            self.func = func
+            self.shape = shape
+            self.name = name
+            self.stop_grad = stop_grad
+
+        def eval(self, x):
+            return self.func(x)
+
+        def __add__(self, other):
+            if not isinstance(other, KerasTensor):
+                other = KerasTensor(func=lambda _x, v=other: v, name="const")
+
+            return KerasTensor(
+                func=lambda x: add_values(self.eval(x), other.eval(x)),
+                name="add",
+            )
+
+        def __repr__(self):
+            return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+
+    def any_symbolic_tensors(values):
+        return any(isinstance(v, KerasTensor) for v in values)
+
+    class StopGradient:
+        def symbolic_call(self, variable):
+            return KerasTensor(
+                func=lambda x: variable.eval(x),
+                shape=variable.shape,
+                name="stop_gradient",
+                stop_grad=True,
+            )
+
+    class backend:
+        class core:
+            @staticmethod
+            def stop_gradient(variable):
+                return variable
+
+    def stop_gradient(variable):
+        return backend.core.stop_gradient(variable)
+
+    def add_values(a, b):
+        if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+            return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+        if isinstance(a, list):
+            return [x + y for x, y in zip(a, b)]
+        return a + b
+
+    def matmul_2d(x, w):
+        batch = len(x)
+        in_dim = len(x[0])
+        out_dim = len(w[0])
+        result = []
+        for i in range(batch):
+            row = []
+            for j in range(out_dim):
+                s = 0.0
+                for k in range(in_dim):
+                    s += x[i][k] * w[k][j]
+                row.append(s)
+            result.append(row)
+        return result
+
+    def Input(shape):
+        return KerasTensor(func=lambda x: x, shape=shape, name="input")
+
+    class Dense:
+        def __init__(self, units, kernel_initializer="ones", use_bias=False):
+            self.units = units
+            self.kernel_initializer = kernel_initializer
+            self.use_bias = use_bias
+
+        def __call__(self, x):
+            if not isinstance(x, KerasTensor):
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+            in_dim = x.shape[0]
+            if self.kernel_initializer == "ones":
+                kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+            else:
+                kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+
+            return KerasTensor(
+                func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+                shape=(self.units,),
+                name="dense",
+            )
+
+    class Model:
+        def __init__(self, inputs, outputs):
+            self.inputs = inputs
+            self.outputs = outputs
+
+        def __call__(self, x):
+            return self.outputs.eval(x)
+
+    def convert_to_tensor(x):
+        return x
+
+    def convert_to_numpy(x):
+        return x
+
+    # 1. 功能测试：模拟 PR 中的 functional model 测试
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        return convert_to_numpy(output)
+
+    # 2. 符号张量测试
+    if test_input.strip() == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        return repr(result)
+
+    # 3. 普通数值测试
+    value = ast.literal_eval(test_input)
+    return stop_gradient(value)
+
+
+if __name__ == "__main__":
+    test_input = input()  # 可选测试输入：
+    # functional:[[1.0,2.0]]
+    # [1,2,3]
+    # symbolic
+    print(correct_function(test_input))

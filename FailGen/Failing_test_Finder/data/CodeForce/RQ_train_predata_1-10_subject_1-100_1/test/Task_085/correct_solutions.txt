@@ -1,0 +1,303 @@
+import sys
+import math
+from collections import defaultdict
+
+input = sys.stdin.readline
+
+INF = 10**9
+
+
+class STList:
+    def __init__(self):
+        self.mx = []
+        self.length = 0
+
+    def init(self, length):
+        self.length = length
+        if length <= 0:
+            self.mx = [[0]]
+            return
+        kmax = (length).bit_length()
+        self.mx = [[0] * (length + 2) for _ in range(kmax)]
+
+    def mdf(self, p, x):
+        self.mx[0][p] = x
+        k = 1
+        while (1 << k) <= self.length:
+            start = max(1, p - (1 << k) + 1)
+            end = min(p, self.length - (1 << k) + 1)
+            half = 1 << (k - 1)
+            rowk = self.mx[k]
+            rowk1 = self.mx[k - 1]
+            for i in range(start, end + 1):
+                v = rowk1[i]
+                w = rowk1[i + half]
+                rowk[i] = v if v > w else w
+            k += 1
+
+    def qry(self, l, r, Log2):
+        if l > r:
+            return 0
+        k = Log2[r - l + 1]
+        a = self.mx[k][l]
+        b = self.mx[k][r - (1 << k) + 1]
+        return a if a > b else b
+
+
+class Block1:
+    def __init__(self, n, B, Log2):
+        self.n = n
+        self.B = B
+        self.Log2 = Log2
+        self.L = [0]
+        self.R = [0]
+        self.bel = [0] * (n + 2)
+        self.tb = 0
+        self.mxb = [None]
+        self.sb = STList()
+
+    def build(self):
+        self.L = [0]
+        self.R = [0]
+        self.bel = [0] * (self.n + 2)
+        self.tb = 0
+
+        lastL = -self.B
+        for i in range(1, self.n + 1):
+            if lastL + self.B <= i:
+                self.tb += 1
+                self.L.append(i)
+                self.R.append(i)
+                lastL = self.L[self.tb]
+            self.R[self.tb] = i
+            self.bel[i] = self.tb
+
+        self.mxb = [None] + [STList() for _ in range(self.tb)]
+        for o in range(1, self.tb + 1):
+            self.mxb[o].init(self.R[o] - self.L[o] + 1)
+        self.sb.init(self.tb)
+
+    def mdf(self, p, x):
+        o = self.bel[p]
+        self.mxb[o].mdf(p - self.L[o] + 1, x)
+        self.sb.mdf(o, self.mxb[o].qry(1, self.R[o] - self.L[o] + 1, self.Log2))
+
+    def qry(self, l, r):
+        if l > r:
+            return 0
+        lo = self.bel[l]
+        ro = self.bel[r]
+        ans = 0
+        if lo + 1 <= ro - 1:
+            ans = max(ans, self.sb.qry(lo + 1, ro - 1, self.Log2))
+        ans = max(ans, self.mxb[lo].qry(l - self.L[lo] + 1, min(r, self.R[lo]) - self.L[lo] + 1, self.Log2))
+        ans = max(ans, self.mxb[ro].qry(max(self.L[ro], l) - self.L[ro] + 1, r - self.L[ro] + 1, self.Log2))
+        return ans
+
+
+class Block2:
+    def __init__(self, n, B):
+        self.n = n
+        self.B = B
+        self.pa = [INF] * (n + 2)
+        self.pb = []
+        self.L = [0]
+        self.R = [0]
+        self.bel = [0] * (n + 2)
+        self.tb = 0
+
+    def build(self):
+        self.L = [0]
+        self.R = [0]
+        self.bel = [0] * (self.n + 2)
+        self.pa = [INF] * (self.n + 2)
+        self.tb = 0
+
+        lastL = -self.B
+        for i in range(1, self.n + 1):
+            if lastL + self.B <= i:
+                self.tb += 1
+                self.L.append(i)
+                self.R.append(i)
+                lastL = self.L[self.tb]
+            self.R[self.tb] = i
+            self.bel[i] = self.tb
+
+        self.pb = [INF] * (self.tb + 1)
+
+    def mdf(self, p, x):
+        bp = self.bel[p]
+        for i in range(p, self.R[bp] + 1):
+            if x < self.pa[i]:
+                self.pa[i] = x
+        for o in range(bp, self.tb + 1):
+            if x < self.pb[o]:
+                self.pb[o] = x
+
+    def qry(self, r):
+        res = self.pa[r]
+        if self.bel[r] - 1 >= 0:
+            res = min(res, self.pb[self.bel[r] - 1])
+        return res
+
+
+def solve():
+    n, q = map(int, input().split())
+    a = [0] + list(map(int, input().split()))
+
+    Lt = [0] * (q + 1)
+    Rt = [0] * (q + 1)
+
+    Bq = 1 + n // int(math.sqrt(q))
+    B = int(math.sqrt(n))
+
+    ps = [0] * (n + 2)
+    for i in range(1, n + 1):
+        ps[a[i]] = i
+
+    qrsb = defaultdict(list)
+    for i in range(1, q + 1):
+        l, r = map(int, input().split())
+        Lt[i] = l
+        Rt[i] = r
+        qrsb[(l - 1) // Bq].append((r, l))
+
+    Log2 = [0] * (n + 5)
+    for i in range(2, n + 5):
+        Log2[i] = Log2[i >> 1] + 1
+
+    pre = [0] * (n + 2)
+    nxt = [0] * (n + 2)
+    vis = [0] * (n + 2)
+
+    e = []
+
+    stk = []
+
+    def ae(u, v):
+        if u and v:
+            e.append((u, v))
+
+    def delp(x, op):
+        nxt[pre[x]] = nxt[x]
+        pre[nxt[x]] = pre[x]
+        ae(ps[pre[x]], ps[nxt[x]])
+        if op:
+            stk.append(x)
+
+    def rbk():
+        while stk:
+            x = stk.pop()
+            nxt[pre[x]] = x
+            pre[nxt[x]] = x
+
+    # init()
+    for bid, vec in qrsb.items():
+        if not vec:
+            continue
+        vec.sort(reverse=True)
+        st = bid * Bq + 1
+        r = vec[0][0]
+
+        for i in range(1, n + 1):
+            vis[i] = 0
+        for i in range(st, r + 1):
+            vis[a[i]] = 1
+
+        lst = 0
+        for i in range(1, n + 1):
+            if vis[i]:
+                nxt[lst] = i
+                pre[i] = lst
+                ae(ps[lst] if lst != 0 else 0, ps[i])
+                lst = i
+        nxt[lst] = n + 1
+        pre[n + 1] = lst
+
+        for rt, lt in vec:
+            l = st
+            while r > rt:
+                delp(a[r], False)
+                r -= 1
+            while l < lt:
+                delp(a[l], True)
+                l += 1
+            rbk()
+
+    e = sorted(set(e))
+    m = len(e)
+
+    # 1-indexed edge arrays
+    e = [None] + e
+    Lp = [0] * (m + 1)
+    Rp = [0] * (m + 1)
+    ST = [q + 1] * (m + 1)
+    ED = [q + 1] * (m + 1)
+    Ans = [0] * (q + 3)
+
+    pls = [[] for _ in range(n + 2)]
+    prs = [[] for _ in range(n + 2)]
+    qrs = [[] for _ in range(n + 2)]
+
+    # work()
+    for i in range(1, m + 1):
+        u, v = e[i]
+        pls[min(u, v)].append(i)
+        prs[max(u, v)].append(i)
+
+    block1 = Block1(n, B, Log2)
+    block1.build()
+    for i in range(1, n + 1):
+        for idx in pls[i]:
+            u, v = e[idx]
+            Lp[idx] = block1.qry(a[u], a[v])
+        block1.mdf(a[i], i)
+
+    block1.build()
+    for i in range(n, 0, -1):
+        for idx in prs[i]:
+            u, v = e[idx]
+            Rp[idx] = n + 1 - block1.qry(a[u], a[v])
+        block1.mdf(a[i], n + 1 - i)
+
+    pls = [[] for _ in range(n + 2)]
+    prs = [[] for _ in range(n + 2)]
+
+    for i in range(1, m + 1):
+        u, v = e[i]
+        pls[max(u, v)].append(i)
+        if 1 <= Rp[i] <= n:
+            prs[Rp[i]].append(i)
+
+    for i in range(1, q + 1):
+        qrs[Rt[i]].append(i)
+
+    block2 = Block2(n, B)
+    block2.build()
+    for i in range(n, 0, -1):
+        for idx in qrs[i]:
+            block2.mdf(Lt[idx], idx)
+        for idx in pls[i]:
+            u, v = e[idx]
+            mn = min(u, v)
+            ST[idx] = min(ST[idx], block2.qry(mn))
+            if Lp[idx]:
+                ED[idx] = min(ED[idx], block2.qry(Lp[idx]))
+        for idx in prs[i]:
+            u, v = e[idx]
+            mn = min(u, v)
+            ED[idx] = min(ED[idx], block2.qry(mn))
+
+    for i in range(1, m + 1):
+        if ST[i] <= q:
+            Ans[ST[i]] += 1
+        if ED[i] <= q:
+            Ans[ED[i]] -= 1
+
+    for i in range(1, q + 1):
+        Ans[i] += Ans[i - 1]
+        print(Ans[i])
+
+
+if __name__ == "__main__":
+    solve()

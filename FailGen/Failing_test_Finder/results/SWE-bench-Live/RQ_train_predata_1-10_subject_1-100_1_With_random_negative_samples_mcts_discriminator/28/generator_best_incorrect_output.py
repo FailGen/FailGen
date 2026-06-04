@@ -1,0 +1,1 @@
+{"title": "resp1", "ninputs": 1, "noutputs": 1, "nstates": 1, "ntraces": 3, "trace_labels": ["resp1", "test, trace 0", "test, trace 1"], "trace_types": [null, null, null, null], "t": [0, 1], "y": [[[10, 20], [10, 20], [30, 40]]], "u": [[[1, 2], [1, 2], [3, 4]]], "x": [[[7, 8], [5, 6], [7, 8]]]}

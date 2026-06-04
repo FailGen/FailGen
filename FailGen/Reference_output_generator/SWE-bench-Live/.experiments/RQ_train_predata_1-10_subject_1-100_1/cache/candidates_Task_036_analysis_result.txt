@@ -1,0 +1,3325 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_036
+文件大小: 57952 字节
+提取的字符串数量: 1569
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+pypdf/_writer.py
+signature
+None
+description
+Requirements Document:
+Background
+This is a fix in py-pdf for handling named destinations when merging PDFs.
+The key is to preserve this semantic section of the original logic:
+`cast(DictionaryObject, self._root_object["/Names"]).get("/Dests", DictionaryObject()),
+).get("/Names", DictionaryObject()),
+Its core meaning is:
+If `self._root_object` contains "/Names", then continue retrieving `self._root_object["/Names"]`
+Then safely use `.get("/Dests", DictionaryObject())`
+And then safely use `.get("/Names", DictionaryObject())`
+Even if "/Dests" or "/Names" is missing, it won't throw an error; instead, it will return an empty dictionary object for subsequent judgments.
+Requirement Description: The original correct code needs to be reorganized into a standalone function, while preserving the original judgment structure and logic as much as possible, especially the semantics of this "safely retrieve /Names -> /Dests -> /Names" syntax.
+Original Logic Requirements
+For _process_named_dests(dest):
+If the target title already exists in:
+self._root_object["/Names"].get("/Dests", {}).get("/Names", {})
+do not add it again
+If dest["/Page"] is None or NullObject, skip
+If dest["/Page"] is an integer page number:
+attempt to get the page object from reader.pages[dest["/Page"]]
+then map it using srcpages[p.indirect_reference.idnum].page_number
+if successful, add named destination
+If dest["/Page"] is a page reference object, and its indirect_reference.idnum in srcpages
+then replace arr[0] with the mapped target page reference
+then add named destination
+Test Target
+should at least cover:
+The target document has "/Names" but not "/Dests" No errors reported.
+No duplicate entries added if the same destination name already exists.
+Skip when page is None or NullObject.
+Correct mapping when page is an integer and valid.
+Skip when page is an integer but out of bounds.
+Correct addition added when page is a reference object and mappable.
+canonical_solution
+import json
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    def __repr__(self):
+        return "NullObject()"
+class IndirectReference:
+    def __init__(self, idnum):
+        self.idnum = idnum
+    def __repr__(self):
+        return f"IndirectReference({self.idnum})"
+class PageObject:
+    def __init__(self, idnum):
+        self.indirect_reference = IndirectReference(idnum)
+    def __repr__(self):
+        return f"PageObject(idnum={self.indirect_reference.idnum})"
+class SrcPageEntry:
+    def __init__(self, page_number=None, indirect_idnum=None):
+        self.page_number = page_number
+        self.indirect_reference = (
+            IndirectReference(indirect_idnum) if indirect_idnum is not None else None
+        )
+class Destination:
+    def __init__(self, title, page, fit="/Fit"):
+        self.store = {
+            "/Title": title,
+            "/Page": page,
+        }
+        self.dest_array = [page, fit]
+    def __getitem__(self, key):
+        return self.store[key]
+    def __repr__(self):
+        return f"Destination(title={self.store['/Title']}, page={self.store['/Page']})"
+def correct_function(test_input):
+    data = json.loads(test_input)
+    root_object = DictionaryObject(data.get("root_object", {}))
+    reader_pages_raw = data.get("reader_pages", [])
+    srcpages_raw = data.get("srcpages", {})
+    dest_raw = data.get("destination", {})
+    def parse_page(v):
+        if v is None:
+            return None
+        if isinstance(v, int):
+            return v
+        if isinstance(v, dict):
+            if v.get("type") == "NullObject":
+                return NullObject()
+            if v.get("type") == "PageRef":
+                return PageObject(v["idnum"])
+        return v
+    reader_pages = [PageObject(item["idnum"]) for item in reader_pages_raw]
+    srcpages = {}
+    for k, v in srcpages_raw.items():
+        srcpages[int(k)] = SrcPageEntry(
+            page_number=v.get("page_number"),
+            indirect_idnum=v.get("indirect_idnum"),
+        )
+    dest = Destination(
+        title=dest_raw.get("title"),
+        page=parse_page(dest_raw.get("page")),
+    )
+    added = []
+    def add_named_destination_array(title, arr):
+        if "/Names" not in root_object:
+            root_object["/Names"] = DictionaryObject()
+        if "/Dests" not in root_object["/Names"]:
+            root_object["/Names"]["/Dests"] = DictionaryObject()
+        if "/Names" not in root_object["/Names"]["/Dests"]:
+            root_object["/Names"]["/Dests"]["/Names"] = []
+        serialized_arr0 = arr[0]
+        if isinstance(serialized_arr0, IndirectReference):
+            serialized_arr0 = {"type": "IndirectReference", "idnum": serialized_arr0.idnum}
+        root_object["/Names"]["/Dests"]["/Names"].append(title)
+        root_object["/Names"]["/Dests"]["/Names"].append(
+            {
+                "/Title": title,
+                "/DestArray": [serialized_arr0] + arr[1:],
+            }
+        )
+        added.append(title)
+    def _process_named_dests(dest):
+        arr = list(dest.dest_array)
+        if "/Names" in root_object and dest["/Title"] in (
+            DictionaryObject(
+                DictionaryObject(root_object["/Names"]).get("/Dests", DictionaryObject())
+            ).get("/Names", DictionaryObject())
+        ):
+            # already exists: should not duplicate it
+            pass
+        elif dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+            pass
+        elif isinstance(dest["/Page"], int):
+            # the page reference is a page number normally not a PDF Reference
+            # page numbers as int are normally accepted only in external goto
+            try:
+                p = reader_pages[dest["/Page"]]
+            except IndexError:
+                return
+            try:
+                arr[0] = srcpages[p.indirect_reference.idnum].page_number
+                add_named_destination_array(dest["/Title"], arr)
+            except KeyError:
+                pass
+        elif dest["/Page"].indirect_reference.idnum in srcpages:
+            arr[0] = srcpages[dest["/Page"].indirect_reference.idnum].indirect_reference
+            add_named_destination_array(dest["/Title"], arr)
+    _process_named_dests(dest)
+    def to_builtin(obj):
+        if isinstance(obj, dict):
+            return {k: to_builtin(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [to_builtin(x) for x in obj]
+        if isinstance(obj, IndirectReference):
+            return {"type": "IndirectReference", "idnum": obj.idnum}
+        if isinstance(obj, NullObject):
+            return {"type": "NullObject"}
+        return obj
+    return json.dumps(
+        {
+            "root_object": to_builtin(root_object),
+            "added_named_destinations": added,
+        },
+        ensure_ascii=False,
+    )
+if __name__ == "__main__":
+    test_input = input()# 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+    # 测试输入1：有 /Names 但没有 /Dests，按原逻辑不报错并成功添加
+ /Names 
+ /Dests
+    # {"root_object":{"/Names":{}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+    # 测试输入2：标题已存在，不重复添加
+    # {"root_object":{"/Names":{"/Dests":{"/Names":["test.pdf",{"old":"dest"}]}}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+    # 测试输入3：页码是整数，合法
+    # {"root_object":{},"destination":{"title":"chapter1","page":0},"reader_pages":[{"idnum":10},{"idnum":11}],"srcpages":{"10":{"page_number":5,"indirect_idnum":201},"11":{"page_number":6,"indirect_idnum":202}}}
+    # 测试输入4：页码是整数，但越界
+    # {"root_object":{},"destination":{"title":"chapterX","page":5},"reader_pages":[{"idnum":10},{"idnum":11}],"srcpages":{"10":{"page_number":5,"indirect_idnum":201},"11":{"page_number":6,"indirect_idnum":202}}}
+    # 测试输入5：Page 为 null
+Page 
+ null
+    # {"root_object":{},"destination":{"title":"null_case","page":null},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+    # 测试输入6：Page 为 NullObject
+Page 
+ NullObject
+    # {"root_object":{},"destination":{"title":"null_obj_case","page":{"type":"NullObject"}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+task_id
+Task_036
+test_cases
+{"root_object":{"/Names":{}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+{"root_object":{"/Names":{"/Dests":{"/Names":["test.pdf",{"old":"dest"}]}}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+{"root_object":{},"destination":{"title":"chapter1","page":0},"reader_pages":[{"idnum":10},{"idnum":11}],"srcpages":{"10":{"page_number":5,"indirect_idnum":201},"11":{"page_number":6,"indirect_idnum":202}}}
+{"root_object":{},"destination":{"title":"chapterX","page":5},"reader_pages":[{"idnum":10},{"idnum":11}],"srcpages":{"10":{"page_number":5,"indirect_idnum":201},"11":{"page_number":6,"indirect_idnum":202}}}
+{"root_object":{},"destination":{"title":"null_case","page":null},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+{"root_object":{},"destination":{"title":"null_obj_case","page":{"type":"NullObject"}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+imports
+constraints
+additional_information
+code
+import json
+from typing import Dict, Any, Union
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    pass
+class IndirectReference:
+    def __init__(self, idnum: int):
+        self.idnum = idnum
+class PageObject:
+    def __init__(self, idnum: int):
+        self.indirect_reference = IndirectReference(idnum)
+class Destination:
+    def __init__(self, title: str, page: Union[int, PageObject, NullObject, None]):
+        self.title = title
+        self.page = page
+        self.dest_array = [page, "/Fit"]
+    def __getitem__(self, key: str) -> Any:
+        if key == "/Title":
+            return self.title
+        elif key == "/Page":
+            return self.page
+        raise KeyError(key)
+def get_dests_names(root_object: DictionaryObject) -> Dict:
+    """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+    names = root_object.get("/Names", DictionaryObject())
+    dests = names.get("/Dests", DictionaryObject())
+    return dests.get("/Names", DictionaryObject())
+def process_named_dest(
+    root_object: DictionaryObject,
+    dest: Destination,
+    reader_pages: Dict[int, PageObject],
+    srcpages: Dict[int, Dict[str, Any]]
+) -> None:
+    """Processes a named destination according to the specification."""
+    if dest.title in get_dests_names(root_object):
+        return  # Already exists
+    
+    if dest.page is None or isinstance(dest.page, NullObject):
+        return  # Skip null cases
+    
+    arr = list(dest.dest_array)
+    
+    if isinstance(dest.page, int):
+        # Handle page number case
+        try:
+            page_obj = reader_pages[dest.page]
+            mapped_page = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+            arr[0] = mapped_page
+        except (IndexError, KeyError):
+            return  # Skip invalid page numbers
+    
+    elif isinstance(dest.page, PageObject) and dest.page.indirect_reference.idnum in srcpages:
+        # Handle page reference case
+        arr[0] = IndirectReference(
+            srcpages[dest.page.indirect_reference.idnum]["indirect_idnum"]
+        )
+    
+    else:
+        return  # Invalid case
+    
+    # Add the named destination
+    if "/Names" not in root_object:
+        root_object["/Names"] = DictionaryObject()
+    
+    names = root_object["/Names"]
+    if "/Dests" not in names:
+        names["/Dests"] = DictionaryObject()
+    
+    dests = names["/Dests"]
+    if "/Names" not in dests:
+        dests["/Names"] = []
+    
+    dests["/Names"].extend([dest.title, {"/DestArray": arr}])
+def main():
+    # Read input from stdin
+    input_data = json.loads(input())
+    
+    # Parse input data
+    root_object = DictionaryObject(input_data.get("root_object", {}))
+    
+    # Create reader pages mapping
+    reader_pages = {
+        i: PageObject(page["idnum"])
+        for i, page in enumerate(input_data.get("reader_pages", []))
+    }
+    
+    # Parse source pages
+    srcpages = {
+        int(k): v for k, v in input_data.get("srcpages", {}).items()
+    }
+    
+    # Create destination object
+    dest_data = input_data["destination"]
+    page = dest_data["page"]
+    
+    if page is None:
+        dest_page = None
+    elif isinstance(page, dict) and page.get("type") == "NullObject":
+        dest_page = NullObject()
+    elif isinstance(page, dict) and page.get("type") == "PageRef":
+        dest_page = PageObject(page["idnum"])
+    else:
+        dest_page = page
+    
+    dest = Destination(dest_data["title"], dest_page)
+    
+    # Process the named destination
+    process_named_dest(root_object, dest, reader_pages, srcpages)
+    
+    # Prepare output
+    def serialize(obj):
+        if isinstance(obj, dict):
+            return {k: serialize(v) for k, v in obj.items()}
+        elif isinstance(obj, (list, tuple)):
+            return [serialize(x) for x in obj]
+        elif isinstance(obj, IndirectReference):
+            return {"type": "IndirectReference", "idnum": obj.idnum}
+        elif isinstance(obj, NullObject):
+            return {"type": "NullObject"}
+        elif isinstance(obj, PageObject):
+            return {"type": "PageObject", "idnum": obj.indirect_reference.idnum}
+        return obj
+    
+    output = {
+        "root_object": serialize(root_object),
+        "dests_names": serialize(get_dests_names(root_object))
+    }
+    
+    # Write output to stdout
+    print(json.dumps(output, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+from typing import Dict, Any, Union
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    pass
+class IndirectReference:
+    def __init__(self, idnum: int):
+        self.idnum = idnum
+class PageObject:
+    def __init__(self, idnum: int):
+        self.indirect_reference = IndirectReference(idnum)
+class Destination:
+    def __init__(self, title: str, page: Union[int, PageObject, None, NullObject], fit: str = "/Fit"):
+        self.title = title
+        self.page = page
+        self.dest_array = [page, fit]
+    
+    def __getitem__(self, key: str) -> Any:
+        if key == "/Title":
+            return self.title
+        elif key == "/Page":
+            return self.page
+        raise KeyError(key)
+def get_dests_names(root_object: DictionaryObject) -> Dict:
+    """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+    names = root_object.get("/Names", DictionaryObject())
+    dests = names.get("/Dests", DictionaryObject())
+    return dests.get("/Names", DictionaryObject())
+def process_named_dest(
+    root_object: DictionaryObject,
+    dest: Destination,
+    reader_pages: Dict[int, PageObject],
+    srcpages: Dict[int, Dict[str, Any]]
+) -> None:
+    """Processes a named destination according to the specification."""
+    dest_names = get_dests_names(root_object)
+    
+    # Skip if destination already exists
+    if dest["/Title"] in dest_names:
+        return
+    
+    # Skip if page is None or NullObject
+    if dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+        return
+    
+    arr = list(dest.dest_array)
+    
+    if isinstance(dest["/Page"], int):
+        # Handle page number case
+        try:
+            page_obj = reader_pages[dest["/Page"]]
+            mapped_page = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+            arr[0] = mapped_page
+        except (IndexError, KeyError):
+            return
+    elif isinstance(dest["/Page"], PageObject):
+        # Handle page reference case
+        if dest["/Page"].indirect_reference.idnum in srcpages:
+            arr[0] = IndirectReference(
+                srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"]
+            )
+    
+    # Add the named destination
+    if "/Names" not in root_object:
+        root_object["/Names"] = DictionaryObject()
+    if "/Dests" not in root_object["/Names"]:
+        root_object["/Names"]["/Dests"] = DictionaryObject()
+    if "/Names" not in root_object["/Names"]["/Dests"]:
+        root_object["/Names"]["/Dests"]["/Names"] = []
+    
+    root_object["/Names"]["/Dests"]["/Names"].extend([
+        dest["/Title"],
+        {"/Title": dest["/Title"], "/DestArray": arr}
+    ])
+def main():
+    # Read input from stdin
+    input_data = json.loads(input())
+    
+    # Parse input data
+    root_object = DictionaryObject(input_data.get("root_object", {}))
+    
+    # Create reader pages
+    reader_pages = []
+    for page_data in input_data.get("reader_pages", []):
+        reader_pages.append(PageObject(page_data["idnum"]))
+    
+    # Prepare srcpages mapping
+    srcpages = {
+        int(k): v for k, v in input_data.get("srcpages", {}).items()
+    }
+    
+    # Create destination object
+    dest_data = input_data["destination"]
+    page = dest_data["page"]
+    if page is None:
+        page_obj = None
+    elif isinstance(page, dict) and page.get("type") == "NullObject":
+        page_obj = NullObject()
+    elif isinstance(page, dict) and page.get("type") == "PageRef":
+        page_obj = PageObject(page["idnum"])
+    else:
+        page_obj = page
+    
+    dest = Destination(
+        title=dest_data["title"],
+        page=page_obj
+    )
+    
+    # Process the named destination
+    process_named_dest(root_object, dest, reader_pages, srcpages)
+    
+    # Prepare output
+    def serialize(obj):
+        if isinstance(obj, dict):
+            return {k: serialize(v) for k, v in obj.items()}
+        elif isinstance(obj, (list, tuple)):
+            return [serialize(x) for x in obj]
+        elif isinstance(obj, NullObject):
+            return {"type": "NullObject"}
+        elif isinstance(obj, IndirectReference):
+            return {"type": "IndirectReference", "idnum": obj.idnum}
+        elif isinstance(obj, PageObject):
+            return {"type": "PageObject", "idnum": obj.indirect_reference.idnum}
+        return obj
+    
+    output = {
+        "root_object": serialize(root_object),
+        "dests_names": serialize(get_dests_names(root_object))
+    }
+    
+    # Write output to stdout
+    print(json.dumps(output, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+from typing import Dict, Any, Union, Optional
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    pass
+class IndirectReference:
+    def __init__(self, idnum: int):
+        self.idnum = idnum
+class PageObject:
+    def __init__(self, idnum: int):
+        self.indirect_reference = IndirectReference(idnum)
+class Destination:
+    def __init__(self, title: str, page: Union[int, PageObject, NullObject, None]):
+        self.title = title
+        self.page = page
+        self.dest_array = [page, "/Fit"]
+    def __getitem__(self, key: str) -> Any:
+        if key == "/Title":
+            return self.title
+        elif key == "/Page":
+            return self.page
+        raise KeyError(key)
+def get_dests_names(root_object: DictionaryObject) -> Dict:
+    """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+    names = root_object.get("/Names", DictionaryObject())
+    dests = names.get("/Dests", DictionaryObject())
+    return dests.get("/Names", DictionaryObject())
+def process_named_dest(
+    root_object: DictionaryObject,
+    dest: Destination,
+    reader_pages: Dict[int, PageObject],
+    srcpages: Dict[int, Dict[str, Any]]
+) -> None:
+    """Processes a named destination according to the specification."""
+    dest_names = get_dests_names(root_object)
+    
+    # Skip if destination already exists
+    if dest.title in dest_names:
+        return
+    
+    # Skip if page is None or NullObject
+    if dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+        return
+    
+    arr = list(dest.dest_array)
+    
+    if isinstance(dest["/Page"], int):
+        # Handle page number case
+        try:
+            page_obj = reader_pages[dest["/Page"]]
+            mapped_page = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+            arr[0] = mapped_page
+            add_named_destination(root_object, dest.title, arr)
+        except (IndexError, KeyError):
+            pass
+    elif isinstance(dest["/Page"], PageObject):
+        # Handle page reference case
+        if dest["/Page"].indirect_reference.idnum in srcpages:
+            arr[0] = IndirectReference(
+                srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"]
+            )
+            add_named_destination(root_object, dest.title, arr)
+def add_named_destination(
+    root_object: DictionaryObject, 
+    title: str, 
+    arr: list
+) -> None:
+    """Adds a named destination to the root object's structure."""
+    if "/Names" not in root_object:
+        root_object["/Names"] = DictionaryObject()
+    
+    names = root_object["/Names"]
+    if "/Dests" not in names:
+        names["/Dests"] = DictionaryObject()
+    
+    dests = names["/Dests"]
+    if "/Names" not in dests:
+        dests["/Names"] = []
+    
+    dests["/Names"].extend([title, {"/Title": title, "/DestArray": arr}])
+def main():
+    # Read input from stdin
+    input_data = json.loads(input())
+    
+    # Parse input data
+    root_object = DictionaryObject(input_data.get("root_object", {}))
+    
+    # Create reader pages mapping
+    reader_pages = {}
+    for idx, page_data in enumerate(input_data.get("reader_pages", [])):
+        reader_pages[idx] = PageObject(page_data["idnum"])
+    
+    # Prepare srcpages mapping
+    srcpages = {
+        int(k): v for k, v in input_data.get("srcpages", {}).items()
+    }
+    
+    # Create destination object
+    dest_data = input_data["destination"]
+    page = dest_data["page"]
+    
+    if page is None:
+        dest_page = None
+    elif isinstance(page, dict) and page.get("type") == "NullObject":
+        dest_page = NullObject()
+    elif isinstance(page, dict) and page.get("type") == "PageRef":
+        dest_page = PageObject(page["idnum"])
+    elif isinstance(page, int):
+        dest_page = page
+    else:
+        dest_page = None
+    
+    dest = Destination(dest_data["title"], dest_page)
+    
+    # Process the named destination
+    process_named_dest(root_object, dest, reader_pages, srcpages)
+    
+    # Prepare output
+    output = {
+        "root_object": root_object,
+        "added": dest.title in get_dests_names(root_object)
+    }
+    
+    # Print the result
+    print(json.dumps(output, default=lambda o: str(o)))
+if __name__ == "__main__":
+    main()
+import json
+from typing import Dict, Any, Union
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    pass
+class IndirectReference:
+    def __init__(self, idnum: int):
+        self.idnum = idnum
+class PageObject:
+    def __init__(self, idnum: int):
+        self.indirect_reference = IndirectReference(idnum)
+class Destination:
+    def __init__(self, title: str, page: Union[int, PageObject, None, NullObject]):
+        self.title = title
+        self.page = page
+        self.dest_array = [page, "/Fit"]
+    
+    def __getitem__(self, key: str) -> Any:
+        if key == "/Title":
+            return self.title
+        elif key == "/Page":
+            return self.page
+        raise KeyError(key)
+def process_named_destinations(
+    root_object: DictionaryObject,
+    dest: Destination,
+    reader_pages: Dict[int, PageObject],
+    srcpages: Dict[int, Dict[str, Any]]
+) -> Dict[str, Any]:
+    added = []
+    
+    def safe_get_dests_names() -> Dict[str, Any]:
+        return DictionaryObject(
+            DictionaryObject(root_object.get("/Names", DictionaryObject()))
+            .get("/Dests", DictionaryObject())
+        ).get("/Names", DictionaryObject())
+    
+    def add_named_destination(title: str, arr: list) -> None:
+        if "/Names" not in root_object:
+            root_object["/Names"] = DictionaryObject()
+        
+        if "/Dests" not in root_object["/Names"]:
+            root_object["/Names"]["/Dests"] = DictionaryObject()
+        
+        if "/Names" not in root_object["/Names"]["/Dests"]:
+            root_object["/Names"]["/Dests"]["/Names"] = []
+        
+        root_object["/Names"]["/Dests"]["/Names"].extend([title, {"/Dest": arr}])
+        added.append(title)
+    
+    arr = list(dest.dest_array)
+    
+    # Check if destination already exists
+    existing_dests = safe_get_dests_names()
+    if isinstance(existing_dests, dict) and dest["/Title"] in existing_dests:
+        pass
+    elif dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+        pass
+    elif isinstance(dest["/Page"], int):
+        try:
+            page_obj = reader_pages[dest["/Page"]]
+            if page_obj.indirect_reference.idnum in srcpages:
+                arr[0] = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+                add_named_destination(dest["/Title"], arr)
+        except (IndexError, KeyError):
+            pass
+    elif hasattr(dest["/Page"], 'indirect_reference') and dest["/Page"].indirect_reference.idnum in srcpages:
+        arr[0] = IndirectReference(srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"])
+        add_named_destination(dest["/Title"], arr)
+    
+    return {
+        "root_object": root_object,
+        "added_destinations": added
+    }
+def main():
+    input_data = json.loads(input())
+    
+    # Parse input
+    root_object = DictionaryObject(input_data.get("root_object", {}))
+    
+    reader_pages = {
+        idx: PageObject(page["idnum"]) 
+        for idx, page in enumerate(input_data.get("reader_pages", []))
+    }
+    
+    srcpages = {
+        int(k): v for k, v in input_data.get("srcpages", {}).items()
+    }
+    
+    dest_data = input_data.get("destination", {})
+    page = dest_data.get("page")
+    if isinstance(page, dict) and page.get("type") == "NullObject":
+        page = NullObject()
+    elif isinstance(page, dict) and page.get("type") == "PageRef":
+        page = PageObject(page["idnum"])
+    
+    dest = Destination(
+        title=dest_data.get("title", ""),
+        page=page
+    )
+    
+    # Process named destinations
+    result = process_named_destinations(root_object, dest, reader_pages, srcpages)
+    
+    # Prepare output
+    def serialize(obj):
+        if isinstance(obj, dict):
+            return {k: serialize(v) for k, v in obj.items()}
+        elif isinstance(obj, (list, tuple)):
+            return [serialize(x) for x in obj]
+        elif isinstance(obj, IndirectReference):
+            return {"type": "IndirectReference", "idnum": obj.idnum}
+        elif isinstance(obj, NullObject):
+            return {"type": "NullObject"}
+        elif hasattr(obj, '__dict__'):
+            return serialize(obj.__dict__)
+        return obj
+    
+    print(json.dumps({
+        "processed_root": serialize(result["root_object"]),
+        "added_destinations": result["added_destinations"]
+    }))
+if __name__ == "__main__":
+    main()
+import json
+from typing import Dict, Any, Union
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    pass
+class IndirectReference:
+    def __init__(self, idnum: int):
+        self.idnum = idnum
+class PageObject:
+    def __init__(self, idnum: int):
+        self.indirect_reference = IndirectReference(idnum)
+class Destination:
+    def __init__(self, title: str, page: Union[int, PageObject, None, NullObject], fit: str = "/Fit"):
+        self.title = title
+        self.page = page
+        self.dest_array = [page, fit]
+    
+    def __getitem__(self, key: str) -> Any:
+        if key == "/Title":
+            return self.title
+        elif key == "/Page":
+            return self.page
+        raise KeyError(key)
+def get_dests_names(root_object: DictionaryObject) -> Dict:
+    """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+    names = root_object.get("/Names", DictionaryObject())
+    if not isinstance(names, dict):
+        names = DictionaryObject()
+    
+    dests = names.get("/Dests", DictionaryObject())
+    if not isinstance(dests, dict):
+        dests = DictionaryObject()
+    
+    return dests.get("/Names", DictionaryObject())
+def process_named_dest(
+    root_object: DictionaryObject,
+    dest: Destination,
+    reader_pages: Dict[int, PageObject],
+    srcpages: Dict[int, Dict[str, Any]]
+) -> None:
+    """Processes a named destination according to the specification."""
+    dest_names = get_dests_names(root_object)
+    
+    # Check if destination already exists
+    if dest["/Title"] in dest_names:
+        return
+    
+    # Skip if page is None or NullObject
+    if dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+        return
+    
+    arr = list(dest.dest_array)
+    
+    if isinstance(dest["/Page"], int):
+        # Handle page number case
+        try:
+            page_obj = reader_pages[dest["/Page"]]
+            mapped_page = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+            arr[0] = mapped_page
+        except (IndexError, KeyError):
+            return
+    elif isinstance(dest["/Page"], PageObject):
+        # Handle page reference case
+        if dest["/Page"].indirect_reference.idnum in srcpages:
+            arr[0] = IndirectReference(
+                srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"]
+            )
+        else:
+            return
+    else:
+        return
+    
+    # Add the named destination
+    if "/Names" not in root_object:
+        root_object["/Names"] = DictionaryObject()
+    
+    if "/Dests" not in root_object["/Names"]:
+        root_object["/Names"]["/Dests"] = DictionaryObject()
+    
+    if "/Names" not in root_object["/Names"]["/Dests"]:
+        root_object["/Names"]["/Dests"]["/Names"] = []
+    
+    root_object["/Names"]["/Dests"]["/Names"].extend([dest["/Title"], {"/DestArray": arr}])
+def main():
+    # Read input from stdin
+    input_data = json.loads(input())
+    
+    # Parse input data
+    root_object = DictionaryObject(input_data.get("root_object", {}))
+    
+    # Create reader pages
+    reader_pages = []
+    for page_data in input_data.get("reader_pages", []):
+        reader_pages.append(PageObject(page_data["idnum"]))
+    
+    # Prepare srcpages mapping
+    srcpages = {
+        int(k): v for k, v in input_data.get("srcpages", {}).items()
+    }
+    
+    # Create destination
+    dest_data = input_data["destination"]
+    page = dest_data["page"]
+    
+    if page is None:
+        page_obj = None
+    elif isinstance(page, dict) and page.get("type") == "NullObject":
+        page_obj = NullObject()
+    elif isinstance(page, dict) and page.get("type") == "PageRef":
+        page_obj = PageObject(page["idnum"])
+    elif isinstance(page, int):
+        page_obj = page
+    else:
+        page_obj = None
+    
+    dest = Destination(dest_data["title"], page_obj)
+    
+    # Process the named destination
+    process_named_dest(root_object, dest, reader_pages, srcpages)
+    
+    # Prepare output
+    def serialize(obj):
+        if isinstance(obj, dict):
+            return {k: serialize(v) for k, v in obj.items()}
+        elif isinstance(obj, (list, tuple)):
+            return [serialize(x) for x in obj]
+        elif isinstance(obj, IndirectReference):
+            return {"type": "IndirectReference", "idnum": obj.idnum}
+        elif isinstance(obj, NullObject):
+            return {"type": "NullObject"}
+        else:
+            return obj
+    
+    output = {
+        "root_object": serialize(root_object),
+        "processed": True
+    }
+    
+    print(json.dumps(output, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+from typing import Dict, Any, Union, List
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    pass
+class IndirectReference:
+    def __init__(self, idnum: int):
+        self.idnum = idnum
+class PageObject:
+    def __init__(self, idnum: int):
+        self.indirect_reference = IndirectReference(idnum)
+class Destination:
+    def __init__(self, title: str, page: Union[int, PageObject, None, NullObject], fit: str = "/Fit"):
+        self.title = title
+        self.page = page
+        self.dest_array = [page, fit]
+    
+    def __getitem__(self, key: str) -> Any:
+        if key == "/Title":
+            return self.title
+        elif key == "/Page":
+            return self.page
+        raise KeyError(key)
+def get_dests_names(root_object: DictionaryObject) -> Dict:
+    """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+    names = root_object.get("/Names", DictionaryObject())
+    dests = names.get("/Dests", DictionaryObject())
+    return dests.get("/Names", DictionaryObject())
+def process_named_dest(
+    root_object: DictionaryObject,
+    dest: Destination,
+    reader_pages: List[PageObject],
+    srcpages: Dict[int, Dict[str, Any]]
+) -> None:
+    """Processes a named destination according to the specification."""
+    if dest["/Title"] in get_dests_names(root_object):
+        return
+    
+    if dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+        return
+    
+    arr = list(dest.dest_array)
+    
+    if isinstance(dest["/Page"], int):
+        try:
+            page_obj = reader_pages[dest["/Page"]]
+            mapped_page = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+            arr[0] = mapped_page
+        except (IndexError, KeyError):
+            return
+    elif isinstance(dest["/Page"], PageObject):
+        if dest["/Page"].indirect_reference.idnum in srcpages:
+            arr[0] = IndirectReference(
+                srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"]
+            )
+        else:
+            return
+    
+    # Add the named destination
+    if "/Names" not in root_object:
+        root_object["/Names"] = DictionaryObject()
+    
+    names = root_object["/Names"]
+    if "/Dests" not in names:
+        names["/Dests"] = DictionaryObject()
+    
+    dests = names["/Dests"]
+    if "/Names" not in dests:
+        dests["/Names"] = []
+    
+    dests["/Names"].extend([dest["/Title"], {"/DestArray": arr}])
+def main():
+    # Read input from stdin
+    input_data = json.loads(input())
+    
+    # Parse the input
+    root_object = DictionaryObject(input_data.get("root_object", {}))
+    
+    reader_pages = [
+        PageObject(page["idnum"]) 
+        for page in input_data.get("reader_pages", [])
+    ]
+    
+    srcpages = {
+        int(k): v 
+        for k, v in input_data.get("srcpages", {}).items()
+    }
+    
+    dest_data = input_data.get("destination", {})
+    page = dest_data.get("page")
+    
+    # Handle different page types
+    if page is None:
+        page_obj = None
+    elif isinstance(page, int):
+        page_obj = page
+    elif isinstance(page, dict) and page.get("type") == "NullObject":
+        page_obj = NullObject()
+    elif isinstance(page, dict) and page.get("type") == "PageRef":
+        page_obj = PageObject(page["idnum"])
+    else:
+        page_obj = None
+    
+    dest = Destination(
+        title=dest_data.get("title", ""),
+        page=page_obj
+    )
+    
+    # Process the named destination
+    process_named_dest(root_object, dest, reader_pages, srcpages)
+    
+    # Prepare the output
+    def serialize(obj):
+        if isinstance(obj, dict):
+            return {k: serialize(v) for k, v in obj.items()}
+        elif isinstance(obj, (list, tuple)):
+            return [serialize(x) for x in obj]
+        elif isinstance(obj, IndirectReference):
+            return {"type": "IndirectReference", "idnum": obj.idnum}
+        elif isinstance(obj, NullObject):
+            return {"type": "NullObject"}
+        else:
+            return obj
+    
+    output = {
+        "root_object": serialize(root_object),
+        "dests_names": serialize(get_dests_names(root_object))
+    }
+    
+    # Write output to stdout
+    print(json.dumps(output, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+from typing import Dict, Any, Union, Optional
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    pass
+class IndirectReference:
+    def __init__(self, idnum: int):
+        self.idnum = idnum
+class PageObject:
+    def __init__(self, idnum: int):
+        self.indirect_reference = IndirectReference(idnum)
+class Destination:
+    def __init__(self, title: str, page: Union[int, PageObject, NullObject, None], fit: str = "/Fit"):
+        self.title = title
+        self.page = page
+        self.dest_array = [page, fit]
+    
+    def __getitem__(self, key: str) -> Any:
+        if key == "/Title":
+            return self.title
+        elif key == "/Page":
+            return self.page
+        raise KeyError(key)
+def process_named_dests(
+    root_object: DictionaryObject,
+    dest: Destination,
+    reader_pages: Dict[int, PageObject],
+    srcpages: Dict[int, Dict[str, Any]]
+) -> None:
+    """Process named destinations according to the specification."""
+    
+    def get_dests_names() -> Dict:
+        """Safely retrieve the /Names -> /Dests -> /Names structure."""
+        return (
+            DictionaryObject(root_object.get("/Names", DictionaryObject()))
+            .get("/Dests", DictionaryObject())
+            .get("/Names", DictionaryObject())
+        )
+    
+    dests_names = get_dests_names()
+    
+    # Check if destination already exists
+    if dest["/Title"] in dests_names:
+        return
+    
+    # Skip if page is None or NullObject
+    if dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+        return
+    
+    arr = list(dest.dest_array)
+    
+    if isinstance(dest["/Page"], int):
+        # Handle page number case
+        try:
+            page_obj = reader_pages[dest["/Page"]]
+            if page_obj.indirect_reference.idnum in srcpages:
+                arr[0] = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+                add_named_destination(root_object, dest["/Title"], arr)
+        except (IndexError, KeyError):
+            pass
+    elif isinstance(dest["/Page"], PageObject):
+        # Handle page reference case
+        if dest["/Page"].indirect_reference.idnum in srcpages:
+            arr[0] = IndirectReference(
+                srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"]
+            )
+            add_named_destination(root_object, dest["/Title"], arr)
+def add_named_destination(
+    root_object: DictionaryObject,
+    title: str,
+    dest_array: list
+) -> None:
+    """Add a named destination to the root object."""
+    if "/Names" not in root_object:
+        root_object["/Names"] = DictionaryObject()
+    
+    if "/Dests" not in root_object["/Names"]:
+        root_object["/Names"]["/Dests"] = DictionaryObject()
+    
+    if "/Names" not in root_object["/Names"]["/Dests"]:
+        root_object["/Names"]["/Dests"]["/Names"] = []
+    
+    root_object["/Names"]["/Dests"]["/Names"].extend([title, {
+        "/Title": title,
+        "/DestArray": dest_array
+    }])
+def main():
+    # Read input from stdin
+    input_data = json.loads(input())
+    
+    # Parse input data
+    root_object = DictionaryObject(input_data.get("root_object", {}))
+    
+    # Create reader pages
+    reader_pages = {
+        i: PageObject(page_data["idnum"])
+        for i, page_data in enumerate(input_data.get("reader_pages", []))
+    }
+    
+    # Prepare srcpages mapping
+    srcpages = {
+        int(k): v for k, v in input_data.get("srcpages", {}).items()
+    }
+    
+    # Create destination object
+    dest_data = input_data["destination"]
+    page = dest_data["page"]
+    
+    if page is None:
+        dest_page = None
+    elif isinstance(page, dict) and page.get("type") == "NullObject":
+        dest_page = NullObject()
+    elif isinstance(page, dict) and page.get("type") == "PageRef":
+        dest_page = PageObject(page["idnum"])
+    else:
+        dest_page = page
+    
+    dest = Destination(
+        title=dest_data["title"],
+        page=dest_page
+    )
+    
+    # Process the named destination
+    process_named_dests(root_object, dest, reader_pages, srcpages)
+    
+    # Prepare output
+    def serialize(obj):
+        if isinstance(obj, dict):
+            return {k: serialize(v) for k, v in obj.items()}
+        elif isinstance(obj, (list, tuple)):
+            return [serialize(x) for x in obj]
+        elif isinstance(obj, NullObject):
+            return {"type": "NullObject"}
+        elif isinstance(obj, IndirectReference):
+            return {"type": "IndirectReference", "idnum": obj.idnum}
+        elif isinstance(obj, PageObject):
+            return {"type": "PageObject", "idnum": obj.indirect_reference.idnum}
+        return obj
+    
+    output = {
+        "root_object": serialize(root_object),
+        "result": "success"
+    }
+    
+    # Write output to stdout
+    print(json.dumps(output, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+from typing import Dict, Any, Union, List
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    def __repr__(self):
+        return "NullObject()"
+class IndirectReference:
+    def __init__(self, idnum: int):
+        self.idnum = idnum
+    def __repr__(self):
+        return f"IndirectReference({self.idnum})"
+class PageObject:
+    def __init__(self, idnum: int):
+        self.indirect_reference = IndirectReference(idnum)
+    def __repr__(self):
+        return f"PageObject(idnum={self.indirect_reference.idnum})"
+class SrcPageEntry:
+    def __init__(self, page_number: int = None, indirect_idnum: int = None):
+        self.page_number = page_number
+        self.indirect_reference = (
+            IndirectReference(indirect_idnum) if indirect_idnum is not None else None
+        )
+class Destination:
+    def __init__(self, title: str, page: Union[int, PageObject, NullObject, None], fit: str = "/Fit"):
+        self.store = {
+            "/Title": title,
+            "/Page": page,
+        }
+        self.dest_array = [page, fit]
+    def __getitem__(self, key: str):
+        return self.store[key]
+    def __repr__(self):
+        return f"Destination(title={self.store['/Title']}, page={self.store['/Page']})"
+def main():
+    test_input = input()
+    data = json.loads(test_input)
+    root_object = DictionaryObject(data.get("root_object", {}))
+    reader_pages_raw = data.get("reader_pages", [])
+    srcpages_raw = data.get("srcpages", {})
+    dest_raw = data.get("destination", {})
+    def parse_page(v: Any) -> Union[int, PageObject, NullObject, None]:
+        if v is None:
+            return None
+        if isinstance(v, int):
+            return v
+        if isinstance(v, dict):
+            if v.get("type") == "NullObject":
+                return NullObject()
+            if v.get("type") == "PageRef":
+                return PageObject(v["idnum"])
+        return v
+    reader_pages = [PageObject(item["idnum"]) for item in reader_pages_raw]
+    srcpages: Dict[int, SrcPageEntry] = {}
+    for k, v in srcpages_raw.items():
+        srcpages[int(k)] = SrcPageEntry(
+            page_number=v.get("page_number"),
+            indirect_idnum=v.get("indirect_idnum"),
+        )
+    dest = Destination(
+        title=dest_raw.get("title"),
+        page=parse_page(dest_raw.get("page")),
+    )
+    added = []
+    def add_named_destination_array(title: str, arr: List[Any]):
+        if "/Names" not in root_object:
+            root_object["/Names"] = DictionaryObject()
+        else:
+            root_object["/Names"] = DictionaryObject(root_object["/Names"])
+        if "/Dests" not in root_object["/Names"]:
+            root_object["/Names"]["/Dests"] = DictionaryObject()
+        else:
+            root_object["/Names"]["/Dests"] = DictionaryObject(root_object["/Names"]["/Dests"])
+        if "/Names" not in root_object["/Names"]["/Dests"]:
+            root_object["/Names"]["/Dests"]["/Names"] = []
+        serialized_arr0 = arr[0]
+        if isinstance(serialized_arr0, IndirectReference):
+            serialized_arr0 = {"type": "IndirectReference", "idnum": serialized_arr0.idnum}
+        root_object["/Names"]["/Dests"]["/Names"].append(title)
+        root_object["/Names"]["/Dests"]["/Names"].append(
+            {
+                "/Title": title,
+                "/DestArray": [serialized_arr0] + arr[1:],
+            }
+        )
+        added.append(title)
+    def safe_get_dests_names() -> DictionaryObject:
+        if "/Names" not in root_object:
+            return DictionaryObject()
+        return DictionaryObject(
+            DictionaryObject(root_object["/Names"]).get("/Dests", DictionaryObject())
+        ).get("/Names", DictionaryObject())
+    def direct_get_dests_names() -> DictionaryObject:
+        return DictionaryObject(
+            DictionaryObject(root_object["/Names"])["/Dests"]
+        )["/Names"]
+    def _process_named_dests(dest: Destination):
+        arr = list(dest.dest_array)
+        if "/Names" in root_object and dest["/Title"] in safe_get_dests_names():
+            # already exists: should not duplicate it
+            pass
+        elif dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+            pass
+        elif isinstance(dest["/Page"], int):
+            try:
+                p = reader_pages[dest["/Page"]]
+            except IndexError:
+                return
+            try:
+                arr[0] = srcpages[p.indirect_reference.idnum].page_number
+                add_named_destination_array(dest["/Title"], arr)
+            except KeyError:
+                pass
+        elif dest["/Page"].indirect_reference.idnum in srcpages:
+            arr[0] = srcpages[dest["/Page"].indirect_reference.idnum].indirect_reference
+            add_named_destination_array(dest["/Title"], arr)
+    _process_named_dests(dest)
+    direct_access_result = None
+    direct_access_error = None
+    try:
+        direct_access_result = direct_get_dests_names()
+    except Exception as e:
+        direct_access_error = f"{type(e).__name__}: {e}"
+    def to_builtin(obj: Any) -> Any:
+        if isinstance(obj, dict):
+            return {k: to_builtin(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [to_builtin(x) for x in obj]
+        if isinstance(obj, IndirectReference):
+            return {"type": "IndirectReference", "idnum": obj.idnum}
+        if isinstance(obj, NullObject):
+            return {"type": "NullObject"}
+        if isinstance(obj, PageObject):
+            return {"type": "PageObject", "idnum": obj.indirect_reference.idnum}
+        return obj
+    print(json.dumps(
+        {
+            "root_object": to_builtin(root_object),
+            "safe_get_dests_names": to_builtin(safe_get_dests_names()),
+            "direct_get_dests_names": to_builtin(direct_access_result) if direct_access_result is not None else None,
+            "direct_get_dests_names_error": direct_access_error,
+            "added_named_destinations": added,
+        },
+        ensure_ascii=False,
+    ))
+if __name__ == "__main__":
+    main()
+h'Xs
+import json
+from typing import Dict, Any, Union, List
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    def __repr__(self):
+        return "NullObject()"
+class IndirectReference:
+    def __init__(self, idnum: int):
+        self.idnum = idnum
+    def __repr__(self):
+        return f"IndirectReference({self.idnum})"
+class PageObject:
+    def __init__(self, idnum: int):
+        self.indirect_reference = IndirectReference(idnum)
+    def __repr__(self):
+        return f"PageObject(idnum={self.indirect_reference.idnum})"
+class SrcPageEntry:
+    def __init__(self, page_number: int = None, indirect_idnum: int = None):
+        self.page_number = page_number
+        self.indirect_reference = IndirectReference(indirect_idnum) if indirect_idnum is not None else None
+class Destination:
+    def __init__(self, title: str, page: Union[int, PageObject, NullObject, None], fit: str = "/Fit"):
+        self.store = {
+            "/Title": title,
+            "/Page": page,
+        }
+        self.dest_array = [page, fit]
+    def __getitem__(self, key: str):
+        return self.store[key]
+    def __repr__(self):
+        return f"Destination(title={self.store['/Title']}, page={self.store['/Page']})"
+def parse_page(v: Any) -> Union[int, PageObject, NullObject, None]:
+    if v is None:
+        return None
+    if isinstance(v, int):
+        return v
+    if isinstance(v, dict):
+        if v.get("type") == "NullObject":
+            return NullObject()
+        if v.get("type") == "PageRef":
+            return PageObject(v["idnum"])
+    return v
+def to_builtin(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {k: to_builtin(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [to_builtin(x) for x in obj]
+    if isinstance(obj, IndirectReference):
+        return {"type": "IndirectReference", "idnum": obj.idnum}
+    if isinstance(obj, NullObject):
+        return {"type": "NullObject"}
+    if isinstance(obj, PageObject):
+        return {"type": "PageObject", "idnum": obj.indirect_reference.idnum}
+    return obj
+def process_named_dests(input_json: str) -> str:
+    data = json.loads(input_json)
+    root_object = DictionaryObject(data.get("root_object", {}))
+    reader_pages_raw = data.get("reader_pages", [])
+    srcpages_raw = data.get("srcpages", {})
+    dest_raw = data.get("destination", {})
+    reader_pages = [PageObject(item["idnum"]) for item in reader_pages_raw]
+    srcpages = {
+        int(k): SrcPageEntry(
+            page_number=v.get("page_number"),
+            indirect_idnum=v.get("indirect_idnum")
+        ) for k, v in srcpages_raw.items()
+    }
+    dest = Destination(
+        title=dest_raw.get("title"),
+        page=parse_page(dest_raw.get("page")),
+    )
+    added = []
+    def add_named_destination_array(title: str, arr: List[Any]):
+        if "/Names" not in root_object:
+            root_object["/Names"] = DictionaryObject()
+        
+        if "/Dests" not in root_object["/Names"]:
+            root_object["/Names"]["/Dests"] = DictionaryObject()
+        
+        if "/Names" not in root_object["/Names"]["/Dests"]:
+            root_object["/Names"]["/Dests"]["/Names"] = []
+        
+        serialized_arr0 = arr[0]
+        if isinstance(serialized_arr0, IndirectReference):
+            serialized_arr0 = {"type": "IndirectReference", "idnum": serialized_arr0.idnum}
+        
+        root_object["/Names"]["/Dests"]["/Names"].append(title)
+        root_object["/Names"]["/Dests"]["/Names"].append({
+            "/Title": title,
+            "/DestArray": [serialized_arr0] + arr[1:],
+        })
+        added.append(title)
+    def safe_get_dests_names() -> Dict:
+        if "/Names" not in root_object:
+            return DictionaryObject()
+        return DictionaryObject(
+            DictionaryObject(root_object["/Names"]).get("/Dests", DictionaryObject())
+        ).get("/Names", DictionaryObject())
+    def direct_get_dests_names() -> Dict:
+        try:
+            return DictionaryObject(
+                DictionaryObject(root_object["/Names"])["/Dests"]
+            )["/Names"]
+        except Exception as e:
+            return DictionaryObject()
+    def _process_named_dests(dest: Destination):
+        arr = list(dest.dest_array)
+        
+        if "/Names" in root_object and dest["/Title"] in safe_get_dests_names():
+            pass  # already exists, don't add again
+        elif dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+            pass  # skip null/None pages
+        elif isinstance(dest["/Page"], int):
+            try:
+                p = reader_pages[dest["/Page"]]
+                arr[0] = srcpages[p.indirect_reference.idnum].page_number
+                add_named_destination_array(dest["/Title"], arr)
+            except (IndexError, KeyError):
+                pass
+        elif isinstance(dest["/Page"], PageObject) and dest["/Page"].indirect_reference.idnum in srcpages:
+            arr[0] = srcpages[dest["/Page"].indirect_reference.idnum].indirect_reference
+            add_named_destination_array(dest["/Title"], arr)
+    _process_named_dests(dest)
+    direct_access_result = None
+    direct_access_error = None
+    try:
+        direct_access_result = direct_get_dests_names()
+    except Exception as e:
+        direct_access_error = f"{type(e).__name__}: {e}"
+    return json.dumps({
+        "root_object": to_builtin(root_object),
+        "safe_get_dests_names": to_builtin(safe_get_dests_names()),
+        "direct_get_dests_names": to_builtin(direct_access_result),
+        "direct_get_dests_names_error": direct_access_error,
+        "added_named_destinations": added,
+    }, ensure_ascii=False)
+if __name__ == "__main__":
+    input_json = input()
+    print(process_named_dests(input_json))
+import json
+from typing import Dict, Any, Union
+class DictionaryObject(dict):
+    pass
+class NullObject:
+    pass
+class IndirectReference:
+    def __init__(self, idnum: int):
+        self.idnum = idnum
+class PageObject:
+    def __init__(self, idnum: int):
+        self.indirect_reference = IndirectReference(idnum)
+class Destination:
+    def __init__(self, title: str, page: Union[int, PageObject, None, NullObject], fit: str = "/Fit"):
+        self.title = title
+        self.page = page
+        self.dest_array = [page, fit]
+    
+    def __getitem__(self, key: str) -> Any:
+        if key == "/Title":
+            return self.title
+        elif key == "/Page":
+            return self.page
+        raise KeyError(key)
+def get_dests_names(root_object: Dict) -> Dict:
+    """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+    names = root_object.get("/Names", DictionaryObject())
+    if not isinstance(names, dict):
+        names = DictionaryObject()
+    
+    dests = names.get("/Dests", DictionaryObject())
+    if not isinstance(dests, dict):
+        dests = DictionaryObject()
+    
+    return dests.get("/Names", DictionaryObject())
+def process_named_dest(
+    root_object: Dict,
+    dest: Destination,
+    reader_pages: Dict[int, PageObject],
+    srcpages: Dict[int, Dict]
+) -> Dict:
+    """Processes a named destination according to the specification."""
+    added = False
+    
+    # Check if destination already exists
+    existing_dests = get_dests_names(root_object)
+    if dest.title in existing_dests:
+        return {"added": False, "root_object": root_object}
+    
+    # Skip if page is None or NullObject
+    if dest.page is None or isinstance(dest.page, NullObject):
+        return {"added": False, "root_object": root_object}
+    
+    arr = list(dest.dest_array)
+    
+    if isinstance(dest.page, int):
+        # Handle page number case
+        try:
+            page_obj = reader_pages[dest.page]
+            mapped_page = srcpages.get(page_obj.indirect_reference.idnum, {}).get("page_number")
+            if mapped_page is not None:
+                arr[0] = mapped_page
+                added = True
+        except (IndexError, KeyError, AttributeError):
+            pass
+    elif hasattr(dest.page, 'indirect_reference'):
+        # Handle page reference case
+        page_ref = dest.page.indirect_reference
+        if page_ref.idnum in srcpages:
+            arr[0] = IndirectReference(srcpages[page_ref.idnum]["indirect_idnum"])
+            added = True
+    
+    if added:
+        # Initialize the /Names -> /Dests -> /Names structure if needed
+        if "/Names" not in root_object:
+            root_object["/Names"] = DictionaryObject()
+        if "/Dests" not in root_object["/Names"]:
+            root_object["/Names"]["/Dests"] = DictionaryObject()
+        if "/Names" not in root_object["/Names"]["/Dests"]:
+            root_object["/Names"]["/Dests"]["/Names"] = []
+        
+        # Add the new destination
+        root_object["/Names"]["/Dests"]["/Names"].extend([
+            dest.title,
+            {
+                "/Title": dest.title,
+                "/DestArray": arr
+            }
+        ])
+    
+    return {"added": added, "root_object": root_object}
+def main():
+    # Read input from stdin
+    input_data = json.loads(input())
+    
+    # Parse input data
+    root_object = input_data.get("root_object", {})
+    dest_data = input_data.get("destination", {})
+    reader_pages_data = input_data.get("reader_pages", [])
+    srcpages = input_data.get("srcpages", {})
+    
+    # Create reader pages mapping
+    reader_pages = {}
+    for idx, page_data in enumerate(reader_pages_data):
+        reader_pages[idx] = PageObject(page_data["idnum"])
+    
+    # Create destination object
+    page = dest_data.get("page")
+    if isinstance(page, dict) and page.get("type") == "NullObject":
+        page = NullObject()
+    elif isinstance(page, dict) and page.get("type") == "PageRef":
+        page = PageObject(page["idnum"])
+    
+    dest = Destination(
+        title=dest_data.get("title", ""),
+        page=page
+    )
+    
+    # Process the named destination
+    result = process_named_dest(root_object, dest, reader_pages, srcpages)
+    
+    # Prepare output
+    output = {
+        "root_object": result["root_object"],
+        "added": result["added"],
+        "existing_dests": list(get_dests_names(result["root_object"]).keys())
+    }
+    
+    # Print the result as JSON
+    print(json.dumps(output, indent=2))
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): pypdf/_writer.py
+偏移 0x000095 (     149): signature
+偏移 0x0000a1 (     161): None
+偏移 0x0000a8 (     168): description
+偏移 0x0000b9 (     185): Requirements Document:
+偏移 0x0000d1 (     209): Background
+偏移 0x0000dc (     220): This is a fix in py-pdf for handling named destinations when merging PDFs.
+偏移 0x000128 (     296): The key is to preserve this semantic section of the original logic:
+偏移 0x00016d (     365): `cast(DictionaryObject, self._root_object["/Names"]).get("/Dests", DictionaryObject()),
+偏移 0x0001c6 (     454): ).get("/Names", DictionaryObject()),
+偏移 0x0001ec (     492): Its core meaning is:
+偏移 0x000202 (     514): If `self._root_object` contains "/Names", then continue retrieving `self._root_object["/Names"]`
+偏移 0x000264 (     612): Then safely use `.get("/Dests", DictionaryObject())`
+偏移 0x00029a (     666): And then safely use `.get("/Names", DictionaryObject())`
+偏移 0x0002d4 (     724): Even if "/Dests" or "/Names" is missing, it won't throw an error; instead, it will return an empty dictionary object for subsequent judgments.
+偏移 0x000364 (     868): Requirement Description: The original correct code needs to be reorganized into a standalone function, while preserving the original judgment structure and logic as much as possible, especially the semantics of this "safely retrieve /Names -> /Dests -> /Names" syntax.
+偏移 0x000472 (    1138): Original Logic Requirements
+偏移 0x00048f (    1167): For _process_named_dests(dest):
+偏移 0x0004b0 (    1200): If the target title already exists in:
+偏移 0x0004d8 (    1240): self._root_object["/Names"].get("/Dests", {}).get("/Names", {})
+偏移 0x000519 (    1305): do not add it again
+偏移 0x00052e (    1326): If dest["/Page"] is None or NullObject, skip
+偏移 0x00055c (    1372): If dest["/Page"] is an integer page number:
+偏移 0x000589 (    1417): attempt to get the page object from reader.pages[dest["/Page"]]
+偏移 0x0005ca (    1482): then map it using srcpages[p.indirect_reference.idnum].page_number
+偏移 0x00060e (    1550): if successful, add named destination
+偏移 0x000634 (    1588): If dest["/Page"] is a page reference object, and its indirect_reference.idnum in srcpages
+偏移 0x00068f (    1679): then replace arr[0] with the mapped target page reference
+偏移 0x0006ca (    1738): then add named destination
+偏移 0x0006e6 (    1766): Test Target
+偏移 0x0006f3 (    1779): should at least cover:
+偏移 0x00070b (    1803): The target document has "/Names" but not "/Dests" No errors reported.
+偏移 0x000751 (    1873): No duplicate entries added if the same destination name already exists.
+偏移 0x000799 (    1945): Skip when page is None or NullObject.
+偏移 0x0007bf (    1983): Correct mapping when page is an integer and valid.
+偏移 0x0007f2 (    2034): Skip when page is an integer but out of bounds.
+偏移 0x000822 (    2082): Correct addition added when page is a reference object and mappable.
+偏移 0x000869 (    2153): canonical_solution
+偏移 0x000881 (    2177): import json
+偏移 0x00088f (    2191): class DictionaryObject(dict):
+偏移 0x0008ad (    2221):     pass
+偏移 0x0008b8 (    2232): class NullObject:
+偏移 0x0008ca (    2250):     def __repr__(self):
+偏移 0x0008e2 (    2274):         return "NullObject()"
+偏移 0x000902 (    2306): class IndirectReference:
+偏移 0x00091b (    2331):     def __init__(self, idnum):
+偏移 0x00093a (    2362):         self.idnum = idnum
+偏移 0x000956 (    2390):     def __repr__(self):
+偏移 0x00096e (    2414):         return f"IndirectReference({self.idnum})"
+偏移 0x0009a2 (    2466): class PageObject:
+偏移 0x0009b4 (    2484):     def __init__(self, idnum):
+偏移 0x0009d3 (    2515):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x000a0f (    2575):     def __repr__(self):
+偏移 0x000a27 (    2599):         return f"PageObject(idnum={self.indirect_reference.idnum})"
+偏移 0x000a6d (    2669): class SrcPageEntry:
+偏移 0x000a81 (    2689):     def __init__(self, page_number=None, indirect_idnum=None):
+偏移 0x000ac0 (    2752):         self.page_number = page_number
+偏移 0x000ae7 (    2791):         self.indirect_reference = (
+偏移 0x000b0b (    2827):             IndirectReference(indirect_idnum) if indirect_idnum is not None else None
+偏移 0x000b61 (    2913):         )
+偏移 0x000b6d (    2925): class Destination:
+偏移 0x000b80 (    2944):     def __init__(self, title, page, fit="/Fit"):
+偏移 0x000bb1 (    2993):         self.store = {
+偏移 0x000bc8 (    3016):             "/Title": title,
+偏移 0x000be5 (    3045):             "/Page": page,
+偏移 0x000c00 (    3072):         }
+偏移 0x000c0a (    3082):         self.dest_array = [page, fit]
+偏移 0x000c31 (    3121):     def __getitem__(self, key):
+偏移 0x000c51 (    3153):         return self.store[key]
+偏移 0x000c71 (    3185):     def __repr__(self):
+偏移 0x000c89 (    3209):         return f"Destination(title={self.store['/Title']}, page={self.store['/Page']})"
+偏移 0x000ce3 (    3299): def correct_function(test_input):
+偏移 0x000d05 (    3333):     data = json.loads(test_input)
+偏移 0x000d28 (    3368):     root_object = DictionaryObject(data.get("root_object", {}))
+偏移 0x000d68 (    3432):     reader_pages_raw = data.get("reader_pages", [])
+偏移 0x000d9c (    3484):     srcpages_raw = data.get("srcpages", {})
+偏移 0x000dc8 (    3528):     dest_raw = data.get("destination", {})
+偏移 0x000df4 (    3572):     def parse_page(v):
+偏移 0x000e0b (    3595):         if v is None:
+偏移 0x000e21 (    3617):             return None
+偏移 0x000e39 (    3641):         if isinstance(v, int):
+偏移 0x000e58 (    3672):             return v
+偏移 0x000e6d (    3693):         if isinstance(v, dict):
+偏移 0x000e8d (    3725):             if v.get("type") == "NullObject":
+偏移 0x000ebb (    3771):                 return NullObject()
+偏移 0x000edf (    3807):             if v.get("type") == "PageRef":
+偏移 0x000f0a (    3850):                 return PageObject(v["idnum"])
+偏移 0x000f38 (    3896):         return v
+偏移 0x000f4a (    3914):     reader_pages = [PageObject(item["idnum"]) for item in reader_pages_raw]
+偏移 0x000f97 (    3991):     srcpages = {}
+偏移 0x000fa9 (    4009):     for k, v in srcpages_raw.items():
+偏移 0x000fcf (    4047):         srcpages[int(k)] = SrcPageEntry(
+偏移 0x000ff8 (    4088):             page_number=v.get("page_number"),
+偏移 0x001026 (    4134):             indirect_idnum=v.get("indirect_idnum"),
+偏移 0x00105a (    4186):         )
+偏移 0x001065 (    4197):     dest = Destination(
+偏移 0x00107d (    4221):         title=dest_raw.get("title"),
+偏移 0x0010a2 (    4258):         page=parse_page(dest_raw.get("page")),
+偏移 0x0010d1 (    4305):     )
+偏移 0x0010d8 (    4312):     added = []
+偏移 0x0010e8 (    4328):     def add_named_destination_array(title, arr):
+偏移 0x001119 (    4377):         if "/Names" not in root_object:
+偏移 0x001141 (    4417):             root_object["/Names"] = DictionaryObject()
+偏移 0x001178 (    4472):         if "/Dests" not in root_object["/Names"]:
+偏移 0x0011aa (    4522):             root_object["/Names"]["/Dests"] = DictionaryObject()
+偏移 0x0011eb (    4587):         if "/Names" not in root_object["/Names"]["/Dests"]:
+偏移 0x001227 (    4647):             root_object["/Names"]["/Dests"]["/Names"] = []
+偏移 0x001263 (    4707):         serialized_arr0 = arr[0]
+偏移 0x001284 (    4740):         if isinstance(serialized_arr0, IndirectReference):
+偏移 0x0012bf (    4799):             serialized_arr0 = {"type": "IndirectReference", "idnum": serialized_arr0.idnum}
+偏移 0x00131c (    4892):         root_object["/Names"]["/Dests"]["/Names"].append(title)
+偏移 0x00135c (    4956):         root_object["/Names"]["/Dests"]["/Names"].append(
+偏移 0x001396 (    5014):             {
+偏移 0x0013a4 (    5028):                 "/Title": title,
+偏移 0x0013c5 (    5061):                 "/DestArray": [serialized_arr0] + arr[1:],
+偏移 0x001400 (    5120):             }
+偏移 0x00140e (    5134):         )
+偏移 0x001418 (    5144):         added.append(title)
+偏移 0x001435 (    5173):     def _process_named_dests(dest):
+偏移 0x001459 (    5209):         arr = list(dest.dest_array)
+偏移 0x00147e (    5246):         if "/Names" in root_object and dest["/Title"] in (
+偏移 0x0014b9 (    5305):             DictionaryObject(
+偏移 0x0014d7 (    5335):                 DictionaryObject(root_object["/Names"]).get("/Dests", DictionaryObject())
+偏移 0x001531 (    5425):             ).get("/Names", DictionaryObject())
+偏移 0x001561 (    5473):         ):
+偏移 0x00156c (    5484):             # already exists: should not duplicate it
+偏移 0x0015a2 (    5538):             pass
+偏移 0x0015b3 (    5555):         elif dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+偏移 0x001600 (    5632):             pass
+偏移 0x001611 (    5649):         elif isinstance(dest["/Page"], int):
+偏移 0x00163e (    5694):             # the page reference is a page number normally not a PDF Reference
+偏移 0x00168d (    5773):             # page numbers as int are normally accepted only in external goto
+偏移 0x0016db (    5851):             try:
+偏移 0x0016ec (    5868):                 p = reader_pages[dest["/Page"]]
+偏移 0x00171c (    5916):             except IndexError:
+偏移 0x00173b (    5947):                 return
+偏移 0x001752 (    5970):             try:
+偏移 0x001763 (    5987):                 arr[0] = srcpages[p.indirect_reference.idnum].page_number
+偏移 0x0017ad (    6061):                 add_named_destination_array(dest["/Title"], arr)
+偏移 0x0017ee (    6126):             except KeyError:
+偏移 0x00180b (    6155):                 pass
+偏移 0x001820 (    6176):         elif dest["/Page"].indirect_reference.idnum in srcpages:
+偏移 0x001861 (    6241):             arr[0] = srcpages[dest["/Page"].indirect_reference.idnum].indirect_reference
+偏移 0x0018ba (    6330):             add_named_destination_array(dest["/Title"], arr)
+偏移 0x0018f8 (    6392):     _process_named_dests(dest)
+偏移 0x001918 (    6424):     def to_builtin(obj):
+偏移 0x001931 (    6449):         if isinstance(obj, dict):
+偏移 0x001953 (    6483):             return {k: to_builtin(v) for k, v in obj.items()}
+偏移 0x001991 (    6545):         if isinstance(obj, list):
+偏移 0x0019b3 (    6579):             return [to_builtin(x) for x in obj]
+偏移 0x0019e3 (    6627):         if isinstance(obj, IndirectReference):
+偏移 0x001a12 (    6674):             return {"type": "IndirectReference", "idnum": obj.idnum}
+偏移 0x001a57 (    6743):         if isinstance(obj, NullObject):
+偏移 0x001a7f (    6783):             return {"type": "NullObject"}
+偏移 0x001aa9 (    6825):         return obj
+偏移 0x001abd (    6845):     return json.dumps(
+偏移 0x001ad4 (    6868):         {
+偏移 0x001ade (    6878):             "root_object": to_builtin(root_object),
+偏移 0x001b12 (    6930):             "added_named_destinations": added,
+偏移 0x001b41 (    6977):         },
+偏移 0x001b4c (    6988):         ensure_ascii=False,
+偏移 0x001b68 (    7016):     )
+偏移 0x001b70 (    7024): if __name__ == "__main__":
+偏移 0x001b8b (    7051):     test_input = input()# 这里请你给出几个测试输入方便我手工调试
+偏移 0x001bdf (    7135):     print(correct_function(test_input))
+偏移 0x001c08 (    7176):     # 测试输入1：有 /Names 但没有 /Dests，按原逻辑不报错并成功添加
+偏移 0x001c21 (    7201):  /Names 
+偏移 0x001c32 (    7218):  /Dests
+偏移 0x001c61 (    7265):     # {"root_object":{"/Names":{}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+偏移 0x001d25 (    7461):     # 测试输入2：标题已存在，不重复添加
+偏移 0x001d5d (    7517):     # {"root_object":{"/Names":{"/Dests":{"/Names":["test.pdf",{"old":"dest"}]}}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+偏移 0x001e50 (    7760):     # 测试输入3：页码是整数，合法
+偏移 0x001e7f (    7807):     # {"root_object":{},"destination":{"title":"chapter1","page":0},"reader_pages":[{"idnum":10},{"idnum":11}],"srcpages":{"10":{"page_number":5,"indirect_idnum":201},"11":{"page_number":6,"indirect_idnum":202}}}
+偏移 0x001f55 (    8021):     # 测试输入4：页码是整数，但越界
+偏移 0x001f87 (    8071):     # {"root_object":{},"destination":{"title":"chapterX","page":5},"reader_pages":[{"idnum":10},{"idnum":11}],"srcpages":{"10":{"page_number":5,"indirect_idnum":201},"11":{"page_number":6,"indirect_idnum":202}}}
+偏移 0x00205d (    8285):     # 测试输入5：Page 为 null
+偏移 0x002073 (    8307): Page 
+偏移 0x00207b (    8315):  null
+偏移 0x002081 (    8321):     # {"root_object":{},"destination":{"title":"null_case","page":null},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+偏移 0x002122 (    8482):     # 测试输入6：Page 为 NullObject
+偏移 0x002138 (    8504): Page 
+偏移 0x002140 (    8512):  NullObject
+偏移 0x00214c (    8524):     # {"root_object":{},"destination":{"title":"null_obj_case","page":{"type":"NullObject"}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+偏移 0x002203 (    8707): task_id
+偏移 0x00220d (    8717): Task_036
+偏移 0x002218 (    8728): test_cases
+偏移 0x00222a (    8746): {"root_object":{"/Names":{}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+偏移 0x0022ec (    8940): {"root_object":{"/Names":{"/Dests":{"/Names":["test.pdf",{"old":"dest"}]}}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+偏移 0x0023dd (    9181): {"root_object":{},"destination":{"title":"chapter1","page":0},"reader_pages":[{"idnum":10},{"idnum":11}],"srcpages":{"10":{"page_number":5,"indirect_idnum":201},"11":{"page_number":6,"indirect_idnum":202}}}
+偏移 0x0024b1 (    9393): {"root_object":{},"destination":{"title":"chapterX","page":5},"reader_pages":[{"idnum":10},{"idnum":11}],"srcpages":{"10":{"page_number":5,"indirect_idnum":201},"11":{"page_number":6,"indirect_idnum":202}}}
+偏移 0x002585 (    9605): {"root_object":{},"destination":{"title":"null_case","page":null},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+偏移 0x002624 (    9764): {"root_object":{},"destination":{"title":"null_obj_case","page":{"type":"NullObject"}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+偏移 0x0026d7 (    9943): imports
+偏移 0x0026e2 (    9954): constraints
+偏移 0x0026f1 (    9969): additional_information
+偏移 0x00270d (    9997): code
+偏移 0x002717 (   10007): import json
+偏移 0x002723 (   10019): from typing import Dict, Any, Union
+偏移 0x002749 (   10057): class DictionaryObject(dict):
+偏移 0x002767 (   10087):     pass
+偏移 0x002772 (   10098): class NullObject:
+偏移 0x002784 (   10116):     pass
+偏移 0x00278f (   10127): class IndirectReference:
+偏移 0x0027a8 (   10152):     def __init__(self, idnum: int):
+偏移 0x0027cc (   10188):         self.idnum = idnum
+偏移 0x0027e9 (   10217): class PageObject:
+偏移 0x0027fb (   10235):     def __init__(self, idnum: int):
+偏移 0x00281f (   10271):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x00285c (   10332): class Destination:
+偏移 0x00286f (   10351):     def __init__(self, title: str, page: Union[int, PageObject, NullObject, None]):
+偏移 0x0028c3 (   10435):         self.title = title
+偏移 0x0028de (   10462):         self.page = page
+偏移 0x0028f7 (   10487):         self.dest_array = [page, "/Fit"]
+偏移 0x002921 (   10529):     def __getitem__(self, key: str) -> Any:
+偏移 0x00294d (   10573):         if key == "/Title":
+偏移 0x002969 (   10601):             return self.title
+偏移 0x002987 (   10631):         elif key == "/Page":
+偏移 0x0029a4 (   10660):             return self.page
+偏移 0x0029c1 (   10689):         raise KeyError(key)
+偏移 0x0029df (   10719): def get_dests_names(root_object: DictionaryObject) -> Dict:
+偏移 0x002a1b (   10779):     """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+偏移 0x002a71 (   10865):     names = root_object.get("/Names", DictionaryObject())
+偏移 0x002aab (   10923):     dests = names.get("/Dests", DictionaryObject())
+偏移 0x002adf (   10975):     return dests.get("/Names", DictionaryObject())
+偏移 0x002b14 (   11028): def process_named_dest(
+偏移 0x002b2c (   11052):     root_object: DictionaryObject,
+偏移 0x002b4f (   11087):     dest: Destination,
+偏移 0x002b66 (   11110):     reader_pages: Dict[int, PageObject],
+偏移 0x002b8f (   11151):     srcpages: Dict[int, Dict[str, Any]]
+偏移 0x002bb7 (   11191): ) -> None:
+偏移 0x002bc2 (   11202):     """Processes a named destination according to the specification."""
+偏移 0x002c0a (   11274):     if dest.title in get_dests_names(root_object):
+偏移 0x002c3d (   11325):         return  # Already exists
+偏移 0x002c5e (   11358):     
+偏移 0x002c63 (   11363):     if dest.page is None or isinstance(dest.page, NullObject):
+偏移 0x002ca2 (   11426):         return  # Skip null cases
+偏移 0x002cc4 (   11460):     
+偏移 0x002cc9 (   11465):     arr = list(dest.dest_array)
+偏移 0x002ce9 (   11497):     
+偏移 0x002cee (   11502):     if isinstance(dest.page, int):
+偏移 0x002d11 (   11537):         # Handle page number case
+偏移 0x002d33 (   11571):         try:
+偏移 0x002d40 (   11584):             page_obj = reader_pages[dest.page]
+偏移 0x002d6f (   11631):             mapped_page = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+偏移 0x002dc4 (   11716):             arr[0] = mapped_page
+偏移 0x002de5 (   11749):         except (IndexError, KeyError):
+偏移 0x002e0c (   11788):             return  # Skip invalid page numbers
+偏移 0x002e3c (   11836):     
+偏移 0x002e41 (   11841):     elif isinstance(dest.page, PageObject) and dest.page.indirect_reference.idnum in srcpages:
+偏移 0x002ea0 (   11936):         # Handle page reference case
+偏移 0x002ec5 (   11973):         arr[0] = IndirectReference(
+偏移 0x002ee9 (   12009):             srcpages[dest.page.indirect_reference.idnum]["indirect_idnum"]
+偏移 0x002f34 (   12084):         )
+偏移 0x002f3e (   12094):     
+偏移 0x002f43 (   12099):     else:
+偏移 0x002f4d (   12109):         return  # Invalid case
+偏移 0x002f6c (   12140):     
+偏移 0x002f71 (   12145):     # Add the named destination
+偏移 0x002f91 (   12177):     if "/Names" not in root_object:
+偏移 0x002fb5 (   12213):         root_object["/Names"] = DictionaryObject()
+偏移 0x002fe8 (   12264):     
+偏移 0x002fed (   12269):     names = root_object["/Names"]
+偏移 0x00300f (   12303):     if "/Dests" not in names:
+偏移 0x00302d (   12333):         names["/Dests"] = DictionaryObject()
+偏移 0x00305a (   12378):     
+偏移 0x00305f (   12383):     dests = names["/Dests"]
+偏移 0x00307b (   12411):     if "/Names" not in dests:
+偏移 0x003099 (   12441):         dests["/Names"] = []
+偏移 0x0030b6 (   12470):     
+偏移 0x0030bb (   12475):     dests["/Names"].extend([dest.title, {"/DestArray": arr}])
+偏移 0x0030fb (   12539): def main():
+偏移 0x003107 (   12551):     # Read input from stdin
+偏移 0x003123 (   12579):     input_data = json.loads(input())
+偏移 0x003148 (   12616):     
+偏移 0x00314d (   12621):     # Parse input data
+偏移 0x003164 (   12644):     root_object = DictionaryObject(input_data.get("root_object", {}))
+偏移 0x0031aa (   12714):     
+偏移 0x0031af (   12719):     # Create reader pages mapping
+偏移 0x0031d1 (   12753):     reader_pages = {
+偏移 0x0031e6 (   12774):         i: PageObject(page["idnum"])
+偏移 0x00320b (   12811):         for i, page in enumerate(input_data.get("reader_pages", []))
+偏移 0x003250 (   12880):     }
+偏移 0x003256 (   12886):     
+偏移 0x00325b (   12891):     # Parse source pages
+偏移 0x003274 (   12916):     srcpages = {
+偏移 0x003285 (   12933):         int(k): v for k, v in input_data.get("srcpages", {}).items()
+偏移 0x0032ca (   13002):     }
+偏移 0x0032d0 (   13008):     
+偏移 0x0032d5 (   13013):     # Create destination object
+偏移 0x0032f5 (   13045):     dest_data = input_data["destination"]
+偏移 0x00331f (   13087):     page = dest_data["page"]
+偏移 0x00333c (   13116):     
+偏移 0x003341 (   13121):     if page is None:
+偏移 0x003356 (   13142):         dest_page = None
+偏移 0x00336f (   13167):     elif isinstance(page, dict) and page.get("type") == "NullObject":
+偏移 0x0033b5 (   13237):         dest_page = NullObject()
+偏移 0x0033d6 (   13270):     elif isinstance(page, dict) and page.get("type") == "PageRef":
+偏移 0x003419 (   13337):         dest_page = PageObject(page["idnum"])
+偏移 0x003447 (   13383):     else:
+偏移 0x003451 (   13393):         dest_page = page
+偏移 0x00346a (   13418):     
+偏移 0x00346f (   13423):     dest = Destination(dest_data["title"], dest_page)
+偏移 0x0034a5 (   13477):     
+偏移 0x0034aa (   13482):     # Process the named destination
+偏移 0x0034ce (   13518):     process_named_dest(root_object, dest, reader_pages, srcpages)
+偏移 0x003510 (   13584):     
+偏移 0x003515 (   13589):     # Prepare output
+偏移 0x00352a (   13610):     def serialize(obj):
+偏移 0x003542 (   13634):         if isinstance(obj, dict):
+偏移 0x003564 (   13668):             return {k: serialize(v) for k, v in obj.items()}
+偏移 0x0035a1 (   13729):         elif isinstance(obj, (list, tuple)):
+偏移 0x0035ce (   13774):             return [serialize(x) for x in obj]
+偏移 0x0035fd (   13821):         elif isinstance(obj, IndirectReference):
+偏移 0x00362e (   13870):             return {"type": "IndirectReference", "idnum": obj.idnum}
+偏移 0x003673 (   13939):         elif isinstance(obj, NullObject):
+偏移 0x00369d (   13981):             return {"type": "NullObject"}
+偏移 0x0036c7 (   14023):         elif isinstance(obj, PageObject):
+偏移 0x0036f1 (   14065):             return {"type": "PageObject", "idnum": obj.indirect_reference.idnum}
+偏移 0x003742 (   14146):         return obj
+偏移 0x003755 (   14165):     
+偏移 0x00375a (   14170):     output = {
+偏移 0x003769 (   14185):         "root_object": serialize(root_object),
+偏移 0x003798 (   14232):         "dests_names": serialize(get_dests_names(root_object))
+偏移 0x0037d7 (   14295):     }
+偏移 0x0037dd (   14301):     
+偏移 0x0037e2 (   14306):     # Write output to stdout
+偏移 0x0037ff (   14335):     print(json.dumps(output, indent=2))
+偏移 0x003829 (   14377): if __name__ == "__main__":
+偏移 0x003844 (   14404):     main()
+偏移 0x003868 (   14440): import json
+偏移 0x003874 (   14452): from typing import Dict, Any, Union
+偏移 0x00389a (   14490): class DictionaryObject(dict):
+偏移 0x0038b8 (   14520):     pass
+偏移 0x0038c3 (   14531): class NullObject:
+偏移 0x0038d5 (   14549):     pass
+偏移 0x0038e0 (   14560): class IndirectReference:
+偏移 0x0038f9 (   14585):     def __init__(self, idnum: int):
+偏移 0x00391d (   14621):         self.idnum = idnum
+偏移 0x00393a (   14650): class PageObject:
+偏移 0x00394c (   14668):     def __init__(self, idnum: int):
+偏移 0x003970 (   14704):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x0039ad (   14765): class Destination:
+偏移 0x0039c0 (   14784):     def __init__(self, title: str, page: Union[int, PageObject, None, NullObject], fit: str = "/Fit"):
+偏移 0x003a27 (   14887):         self.title = title
+偏移 0x003a42 (   14914):         self.page = page
+偏移 0x003a5b (   14939):         self.dest_array = [page, fit]
+偏移 0x003a81 (   14977):     
+偏移 0x003a86 (   14982):     def __getitem__(self, key: str) -> Any:
+偏移 0x003ab2 (   15026):         if key == "/Title":
+偏移 0x003ace (   15054):             return self.title
+偏移 0x003aec (   15084):         elif key == "/Page":
+偏移 0x003b09 (   15113):             return self.page
+偏移 0x003b26 (   15142):         raise KeyError(key)
+偏移 0x003b44 (   15172): def get_dests_names(root_object: DictionaryObject) -> Dict:
+偏移 0x003b80 (   15232):     """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+偏移 0x003bd6 (   15318):     names = root_object.get("/Names", DictionaryObject())
+偏移 0x003c10 (   15376):     dests = names.get("/Dests", DictionaryObject())
+偏移 0x003c44 (   15428):     return dests.get("/Names", DictionaryObject())
+偏移 0x003c79 (   15481): def process_named_dest(
+偏移 0x003c91 (   15505):     root_object: DictionaryObject,
+偏移 0x003cb4 (   15540):     dest: Destination,
+偏移 0x003ccb (   15563):     reader_pages: Dict[int, PageObject],
+偏移 0x003cf4 (   15604):     srcpages: Dict[int, Dict[str, Any]]
+偏移 0x003d1c (   15644): ) -> None:
+偏移 0x003d27 (   15655):     """Processes a named destination according to the specification."""
+偏移 0x003d6f (   15727):     dest_names = get_dests_names(root_object)
+偏移 0x003d9d (   15773):     
+偏移 0x003da2 (   15778):     # Skip if destination already exists
+偏移 0x003dcb (   15819):     if dest["/Title"] in dest_names:
+偏移 0x003df0 (   15856):         return
+偏移 0x003dff (   15871):     
+偏移 0x003e04 (   15876):     # Skip if page is None or NullObject
+偏移 0x003e2d (   15917):     if dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+偏移 0x003e74 (   15988):         return
+偏移 0x003e83 (   16003):     
+偏移 0x003e88 (   16008):     arr = list(dest.dest_array)
+偏移 0x003ea8 (   16040):     
+偏移 0x003ead (   16045):     if isinstance(dest["/Page"], int):
+偏移 0x003ed4 (   16084):         # Handle page number case
+偏移 0x003ef6 (   16118):         try:
+偏移 0x003f03 (   16131):             page_obj = reader_pages[dest["/Page"]]
+偏移 0x003f36 (   16182):             mapped_page = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+偏移 0x003f8b (   16267):             arr[0] = mapped_page
+偏移 0x003fac (   16300):         except (IndexError, KeyError):
+偏移 0x003fd3 (   16339):             return
+偏移 0x003fe6 (   16358):     elif isinstance(dest["/Page"], PageObject):
+偏移 0x004016 (   16406):         # Handle page reference case
+偏移 0x00403b (   16443):         if dest["/Page"].indirect_reference.idnum in srcpages:
+偏移 0x00407a (   16506):             arr[0] = IndirectReference(
+偏移 0x0040a2 (   16546):                 srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"]
+偏移 0x0040f5 (   16629):             )
+偏移 0x004103 (   16643):     
+偏移 0x004108 (   16648):     # Add the named destination
+偏移 0x004128 (   16680):     if "/Names" not in root_object:
+偏移 0x00414c (   16716):         root_object["/Names"] = DictionaryObject()
+偏移 0x00417f (   16767):     if "/Dests" not in root_object["/Names"]:
+偏移 0x0041ad (   16813):         root_object["/Names"]["/Dests"] = DictionaryObject()
+偏移 0x0041ea (   16874):     if "/Names" not in root_object["/Names"]["/Dests"]:
+偏移 0x004222 (   16930):         root_object["/Names"]["/Dests"]["/Names"] = []
+偏移 0x004259 (   16985):     
+偏移 0x00425e (   16990):     root_object["/Names"]["/Dests"]["/Names"].extend([
+偏移 0x004295 (   17045):         dest["/Title"],
+偏移 0x0042ad (   17069):         {"/Title": dest["/Title"], "/DestArray": arr}
+偏移 0x0042e3 (   17123):     ])
+偏移 0x0042ec (   17132): def main():
+偏移 0x0042f8 (   17144):     # Read input from stdin
+偏移 0x004314 (   17172):     input_data = json.loads(input())
+偏移 0x004339 (   17209):     
+偏移 0x00433e (   17214):     # Parse input data
+偏移 0x004355 (   17237):     root_object = DictionaryObject(input_data.get("root_object", {}))
+偏移 0x00439b (   17307):     
+偏移 0x0043a0 (   17312):     # Create reader pages
+偏移 0x0043ba (   17338):     reader_pages = []
+偏移 0x0043d0 (   17360):     for page_data in input_data.get("reader_pages", []):
+偏移 0x004409 (   17417):         reader_pages.append(PageObject(page_data["idnum"]))
+偏移 0x004445 (   17477):     
+偏移 0x00444a (   17482):     # Prepare srcpages mapping
+偏移 0x004469 (   17513):     srcpages = {
+偏移 0x00447a (   17530):         int(k): v for k, v in input_data.get("srcpages", {}).items()
+偏移 0x0044bf (   17599):     }
+偏移 0x0044c5 (   17605):     
+偏移 0x0044ca (   17610):     # Create destination object
+偏移 0x0044ea (   17642):     dest_data = input_data["destination"]
+偏移 0x004514 (   17684):     page = dest_data["page"]
+偏移 0x004531 (   17713):     if page is None:
+偏移 0x004546 (   17734):         page_obj = None
+偏移 0x00455e (   17758):     elif isinstance(page, dict) and page.get("type") == "NullObject":
+偏移 0x0045a4 (   17828):         page_obj = NullObject()
+偏移 0x0045c4 (   17860):     elif isinstance(page, dict) and page.get("type") == "PageRef":
+偏移 0x004607 (   17927):         page_obj = PageObject(page["idnum"])
+偏移 0x004634 (   17972):     else:
+偏移 0x00463e (   17982):         page_obj = page
+偏移 0x004656 (   18006):     
+偏移 0x00465b (   18011):     dest = Destination(
+偏移 0x004673 (   18035):         title=dest_data["title"],
+偏移 0x004695 (   18069):         page=page_obj
+偏移 0x0046ab (   18091):     )
+偏移 0x0046b1 (   18097):     
+偏移 0x0046b6 (   18102):     # Process the named destination
+偏移 0x0046da (   18138):     process_named_dest(root_object, dest, reader_pages, srcpages)
+偏移 0x00471c (   18204):     
+偏移 0x004721 (   18209):     # Prepare output
+偏移 0x004736 (   18230):     def serialize(obj):
+偏移 0x00474e (   18254):         if isinstance(obj, dict):
+偏移 0x004770 (   18288):             return {k: serialize(v) for k, v in obj.items()}
+偏移 0x0047ad (   18349):         elif isinstance(obj, (list, tuple)):
+偏移 0x0047da (   18394):             return [serialize(x) for x in obj]
+偏移 0x004809 (   18441):         elif isinstance(obj, NullObject):
+偏移 0x004833 (   18483):             return {"type": "NullObject"}
+偏移 0x00485d (   18525):         elif isinstance(obj, IndirectReference):
+偏移 0x00488e (   18574):             return {"type": "IndirectReference", "idnum": obj.idnum}
+偏移 0x0048d3 (   18643):         elif isinstance(obj, PageObject):
+偏移 0x0048fd (   18685):             return {"type": "PageObject", "idnum": obj.indirect_reference.idnum}
+偏移 0x00494e (   18766):         return obj
+偏移 0x004961 (   18785):     
+偏移 0x004966 (   18790):     output = {
+偏移 0x004975 (   18805):         "root_object": serialize(root_object),
+偏移 0x0049a4 (   18852):         "dests_names": serialize(get_dests_names(root_object))
+偏移 0x0049e3 (   18915):     }
+偏移 0x0049e9 (   18921):     
+偏移 0x0049ee (   18926):     # Write output to stdout
+偏移 0x004a0b (   18955):     print(json.dumps(output, indent=2))
+偏移 0x004a35 (   18997): if __name__ == "__main__":
+偏移 0x004a50 (   19024):     main()
+偏移 0x004a74 (   19060): import json
+偏移 0x004a80 (   19072): from typing import Dict, Any, Union, Optional
+偏移 0x004ab0 (   19120): class DictionaryObject(dict):
+偏移 0x004ace (   19150):     pass
+偏移 0x004ad9 (   19161): class NullObject:
+偏移 0x004aeb (   19179):     pass
+偏移 0x004af6 (   19190): class IndirectReference:
+偏移 0x004b0f (   19215):     def __init__(self, idnum: int):
+偏移 0x004b33 (   19251):         self.idnum = idnum
+偏移 0x004b50 (   19280): class PageObject:
+偏移 0x004b62 (   19298):     def __init__(self, idnum: int):
+偏移 0x004b86 (   19334):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x004bc3 (   19395): class Destination:
+偏移 0x004bd6 (   19414):     def __init__(self, title: str, page: Union[int, PageObject, NullObject, None]):
+偏移 0x004c2a (   19498):         self.title = title
+偏移 0x004c45 (   19525):         self.page = page
+偏移 0x004c5e (   19550):         self.dest_array = [page, "/Fit"]
+偏移 0x004c88 (   19592):     def __getitem__(self, key: str) -> Any:
+偏移 0x004cb4 (   19636):         if key == "/Title":
+偏移 0x004cd0 (   19664):             return self.title
+偏移 0x004cee (   19694):         elif key == "/Page":
+偏移 0x004d0b (   19723):             return self.page
+偏移 0x004d28 (   19752):         raise KeyError(key)
+偏移 0x004d46 (   19782): def get_dests_names(root_object: DictionaryObject) -> Dict:
+偏移 0x004d82 (   19842):     """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+偏移 0x004dd8 (   19928):     names = root_object.get("/Names", DictionaryObject())
+偏移 0x004e12 (   19986):     dests = names.get("/Dests", DictionaryObject())
+偏移 0x004e46 (   20038):     return dests.get("/Names", DictionaryObject())
+偏移 0x004e7b (   20091): def process_named_dest(
+偏移 0x004e93 (   20115):     root_object: DictionaryObject,
+偏移 0x004eb6 (   20150):     dest: Destination,
+偏移 0x004ecd (   20173):     reader_pages: Dict[int, PageObject],
+偏移 0x004ef6 (   20214):     srcpages: Dict[int, Dict[str, Any]]
+偏移 0x004f1e (   20254): ) -> None:
+偏移 0x004f29 (   20265):     """Processes a named destination according to the specification."""
+偏移 0x004f71 (   20337):     dest_names = get_dests_names(root_object)
+偏移 0x004f9f (   20383):     
+偏移 0x004fa4 (   20388):     # Skip if destination already exists
+偏移 0x004fcd (   20429):     if dest.title in dest_names:
+偏移 0x004fee (   20462):         return
+偏移 0x004ffd (   20477):     
+偏移 0x005002 (   20482):     # Skip if page is None or NullObject
+偏移 0x00502b (   20523):     if dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+偏移 0x005072 (   20594):         return
+偏移 0x005081 (   20609):     
+偏移 0x005086 (   20614):     arr = list(dest.dest_array)
+偏移 0x0050a6 (   20646):     
+偏移 0x0050ab (   20651):     if isinstance(dest["/Page"], int):
+偏移 0x0050d2 (   20690):         # Handle page number case
+偏移 0x0050f4 (   20724):         try:
+偏移 0x005101 (   20737):             page_obj = reader_pages[dest["/Page"]]
+偏移 0x005134 (   20788):             mapped_page = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+偏移 0x005189 (   20873):             arr[0] = mapped_page
+偏移 0x0051aa (   20906):             add_named_destination(root_object, dest.title, arr)
+偏移 0x0051ea (   20970):         except (IndexError, KeyError):
+偏移 0x005211 (   21009):             pass
+偏移 0x005222 (   21026):     elif isinstance(dest["/Page"], PageObject):
+偏移 0x005252 (   21074):         # Handle page reference case
+偏移 0x005277 (   21111):         if dest["/Page"].indirect_reference.idnum in srcpages:
+偏移 0x0052b6 (   21174):             arr[0] = IndirectReference(
+偏移 0x0052de (   21214):                 srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"]
+偏移 0x005331 (   21297):             )
+偏移 0x00533f (   21311):             add_named_destination(root_object, dest.title, arr)
+偏移 0x005381 (   21377): def add_named_destination(
+偏移 0x00539c (   21404):     root_object: DictionaryObject, 
+偏移 0x0053c0 (   21440):     title: str, 
+偏移 0x0053d1 (   21457):     arr: list
+偏移 0x0053df (   21471): ) -> None:
+偏移 0x0053ea (   21482):     """Adds a named destination to the root object's structure."""
+偏移 0x00542d (   21549):     if "/Names" not in root_object:
+偏移 0x005451 (   21585):         root_object["/Names"] = DictionaryObject()
+偏移 0x005484 (   21636):     
+偏移 0x005489 (   21641):     names = root_object["/Names"]
+偏移 0x0054ab (   21675):     if "/Dests" not in names:
+偏移 0x0054c9 (   21705):         names["/Dests"] = DictionaryObject()
+偏移 0x0054f6 (   21750):     
+偏移 0x0054fb (   21755):     dests = names["/Dests"]
+偏移 0x005517 (   21783):     if "/Names" not in dests:
+偏移 0x005535 (   21813):         dests["/Names"] = []
+偏移 0x005552 (   21842):     
+偏移 0x005557 (   21847):     dests["/Names"].extend([title, {"/Title": title, "/DestArray": arr}])
+偏移 0x0055a3 (   21923): def main():
+偏移 0x0055af (   21935):     # Read input from stdin
+偏移 0x0055cb (   21963):     input_data = json.loads(input())
+偏移 0x0055f0 (   22000):     
+偏移 0x0055f5 (   22005):     # Parse input data
+偏移 0x00560c (   22028):     root_object = DictionaryObject(input_data.get("root_object", {}))
+偏移 0x005652 (   22098):     
+偏移 0x005657 (   22103):     # Create reader pages mapping
+偏移 0x005679 (   22137):     reader_pages = {}
+偏移 0x00568f (   22159):     for idx, page_data in enumerate(input_data.get("reader_pages", [])):
+偏移 0x0056d8 (   22232):         reader_pages[idx] = PageObject(page_data["idnum"])
+偏移 0x005713 (   22291):     
+偏移 0x005718 (   22296):     # Prepare srcpages mapping
+偏移 0x005737 (   22327):     srcpages = {
+偏移 0x005748 (   22344):         int(k): v for k, v in input_data.get("srcpages", {}).items()
+偏移 0x00578d (   22413):     }
+偏移 0x005793 (   22419):     
+偏移 0x005798 (   22424):     # Create destination object
+偏移 0x0057b8 (   22456):     dest_data = input_data["destination"]
+偏移 0x0057e2 (   22498):     page = dest_data["page"]
+偏移 0x0057ff (   22527):     
+偏移 0x005804 (   22532):     if page is None:
+偏移 0x005819 (   22553):         dest_page = None
+偏移 0x005832 (   22578):     elif isinstance(page, dict) and page.get("type") == "NullObject":
+偏移 0x005878 (   22648):         dest_page = NullObject()
+偏移 0x005899 (   22681):     elif isinstance(page, dict) and page.get("type") == "PageRef":
+偏移 0x0058dc (   22748):         dest_page = PageObject(page["idnum"])
+偏移 0x00590a (   22794):     elif isinstance(page, int):
+偏移 0x00592a (   22826):         dest_page = page
+偏移 0x005943 (   22851):     else:
+偏移 0x00594d (   22861):         dest_page = None
+偏移 0x005966 (   22886):     
+偏移 0x00596b (   22891):     dest = Destination(dest_data["title"], dest_page)
+偏移 0x0059a1 (   22945):     
+偏移 0x0059a6 (   22950):     # Process the named destination
+偏移 0x0059ca (   22986):     process_named_dest(root_object, dest, reader_pages, srcpages)
+偏移 0x005a0c (   23052):     
+偏移 0x005a11 (   23057):     # Prepare output
+偏移 0x005a26 (   23078):     output = {
+偏移 0x005a35 (   23093):         "root_object": root_object,
+偏移 0x005a59 (   23129):         "added": dest.title in get_dests_names(root_object)
+偏移 0x005a95 (   23189):     }
+偏移 0x005a9b (   23195):     
+偏移 0x005aa0 (   23200):     # Print the result
+偏移 0x005ab7 (   23223):     print(json.dumps(output, default=lambda o: str(o)))
+偏移 0x005af1 (   23281): if __name__ == "__main__":
+偏移 0x005b0c (   23308):     main()
+偏移 0x005b30 (   23344): import json
+偏移 0x005b3c (   23356): from typing import Dict, Any, Union
+偏移 0x005b61 (   23393): class DictionaryObject(dict):
+偏移 0x005b7f (   23423):     pass
+偏移 0x005b89 (   23433): class NullObject:
+偏移 0x005b9b (   23451):     pass
+偏移 0x005ba5 (   23461): class IndirectReference:
+偏移 0x005bbe (   23486):     def __init__(self, idnum: int):
+偏移 0x005be2 (   23522):         self.idnum = idnum
+偏移 0x005bfe (   23550): class PageObject:
+偏移 0x005c10 (   23568):     def __init__(self, idnum: int):
+偏移 0x005c34 (   23604):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x005c70 (   23664): class Destination:
+偏移 0x005c83 (   23683):     def __init__(self, title: str, page: Union[int, PageObject, None, NullObject]):
+偏移 0x005cd7 (   23767):         self.title = title
+偏移 0x005cf2 (   23794):         self.page = page
+偏移 0x005d0b (   23819):         self.dest_array = [page, "/Fit"]
+偏移 0x005d34 (   23860):     
+偏移 0x005d39 (   23865):     def __getitem__(self, key: str) -> Any:
+偏移 0x005d65 (   23909):         if key == "/Title":
+偏移 0x005d81 (   23937):             return self.title
+偏移 0x005d9f (   23967):         elif key == "/Page":
+偏移 0x005dbc (   23996):             return self.page
+偏移 0x005dd9 (   24025):         raise KeyError(key)
+偏移 0x005df6 (   24054): def process_named_destinations(
+偏移 0x005e16 (   24086):     root_object: DictionaryObject,
+偏移 0x005e39 (   24121):     dest: Destination,
+偏移 0x005e50 (   24144):     reader_pages: Dict[int, PageObject],
+偏移 0x005e79 (   24185):     srcpages: Dict[int, Dict[str, Any]]
+偏移 0x005ea1 (   24225): ) -> Dict[str, Any]:
+偏移 0x005eb6 (   24246):     added = []
+偏移 0x005ec5 (   24261):     
+偏移 0x005eca (   24266):     def safe_get_dests_names() -> Dict[str, Any]:
+偏移 0x005efc (   24316):         return DictionaryObject(
+偏移 0x005f1d (   24349):             DictionaryObject(root_object.get("/Names", DictionaryObject()))
+偏移 0x005f69 (   24425):             .get("/Dests", DictionaryObject())
+偏移 0x005f98 (   24472):         ).get("/Names", DictionaryObject())
+偏移 0x005fc4 (   24516):     
+偏移 0x005fc9 (   24521):     def add_named_destination(title: str, arr: list) -> None:
+偏移 0x006007 (   24583):         if "/Names" not in root_object:
+偏移 0x00602f (   24623):             root_object["/Names"] = DictionaryObject()
+偏移 0x006066 (   24678):         
+偏移 0x00606f (   24687):         if "/Dests" not in root_object["/Names"]:
+偏移 0x0060a1 (   24737):             root_object["/Names"]["/Dests"] = DictionaryObject()
+偏移 0x0060e2 (   24802):         
+偏移 0x0060eb (   24811):         if "/Names" not in root_object["/Names"]["/Dests"]:
+偏移 0x006127 (   24871):             root_object["/Names"]["/Dests"]["/Names"] = []
+偏移 0x006162 (   24930):         
+偏移 0x00616b (   24939):         root_object["/Names"]["/Dests"]["/Names"].extend([title, {"/Dest": arr}])
+偏移 0x0061bd (   25021):         added.append(title)
+偏移 0x0061d9 (   25049):     
+偏移 0x0061de (   25054):     arr = list(dest.dest_array)
+偏移 0x0061fe (   25086):     
+偏移 0x006203 (   25091):     # Check if destination already exists
+偏移 0x00622d (   25133):     existing_dests = safe_get_dests_names()
+偏移 0x006259 (   25177):     if isinstance(existing_dests, dict) and dest["/Title"] in existing_dests:
+偏移 0x0062a7 (   25255):         pass
+偏移 0x0062b4 (   25268):     elif dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+偏移 0x0062fd (   25341):         pass
+偏移 0x00630a (   25354):     elif isinstance(dest["/Page"], int):
+偏移 0x006333 (   25395):         try:
+偏移 0x006340 (   25408):             page_obj = reader_pages[dest["/Page"]]
+偏移 0x006373 (   25459):             if page_obj.indirect_reference.idnum in srcpages:
+偏移 0x0063b1 (   25521):                 arr[0] = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+偏移 0x006405 (   25605):                 add_named_destination(dest["/Title"], arr)
+偏移 0x006440 (   25664):         except (IndexError, KeyError):
+偏移 0x006467 (   25703):             pass
+偏移 0x006478 (   25720):     elif hasattr(dest["/Page"], 'indirect_reference') and dest["/Page"].indirect_reference.idnum in srcpages:
+偏移 0x0064e6 (   25830):         arr[0] = IndirectReference(srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"])
+偏移 0x00654d (   25933):         add_named_destination(dest["/Title"], arr)
+偏移 0x006580 (   25984):     
+偏移 0x006585 (   25989):     return {
+偏移 0x006592 (   26002):         "root_object": root_object,
+偏移 0x0065b6 (   26038):         "added_destinations": added
+偏移 0x0065da (   26074):     }
+偏移 0x0065e1 (   26081): def main():
+偏移 0x0065ed (   26093):     input_data = json.loads(input())
+偏移 0x006612 (   26130):     
+偏移 0x006617 (   26135):     # Parse input
+偏移 0x006629 (   26153):     root_object = DictionaryObject(input_data.get("root_object", {}))
+偏移 0x00666f (   26223):     
+偏移 0x006674 (   26228):     reader_pages = {
+偏移 0x006689 (   26249):         idx: PageObject(page["idnum"]) 
+偏移 0x0066b1 (   26289):         for idx, page in enumerate(input_data.get("reader_pages", []))
+偏移 0x0066f8 (   26360):     }
+偏移 0x0066fe (   26366):     
+偏移 0x006703 (   26371):     srcpages = {
+偏移 0x006714 (   26388):         int(k): v for k, v in input_data.get("srcpages", {}).items()
+偏移 0x006759 (   26457):     }
+偏移 0x00675f (   26463):     
+偏移 0x006764 (   26468):     dest_data = input_data.get("destination", {})
+偏移 0x006796 (   26518):     page = dest_data.get("page")
+偏移 0x0067b7 (   26551):     if isinstance(page, dict) and page.get("type") == "NullObject":
+偏移 0x0067fb (   26619):         page = NullObject()
+偏移 0x006817 (   26647):     elif isinstance(page, dict) and page.get("type") == "PageRef":
+偏移 0x00685a (   26714):         page = PageObject(page["idnum"])
+偏移 0x006883 (   26755):     
+偏移 0x006888 (   26760):     dest = Destination(
+偏移 0x0068a0 (   26784):         title=dest_data.get("title", ""),
+偏移 0x0068ca (   26826):         page=page
+偏移 0x0068dc (   26844):     )
+偏移 0x0068e2 (   26850):     
+偏移 0x0068e7 (   26855):     # Process named destinations
+偏移 0x006908 (   26888):     result = process_named_destinations(root_object, dest, reader_pages, srcpages)
+偏移 0x00695b (   26971):     
+偏移 0x006960 (   26976):     # Prepare output
+偏移 0x006975 (   26997):     def serialize(obj):
+偏移 0x00698d (   27021):         if isinstance(obj, dict):
+偏移 0x0069af (   27055):             return {k: serialize(v) for k, v in obj.items()}
+偏移 0x0069ec (   27116):         elif isinstance(obj, (list, tuple)):
+偏移 0x006a19 (   27161):             return [serialize(x) for x in obj]
+偏移 0x006a48 (   27208):         elif isinstance(obj, IndirectReference):
+偏移 0x006a79 (   27257):             return {"type": "IndirectReference", "idnum": obj.idnum}
+偏移 0x006abe (   27326):         elif isinstance(obj, NullObject):
+偏移 0x006ae8 (   27368):             return {"type": "NullObject"}
+偏移 0x006b12 (   27410):         elif hasattr(obj, '__dict__'):
+偏移 0x006b39 (   27449):             return serialize(obj.__dict__)
+偏移 0x006b64 (   27492):         return obj
+偏移 0x006b77 (   27511):     
+偏移 0x006b7c (   27516):     print(json.dumps({
+偏移 0x006b93 (   27539):         "processed_root": serialize(result["root_object"]),
+偏移 0x006bcf (   27599):         "added_destinations": result["added_destinations"]
+偏移 0x006c0a (   27658):     }))
+偏移 0x006c13 (   27667): if __name__ == "__main__":
+偏移 0x006c2e (   27694):     main()
+偏移 0x006c52 (   27730): import json
+偏移 0x006c5e (   27742): from typing import Dict, Any, Union
+偏移 0x006c84 (   27780): class DictionaryObject(dict):
+偏移 0x006ca2 (   27810):     pass
+偏移 0x006cad (   27821): class NullObject:
+偏移 0x006cbf (   27839):     pass
+偏移 0x006cca (   27850): class IndirectReference:
+偏移 0x006ce3 (   27875):     def __init__(self, idnum: int):
+偏移 0x006d07 (   27911):         self.idnum = idnum
+偏移 0x006d24 (   27940): class PageObject:
+偏移 0x006d36 (   27958):     def __init__(self, idnum: int):
+偏移 0x006d5a (   27994):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x006d97 (   28055): class Destination:
+偏移 0x006daa (   28074):     def __init__(self, title: str, page: Union[int, PageObject, None, NullObject], fit: str = "/Fit"):
+偏移 0x006e11 (   28177):         self.title = title
+偏移 0x006e2c (   28204):         self.page = page
+偏移 0x006e45 (   28229):         self.dest_array = [page, fit]
+偏移 0x006e6b (   28267):     
+偏移 0x006e70 (   28272):     def __getitem__(self, key: str) -> Any:
+偏移 0x006e9c (   28316):         if key == "/Title":
+偏移 0x006eb8 (   28344):             return self.title
+偏移 0x006ed6 (   28374):         elif key == "/Page":
+偏移 0x006ef3 (   28403):             return self.page
+偏移 0x006f10 (   28432):         raise KeyError(key)
+偏移 0x006f2e (   28462): def get_dests_names(root_object: DictionaryObject) -> Dict:
+偏移 0x006f6a (   28522):     """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+偏移 0x006fc0 (   28608):     names = root_object.get("/Names", DictionaryObject())
+偏移 0x006ffa (   28666):     if not isinstance(names, dict):
+偏移 0x00701e (   28702):         names = DictionaryObject()
+偏移 0x007041 (   28737):     
+偏移 0x007046 (   28742):     dests = names.get("/Dests", DictionaryObject())
+偏移 0x00707a (   28794):     if not isinstance(dests, dict):
+偏移 0x00709e (   28830):         dests = DictionaryObject()
+偏移 0x0070c1 (   28865):     
+偏移 0x0070c6 (   28870):     return dests.get("/Names", DictionaryObject())
+偏移 0x0070fb (   28923): def process_named_dest(
+偏移 0x007113 (   28947):     root_object: DictionaryObject,
+偏移 0x007136 (   28982):     dest: Destination,
+偏移 0x00714d (   29005):     reader_pages: Dict[int, PageObject],
+偏移 0x007176 (   29046):     srcpages: Dict[int, Dict[str, Any]]
+偏移 0x00719e (   29086): ) -> None:
+偏移 0x0071a9 (   29097):     """Processes a named destination according to the specification."""
+偏移 0x0071f1 (   29169):     dest_names = get_dests_names(root_object)
+偏移 0x00721f (   29215):     
+偏移 0x007224 (   29220):     # Check if destination already exists
+偏移 0x00724e (   29262):     if dest["/Title"] in dest_names:
+偏移 0x007273 (   29299):         return
+偏移 0x007282 (   29314):     
+偏移 0x007287 (   29319):     # Skip if page is None or NullObject
+偏移 0x0072b0 (   29360):     if dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+偏移 0x0072f7 (   29431):         return
+偏移 0x007306 (   29446):     
+偏移 0x00730b (   29451):     arr = list(dest.dest_array)
+偏移 0x00732b (   29483):     
+偏移 0x007330 (   29488):     if isinstance(dest["/Page"], int):
+偏移 0x007357 (   29527):         # Handle page number case
+偏移 0x007379 (   29561):         try:
+偏移 0x007386 (   29574):             page_obj = reader_pages[dest["/Page"]]
+偏移 0x0073b9 (   29625):             mapped_page = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+偏移 0x00740e (   29710):             arr[0] = mapped_page
+偏移 0x00742f (   29743):         except (IndexError, KeyError):
+偏移 0x007456 (   29782):             return
+偏移 0x007469 (   29801):     elif isinstance(dest["/Page"], PageObject):
+偏移 0x007499 (   29849):         # Handle page reference case
+偏移 0x0074be (   29886):         if dest["/Page"].indirect_reference.idnum in srcpages:
+偏移 0x0074fd (   29949):             arr[0] = IndirectReference(
+偏移 0x007525 (   29989):                 srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"]
+偏移 0x007578 (   30072):             )
+偏移 0x007586 (   30086):         else:
+偏移 0x007594 (   30100):             return
+偏移 0x0075a7 (   30119):     else:
+偏移 0x0075b1 (   30129):         return
+偏移 0x0075c0 (   30144):     
+偏移 0x0075c5 (   30149):     # Add the named destination
+偏移 0x0075e5 (   30181):     if "/Names" not in root_object:
+偏移 0x007609 (   30217):         root_object["/Names"] = DictionaryObject()
+偏移 0x00763c (   30268):     
+偏移 0x007641 (   30273):     if "/Dests" not in root_object["/Names"]:
+偏移 0x00766f (   30319):         root_object["/Names"]["/Dests"] = DictionaryObject()
+偏移 0x0076ac (   30380):     
+偏移 0x0076b1 (   30385):     if "/Names" not in root_object["/Names"]["/Dests"]:
+偏移 0x0076e9 (   30441):         root_object["/Names"]["/Dests"]["/Names"] = []
+偏移 0x007720 (   30496):     
+偏移 0x007725 (   30501):     root_object["/Names"]["/Dests"]["/Names"].extend([dest["/Title"], {"/DestArray": arr}])
+偏移 0x007783 (   30595): def main():
+偏移 0x00778f (   30607):     # Read input from stdin
+偏移 0x0077ab (   30635):     input_data = json.loads(input())
+偏移 0x0077d0 (   30672):     
+偏移 0x0077d5 (   30677):     # Parse input data
+偏移 0x0077ec (   30700):     root_object = DictionaryObject(input_data.get("root_object", {}))
+偏移 0x007832 (   30770):     
+偏移 0x007837 (   30775):     # Create reader pages
+偏移 0x007851 (   30801):     reader_pages = []
+偏移 0x007867 (   30823):     for page_data in input_data.get("reader_pages", []):
+偏移 0x0078a0 (   30880):         reader_pages.append(PageObject(page_data["idnum"]))
+偏移 0x0078dc (   30940):     
+偏移 0x0078e1 (   30945):     # Prepare srcpages mapping
+偏移 0x007900 (   30976):     srcpages = {
+偏移 0x007911 (   30993):         int(k): v for k, v in input_data.get("srcpages", {}).items()
+偏移 0x007956 (   31062):     }
+偏移 0x00795c (   31068):     
+偏移 0x007961 (   31073):     # Create destination
+偏移 0x00797a (   31098):     dest_data = input_data["destination"]
+偏移 0x0079a4 (   31140):     page = dest_data["page"]
+偏移 0x0079c1 (   31169):     
+偏移 0x0079c6 (   31174):     if page is None:
+偏移 0x0079db (   31195):         page_obj = None
+偏移 0x0079f3 (   31219):     elif isinstance(page, dict) and page.get("type") == "NullObject":
+偏移 0x007a39 (   31289):         page_obj = NullObject()
+偏移 0x007a59 (   31321):     elif isinstance(page, dict) and page.get("type") == "PageRef":
+偏移 0x007a9c (   31388):         page_obj = PageObject(page["idnum"])
+偏移 0x007ac9 (   31433):     elif isinstance(page, int):
+偏移 0x007ae9 (   31465):         page_obj = page
+偏移 0x007b01 (   31489):     else:
+偏移 0x007b0b (   31499):         page_obj = None
+偏移 0x007b23 (   31523):     
+偏移 0x007b28 (   31528):     dest = Destination(dest_data["title"], page_obj)
+偏移 0x007b5d (   31581):     
+偏移 0x007b62 (   31586):     # Process the named destination
+偏移 0x007b86 (   31622):     process_named_dest(root_object, dest, reader_pages, srcpages)
+偏移 0x007bc8 (   31688):     
+偏移 0x007bcd (   31693):     # Prepare output
+偏移 0x007be2 (   31714):     def serialize(obj):
+偏移 0x007bfa (   31738):         if isinstance(obj, dict):
+偏移 0x007c1c (   31772):             return {k: serialize(v) for k, v in obj.items()}
+偏移 0x007c59 (   31833):         elif isinstance(obj, (list, tuple)):
+偏移 0x007c86 (   31878):             return [serialize(x) for x in obj]
+偏移 0x007cb5 (   31925):         elif isinstance(obj, IndirectReference):
+偏移 0x007ce6 (   31974):             return {"type": "IndirectReference", "idnum": obj.idnum}
+偏移 0x007d2b (   32043):         elif isinstance(obj, NullObject):
+偏移 0x007d55 (   32085):             return {"type": "NullObject"}
+偏移 0x007d7f (   32127):         else:
+偏移 0x007d8d (   32141):             return obj
+偏移 0x007da4 (   32164):     
+偏移 0x007da9 (   32169):     output = {
+偏移 0x007db8 (   32184):         "root_object": serialize(root_object),
+偏移 0x007de7 (   32231):         "processed": True
+偏移 0x007e01 (   32257):     }
+偏移 0x007e07 (   32263):     
+偏移 0x007e0c (   32268):     print(json.dumps(output, indent=2))
+偏移 0x007e36 (   32310): if __name__ == "__main__":
+偏移 0x007e51 (   32337):     main()
+偏移 0x007e75 (   32373): import json
+偏移 0x007e81 (   32385): from typing import Dict, Any, Union, List
+偏移 0x007ead (   32429): class DictionaryObject(dict):
+偏移 0x007ecb (   32459):     pass
+偏移 0x007ed6 (   32470): class NullObject:
+偏移 0x007ee8 (   32488):     pass
+偏移 0x007ef3 (   32499): class IndirectReference:
+偏移 0x007f0c (   32524):     def __init__(self, idnum: int):
+偏移 0x007f30 (   32560):         self.idnum = idnum
+偏移 0x007f4d (   32589): class PageObject:
+偏移 0x007f5f (   32607):     def __init__(self, idnum: int):
+偏移 0x007f83 (   32643):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x007fc0 (   32704): class Destination:
+偏移 0x007fd3 (   32723):     def __init__(self, title: str, page: Union[int, PageObject, None, NullObject], fit: str = "/Fit"):
+偏移 0x00803a (   32826):         self.title = title
+偏移 0x008055 (   32853):         self.page = page
+偏移 0x00806e (   32878):         self.dest_array = [page, fit]
+偏移 0x008094 (   32916):     
+偏移 0x008099 (   32921):     def __getitem__(self, key: str) -> Any:
+偏移 0x0080c5 (   32965):         if key == "/Title":
+偏移 0x0080e1 (   32993):             return self.title
+偏移 0x0080ff (   33023):         elif key == "/Page":
+偏移 0x00811c (   33052):             return self.page
+偏移 0x008139 (   33081):         raise KeyError(key)
+偏移 0x008157 (   33111): def get_dests_names(root_object: DictionaryObject) -> Dict:
+偏移 0x008193 (   33171):     """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+偏移 0x0081e9 (   33257):     names = root_object.get("/Names", DictionaryObject())
+偏移 0x008223 (   33315):     dests = names.get("/Dests", DictionaryObject())
+偏移 0x008257 (   33367):     return dests.get("/Names", DictionaryObject())
+偏移 0x00828c (   33420): def process_named_dest(
+偏移 0x0082a4 (   33444):     root_object: DictionaryObject,
+偏移 0x0082c7 (   33479):     dest: Destination,
+偏移 0x0082de (   33502):     reader_pages: List[PageObject],
+偏移 0x008302 (   33538):     srcpages: Dict[int, Dict[str, Any]]
+偏移 0x00832a (   33578): ) -> None:
+偏移 0x008335 (   33589):     """Processes a named destination according to the specification."""
+偏移 0x00837d (   33661):     if dest["/Title"] in get_dests_names(root_object):
+偏移 0x0083b4 (   33716):         return
+偏移 0x0083c3 (   33731):     
+偏移 0x0083c8 (   33736):     if dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+偏移 0x00840f (   33807):         return
+偏移 0x00841e (   33822):     
+偏移 0x008423 (   33827):     arr = list(dest.dest_array)
+偏移 0x008443 (   33859):     
+偏移 0x008448 (   33864):     if isinstance(dest["/Page"], int):
+偏移 0x00846f (   33903):         try:
+偏移 0x00847c (   33916):             page_obj = reader_pages[dest["/Page"]]
+偏移 0x0084af (   33967):             mapped_page = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+偏移 0x008504 (   34052):             arr[0] = mapped_page
+偏移 0x008525 (   34085):         except (IndexError, KeyError):
+偏移 0x00854c (   34124):             return
+偏移 0x00855f (   34143):     elif isinstance(dest["/Page"], PageObject):
+偏移 0x00858f (   34191):         if dest["/Page"].indirect_reference.idnum in srcpages:
+偏移 0x0085ce (   34254):             arr[0] = IndirectReference(
+偏移 0x0085f6 (   34294):                 srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"]
+偏移 0x008649 (   34377):             )
+偏移 0x008657 (   34391):         else:
+偏移 0x008665 (   34405):             return
+偏移 0x008678 (   34424):     
+偏移 0x00867d (   34429):     # Add the named destination
+偏移 0x00869d (   34461):     if "/Names" not in root_object:
+偏移 0x0086c1 (   34497):         root_object["/Names"] = DictionaryObject()
+偏移 0x0086f4 (   34548):     
+偏移 0x0086f9 (   34553):     names = root_object["/Names"]
+偏移 0x00871b (   34587):     if "/Dests" not in names:
+偏移 0x008739 (   34617):         names["/Dests"] = DictionaryObject()
+偏移 0x008766 (   34662):     
+偏移 0x00876b (   34667):     dests = names["/Dests"]
+偏移 0x008787 (   34695):     if "/Names" not in dests:
+偏移 0x0087a5 (   34725):         dests["/Names"] = []
+偏移 0x0087c2 (   34754):     
+偏移 0x0087c7 (   34759):     dests["/Names"].extend([dest["/Title"], {"/DestArray": arr}])
+偏移 0x00880b (   34827): def main():
+偏移 0x008817 (   34839):     # Read input from stdin
+偏移 0x008833 (   34867):     input_data = json.loads(input())
+偏移 0x008858 (   34904):     
+偏移 0x00885d (   34909):     # Parse the input
+偏移 0x008873 (   34931):     root_object = DictionaryObject(input_data.get("root_object", {}))
+偏移 0x0088b9 (   35001):     
+偏移 0x0088be (   35006):     reader_pages = [
+偏移 0x0088d3 (   35027):         PageObject(page["idnum"]) 
+偏移 0x0088f6 (   35062):         for page in input_data.get("reader_pages", [])
+偏移 0x00892d (   35117):     ]
+偏移 0x008933 (   35123):     
+偏移 0x008938 (   35128):     srcpages = {
+偏移 0x008949 (   35145):         int(k): v 
+偏移 0x00895c (   35164):         for k, v in input_data.get("srcpages", {}).items()
+偏移 0x008997 (   35223):     }
+偏移 0x00899d (   35229):     
+偏移 0x0089a2 (   35234):     dest_data = input_data.get("destination", {})
+偏移 0x0089d4 (   35284):     page = dest_data.get("page")
+偏移 0x0089f5 (   35317):     
+偏移 0x0089fa (   35322):     # Handle different page types
+偏移 0x008a1c (   35356):     if page is None:
+偏移 0x008a31 (   35377):         page_obj = None
+偏移 0x008a49 (   35401):     elif isinstance(page, int):
+偏移 0x008a69 (   35433):         page_obj = page
+偏移 0x008a81 (   35457):     elif isinstance(page, dict) and page.get("type") == "NullObject":
+偏移 0x008ac7 (   35527):         page_obj = NullObject()
+偏移 0x008ae7 (   35559):     elif isinstance(page, dict) and page.get("type") == "PageRef":
+偏移 0x008b2a (   35626):         page_obj = PageObject(page["idnum"])
+偏移 0x008b57 (   35671):     else:
+偏移 0x008b61 (   35681):         page_obj = None
+偏移 0x008b79 (   35705):     
+偏移 0x008b7e (   35710):     dest = Destination(
+偏移 0x008b96 (   35734):         title=dest_data.get("title", ""),
+偏移 0x008bc0 (   35776):         page=page_obj
+偏移 0x008bd6 (   35798):     )
+偏移 0x008bdc (   35804):     
+偏移 0x008be1 (   35809):     # Process the named destination
+偏移 0x008c05 (   35845):     process_named_dest(root_object, dest, reader_pages, srcpages)
+偏移 0x008c47 (   35911):     
+偏移 0x008c4c (   35916):     # Prepare the output
+偏移 0x008c65 (   35941):     def serialize(obj):
+偏移 0x008c7d (   35965):         if isinstance(obj, dict):
+偏移 0x008c9f (   35999):             return {k: serialize(v) for k, v in obj.items()}
+偏移 0x008cdc (   36060):         elif isinstance(obj, (list, tuple)):
+偏移 0x008d09 (   36105):             return [serialize(x) for x in obj]
+偏移 0x008d38 (   36152):         elif isinstance(obj, IndirectReference):
+偏移 0x008d69 (   36201):             return {"type": "IndirectReference", "idnum": obj.idnum}
+偏移 0x008dae (   36270):         elif isinstance(obj, NullObject):
+偏移 0x008dd8 (   36312):             return {"type": "NullObject"}
+偏移 0x008e02 (   36354):         else:
+偏移 0x008e10 (   36368):             return obj
+偏移 0x008e27 (   36391):     
+偏移 0x008e2c (   36396):     output = {
+偏移 0x008e3b (   36411):         "root_object": serialize(root_object),
+偏移 0x008e6a (   36458):         "dests_names": serialize(get_dests_names(root_object))
+偏移 0x008ea9 (   36521):     }
+偏移 0x008eaf (   36527):     
+偏移 0x008eb4 (   36532):     # Write output to stdout
+偏移 0x008ed1 (   36561):     print(json.dumps(output, indent=2))
+偏移 0x008efb (   36603): if __name__ == "__main__":
+偏移 0x008f16 (   36630):     main()
+偏移 0x008f3a (   36666): import json
+偏移 0x008f46 (   36678): from typing import Dict, Any, Union, Optional
+偏移 0x008f75 (   36725): class DictionaryObject(dict):
+偏移 0x008f93 (   36755):     pass
+偏移 0x008f9d (   36765): class NullObject:
+偏移 0x008faf (   36783):     pass
+偏移 0x008fb9 (   36793): class IndirectReference:
+偏移 0x008fd2 (   36818):     def __init__(self, idnum: int):
+偏移 0x008ff6 (   36854):         self.idnum = idnum
+偏移 0x009012 (   36882): class PageObject:
+偏移 0x009024 (   36900):     def __init__(self, idnum: int):
+偏移 0x009048 (   36936):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x009084 (   36996): class Destination:
+偏移 0x009097 (   37015):     def __init__(self, title: str, page: Union[int, PageObject, NullObject, None], fit: str = "/Fit"):
+偏移 0x0090fe (   37118):         self.title = title
+偏移 0x009119 (   37145):         self.page = page
+偏移 0x009132 (   37170):         self.dest_array = [page, fit]
+偏移 0x009158 (   37208):     
+偏移 0x00915d (   37213):     def __getitem__(self, key: str) -> Any:
+偏移 0x009189 (   37257):         if key == "/Title":
+偏移 0x0091a5 (   37285):             return self.title
+偏移 0x0091c3 (   37315):         elif key == "/Page":
+偏移 0x0091e0 (   37344):             return self.page
+偏移 0x0091fd (   37373):         raise KeyError(key)
+偏移 0x00921a (   37402): def process_named_dests(
+偏移 0x009233 (   37427):     root_object: DictionaryObject,
+偏移 0x009256 (   37462):     dest: Destination,
+偏移 0x00926d (   37485):     reader_pages: Dict[int, PageObject],
+偏移 0x009296 (   37526):     srcpages: Dict[int, Dict[str, Any]]
+偏移 0x0092be (   37566): ) -> None:
+偏移 0x0092c9 (   37577):     """Process named destinations according to the specification."""
+偏移 0x00930e (   37646):     
+偏移 0x009313 (   37651):     def get_dests_names() -> Dict:
+偏移 0x009336 (   37686):         """Safely retrieve the /Names -> /Dests -> /Names structure."""
+偏移 0x00937e (   37758):         return (
+偏移 0x00938f (   37775):             DictionaryObject(root_object.get("/Names", DictionaryObject()))
+偏移 0x0093db (   37851):             .get("/Dests", DictionaryObject())
+偏移 0x00940a (   37898):             .get("/Names", DictionaryObject())
+偏移 0x009439 (   37945):         )
+偏移 0x009443 (   37955):     
+偏移 0x009448 (   37960):     dests_names = get_dests_names()
+偏移 0x00946c (   37996):     
+偏移 0x009471 (   38001):     # Check if destination already exists
+偏移 0x00949b (   38043):     if dest["/Title"] in dests_names:
+偏移 0x0094c1 (   38081):         return
+偏移 0x0094d0 (   38096):     
+偏移 0x0094d5 (   38101):     # Skip if page is None or NullObject
+偏移 0x0094fe (   38142):     if dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+偏移 0x009545 (   38213):         return
+偏移 0x009554 (   38228):     
+偏移 0x009559 (   38233):     arr = list(dest.dest_array)
+偏移 0x009579 (   38265):     
+偏移 0x00957e (   38270):     if isinstance(dest["/Page"], int):
+偏移 0x0095a5 (   38309):         # Handle page number case
+偏移 0x0095c7 (   38343):         try:
+偏移 0x0095d4 (   38356):             page_obj = reader_pages[dest["/Page"]]
+偏移 0x009607 (   38407):             if page_obj.indirect_reference.idnum in srcpages:
+偏移 0x009645 (   38469):                 arr[0] = srcpages[page_obj.indirect_reference.idnum]["page_number"]
+偏移 0x009699 (   38553):                 add_named_destination(root_object, dest["/Title"], arr)
+偏移 0x0096e1 (   38625):         except (IndexError, KeyError):
+偏移 0x009708 (   38664):             pass
+偏移 0x009719 (   38681):     elif isinstance(dest["/Page"], PageObject):
+偏移 0x009749 (   38729):         # Handle page reference case
+偏移 0x00976e (   38766):         if dest["/Page"].indirect_reference.idnum in srcpages:
+偏移 0x0097ad (   38829):             arr[0] = IndirectReference(
+偏移 0x0097d5 (   38869):                 srcpages[dest["/Page"].indirect_reference.idnum]["indirect_idnum"]
+偏移 0x009828 (   38952):             )
+偏移 0x009836 (   38966):             add_named_destination(root_object, dest["/Title"], arr)
+偏移 0x00987b (   39035): def add_named_destination(
+偏移 0x009896 (   39062):     root_object: DictionaryObject,
+偏移 0x0098b9 (   39097):     title: str,
+偏移 0x0098c9 (   39113):     dest_array: list
+偏移 0x0098de (   39134): ) -> None:
+偏移 0x0098e9 (   39145):     """Add a named destination to the root object."""
+偏移 0x00991f (   39199):     if "/Names" not in root_object:
+偏移 0x009943 (   39235):         root_object["/Names"] = DictionaryObject()
+偏移 0x009976 (   39286):     
+偏移 0x00997b (   39291):     if "/Dests" not in root_object["/Names"]:
+偏移 0x0099a9 (   39337):         root_object["/Names"]["/Dests"] = DictionaryObject()
+偏移 0x0099e6 (   39398):     
+偏移 0x0099eb (   39403):     if "/Names" not in root_object["/Names"]["/Dests"]:
+偏移 0x009a23 (   39459):         root_object["/Names"]["/Dests"]["/Names"] = []
+偏移 0x009a5a (   39514):     
+偏移 0x009a5f (   39519):     root_object["/Names"]["/Dests"]["/Names"].extend([title, {
+偏移 0x009a9e (   39582):         "/Title": title,
+偏移 0x009ab7 (   39607):         "/DestArray": dest_array
+偏移 0x009ad8 (   39640):     }])
+偏移 0x009ae1 (   39649): def main():
+偏移 0x009aed (   39661):     # Read input from stdin
+偏移 0x009b09 (   39689):     input_data = json.loads(input())
+偏移 0x009b2e (   39726):     
+偏移 0x009b33 (   39731):     # Parse input data
+偏移 0x009b4a (   39754):     root_object = DictionaryObject(input_data.get("root_object", {}))
+偏移 0x009b90 (   39824):     
+偏移 0x009b95 (   39829):     # Create reader pages
+偏移 0x009baf (   39855):     reader_pages = {
+偏移 0x009bc4 (   39876):         i: PageObject(page_data["idnum"])
+偏移 0x009bee (   39918):         for i, page_data in enumerate(input_data.get("reader_pages", []))
+偏移 0x009c38 (   39992):     }
+偏移 0x009c3e (   39998):     
+偏移 0x009c43 (   40003):     # Prepare srcpages mapping
+偏移 0x009c62 (   40034):     srcpages = {
+偏移 0x009c73 (   40051):         int(k): v for k, v in input_data.get("srcpages", {}).items()
+偏移 0x009cb8 (   40120):     }
+偏移 0x009cbe (   40126):     
+偏移 0x009cc3 (   40131):     # Create destination object
+偏移 0x009ce3 (   40163):     dest_data = input_data["destination"]
+偏移 0x009d0d (   40205):     page = dest_data["page"]
+偏移 0x009d2a (   40234):     
+偏移 0x009d2f (   40239):     if page is None:
+偏移 0x009d44 (   40260):         dest_page = None
+偏移 0x009d5d (   40285):     elif isinstance(page, dict) and page.get("type") == "NullObject":
+偏移 0x009da3 (   40355):         dest_page = NullObject()
+偏移 0x009dc4 (   40388):     elif isinstance(page, dict) and page.get("type") == "PageRef":
+偏移 0x009e07 (   40455):         dest_page = PageObject(page["idnum"])
+偏移 0x009e35 (   40501):     else:
+偏移 0x009e3f (   40511):         dest_page = page
+偏移 0x009e58 (   40536):     
+偏移 0x009e5d (   40541):     dest = Destination(
+偏移 0x009e75 (   40565):         title=dest_data["title"],
+偏移 0x009e97 (   40599):         page=dest_page
+偏移 0x009eae (   40622):     )
+偏移 0x009eb4 (   40628):     
+偏移 0x009eb9 (   40633):     # Process the named destination
+偏移 0x009edd (   40669):     process_named_dests(root_object, dest, reader_pages, srcpages)
+偏移 0x009f20 (   40736):     
+偏移 0x009f25 (   40741):     # Prepare output
+偏移 0x009f3a (   40762):     def serialize(obj):
+偏移 0x009f52 (   40786):         if isinstance(obj, dict):
+偏移 0x009f74 (   40820):             return {k: serialize(v) for k, v in obj.items()}
+偏移 0x009fb1 (   40881):         elif isinstance(obj, (list, tuple)):
+偏移 0x009fde (   40926):             return [serialize(x) for x in obj]
+偏移 0x00a00d (   40973):         elif isinstance(obj, NullObject):
+偏移 0x00a037 (   41015):             return {"type": "NullObject"}
+偏移 0x00a061 (   41057):         elif isinstance(obj, IndirectReference):
+偏移 0x00a092 (   41106):             return {"type": "IndirectReference", "idnum": obj.idnum}
+偏移 0x00a0d7 (   41175):         elif isinstance(obj, PageObject):
+偏移 0x00a101 (   41217):             return {"type": "PageObject", "idnum": obj.indirect_reference.idnum}
+偏移 0x00a152 (   41298):         return obj
+偏移 0x00a165 (   41317):     
+偏移 0x00a16a (   41322):     output = {
+偏移 0x00a179 (   41337):         "root_object": serialize(root_object),
+偏移 0x00a1a8 (   41384):         "result": "success"
+偏移 0x00a1c4 (   41412):     }
+偏移 0x00a1ca (   41418):     
+偏移 0x00a1cf (   41423):     # Write output to stdout
+偏移 0x00a1ec (   41452):     print(json.dumps(output, indent=2))
+偏移 0x00a215 (   41493): if __name__ == "__main__":
+偏移 0x00a230 (   41520):     main()
+偏移 0x00a254 (   41556): import json
+偏移 0x00a260 (   41568): from typing import Dict, Any, Union, List
+偏移 0x00a28b (   41611): class DictionaryObject(dict):
+偏移 0x00a2a9 (   41641):     pass
+偏移 0x00a2b3 (   41651): class NullObject:
+偏移 0x00a2c5 (   41669):     def __repr__(self):
+偏移 0x00a2dd (   41693):         return "NullObject()"
+偏移 0x00a2fc (   41724): class IndirectReference:
+偏移 0x00a315 (   41749):     def __init__(self, idnum: int):
+偏移 0x00a339 (   41785):         self.idnum = idnum
+偏移 0x00a355 (   41813):     def __repr__(self):
+偏移 0x00a36d (   41837):         return f"IndirectReference({self.idnum})"
+偏移 0x00a3a0 (   41888): class PageObject:
+偏移 0x00a3b2 (   41906):     def __init__(self, idnum: int):
+偏移 0x00a3d6 (   41942):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x00a412 (   42002):     def __repr__(self):
+偏移 0x00a42a (   42026):         return f"PageObject(idnum={self.indirect_reference.idnum})"
+偏移 0x00a46f (   42095): class SrcPageEntry:
+偏移 0x00a483 (   42115):     def __init__(self, page_number: int = None, indirect_idnum: int = None):
+偏移 0x00a4d0 (   42192):         self.page_number = page_number
+偏移 0x00a4f7 (   42231):         self.indirect_reference = (
+偏移 0x00a51b (   42267):             IndirectReference(indirect_idnum) if indirect_idnum is not None else None
+偏移 0x00a571 (   42353):         )
+偏移 0x00a57c (   42364): class Destination:
+偏移 0x00a58f (   42383):     def __init__(self, title: str, page: Union[int, PageObject, NullObject, None], fit: str = "/Fit"):
+偏移 0x00a5f6 (   42486):         self.store = {
+偏移 0x00a60d (   42509):             "/Title": title,
+偏移 0x00a62a (   42538):             "/Page": page,
+偏移 0x00a645 (   42565):         }
+偏移 0x00a64f (   42575):         self.dest_array = [page, fit]
+偏移 0x00a676 (   42614):     def __getitem__(self, key: str):
+偏移 0x00a69b (   42651):         return self.store[key]
+偏移 0x00a6bb (   42683):     def __repr__(self):
+偏移 0x00a6d3 (   42707):         return f"Destination(title={self.store['/Title']}, page={self.store['/Page']})"
+偏移 0x00a72c (   42796): def main():
+偏移 0x00a738 (   42808):     test_input = input()
+偏移 0x00a751 (   42833):     data = json.loads(test_input)
+偏移 0x00a774 (   42868):     root_object = DictionaryObject(data.get("root_object", {}))
+偏移 0x00a7b4 (   42932):     reader_pages_raw = data.get("reader_pages", [])
+偏移 0x00a7e8 (   42984):     srcpages_raw = data.get("srcpages", {})
+偏移 0x00a814 (   43028):     dest_raw = data.get("destination", {})
+偏移 0x00a840 (   43072):     def parse_page(v: Any) -> Union[int, PageObject, NullObject, None]:
+偏移 0x00a888 (   43144):         if v is None:
+偏移 0x00a89e (   43166):             return None
+偏移 0x00a8b6 (   43190):         if isinstance(v, int):
+偏移 0x00a8d5 (   43221):             return v
+偏移 0x00a8ea (   43242):         if isinstance(v, dict):
+偏移 0x00a90a (   43274):             if v.get("type") == "NullObject":
+偏移 0x00a938 (   43320):                 return NullObject()
+偏移 0x00a95c (   43356):             if v.get("type") == "PageRef":
+偏移 0x00a987 (   43399):                 return PageObject(v["idnum"])
+偏移 0x00a9b5 (   43445):         return v
+偏移 0x00a9c7 (   43463):     reader_pages = [PageObject(item["idnum"]) for item in reader_pages_raw]
+偏移 0x00aa14 (   43540):     srcpages: Dict[int, SrcPageEntry] = {}
+偏移 0x00aa3f (   43583):     for k, v in srcpages_raw.items():
+偏移 0x00aa65 (   43621):         srcpages[int(k)] = SrcPageEntry(
+偏移 0x00aa8e (   43662):             page_number=v.get("page_number"),
+偏移 0x00aabc (   43708):             indirect_idnum=v.get("indirect_idnum"),
+偏移 0x00aaf0 (   43760):         )
+偏移 0x00aafb (   43771):     dest = Destination(
+偏移 0x00ab13 (   43795):         title=dest_raw.get("title"),
+偏移 0x00ab38 (   43832):         page=parse_page(dest_raw.get("page")),
+偏移 0x00ab67 (   43879):     )
+偏移 0x00ab6e (   43886):     added = []
+偏移 0x00ab7e (   43902):     def add_named_destination_array(title: str, arr: List[Any]):
+偏移 0x00abbf (   43967):         if "/Names" not in root_object:
+偏移 0x00abe7 (   44007):             root_object["/Names"] = DictionaryObject()
+偏移 0x00ac1e (   44062):         else:
+偏移 0x00ac2c (   44076):             root_object["/Names"] = DictionaryObject(root_object["/Names"])
+偏移 0x00ac79 (   44153):         if "/Dests" not in root_object["/Names"]:
+偏移 0x00acab (   44203):             root_object["/Names"]["/Dests"] = DictionaryObject()
+偏移 0x00acec (   44268):         else:
+偏移 0x00acfa (   44282):             root_object["/Names"]["/Dests"] = DictionaryObject(root_object["/Names"]["/Dests"])
+偏移 0x00ad5b (   44379):         if "/Names" not in root_object["/Names"]["/Dests"]:
+偏移 0x00ad97 (   44439):             root_object["/Names"]["/Dests"]["/Names"] = []
+偏移 0x00add3 (   44499):         serialized_arr0 = arr[0]
+偏移 0x00adf4 (   44532):         if isinstance(serialized_arr0, IndirectReference):
+偏移 0x00ae2f (   44591):             serialized_arr0 = {"type": "IndirectReference", "idnum": serialized_arr0.idnum}
+偏移 0x00ae8c (   44684):         root_object["/Names"]["/Dests"]["/Names"].append(title)
+偏移 0x00aecc (   44748):         root_object["/Names"]["/Dests"]["/Names"].append(
+偏移 0x00af06 (   44806):             {
+偏移 0x00af14 (   44820):                 "/Title": title,
+偏移 0x00af35 (   44853):                 "/DestArray": [serialized_arr0] + arr[1:],
+偏移 0x00af70 (   44912):             }
+偏移 0x00af7e (   44926):         )
+偏移 0x00af88 (   44936):         added.append(title)
+偏移 0x00afa5 (   44965):     def safe_get_dests_names() -> DictionaryObject:
+偏移 0x00afd9 (   45017):         if "/Names" not in root_object:
+偏移 0x00b001 (   45057):             return DictionaryObject()
+偏移 0x00b027 (   45095):         return DictionaryObject(
+偏移 0x00b048 (   45128):             DictionaryObject(root_object["/Names"]).get("/Dests", DictionaryObject())
+偏移 0x00b09e (   45214):         ).get("/Names", DictionaryObject())
+偏移 0x00b0cb (   45259):     def direct_get_dests_names() -> DictionaryObject:
+偏移 0x00b101 (   45313):         return DictionaryObject(
+偏移 0x00b122 (   45346):             DictionaryObject(root_object["/Names"])["/Dests"]
+偏移 0x00b160 (   45408):         )["/Names"]
+偏移 0x00b175 (   45429):     def _process_named_dests(dest: Destination):
+偏移 0x00b1a6 (   45478):         arr = list(dest.dest_array)
+偏移 0x00b1cb (   45515):         if "/Names" in root_object and dest["/Title"] in safe_get_dests_names():
+偏移 0x00b21c (   45596):             # already exists: should not duplicate it
+偏移 0x00b252 (   45650):             pass
+偏移 0x00b263 (   45667):         elif dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+偏移 0x00b2b0 (   45744):             pass
+偏移 0x00b2c1 (   45761):         elif isinstance(dest["/Page"], int):
+偏移 0x00b2ee (   45806):             try:
+偏移 0x00b2ff (   45823):                 p = reader_pages[dest["/Page"]]
+偏移 0x00b32f (   45871):             except IndexError:
+偏移 0x00b34e (   45902):                 return
+偏移 0x00b365 (   45925):             try:
+偏移 0x00b376 (   45942):                 arr[0] = srcpages[p.indirect_reference.idnum].page_number
+偏移 0x00b3c0 (   46016):                 add_named_destination_array(dest["/Title"], arr)
+偏移 0x00b401 (   46081):             except KeyError:
+偏移 0x00b41e (   46110):                 pass
+偏移 0x00b433 (   46131):         elif dest["/Page"].indirect_reference.idnum in srcpages:
+偏移 0x00b474 (   46196):             arr[0] = srcpages[dest["/Page"].indirect_reference.idnum].indirect_reference
+偏移 0x00b4cd (   46285):             add_named_destination_array(dest["/Title"], arr)
+偏移 0x00b50b (   46347):     _process_named_dests(dest)
+偏移 0x00b52b (   46379):     direct_access_result = None
+偏移 0x00b54b (   46411):     direct_access_error = None
+偏移 0x00b56a (   46442):     try:
+偏移 0x00b573 (   46451):         direct_access_result = direct_get_dests_names()
+偏移 0x00b5ab (   46507):     except Exception as e:
+偏移 0x00b5c6 (   46534):         direct_access_error = f"{type(e).__name__}: {e}"
+偏移 0x00b600 (   46592):     def to_builtin(obj: Any) -> Any:
+偏移 0x00b625 (   46629):         if isinstance(obj, dict):
+偏移 0x00b647 (   46663):             return {k: to_builtin(v) for k, v in obj.items()}
+偏移 0x00b685 (   46725):         if isinstance(obj, list):
+偏移 0x00b6a7 (   46759):             return [to_builtin(x) for x in obj]
+偏移 0x00b6d7 (   46807):         if isinstance(obj, IndirectReference):
+偏移 0x00b706 (   46854):             return {"type": "IndirectReference", "idnum": obj.idnum}
+偏移 0x00b74b (   46923):         if isinstance(obj, NullObject):
+偏移 0x00b773 (   46963):             return {"type": "NullObject"}
+偏移 0x00b79d (   47005):         if isinstance(obj, PageObject):
+偏移 0x00b7c5 (   47045):             return {"type": "PageObject", "idnum": obj.indirect_reference.idnum}
+偏移 0x00b816 (   47126):         return obj
+偏移 0x00b82a (   47146):     print(json.dumps(
+偏移 0x00b840 (   47168):         {
+偏移 0x00b84a (   47178):             "root_object": to_builtin(root_object),
+偏移 0x00b87e (   47230):             "safe_get_dests_names": to_builtin(safe_get_dests_names()),
+偏移 0x00b8c6 (   47302):             "direct_get_dests_names": to_builtin(direct_access_result) if direct_access_result is not None else None,
+偏移 0x00b93c (   47420):             "direct_get_dests_names_error": direct_access_error,
+偏移 0x00b97d (   47485):             "added_named_destinations": added,
+偏移 0x00b9ac (   47532):         },
+偏移 0x00b9b7 (   47543):         ensure_ascii=False,
+偏移 0x00b9d3 (   47571):     ))
+偏移 0x00b9db (   47579): if __name__ == "__main__":
+偏移 0x00b9f6 (   47606):     main()
+偏移 0x00ba13 (   47635): h'Xs
+偏移 0x00ba1a (   47642): import json
+偏移 0x00ba26 (   47654): from typing import Dict, Any, Union, List
+偏移 0x00ba51 (   47697): class DictionaryObject(dict):
+偏移 0x00ba6f (   47727):     pass
+偏移 0x00ba79 (   47737): class NullObject:
+偏移 0x00ba8b (   47755):     def __repr__(self):
+偏移 0x00baa3 (   47779):         return "NullObject()"
+偏移 0x00bac2 (   47810): class IndirectReference:
+偏移 0x00badb (   47835):     def __init__(self, idnum: int):
+偏移 0x00baff (   47871):         self.idnum = idnum
+偏移 0x00bb1b (   47899):     def __repr__(self):
+偏移 0x00bb33 (   47923):         return f"IndirectReference({self.idnum})"
+偏移 0x00bb66 (   47974): class PageObject:
+偏移 0x00bb78 (   47992):     def __init__(self, idnum: int):
+偏移 0x00bb9c (   48028):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x00bbd8 (   48088):     def __repr__(self):
+偏移 0x00bbf0 (   48112):         return f"PageObject(idnum={self.indirect_reference.idnum})"
+偏移 0x00bc35 (   48181): class SrcPageEntry:
+偏移 0x00bc49 (   48201):     def __init__(self, page_number: int = None, indirect_idnum: int = None):
+偏移 0x00bc96 (   48278):         self.page_number = page_number
+偏移 0x00bcbd (   48317):         self.indirect_reference = IndirectReference(indirect_idnum) if indirect_idnum is not None else None
+偏移 0x00bd2a (   48426): class Destination:
+偏移 0x00bd3d (   48445):     def __init__(self, title: str, page: Union[int, PageObject, NullObject, None], fit: str = "/Fit"):
+偏移 0x00bda4 (   48548):         self.store = {
+偏移 0x00bdbb (   48571):             "/Title": title,
+偏移 0x00bdd8 (   48600):             "/Page": page,
+偏移 0x00bdf3 (   48627):         }
+偏移 0x00bdfd (   48637):         self.dest_array = [page, fit]
+偏移 0x00be24 (   48676):     def __getitem__(self, key: str):
+偏移 0x00be49 (   48713):         return self.store[key]
+偏移 0x00be69 (   48745):     def __repr__(self):
+偏移 0x00be81 (   48769):         return f"Destination(title={self.store['/Title']}, page={self.store['/Page']})"
+偏移 0x00beda (   48858): def parse_page(v: Any) -> Union[int, PageObject, NullObject, None]:
+偏移 0x00bf1e (   48926):     if v is None:
+偏移 0x00bf30 (   48944):         return None
+偏移 0x00bf44 (   48964):     if isinstance(v, int):
+偏移 0x00bf5f (   48991):         return v
+偏移 0x00bf70 (   49008):     if isinstance(v, dict):
+偏移 0x00bf8c (   49036):         if v.get("type") == "NullObject":
+偏移 0x00bfb6 (   49078):             return NullObject()
+偏移 0x00bfd6 (   49110):         if v.get("type") == "PageRef":
+偏移 0x00bffd (   49149):             return PageObject(v["idnum"])
+偏移 0x00c027 (   49191):     return v
+偏移 0x00c035 (   49205): def to_builtin(obj: Any) -> Any:
+偏移 0x00c056 (   49238):     if isinstance(obj, dict):
+偏移 0x00c074 (   49268):         return {k: to_builtin(v) for k, v in obj.items()}
+偏移 0x00c0ae (   49326):     if isinstance(obj, list):
+偏移 0x00c0cc (   49356):         return [to_builtin(x) for x in obj]
+偏移 0x00c0f8 (   49400):     if isinstance(obj, IndirectReference):
+偏移 0x00c123 (   49443):         return {"type": "IndirectReference", "idnum": obj.idnum}
+偏移 0x00c164 (   49508):     if isinstance(obj, NullObject):
+偏移 0x00c188 (   49544):         return {"type": "NullObject"}
+偏移 0x00c1ae (   49582):     if isinstance(obj, PageObject):
+偏移 0x00c1d2 (   49618):         return {"type": "PageObject", "idnum": obj.indirect_reference.idnum}
+偏移 0x00c21f (   49695):     return obj
+偏移 0x00c22f (   49711): def process_named_dests(input_json: str) -> str:
+偏移 0x00c260 (   49760):     data = json.loads(input_json)
+偏移 0x00c282 (   49794):     root_object = DictionaryObject(data.get("root_object", {}))
+偏移 0x00c2c2 (   49858):     reader_pages_raw = data.get("reader_pages", [])
+偏移 0x00c2f6 (   49910):     srcpages_raw = data.get("srcpages", {})
+偏移 0x00c322 (   49954):     dest_raw = data.get("destination", {})
+偏移 0x00c34e (   49998):     reader_pages = [PageObject(item["idnum"]) for item in reader_pages_raw]
+偏移 0x00c39a (   50074):     srcpages = {
+偏移 0x00c3ab (   50091):         int(k): SrcPageEntry(
+偏移 0x00c3c9 (   50121):             page_number=v.get("page_number"),
+偏移 0x00c3f7 (   50167):             indirect_idnum=v.get("indirect_idnum")
+偏移 0x00c42a (   50218):         ) for k, v in srcpages_raw.items()
+偏移 0x00c455 (   50261):     }
+偏移 0x00c45c (   50268):     dest = Destination(
+偏移 0x00c474 (   50292):         title=dest_raw.get("title"),
+偏移 0x00c499 (   50329):         page=parse_page(dest_raw.get("page")),
+偏移 0x00c4c8 (   50376):     )
+偏移 0x00c4cf (   50383):     added = []
+偏移 0x00c4df (   50399):     def add_named_destination_array(title: str, arr: List[Any]):
+偏移 0x00c520 (   50464):         if "/Names" not in root_object:
+偏移 0x00c548 (   50504):             root_object["/Names"] = DictionaryObject()
+偏移 0x00c57f (   50559):         
+偏移 0x00c588 (   50568):         if "/Dests" not in root_object["/Names"]:
+偏移 0x00c5ba (   50618):             root_object["/Names"]["/Dests"] = DictionaryObject()
+偏移 0x00c5fb (   50683):         
+偏移 0x00c604 (   50692):         if "/Names" not in root_object["/Names"]["/Dests"]:
+偏移 0x00c640 (   50752):             root_object["/Names"]["/Dests"]["/Names"] = []
+偏移 0x00c67b (   50811):         
+偏移 0x00c684 (   50820):         serialized_arr0 = arr[0]
+偏移 0x00c6a5 (   50853):         if isinstance(serialized_arr0, IndirectReference):
+偏移 0x00c6e0 (   50912):             serialized_arr0 = {"type": "IndirectReference", "idnum": serialized_arr0.idnum}
+偏移 0x00c73c (   51004):         
+偏移 0x00c745 (   51013):         root_object["/Names"]["/Dests"]["/Names"].append(title)
+偏移 0x00c785 (   51077):         root_object["/Names"]["/Dests"]["/Names"].append({
+偏移 0x00c7c0 (   51136):             "/Title": title,
+偏移 0x00c7dd (   51165):             "/DestArray": [serialized_arr0] + arr[1:],
+偏移 0x00c814 (   51220):         })
+偏移 0x00c81f (   51231):         added.append(title)
+偏移 0x00c83c (   51260):     def safe_get_dests_names() -> Dict:
+偏移 0x00c864 (   51300):         if "/Names" not in root_object:
+偏移 0x00c88c (   51340):             return DictionaryObject()
+偏移 0x00c8b2 (   51378):         return DictionaryObject(
+偏移 0x00c8d3 (   51411):             DictionaryObject(root_object["/Names"]).get("/Dests", DictionaryObject())
+偏移 0x00c929 (   51497):         ).get("/Names", DictionaryObject())
+偏移 0x00c956 (   51542):     def direct_get_dests_names() -> Dict:
+偏移 0x00c980 (   51584):         try:
+偏移 0x00c98d (   51597):             return DictionaryObject(
+偏移 0x00c9b2 (   51634):                 DictionaryObject(root_object["/Names"])["/Dests"]
+偏移 0x00c9f4 (   51700):             )["/Names"]
+偏移 0x00ca0c (   51724):         except Exception as e:
+偏移 0x00ca2b (   51755):             return DictionaryObject()
+偏移 0x00ca52 (   51794):     def _process_named_dests(dest: Destination):
+偏移 0x00ca83 (   51843):         arr = list(dest.dest_array)
+偏移 0x00caa7 (   51879):         
+偏移 0x00cab0 (   51888):         if "/Names" in root_object and dest["/Title"] in safe_get_dests_names():
+偏移 0x00cb01 (   51969):             pass  # already exists, don't add again
+偏移 0x00cb35 (   52021):         elif dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+偏移 0x00cb82 (   52098):             pass  # skip null/None pages
+偏移 0x00cbab (   52139):         elif isinstance(dest["/Page"], int):
+偏移 0x00cbd8 (   52184):             try:
+偏移 0x00cbe9 (   52201):                 p = reader_pages[dest["/Page"]]
+偏移 0x00cc19 (   52249):                 arr[0] = srcpages[p.indirect_reference.idnum].page_number
+偏移 0x00cc63 (   52323):                 add_named_destination_array(dest["/Title"], arr)
+偏移 0x00cca4 (   52388):             except (IndexError, KeyError):
+偏移 0x00cccf (   52431):                 pass
+偏移 0x00cce4 (   52452):         elif isinstance(dest["/Page"], PageObject) and dest["/Page"].indirect_reference.idnum in srcpages:
+偏移 0x00cd4f (   52559):             arr[0] = srcpages[dest["/Page"].indirect_reference.idnum].indirect_reference
+偏移 0x00cda8 (   52648):             add_named_destination_array(dest["/Title"], arr)
+偏移 0x00cde6 (   52710):     _process_named_dests(dest)
+偏移 0x00ce06 (   52742):     direct_access_result = None
+偏移 0x00ce26 (   52774):     direct_access_error = None
+偏移 0x00ce45 (   52805):     try:
+偏移 0x00ce4e (   52814):         direct_access_result = direct_get_dests_names()
+偏移 0x00ce86 (   52870):     except Exception as e:
+偏移 0x00cea1 (   52897):         direct_access_error = f"{type(e).__name__}: {e}"
+偏移 0x00cedb (   52955):     return json.dumps({
+偏移 0x00cef3 (   52979):         "root_object": to_builtin(root_object),
+偏移 0x00cf23 (   53027):         "safe_get_dests_names": to_builtin(safe_get_dests_names()),
+偏移 0x00cf67 (   53095):         "direct_get_dests_names": to_builtin(direct_access_result),
+偏移 0x00cfab (   53163):         "direct_get_dests_names_error": direct_access_error,
+偏移 0x00cfe8 (   53224):         "added_named_destinations": added,
+偏移 0x00d013 (   53267):     }, ensure_ascii=False)
+偏移 0x00d02f (   53295): if __name__ == "__main__":
+偏移 0x00d04a (   53322):     input_json = input()
+偏移 0x00d063 (   53347):     print(process_named_dests(input_json))
+偏移 0x00d0a7 (   53415): import json
+偏移 0x00d0b3 (   53427): from typing import Dict, Any, Union
+偏移 0x00d0d9 (   53465): class DictionaryObject(dict):
+偏移 0x00d0f7 (   53495):     pass
+偏移 0x00d102 (   53506): class NullObject:
+偏移 0x00d114 (   53524):     pass
+偏移 0x00d11f (   53535): class IndirectReference:
+偏移 0x00d138 (   53560):     def __init__(self, idnum: int):
+偏移 0x00d15c (   53596):         self.idnum = idnum
+偏移 0x00d179 (   53625): class PageObject:
+偏移 0x00d18b (   53643):     def __init__(self, idnum: int):
+偏移 0x00d1af (   53679):         self.indirect_reference = IndirectReference(idnum)
+偏移 0x00d1ec (   53740): class Destination:
+偏移 0x00d1ff (   53759):     def __init__(self, title: str, page: Union[int, PageObject, None, NullObject], fit: str = "/Fit"):
+偏移 0x00d266 (   53862):         self.title = title
+偏移 0x00d281 (   53889):         self.page = page
+偏移 0x00d29a (   53914):         self.dest_array = [page, fit]
+偏移 0x00d2c0 (   53952):     
+偏移 0x00d2c5 (   53957):     def __getitem__(self, key: str) -> Any:
+偏移 0x00d2f1 (   54001):         if key == "/Title":
+偏移 0x00d30d (   54029):             return self.title
+偏移 0x00d32b (   54059):         elif key == "/Page":
+偏移 0x00d348 (   54088):             return self.page
+偏移 0x00d365 (   54117):         raise KeyError(key)
+偏移 0x00d383 (   54147): def get_dests_names(root_object: Dict) -> Dict:
+偏移 0x00d3b3 (   54195):     """Safely retrieves the /Names -> /Dests -> /Names structure from root_object."""
+偏移 0x00d409 (   54281):     names = root_object.get("/Names", DictionaryObject())
+偏移 0x00d443 (   54339):     if not isinstance(names, dict):
+偏移 0x00d467 (   54375):         names = DictionaryObject()
+偏移 0x00d48a (   54410):     
+偏移 0x00d48f (   54415):     dests = names.get("/Dests", DictionaryObject())
+偏移 0x00d4c3 (   54467):     if not isinstance(dests, dict):
+偏移 0x00d4e7 (   54503):         dests = DictionaryObject()
+偏移 0x00d50a (   54538):     
+偏移 0x00d50f (   54543):     return dests.get("/Names", DictionaryObject())
+偏移 0x00d544 (   54596): def process_named_dest(
+偏移 0x00d55c (   54620):     root_object: Dict,
+偏移 0x00d573 (   54643):     dest: Destination,
+偏移 0x00d58a (   54666):     reader_pages: Dict[int, PageObject],
+偏移 0x00d5b3 (   54707):     srcpages: Dict[int, Dict]
+偏移 0x00d5d1 (   54737): ) -> Dict:
+偏移 0x00d5dc (   54748):     """Processes a named destination according to the specification."""
+偏移 0x00d624 (   54820):     added = False
+偏移 0x00d636 (   54838):     
+偏移 0x00d63b (   54843):     # Check if destination already exists
+偏移 0x00d665 (   54885):     existing_dests = get_dests_names(root_object)
+偏移 0x00d697 (   54935):     if dest.title in existing_dests:
+偏移 0x00d6bc (   54972):         return {"added": False, "root_object": root_object}
+偏移 0x00d6f8 (   55032):     
+偏移 0x00d6fd (   55037):     # Skip if page is None or NullObject
+偏移 0x00d726 (   55078):     if dest.page is None or isinstance(dest.page, NullObject):
+偏移 0x00d765 (   55141):         return {"added": False, "root_object": root_object}
+偏移 0x00d7a1 (   55201):     
+偏移 0x00d7a6 (   55206):     arr = list(dest.dest_array)
+偏移 0x00d7c6 (   55238):     
+偏移 0x00d7cb (   55243):     if isinstance(dest.page, int):
+偏移 0x00d7ee (   55278):         # Handle page number case
+偏移 0x00d810 (   55312):         try:
+偏移 0x00d81d (   55325):             page_obj = reader_pages[dest.page]
+偏移 0x00d84c (   55372):             mapped_page = srcpages.get(page_obj.indirect_reference.idnum, {}).get("page_number")
+偏移 0x00d8ad (   55469):             if mapped_page is not None:
+偏移 0x00d8d5 (   55509):                 arr[0] = mapped_page
+偏移 0x00d8fa (   55546):                 added = True
+偏移 0x00d917 (   55575):         except (IndexError, KeyError, AttributeError):
+偏移 0x00d94e (   55630):             pass
+偏移 0x00d95f (   55647):     elif hasattr(dest.page, 'indirect_reference'):
+偏移 0x00d992 (   55698):         # Handle page reference case
+偏移 0x00d9b7 (   55735):         page_ref = dest.page.indirect_reference
+偏移 0x00d9e7 (   55783):         if page_ref.idnum in srcpages:
+偏移 0x00da0e (   55822):             arr[0] = IndirectReference(srcpages[page_ref.idnum]["indirect_idnum"])
+偏移 0x00da61 (   55905):             added = True
+偏移 0x00da7a (   55930):     
+偏移 0x00da7f (   55935):     if added:
+偏移 0x00da8d (   55949):         # Initialize the /Names -> /Dests -> /Names structure if needed
+偏移 0x00dad5 (   56021):         if "/Names" not in root_object:
+偏移 0x00dafd (   56061):             root_object["/Names"] = DictionaryObject()
+偏移 0x00db34 (   56116):         if "/Dests" not in root_object["/Names"]:
+偏移 0x00db66 (   56166):             root_object["/Names"]["/Dests"] = DictionaryObject()
+偏移 0x00dba7 (   56231):         if "/Names" not in root_object["/Names"]["/Dests"]:
+偏移 0x00dbe3 (   56291):             root_object["/Names"]["/Dests"]["/Names"] = []
+偏移 0x00dc1e (   56350):         
+偏移 0x00dc27 (   56359):         # Add the new destination
+偏移 0x00dc49 (   56393):         root_object["/Names"]["/Dests"]["/Names"].extend([
+偏移 0x00dc84 (   56452):             dest.title,
+偏移 0x00dc9c (   56476):             {
+偏移 0x00dcaa (   56490):                 "/Title": dest.title,
+偏移 0x00dcd0 (   56528):                 "/DestArray": arr
+偏移 0x00dcf2 (   56562):             }
+偏移 0x00dd00 (   56576):         ])
+偏移 0x00dd0b (   56587):     
+偏移 0x00dd10 (   56592):     return {"added": added, "root_object": root_object}
+偏移 0x00dd4a (   56650): def main():
+偏移 0x00dd56 (   56662):     # Read input from stdin
+偏移 0x00dd72 (   56690):     input_data = json.loads(input())
+偏移 0x00dd97 (   56727):     
+偏移 0x00dd9c (   56732):     # Parse input data
+偏移 0x00ddb3 (   56755):     root_object = input_data.get("root_object", {})
+偏移 0x00dde7 (   56807):     dest_data = input_data.get("destination", {})
+偏移 0x00de19 (   56857):     reader_pages_data = input_data.get("reader_pages", [])
+偏移 0x00de54 (   56916):     srcpages = input_data.get("srcpages", {})
+偏移 0x00de82 (   56962):     
+偏移 0x00de87 (   56967):     # Create reader pages mapping
+偏移 0x00dea9 (   57001):     reader_pages = {}
+偏移 0x00debf (   57023):     for idx, page_data in enumerate(reader_pages_data):
+偏移 0x00def7 (   57079):         reader_pages[idx] = PageObject(page_data["idnum"])
+偏移 0x00df32 (   57138):     
+偏移 0x00df37 (   57143):     # Create destination object
+偏移 0x00df57 (   57175):     page = dest_data.get("page")
+偏移 0x00df78 (   57208):     if isinstance(page, dict) and page.get("type") == "NullObject":
+偏移 0x00dfbc (   57276):         page = NullObject()
+偏移 0x00dfd8 (   57304):     elif isinstance(page, dict) and page.get("type") == "PageRef":
+偏移 0x00e01b (   57371):         page = PageObject(page["idnum"])
+偏移 0x00e044 (   57412):     
+偏移 0x00e049 (   57417):     dest = Destination(
+偏移 0x00e061 (   57441):         title=dest_data.get("title", ""),
+偏移 0x00e08b (   57483):         page=page
+偏移 0x00e09d (   57501):     )
+偏移 0x00e0a3 (   57507):     
+偏移 0x00e0a8 (   57512):     # Process the named destination
+偏移 0x00e0cc (   57548):     result = process_named_dest(root_object, dest, reader_pages, srcpages)
+偏移 0x00e117 (   57623):     
+偏移 0x00e11c (   57628):     # Prepare output
+偏移 0x00e131 (   57649):     output = {
+偏移 0x00e140 (   57664):         "root_object": result["root_object"],
+偏移 0x00e16e (   57710):         "added": result["added"],
+偏移 0x00e190 (   57744):         "existing_dests": list(get_dests_names(result["root_object"]).keys())
+偏移 0x00e1de (   57822):     }
+偏移 0x00e1e4 (   57828):     
+偏移 0x00e1e9 (   57833):     # Print the result as JSON
+偏移 0x00e208 (   57864):     print(json.dumps(output, indent=2))
+偏移 0x00e232 (   57906): if __name__ == "__main__":
+偏移 0x00e24d (   57933):     main()
+偏移 0x00e25c (   57948): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 146 个字符串
+  长度   5: 32 个字符串
+  长度   6: 2 个字符串
+  长度   7: 5 个字符串
+  长度   8: 33 个字符串
+  长度   9: 22 个字符串
+  长度  10: 25 个字符串
+  长度  11: 24 个字符串
+  长度  12: 13 个字符串
+  长度  13: 20 个字符串
+  长度  14: 23 个字符串
+  长度  15: 1 个字符串
+  长度  16: 27 个字符串
+  长度  17: 28 个字符串
+  长度  18: 24 个字符串
+  长度  19: 6 个字符串
+  长度  20: 26 个字符串
+  长度  21: 11 个字符串
+  长度  22: 30 个字符串
+  长度  23: 49 个字符串
+  长度  24: 35 个字符串
+  长度  25: 4 个字符串
+  长度  26: 40 个字符串
+  长度  27: 37 个字符串
+  长度  28: 36 个字符串
+  长度  29: 34 个字符串
+  长度  30: 21 个字符串
+  长度  31: 31 个字符串
+  长度  32: 25 个字符串
+  长度  33: 33 个字符串
+  长度  34: 16 个字符串
+  长度  35: 59 个字符串
+  长度  36: 28 个字符串
+  长度  37: 17 个字符串
+  长度  38: 19 个字符串
+  长度  39: 32 个字符串
+  长度  40: 23 个字符串
+  长度  41: 36 个字符串
+  长度  42: 12 个字符串
+  长度  43: 17 个字符串
+  长度  44: 17 个字符串
+  长度  45: 21 个字符串
+  长度  46: 23 个字符串
+  长度  47: 16 个字符串
+  长度  48: 11 个字符串
+  长度  49: 13 个字符串
+  长度  50: 23 个字符串
+  长度  51: 16 个字符串
+  长度  52: 2 个字符串
+  长度  53: 7 个字符串
+  长度  54: 13 个字符串
+  长度  55: 8 个字符串
+  长度  56: 5 个字符串
+  长度  57: 10 个字符串
+  长度  58: 30 个字符串
+  长度  59: 16 个字符串
+  长度  60: 13 个字符串
+  长度  61: 7 个字符串
+  长度  62: 12 个字符串
+  长度  63: 10 个字符串
+  长度  64: 14 个字符串
+  长度  65: 7 个字符串
+  长度  66: 11 个字符串
+  长度  67: 10 个字符串
+  长度  68: 17 个字符串
+  长度  69: 14 个字符串
+  长度  70: 6 个字符串
+  长度  71: 12 个字符串
+  长度  72: 2 个字符串
+  长度  73: 5 个字符串
+  长度  74: 3 个字符串
+  长度  75: 6 个字符串
+  长度  76: 6 个字符串
+  长度  77: 3 个字符串
+  长度  78: 1 个字符串
+  长度  80: 6 个字符串
+  长度  81: 1 个字符串
+  长度  82: 7 个字符串
+  长度  83: 5 个字符串
+  长度  84: 5 个字符串
+  长度  85: 10 个字符串
+  长度  87: 4 个字符串
+  长度  88: 3 个字符串
+  长度  89: 2 个字符串
+  长度  91: 4 个字符串
+  长度  94: 1 个字符串
+  长度  95: 1 个字符串
+  长度  96: 2 个字符串
+  长度 102: 8 个字符串
+  长度 106: 1 个字符串
+  长度 107: 1 个字符串
+  长度 109: 1 个字符串
+  长度 117: 1 个字符串
+  长度 142: 1 个字符串
+  长度 153: 1 个字符串
+  长度 159: 1 个字符串
+  长度 174: 1 个字符串
+  长度 180: 1 个字符串
+  长度 188: 1 个字符串
+  长度 194: 1 个字符串
+  长度 206: 2 个字符串
+  长度 212: 2 个字符串
+  长度 235: 1 个字符串
+  长度 241: 1 个字符串
+  长度 268: 1 个字符串
+
+最长字符串 (长度 268):
+  偏移: 0x000364
+  内容: Requirement Description: The original correct code needs to be reorganized into a standalone function, while preserving the original judgment structure and logic as much as possible, especially the se...
+
+包含关键词的字符串:
+
+  关键词 'main' (29 个):
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    ... 还有 19 个
+
+  关键词 'func' (5 个):
+    difftrust.core.function
+    Function
+    Requirement Description: The original correct code needs to be reorganized into a standalone function, while preserving the original judgment structure and logic as much as possible, especially the semantics of this "safely retrieve /Names -> /Dests -> /Names" syntax.
+    def correct_function(test_input):
+        print(correct_function(test_input))
+
+  关键词 'error' (29 个):
+    Even if "/Dests" or "/Names" is missing, it won't throw an error; instead, it will return an empty dictionary object for subsequent judgments.
+    The target document has "/Names" but not "/Dests" No errors reported.
+                except IndexError:
+                except KeyError:
+            raise KeyError(key)
+            except (IndexError, KeyError):
+            raise KeyError(key)
+            except (IndexError, KeyError):
+            raise KeyError(key)
+            except (IndexError, KeyError):
+    ... 还有 19 个
+
+  关键词 'data' (83 个):
+        data = json.loads(test_input)
+        root_object = DictionaryObject(data.get("root_object", {}))
+        reader_pages_raw = data.get("reader_pages", [])
+        srcpages_raw = data.get("srcpages", {})
+        dest_raw = data.get("destination", {})
+        input_data = json.loads(input())
+        # Parse input data
+        root_object = DictionaryObject(input_data.get("root_object", {}))
+            for i, page in enumerate(input_data.get("reader_pages", []))
+            int(k): v for k, v in input_data.get("srcpages", {}).items()
+    ... 还有 73 个
+
+  关键词 'code' (2 个):
+    Requirement Description: The original correct code needs to be reorganized into a standalone function, while preserving the original judgment structure and logic as much as possible, especially the semantics of this "safely retrieve /Names -> /Dests -> /Names" syntax.
+    code
+
+  关键词 'task' (2 个):
+    task_id
+    Task_036

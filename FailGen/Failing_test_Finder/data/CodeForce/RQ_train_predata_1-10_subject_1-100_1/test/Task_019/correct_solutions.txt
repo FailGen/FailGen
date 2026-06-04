@@ -1,0 +1,321 @@
+import sys
+import math
+
+sys.setrecursionlimit(10**7)
+
+
+class Solver:
+    class Node:
+        __slots__ = ("n", "phi")
+
+        def __init__(self, n=1, phi=1):
+            self.n = n
+            self.phi = phi
+
+    def __init__(self):
+        self.N = 0
+        self.B = 0
+        self.K = 0
+        self.m = 0
+        self.lim = 0
+        self.sum_ans = 0
+
+        self.F = []
+        self.G = []
+        self.BIT = []
+
+        self.phi = []
+        self.pri = []
+        self.Sp = []
+        self.pi_ = []
+        self.ratio_keep = []
+        self.d = []
+
+    @staticmethod
+    def fast_div(a, b):
+        # 对应 C++ 里的 a * 1.0 / b 再转整数
+        # Python 里直接整除即可
+        return a // b
+
+    def addBIT(self, idx, v):
+        while idx <= self.B:
+            self.BIT[idx] += v
+            self.BIT[idx] &= 0xFFFFFFFF
+            idx += idx & -idx
+
+    def queryBIT(self, idx):
+        res = 0
+        while idx > 0:
+            res += self.BIT[idx]
+            res &= 0xFFFFFFFF
+            idx -= idx & -idx
+        return res
+
+    def cannot_increase_floor(self, need, limit, k):
+        prod = 1
+        while need > 1.0 and k <= self.m and prod * self.pri[k] <= limit:
+            need *= self.ratio_keep[k]
+            prod *= self.pri[k]
+            k += 1
+        return need > 1.0
+
+    def dfsImportant(self, n, k, phi_n):
+        T = self.fast_div(self.N, n)
+        next_floor = n // phi_n + 1
+
+        if self.cannot_increase_floor(next_floor * phi_n / n, T, k):
+            return True
+
+        denom = next_floor * phi_n - n
+        bound_p = min(
+            self.fast_div(next_floor * phi_n, denom),
+            min(self.B, T)
+        )
+        R = self.pi_[bound_p]
+
+        while k <= self.m:
+            p = self.pri[k]
+            if p * p > T:
+                break
+
+            if k <= R:
+                self.d[k].append(Solver.Node(n, phi_n))
+                if n * p <= self.B:
+                    self.lim = max(self.lim, k)
+
+            x = n
+            tp = phi_n * (p - 1)
+            while x * p <= self.N:
+                x *= p
+                if self.dfsImportant(x, k + 1, tp):
+                    break
+                tp *= p
+
+            k += 1
+
+        if k <= R:
+            self.sum_ans = (self.sum_ans + phi_n * (self.Sp[R] - self.Sp[k - 1])) & 0xFFFFFFFF
+
+        return False
+
+    def dfsCase2Build(self, n, k, phi_n):
+        self.addBIT(n, phi_n)
+        T = self.fast_div(self.B, n)
+
+        while k <= self.m:
+            p = self.pri[k]
+            if p > T:
+                return
+
+            T2 = self.fast_div(self.B, p)
+            x = n
+            tp = phi_n * (p - 1)
+
+            while x <= T2:
+                x *= p
+                self.dfsCase2Build(x, k + 1, tp)
+                tp *= p
+
+            k += 1
+
+    def sieve_phi_up_to_K(self):
+        self.phi = [0] * (self.K + 1)
+        self.pi_ = [0] * (self.B + 1)
+
+        # 1-indexed
+        self.pri = [0]
+        self.Sp = [0]
+        self.ratio_keep = [0.0]
+
+        self.phi[1] = 1
+
+        for i in range(2, self.K + 1):
+            if self.phi[i] == 0:
+                self.phi[i] = i - 1
+                if i <= self.B:
+                    self.pri.append(i)
+                    self.ratio_keep.append((i - 1) / i)
+                    self.Sp.append((self.Sp[-1] + self.phi[i]) & 0xFFFFFFFF)
+                    self.pi_[i] = 1
+
+            top = len(self.pri) - 1
+            for j in range(1, top + 1):
+                p = self.pri[j]
+                x = i * p
+                if x > self.K:
+                    break
+
+                self.phi[x] = self.phi[i] * (p - 1)
+                if i % p == 0:
+                    self.phi[x] += self.phi[i]
+                    break
+
+            if i <= self.B:
+                self.pi_[i] += self.pi_[i - 1]
+
+        self.m = len(self.pri) - 1
+        self.d = [[] for _ in range(self.m + 1)]
+
+    def getSummatoryPhi(self):
+        self.F = [0] * (self.B + 1)
+        self.G = [0] * (self.B + 1)
+
+        B2 = self.fast_div(self.N, self.K)
+
+        for i in range(1, self.B + 1):
+            self.G[i] = (self.G[i - 1] + self.phi[i]) & 0xFFFFFFFF
+
+        start = self.fast_div(self.N, self.B)
+        for i in range(start, 0, -1):
+            self.F[self.B] = (self.F[self.B] + self.phi[i]) & 0xFFFFFFFF
+
+        for i in range(self.B - 1, B2, -1):
+            L = self.fast_div(self.N, i + 1) + 1
+            R = self.fast_div(self.N, i)
+            self.F[i] = self.F[i + 1]
+            for k in range(L, R + 1):
+                self.F[i] = (self.F[i] + self.phi[k]) & 0xFFFFFFFF
+
+        for i in range(B2, 0, -1):
+            T = self.fast_div(self.N, i)
+            lim2 = int(math.isqrt(T))
+
+            val = lim2 * self.G[lim2] + T * (T - 1) // 2
+            val &= 0xFFFFFFFF
+
+            for k in range(2, lim2 + 1):
+                x = self.fast_div(T, k)
+                sub = (self.F[i * k] if i * k <= self.B else self.G[x]) + self.phi[k] * x
+                val = (val - sub) & 0xFFFFFFFF
+
+            self.F[i] = val
+
+    def solve(self, n):
+        self.N = n
+        self.B = int(math.isqrt(self.N))
+        self.K = int(pow(self.N, 2.0 / 3.0))
+
+        self.m = 0
+        self.lim = 0
+        self.sum_ans = 0
+
+        self.sieve_phi_up_to_K()
+        self.dfsImportant(1, 1, 1)
+        self.getSummatoryPhi()
+
+        # root contribution
+        self.sum_ans = (self.sum_ans + self.F[1]) & 0xFFFFFFFF
+
+        # Case 1
+        for idx in range(1, self.lim + 1):
+            p = self.pri[idx]
+            T = self.B // p
+            k = self.fast_div(self.N, p)
+
+            for x in self.d[idx]:
+                val = self.F[x.n] if x.n <= self.B else self.G[self.fast_div(self.N, x.n)]
+                self.sum_ans = (self.sum_ans + x.phi * val) & 0xFFFFFFFF
+
+            for i in range(1, T + 1):
+                self.F[i] = (self.F[i] - p * self.F[i * p]) & 0xFFFFFFFF
+            for i in range(T + 1, self.B + 1):
+                self.F[i] = (self.F[i] - p * self.G[self.fast_div(k, i)]) & 0xFFFFFFFF
+
+            i = self.B
+            j = self.fast_div(i, p)
+            while j:
+                e = j * p
+                V = (p * self.G[j]) & 0xFFFFFFFF
+                while i >= e:
+                    self.G[i] = (self.G[i] - V) & 0xFFFFFFFF
+                    i -= 1
+                j -= 1
+
+            i = p
+            j = 1
+            while i <= self.B:
+                e = min(i + p, self.B + 1)
+                V = self.G[j]
+                while i < e:
+                    self.G[i] = (self.G[i] + V) & 0xFFFFFFFF
+                    i += 1
+                j += 1
+
+            for i in range(self.B, T, -1):
+                self.F[i] = (self.F[i] + self.G[self.fast_div(k, i)]) & 0xFFFFFFFF
+            for i in range(T, 0, -1):
+                self.F[i] = (self.F[i] + self.F[i * p]) & 0xFFFFFFFF
+
+            for x in self.d[idx]:
+                val = self.F[x.n] if x.n <= self.B else self.G[self.fast_div(self.N, x.n)]
+                self.sum_ans = (self.sum_ans - x.phi * val) & 0xFFFFFFFF
+
+        # Case 2
+        self.BIT = [0] * (self.B + 1)
+        self.addBIT(1, 1)
+
+        for idx in range(self.m, self.lim, -1):
+            p = self.pri[idx]
+
+            for x in self.d[idx]:
+                rem = self.N // x.n // p
+                cur_phi = x.phi * (p - 1)
+
+                while rem:
+                    self.sum_ans = (self.sum_ans + cur_phi * self.queryBIT(rem)) & 0xFFFFFFFF
+                    rem //= p
+                    cur_phi *= p
+
+            xx = p
+            phi_x = p - 1
+            while xx <= self.B:
+                self.dfsCase2Build(xx, idx + 1, phi_x)
+                xx *= p
+                phi_x *= p
+
+        ans = (self.N * (self.N + 1) // 2 - self.sum_ans) & 0xFFFFFFFF
+        return ans
+
+
+def brute(N):
+    phi = [0] * (N + 1)
+    lp = [0] * (N + 1)
+    primes = []
+
+    phi[1] = 1
+
+    for i in range(2, N + 1):
+        if lp[i] == 0:
+            lp[i] = i
+            primes.append(i)
+            phi[i] = i - 1
+        for p in primes:
+            x = i * p
+            if x > N:
+                break
+            lp[x] = p
+            if p == lp[i]:
+                phi[x] = phi[i] * p
+                break
+            else:
+                phi[x] = phi[i] * (p - 1)
+
+    ans = 0
+    for i in range(1, N + 1):
+        ans += i % phi[i]
+    return ans & 0xFFFFFFFF
+
+
+def main():
+    n = int(sys.stdin.readline().strip())
+
+    if n <= 10000:
+        print(brute(n))
+        return
+
+    solver = Solver()
+    print(solver.solve(n))
+
+
+if __name__ == "__main__":
+    main()

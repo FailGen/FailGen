@@ -1,0 +1,309 @@
+def correct_function(test_input):
+    import re
+
+    try:
+        import yaml
+    except ImportError:
+        return ["Missing dependency: pyyaml"]
+
+    VALID_PARAMETER_TYPES_LIST = {
+        "CommaDelimitedList",
+        "List<Number>",
+        "List<String>",
+        "AWS::EC2::AvailabilityZone::Name",
+        "AWS::EC2::Image::Id",
+        "AWS::EC2::Instance::Id",
+        "AWS::EC2::KeyPair::KeyName",
+        "AWS::EC2::SecurityGroup::GroupName",
+        "AWS::EC2::SecurityGroup::Id",
+        "AWS::EC2::Subnet::Id",
+        "AWS::EC2::Volume::Id",
+        "AWS::EC2::VPC::Id",
+        "AWS::Route53::HostedZone::Id",
+        "List<AWS::EC2::AvailabilityZone::Name>",
+        "List<AWS::EC2::Image::Id>",
+        "List<AWS::EC2::Instance::Id>",
+        "List<AWS::EC2::SecurityGroup::GroupName>",
+        "List<AWS::EC2::SecurityGroup::Id>",
+        "List<AWS::EC2::Subnet::Id>",
+        "List<AWS::EC2::Volume::Id>",
+        "List<AWS::EC2::VPC::Id>",
+        "List<AWS::Route53::HostedZone::Id>",
+    }
+
+    def rule_match(path, message):
+        return f"{'/'.join(path)}: {message}"
+
+    def check_allowed_pattern(allowed_value, allowed_pattern, path):
+        message = "Default should be allowed by AllowedPattern"
+        try:
+            if re.match(allowed_pattern, str(allowed_value)) is None:
+                return [rule_match(path, message)]
+        except re.error:
+            return []
+        return []
+
+    def check_min_value(allowed_value, min_value, path):
+        message = "Default should be equal to or higher than MinValue"
+        if isinstance(allowed_value, int) and isinstance(min_value, int):
+            if allowed_value < min_value:
+                return [rule_match(path, message)]
+        return []
+
+    def check_max_value(allowed_value, max_value, path):
+        message = "Default should be less than or equal to MaxValue"
+        if isinstance(allowed_value, int) and isinstance(max_value, int):
+            if allowed_value > max_value:
+                return [rule_match(path, message)]
+        return []
+
+    def check_allowed_values(allowed_value, allowed_values, path):
+        message = "Default should be a value within AllowedValues"
+        if allowed_value not in allowed_values:
+            return [rule_match(path, message)]
+        return []
+
+    def check_min_length(allowed_value, min_length, path):
+        message = "Default should have a length above or equal to MinLength"
+        value = allowed_value if isinstance(allowed_value, str) else str(allowed_value)
+        if isinstance(min_length, int):
+            if len(value) < min_length:
+                return [rule_match(path, message)]
+        return []
+
+    def check_max_length(allowed_value, max_length, path):
+        message = "Default should have a length below or equal to MaxLength"
+        value = allowed_value if isinstance(allowed_value, str) else str(allowed_value)
+        if isinstance(max_length, int):
+            if len(value) > max_length:
+                return [rule_match(path, message)]
+        return []
+
+    def match_default_value(paramname, paramvalue, default_value):
+        matches = []
+
+        if default_value is not None:
+            path = ["Parameters", paramname, "Default"]
+
+            allowed_pattern = paramvalue.get("AllowedPattern")
+            if allowed_pattern:
+                matches.extend(
+                    check_allowed_pattern(default_value, allowed_pattern, path)
+                )
+
+            min_value = paramvalue.get("MinValue")
+            if min_value:
+                matches.extend(check_min_value(default_value, min_value, path))
+
+            max_value = paramvalue.get("MaxValue")
+            if max_value is not None:
+                matches.extend(check_max_value(default_value, max_value, path))
+
+            allowed_values = paramvalue.get("AllowedValues")
+            if allowed_values:
+                matches.extend(
+                    check_allowed_values(default_value, allowed_values, path)
+                )
+
+            min_length = paramvalue.get("MinLength")
+            if min_length is not None:
+                matches.extend(check_min_length(default_value, min_length, path))
+
+            max_length = paramvalue.get("MaxLength")
+            if max_length is not None:
+                matches.extend(check_max_length(default_value, max_length, path))
+
+        return matches
+
+    def is_list(paramvalue):
+        return paramvalue.get("Type") in VALID_PARAMETER_TYPES_LIST
+
+    try:
+        template = yaml.safe_load(test_input)
+    except Exception as e:
+        return [f"YAML parse error: {e}"]
+
+    if not isinstance(template, dict):
+        return ["Template must be a YAML mapping"]
+
+    parameters = template.get("Parameters", {})
+    if not isinstance(parameters, dict):
+        return ["Parameters section must be a mapping"]
+
+    matches = []
+
+    for paramname, paramvalue in parameters.items():
+        if not isinstance(paramvalue, dict):
+            continue
+
+        param_cdl_matches = []
+        param_matches = []
+        default_value = paramvalue.get("Default")
+
+        if default_value is not None and is_list(paramvalue):
+            comma_delimited_default_values = [
+                x.strip() for x in default_value.split(",")
+            ]
+            for value in comma_delimited_default_values:
+                param_cdl_matches.extend(
+                    match_default_value(paramname, paramvalue, value)
+                )
+
+        if param_cdl_matches or not is_list(paramvalue):
+            param_matches.extend(
+                match_default_value(paramname, paramvalue, default_value)
+            )
+
+        if param_matches:
+            matches.extend(param_matches)
+            matches.extend(param_cdl_matches)
+
+    return matches
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+    # 可手工调试的测试输入示例1（应返回 []）
+    sample_pass = """---
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  myAllowedPattern:
+    Type: String
+    Default: vpc
+    AllowedPattern: "^[a-zA-Z0-9]*$"
+  myMinValue:
+    Type: Number
+    Default: 1
+    MinValue: 1
+  myMaxValue:
+    Type: Number
+    Default: 1
+    MaxValue: 1
+  myAllowedValue:
+    Type: String
+    Default: us-east-1a
+    AllowedValues:
+      - us-east-1a
+      - us-east-1b
+      - us-east-1c
+  myMinLength:
+    Type: String
+    Default: abc
+    MinLength: 3
+  myMaxLength:
+    Type: String
+    Default: abc
+    MaxLength: 3
+  ArtifactoryDbAdmin:
+    AllowedPattern: "[a-z0-9]{6,16}+"
+    ConstraintDescription: Alphanumeric string between 6 and 12 characters.
+    Description: Remote PostGreSQL database's master user account.
+    Type: String
+    Default: abcdef
+  CentralAccountId:
+    Default: 112233445566
+    MaxLength: 12
+    MinLength: 12
+    Type: String
+  CDLAllowedPattern:
+    AllowedPattern: "[a-z]*$"
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: three,four
+  CDLAllowedPatternWithSpaceInDefault:
+    AllowedPattern: "[a-z]*$"
+    AllowedValues:
+      - one
+      - two
+      - three
+      - four
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: one, two
+  CDLAllowedValues:
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: three,four
+    AllowedValues:
+      - one
+      - two
+      - three
+      - four
+  CDLAllowedValuesWithSpaceInDefault:
+    ConstraintDescription: Alphanumeric string of any length.
+    Description: test value using comma delimited list.
+    Type: CommaDelimitedList
+    Default: one, two
+    AllowedValues:
+      - one
+      - two
+      - three
+      - four
+  CDLWithoutDefault:
+    Type: CommaDelimitedList
+  StringList:
+    Type: List<String>
+    Default: False
+Resources: {}
+"""
+
+    # 可手工调试的测试输入示例2（应返回若干错误）
+    sample_fail = """---
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  BadPattern:
+    Type: String
+    Default: vpc-1
+    AllowedPattern: "^[a-zA-Z0-9]*$"
+  BadMin:
+    Type: Number
+    Default: 0
+    MinValue: 1
+  BadMax:
+    Type: Number
+    Default: 2
+    MaxValue: 1
+  BadAllowedValue:
+    Type: String
+    Default: us-east-1d
+    AllowedValues:
+      - us-east-1a
+      - us-east-1b
+      - us-east-1c
+  BadMinLength:
+    Type: String
+    Default: ab
+    MinLength: 3
+  BadMaxLength:
+    Type: String
+    Default: abcd
+    MaxLength: 3
+  BadCentralAccountId:
+    Default: 1234
+    MaxLength: 12
+    MinLength: 12
+    Type: String
+Resources: {}
+"""
+
+    # 可手工调试的测试输入示例3（验证“默认值按字符串处理”）
+    sample_string_default = """---
+AWSTemplateFormatVersion: "2010-09-09"
+Parameters:
+  CentralAccountId:
+    Default: 112233445566
+    MaxLength: 12
+    MinLength: 12
+    Type: String
+Resources: {}
+"""
+
+    # 使用方式示例：
+    # print(correct_function(sample_pass))
+    # print(correct_function(sample_fail))
+    # print(correct_function(sample_string_default))

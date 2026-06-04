@@ -1,0 +1,177 @@
+def correct_function(test_input):
+    import json
+
+    class FakeNode:
+        def __init__(self, output_tensors):
+            self.output_tensors = output_tensors
+
+        def __repr__(self):
+            return f"FakeNode(output_tensors={self.output_tensors})"
+
+    class FakeLayer:
+        def __init__(self, name, inbound_nodes=None):
+            self.name = name
+            self._inbound_nodes = inbound_nodes or []
+
+        def __repr__(self):
+            return f"FakeLayer(name={self.name})"
+
+    class KerasTensor:
+        def __init__(self, history=None, value=None):
+            self._pre_serialization_keras_history = history
+            self.value = value
+
+        def __repr__(self):
+            return (
+                f"KerasTensor(history={self._pre_serialization_keras_history}, "
+                f"value={self.value})"
+            )
+
+    def unpack_singleton(x):
+        if isinstance(x, list) and len(x) == 1:
+            return x[0]
+        return x
+
+    def map_structure(fn, obj):
+        if isinstance(obj, list):
+            return [map_structure(fn, x) for x in obj]
+        if isinstance(obj, tuple):
+            return tuple(map_structure(fn, x) for x in obj)
+        if isinstance(obj, dict):
+            return {k: map_structure(fn, v) for k, v in obj.items()}
+        return fn(obj)
+
+    def deserialize_keras_object(obj):
+        # 这里做最小可运行实现：
+        # 若发现 {"__type__": "KerasTensor", "history": [...], "value": ...}
+        # 则转为 KerasTensor；否则原样递归返回
+        if isinstance(obj, dict):
+            if obj.get("__type__") == "KerasTensor":
+                return KerasTensor(
+                    history=obj.get("history"),
+                    value=obj.get("value"),
+                )
+            return {k: deserialize_keras_object(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [deserialize_keras_object(v) for v in obj]
+        if isinstance(obj, tuple):
+            return tuple(deserialize_keras_object(v) for v in obj)
+        return obj
+
+    def deserialize_node(node_data, created_layers):
+        """Return (args, kwargs) for calling the node layer."""
+        if not node_data:
+            return [], {}
+
+        if isinstance(node_data, list):
+            # Legacy case.
+            input_tensors = []
+            final_kwargs = {}
+            for input_data in node_data:
+                inbound_layer_name = input_data[0]
+                inbound_node_index = input_data[1]
+                inbound_tensor_index = input_data[2]
+                if len(input_data) == 3:
+                    kwargs = {}
+                elif len(input_data) == 4:
+                    kwargs = input_data[3]
+                else:
+                    raise ValueError(
+                        "Cannot deserialize the model (invalid config data?)"
+                    )
+                final_kwargs = kwargs
+                inbound_layer = created_layers[inbound_layer_name]
+
+                # Raise an error if the corresponding layer node
+                # has not yet been created
+                if len(inbound_layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        "Layer node index out of bounds.\n"
+                        f"inbound_layer = {inbound_layer}\n"
+                        "inbound_layer._inbound_nodes = "
+                        f"{inbound_layer._inbound_nodes}\n"
+                        f"inbound_node_index = {inbound_node_index}"
+                    )
+                inbound_node = inbound_layer._inbound_nodes[inbound_node_index]
+                input_tensors.append(
+                    inbound_node.output_tensors[inbound_tensor_index]
+                )
+            return [unpack_singleton(input_tensors)], final_kwargs
+
+        args = deserialize_keras_object(node_data["args"])
+        kwargs = deserialize_keras_object(node_data["kwargs"])
+
+        def convert_revived_tensor(x):
+            if isinstance(x, KerasTensor):
+                history = x._pre_serialization_keras_history
+                if history is None:
+                    return x
+                layer = created_layers.get(history[0], None)
+                if layer is None:
+                    raise ValueError(f"Unknown layer: {history[0]}")
+                inbound_node_index = history[1]
+                inbound_tensor_index = history[2]
+                if len(layer._inbound_nodes) <= inbound_node_index:
+                    raise IndexError(
+                        "Layer node index out of bounds.\n"
+                        f"inbound_layer = {layer}\n"
+                        f"inbound_layer._inbound_nodes = {layer._inbound_nodes}\n"
+                        f"inbound_node_index = {inbound_node_index}"
+                    )
+                inbound_node = layer._inbound_nodes[inbound_node_index]
+                return inbound_node.output_tensors[inbound_tensor_index]
+            return x
+
+        args = map_structure(convert_revived_tensor, args)
+        kwargs = map_structure(convert_revived_tensor, kwargs)
+        return args, kwargs
+
+    def build_created_layers(config):
+        created_layers = {}
+        for layer_name, node_outputs_list in config.items():
+            inbound_nodes = []
+            for outputs in node_outputs_list:
+                inbound_nodes.append(FakeNode(outputs))
+            created_layers[layer_name] = FakeLayer(layer_name, inbound_nodes)
+        return created_layers
+
+    try:
+        data = json.loads(test_input)
+        created_layers = build_created_layers(data["created_layers"])
+        node_data = data["node_data"]
+        result = deserialize_node(node_data, created_layers)
+        return {
+            "success": True,
+            "result": result,
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error_type": type(e).__name__,
+            "error_message": str(e),
+        }
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+    # 可手工调试用测试输入示例：
+    #
+    # 1. 正常 legacy case
+    # {"created_layers":{"reused_layer":[["tensor_from_node0"],["tensor_from_node1"]]},"node_data":[["reused_layer",1,0]]}
+    #
+    # 2. 越界，应该抛出 IndexError
+    # {"created_layers":{"reused_layer":[["tensor_from_node0"]]},"node_data":[["reused_layer",1,0]]}
+    #
+    # 3. 非法 legacy 输入长度，应该抛出 ValueError
+    # {"created_layers":{"reused_layer":[["tensor_from_node0"]]},"node_data":[["reused_layer",0,0,{},123]]}
+    #
+    # 4. 新格式 dict，正常
+    # {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["layerA",0,0],"value":"placeholder"}],"kwargs":{}}}
+    #
+    # 5. 新格式 dict，越界，应该抛出 IndexError
+    # {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["layerA",1,0],"value":"placeholder"}],"kwargs":{}}}
+    #
+    # 6. 新格式 dict，未知层，应该抛出 ValueError
+    # {"created_layers":{"layerA":[["A0"]]},"node_data":{"args":[{"__type__":"KerasTensor","history":["unknown_layer",0,0],"value":"placeholder"}],"kwargs":{}}}

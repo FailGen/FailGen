@@ -1,0 +1,1670 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_098
+文件大小: 29701 字节
+提取的字符串数量: 757
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+celery/result.py
+signature
+None
+description
+Requirements Document:
+Background
+AsyncResult registers subscriptions/references in the backend's `_pending_results`.
+The documentation requires users to call `get()` or `forget()` to release resources.
+However, the original problem was that calling only `forget()` did not clean up pending results in `_pending_results`, leading to a memory leak.
+Corresponding fix PR: Fix pending_result memory leak #9806.
+Requirement Goal
+When calling `forget()`, in addition to clearing the cache, recursively processing the parent task, and calling `backend.forget(task_id)`, it is also necessary to call:
+`backend.remove_pending_result(self)`. This releases the pending result subscriptions and references stored in the backend, preventing memory leaks.
+Correct Logic
+The original, corrected logic is:
+def forget(self):
+""Forget the result of this task and its parents."""
+self._cache = None
+if self.parent:
+self.parent.forget()
+self.backend.remove_pending_result(self)
+self.backend.forget(self.id)
+Testing Objectives
+Unit Test Objective: Verify that after calling forget(), backend.remove_pending_result(self) is called once.
+Integration Test Objective: Verify that after executing a complex workflow, backend._pending_results, which was initially not empty, becomes empty after calling forget().
+Reference test code arrangement
+Unit testing ideas:
+def test_forget_remove_pending_result(self): 
+with patch('celery.result.AsyncResult.backend') as backend: 
+result = self.app.AsyncResult(self.task1['id']) 
+result.backend = backend 
+result_clone = copy.copy(result) 
+result.forget() 
+backend.remove_pending_result.assert_called_once_with( 
+result_clone 
+result = self.app.AsyncResult(self.task1['id']) 
+result.backend = None 
+del result
+Integration testing ideas:
+def test_pending_tasks_released_on_forget(self, celery_setup: CeleryTestSetup): 
+sig = add.si(1, 1) | group( 
+add.s(1) | group(add.si(1, 1), add.si(2, 2)) | add.si(2, 2),
+add.s(1) | group(add.si(1, 1), add.si(2, 2)) | add.si(2, 2)
+) | add.si(1, 1)
+res = sig.apply_async(queue=celery_setup.worker.worker_queue)
+assert not all(len(mapping) == 0 for mapping in res.backend._pending_results)
+res.forget()
+assert all(len(mapping) == 0 for mapping in res.backend._pending_results)
+This compilation requires:
+Extracting the correct code into an independent, runnable function.
+It should not depend on other classes or functions in the project.
+Providing test input that can be manually debugged directly in __main__.
+Keep input simple for easy validation: No parent node scenario
+Recursive forgetting scenario with parent node
+Pending_results cleanup scenario
+canonical_solution
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class Result:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # 解析输入
+    # 支持格式：
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # 构造 backend 的 pending_results
+ backend 
+ pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # 构造父子链，最后一个是最顶层父任务
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = Result(task_id=task_id, backend=backend, parent=parent)
+    result = Result(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input()  # 可手工输入示例：
+    # task1
+    # task2,parent1
+    # task3,parent2,parent1
+    print(correct_function(test_input))
+task_id
+Task_098
+test_cases
+task1
+task2,parent1
+task3,parent2,parent1
+imports
+constraints
+additional_information
+code
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class Result:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            """Forget the result of this task and its parents."""
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # Parse input
+    # Supported formats:
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # Construct backend's pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # Build parent chain, last one is the topmost parent
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = Result(task_id=task_id, backend=backend, parent=parent)
+    result = Result(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input().strip()  # Can manually input examples:
+    # task1
+    # task2,parent1
+    # task3,parent2,parent1
+    import json
+    print(json.dumps(correct_function(test_input), indent=2))
+h!X.
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class Result:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # Parse input
+    # Supported formats:
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # Construct backend with pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # Build parent chain (last one is topmost parent)
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = Result(task_id=task_id, backend=backend, parent=parent)
+    result = Result(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input().strip()  # Read from stdin
+    result = correct_function(test_input)
+    print(result)  # Write to stdout
+h!XQ
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class Result:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # Parse input
+    # Supported formats:
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # Construct backend's pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # Build parent chain (last one is the topmost parent)
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = Result(task_id=task_id, backend=backend, parent=parent)
+    result = Result(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input().strip()  # Can manually input examples:
+    # task1
+    # task2,parent1
+    # task3,parent2,parent1
+    print(correct_function(test_input))
+h!X^
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class Result:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # Parse input
+    # Supported formats:
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # Construct backend's pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # Build parent chain (last one is topmost parent)
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = Result(task_id=task_id, backend=backend, parent=parent)
+    result = Result(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input()  # Example inputs:
+    # task1
+    # task2,parent1
+    # task3,parent2,parent1
+    import json
+    print(json.dumps(correct_function(test_input), indent=2))
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class Result:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            """Forget the result of this task and its parents."""
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # Parse input
+    # Supported formats:
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # Construct backend with pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # Build parent chain (last one is the topmost parent)
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = Result(task_id=task_id, backend=backend, parent=parent)
+    result = Result(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input()  # Example inputs:
+    # task1
+    # task2,parent1
+    # task3,parent2,parent1
+    import json
+    print(json.dumps(correct_function(test_input), indent=2))
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class AsyncResult:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            """Forget the result of this task and its parents."""
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # Parse input
+    # Supported formats:
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # Construct backend with pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # Build parent chain (last one is topmost parent)
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = AsyncResult(task_id=task_id, backend=backend, parent=parent)
+    result = AsyncResult(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input().strip()  # Can manually input examples:
+    # task1
+    # task2,parent1
+    # task3,parent2,parent1
+    print(correct_function(test_input))
+h!XI
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class Result:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # Parse input
+    # Supported formats:
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # Construct backend's pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # Build parent chain (last one is the topmost parent)
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = Result(task_id=task_id, backend=backend, parent=parent)
+    result = Result(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input()  # Can manually input examples:
+    # task1
+    # task2,parent1
+    # task3,parent2,parent1
+    print(correct_function(test_input))
+h!X<
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class Result:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # Parse input
+    # Supported formats:
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # Construct backend's pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # Build parent chain (last one is the topmost parent)
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = Result(task_id=task_id, backend=backend, parent=parent)
+    result = Result(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input()  # Example inputs:
+    # task1
+    # task2,parent1
+    # task3,parent2,parent1
+    print(correct_function(test_input))
+h!XT
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class Result:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # Parse input
+    # Supported formats:
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # Construct backend with pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # Build parent chain (last one is the topmost parent)
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = Result(task_id=task_id, backend=backend, parent=parent)
+    result = Result(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input().strip()  # Can manually input examples:
+    # task1
+    # task2,parent1
+    # task3,parent2,parent1
+    print(correct_function(test_input))
+h!XQ
+def correct_function(test_input):
+    class Backend:
+        def __init__(self, pending_results=None):
+            self._pending_results = pending_results if pending_results is not None else []
+            self.removed = []
+            self.forgotten = []
+        def remove_pending_result(self, result):
+            self.removed.append(result.id)
+            for mapping in self._pending_results:
+                if result.id in mapping:
+                    del mapping[result.id]
+        def forget(self, task_id):
+            self.forgotten.append(task_id)
+    class Result:
+        def __init__(self, task_id, backend, parent=None):
+            self.id = task_id
+            self.backend = backend
+            self.parent = parent
+            self._cache = "cached-value"
+        def forget(self):
+            self._cache = None
+            if self.parent:
+                self.parent.forget()
+            self.backend.remove_pending_result(self)
+            self.backend.forget(self.id)
+    # Parse input
+    # Supported formats:
+    # 1) "task1"
+    # 2) "task2,parent1"
+    # 3) "task3,parent2,parent1"
+    ids = [x.strip() for x in test_input.split(",") if x.strip()]
+    if not ids:
+        return {
+            "error": "empty input"
+        }
+    # Construct backend's pending_results
+    pending_results = [{task_id: "pending" for task_id in ids}]
+    backend = Backend(pending_results=pending_results)
+    # Build parent chain (last one is the topmost parent)
+    parent = None
+    for task_id in reversed(ids[1:]):
+        parent = Result(task_id=task_id, backend=backend, parent=parent)
+    result = Result(task_id=ids[0], backend=backend, parent=parent)
+    before_pending = [dict(m) for m in backend._pending_results]
+    result.forget()
+    after_pending = [dict(m) for m in backend._pending_results]
+    return {
+        "input_ids": ids,
+        "before_pending_results": before_pending,
+        "after_pending_results": after_pending,
+        "removed_calls": backend.removed,
+        "forgotten_calls": backend.forgotten,
+        "cache_cleared": result._cache is None,
+        "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+    }
+if __name__ == "__main__":
+    test_input = input().strip()  # Can manually input examples:
+    # task1
+    # task2,parent1
+    # task3,parent2,parent1
+    print(correct_function(test_input))
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): celery/result.py
+偏移 0x000095 (     149): signature
+偏移 0x0000a1 (     161): None
+偏移 0x0000a8 (     168): description
+偏移 0x0000b9 (     185): Requirements Document:
+偏移 0x0000d1 (     209): Background
+偏移 0x0000dd (     221): AsyncResult registers subscriptions/references in the backend's `_pending_results`.
+偏移 0x000132 (     306): The documentation requires users to call `get()` or `forget()` to release resources.
+偏移 0x000188 (     392): However, the original problem was that calling only `forget()` did not clean up pending results in `_pending_results`, leading to a memory leak.
+偏移 0x00021a (     538): Corresponding fix PR: Fix pending_result memory leak #9806.
+偏移 0x000257 (     599): Requirement Goal
+偏移 0x000269 (     617): When calling `forget()`, in addition to clearing the cache, recursively processing the parent task, and calling `backend.forget(task_id)`, it is also necessary to call:
+偏移 0x000313 (     787): `backend.remove_pending_result(self)`. This releases the pending result subscriptions and references stored in the backend, preventing memory leaks.
+偏移 0x0003a9 (     937): Correct Logic
+偏移 0x0003b8 (     952): The original, corrected logic is:
+偏移 0x0003db (     987): def forget(self):
+偏移 0x0003ee (    1006): ""Forget the result of this task and its parents."""
+偏移 0x000424 (    1060): self._cache = None
+偏移 0x000438 (    1080): if self.parent:
+偏移 0x000449 (    1097): self.parent.forget()
+偏移 0x00045f (    1119): self.backend.remove_pending_result(self)
+偏移 0x000489 (    1161): self.backend.forget(self.id)
+偏移 0x0004a7 (    1191): Testing Objectives
+偏移 0x0004bb (    1211): Unit Test Objective: Verify that after calling forget(), backend.remove_pending_result(self) is called once.
+偏移 0x000529 (    1321): Integration Test Objective: Verify that after executing a complex workflow, backend._pending_results, which was initially not empty, becomes empty after calling forget().
+偏移 0x0005d5 (    1493): Reference test code arrangement
+偏移 0x0005f5 (    1525): Unit testing ideas:
+偏移 0x00060a (    1546): def test_forget_remove_pending_result(self): 
+偏移 0x000638 (    1592): with patch('celery.result.AsyncResult.backend') as backend: 
+偏移 0x000675 (    1653): result = self.app.AsyncResult(self.task1['id']) 
+偏移 0x0006a6 (    1702): result.backend = backend 
+偏移 0x0006c0 (    1728): result_clone = copy.copy(result) 
+偏移 0x0006e2 (    1762): result.forget() 
+偏移 0x0006f3 (    1779): backend.remove_pending_result.assert_called_once_with( 
+偏移 0x00072b (    1835): result_clone 
+偏移 0x00073d (    1853): result = self.app.AsyncResult(self.task1['id']) 
+偏移 0x00076e (    1902): result.backend = None 
+偏移 0x000785 (    1925): del result
+偏移 0x000790 (    1936): Integration testing ideas:
+偏移 0x0007ac (    1964): def test_pending_tasks_released_on_forget(self, celery_setup: CeleryTestSetup): 
+偏移 0x0007fd (    2045): sig = add.si(1, 1) | group( 
+偏移 0x00081a (    2074): add.s(1) | group(add.si(1, 1), add.si(2, 2)) | add.si(2, 2),
+偏移 0x000858 (    2136): add.s(1) | group(add.si(1, 1), add.si(2, 2)) | add.si(2, 2)
+偏移 0x000895 (    2197): ) | add.si(1, 1)
+偏移 0x0008a7 (    2215): res = sig.apply_async(queue=celery_setup.worker.worker_queue)
+偏移 0x0008e6 (    2278): assert not all(len(mapping) == 0 for mapping in res.backend._pending_results)
+偏移 0x000935 (    2357): res.forget()
+偏移 0x000943 (    2371): assert all(len(mapping) == 0 for mapping in res.backend._pending_results)
+偏移 0x00098e (    2446): This compilation requires:
+偏移 0x0009aa (    2474): Extracting the correct code into an independent, runnable function.
+偏移 0x0009ef (    2543): It should not depend on other classes or functions in the project.
+偏移 0x000a33 (    2611): Providing test input that can be manually debugged directly in __main__.
+偏移 0x000a7d (    2685): Keep input simple for easy validation: No parent node scenario
+偏移 0x000abc (    2748): Recursive forgetting scenario with parent node
+偏移 0x000aeb (    2795): Pending_results cleanup scenario
+偏移 0x000b0e (    2830): canonical_solution
+偏移 0x000b26 (    2854): def correct_function(test_input):
+偏移 0x000b48 (    2888):     class Backend:
+偏移 0x000b5b (    2907):         def __init__(self, pending_results=None):
+偏移 0x000b8d (    2957):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x000be8 (    3048):             self.removed = []
+偏移 0x000c06 (    3078):             self.forgotten = []
+偏移 0x000c27 (    3111):         def remove_pending_result(self, result):
+偏移 0x000c58 (    3160):             self.removed.append(result.id)
+偏移 0x000c83 (    3203):             for mapping in self._pending_results:
+偏移 0x000cb5 (    3253):                 if result.id in mapping:
+偏移 0x000cde (    3294):                     del mapping[result.id]
+偏移 0x000d0a (    3338):         def forget(self, task_id):
+偏移 0x000d2d (    3373):             self.forgotten.append(task_id)
+偏移 0x000d59 (    3417):     class Result:
+偏移 0x000d6b (    3435):         def __init__(self, task_id, backend, parent=None):
+偏移 0x000da6 (    3494):             self.id = task_id
+偏移 0x000dc4 (    3524):             self.backend = backend
+偏移 0x000de7 (    3559):             self.parent = parent
+偏移 0x000e08 (    3592):             self._cache = "cached-value"
+偏移 0x000e32 (    3634):         def forget(self):
+偏移 0x000e4c (    3660):             self._cache = None
+偏移 0x000e6b (    3691):             if self.parent:
+偏移 0x000e87 (    3719):                 self.parent.forget()
+偏移 0x000ead (    3757):             self.backend.remove_pending_result(self)
+偏移 0x000ee2 (    3810):             self.backend.forget(self.id)
+偏移 0x000f0c (    3852):     # 解析输入
+偏移 0x000f1f (    3871):     # 支持格式：
+偏移 0x000f35 (    3893):     # 1) "task1"
+偏移 0x000f46 (    3910):     # 2) "task2,parent1"
+偏移 0x000f5f (    3935):     # 3) "task3,parent2,parent1"
+偏移 0x000f80 (    3968):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x000fc2 (    4034):     if not ids:
+偏移 0x000fd2 (    4050):         return {
+偏移 0x000fe3 (    4067):             "error": "empty input"
+偏移 0x001006 (    4102):         }
+偏移 0x001011 (    4113):     # 构造 backend 的 pending_results
+偏移 0x00101d (    4125):  backend 
+偏移 0x001029 (    4137):  pending_results
+偏移 0x00103a (    4154):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x00107a (    4218):     backend = Backend(pending_results=pending_results)
+偏移 0x0010b2 (    4274):     # 构造父子链，最后一个是最顶层父任务
+偏移 0x0010ec (    4332):     parent = None
+偏移 0x0010fe (    4350):     for task_id in reversed(ids[1:]):
+偏移 0x001124 (    4388):         parent = Result(task_id=task_id, backend=backend, parent=parent)
+偏移 0x00116e (    4462):     result = Result(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x0011b3 (    4531):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x0011f4 (    4596):     result.forget()
+偏移 0x001208 (    4616):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x001249 (    4681):     return {
+偏移 0x001256 (    4694):         "input_ids": ids,
+偏移 0x001270 (    4720):         "before_pending_results": before_pending,
+偏移 0x0012a2 (    4770):         "after_pending_results": after_pending,
+偏移 0x0012d2 (    4818):         "removed_calls": backend.removed,
+偏移 0x0012fc (    4860):         "forgotten_calls": backend.forgotten,
+偏移 0x00132a (    4906):         "cache_cleared": result._cache is None,
+偏移 0x00135a (    4954):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x0013ae (    5038):     }
+偏移 0x0013b6 (    5046): if __name__ == "__main__":
+偏移 0x0013d1 (    5073):     test_input = input()  # 可手工输入示例：
+偏移 0x001406 (    5126):     # task1
+偏移 0x001412 (    5138):     # task2,parent1
+偏移 0x001426 (    5158):     # task3,parent2,parent1
+偏移 0x001442 (    5186):     print(correct_function(test_input))
+偏移 0x00146c (    5228): task_id
+偏移 0x001476 (    5238): Task_098
+偏移 0x001481 (    5249): test_cases
+偏移 0x001493 (    5267): task1
+偏移 0x00149e (    5278): task2,parent1
+偏移 0x0014b1 (    5297): task3,parent2,parent1
+偏移 0x0014cb (    5323): imports
+偏移 0x0014d6 (    5334): constraints
+偏移 0x0014e5 (    5349): additional_information
+偏移 0x001501 (    5377): code
+偏移 0x00150b (    5387): def correct_function(test_input):
+偏移 0x00152d (    5421):     class Backend:
+偏移 0x001540 (    5440):         def __init__(self, pending_results=None):
+偏移 0x001572 (    5490):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x0015cd (    5581):             self.removed = []
+偏移 0x0015eb (    5611):             self.forgotten = []
+偏移 0x00160c (    5644):         def remove_pending_result(self, result):
+偏移 0x00163d (    5693):             self.removed.append(result.id)
+偏移 0x001668 (    5736):             for mapping in self._pending_results:
+偏移 0x00169a (    5786):                 if result.id in mapping:
+偏移 0x0016c3 (    5827):                     del mapping[result.id]
+偏移 0x0016ef (    5871):         def forget(self, task_id):
+偏移 0x001712 (    5906):             self.forgotten.append(task_id)
+偏移 0x00173e (    5950):     class Result:
+偏移 0x001750 (    5968):         def __init__(self, task_id, backend, parent=None):
+偏移 0x00178b (    6027):             self.id = task_id
+偏移 0x0017a9 (    6057):             self.backend = backend
+偏移 0x0017cc (    6092):             self.parent = parent
+偏移 0x0017ed (    6125):             self._cache = "cached-value"
+偏移 0x001817 (    6167):         def forget(self):
+偏移 0x001831 (    6193):             """Forget the result of this task and its parents."""
+偏移 0x001873 (    6259):             self._cache = None
+偏移 0x001892 (    6290):             if self.parent:
+偏移 0x0018ae (    6318):                 self.parent.forget()
+偏移 0x0018d3 (    6355):             self.backend.remove_pending_result(self)
+偏移 0x001908 (    6408):             self.backend.forget(self.id)
+偏移 0x001932 (    6450):     # Parse input
+偏移 0x001944 (    6468):     # Supported formats:
+偏移 0x00195d (    6493):     # 1) "task1"
+偏移 0x00196e (    6510):     # 2) "task2,parent1"
+偏移 0x001987 (    6535):     # 3) "task3,parent2,parent1"
+偏移 0x0019a8 (    6568):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x0019ea (    6634):     if not ids:
+偏移 0x0019fa (    6650):         return {
+偏移 0x001a0b (    6667):             "error": "empty input"
+偏移 0x001a2e (    6702):         }
+偏移 0x001a39 (    6713):     # Construct backend's pending_results
+偏移 0x001a63 (    6755):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x001aa3 (    6819):     backend = Backend(pending_results=pending_results)
+偏移 0x001adb (    6875):     # Build parent chain, last one is the topmost parent
+偏移 0x001b14 (    6932):     parent = None
+偏移 0x001b26 (    6950):     for task_id in reversed(ids[1:]):
+偏移 0x001b4c (    6988):         parent = Result(task_id=task_id, backend=backend, parent=parent)
+偏移 0x001b96 (    7062):     result = Result(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x001bdb (    7131):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x001c1c (    7196):     result.forget()
+偏移 0x001c30 (    7216):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x001c71 (    7281):     return {
+偏移 0x001c7e (    7294):         "input_ids": ids,
+偏移 0x001c98 (    7320):         "before_pending_results": before_pending,
+偏移 0x001cca (    7370):         "after_pending_results": after_pending,
+偏移 0x001cfa (    7418):         "removed_calls": backend.removed,
+偏移 0x001d24 (    7460):         "forgotten_calls": backend.forgotten,
+偏移 0x001d52 (    7506):         "cache_cleared": result._cache is None,
+偏移 0x001d82 (    7554):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x001dd6 (    7638):     }
+偏移 0x001dde (    7646): if __name__ == "__main__":
+偏移 0x001df9 (    7673):     test_input = input().strip()  # Can manually input examples:
+偏移 0x001e3a (    7738):     # task1
+偏移 0x001e46 (    7750):     # task2,parent1
+偏移 0x001e5a (    7770):     # task3,parent2,parent1
+偏移 0x001e76 (    7798):     import json
+偏移 0x001e86 (    7814):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x001ed6 (    7894): h!X.
+偏移 0x001edd (    7901): def correct_function(test_input):
+偏移 0x001eff (    7935):     class Backend:
+偏移 0x001f12 (    7954):         def __init__(self, pending_results=None):
+偏移 0x001f44 (    8004):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x001f9f (    8095):             self.removed = []
+偏移 0x001fbd (    8125):             self.forgotten = []
+偏移 0x001fde (    8158):         def remove_pending_result(self, result):
+偏移 0x00200f (    8207):             self.removed.append(result.id)
+偏移 0x00203a (    8250):             for mapping in self._pending_results:
+偏移 0x00206c (    8300):                 if result.id in mapping:
+偏移 0x002095 (    8341):                     del mapping[result.id]
+偏移 0x0020c1 (    8385):         def forget(self, task_id):
+偏移 0x0020e4 (    8420):             self.forgotten.append(task_id)
+偏移 0x002110 (    8464):     class Result:
+偏移 0x002122 (    8482):         def __init__(self, task_id, backend, parent=None):
+偏移 0x00215d (    8541):             self.id = task_id
+偏移 0x00217b (    8571):             self.backend = backend
+偏移 0x00219e (    8606):             self.parent = parent
+偏移 0x0021bf (    8639):             self._cache = "cached-value"
+偏移 0x0021e9 (    8681):         def forget(self):
+偏移 0x002203 (    8707):             self._cache = None
+偏移 0x002222 (    8738):             if self.parent:
+偏移 0x00223e (    8766):                 self.parent.forget()
+偏移 0x002263 (    8803):             self.backend.remove_pending_result(self)
+偏移 0x002298 (    8856):             self.backend.forget(self.id)
+偏移 0x0022c2 (    8898):     # Parse input
+偏移 0x0022d4 (    8916):     # Supported formats:
+偏移 0x0022ed (    8941):     # 1) "task1"
+偏移 0x0022fe (    8958):     # 2) "task2,parent1"
+偏移 0x002317 (    8983):     # 3) "task3,parent2,parent1"
+偏移 0x002338 (    9016):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x00237a (    9082):     if not ids:
+偏移 0x00238a (    9098):         return {
+偏移 0x00239b (    9115):             "error": "empty input"
+偏移 0x0023be (    9150):         }
+偏移 0x0023c9 (    9161):     # Construct backend with pending_results
+偏移 0x0023f6 (    9206):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x002436 (    9270):     backend = Backend(pending_results=pending_results)
+偏移 0x00246e (    9326):     # Build parent chain (last one is topmost parent)
+偏移 0x0024a4 (    9380):     parent = None
+偏移 0x0024b6 (    9398):     for task_id in reversed(ids[1:]):
+偏移 0x0024dc (    9436):         parent = Result(task_id=task_id, backend=backend, parent=parent)
+偏移 0x002526 (    9510):     result = Result(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x00256b (    9579):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x0025ac (    9644):     result.forget()
+偏移 0x0025c0 (    9664):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x002601 (    9729):     return {
+偏移 0x00260e (    9742):         "input_ids": ids,
+偏移 0x002628 (    9768):         "before_pending_results": before_pending,
+偏移 0x00265a (    9818):         "after_pending_results": after_pending,
+偏移 0x00268a (    9866):         "removed_calls": backend.removed,
+偏移 0x0026b4 (    9908):         "forgotten_calls": backend.forgotten,
+偏移 0x0026e2 (    9954):         "cache_cleared": result._cache is None,
+偏移 0x002712 (   10002):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x002766 (   10086):     }
+偏移 0x00276e (   10094): if __name__ == "__main__":
+偏移 0x002789 (   10121):     test_input = input().strip()  # Read from stdin
+偏移 0x0027bd (   10173):     result = correct_function(test_input)
+偏移 0x0027e7 (   10215):     print(result)  # Write to stdout
+偏移 0x00281e (   10270): h!XQ
+偏移 0x002825 (   10277): def correct_function(test_input):
+偏移 0x002847 (   10311):     class Backend:
+偏移 0x00285a (   10330):         def __init__(self, pending_results=None):
+偏移 0x00288c (   10380):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x0028e7 (   10471):             self.removed = []
+偏移 0x002905 (   10501):             self.forgotten = []
+偏移 0x002926 (   10534):         def remove_pending_result(self, result):
+偏移 0x002957 (   10583):             self.removed.append(result.id)
+偏移 0x002982 (   10626):             for mapping in self._pending_results:
+偏移 0x0029b4 (   10676):                 if result.id in mapping:
+偏移 0x0029dd (   10717):                     del mapping[result.id]
+偏移 0x002a09 (   10761):         def forget(self, task_id):
+偏移 0x002a2c (   10796):             self.forgotten.append(task_id)
+偏移 0x002a58 (   10840):     class Result:
+偏移 0x002a6a (   10858):         def __init__(self, task_id, backend, parent=None):
+偏移 0x002aa5 (   10917):             self.id = task_id
+偏移 0x002ac3 (   10947):             self.backend = backend
+偏移 0x002ae6 (   10982):             self.parent = parent
+偏移 0x002b07 (   11015):             self._cache = "cached-value"
+偏移 0x002b31 (   11057):         def forget(self):
+偏移 0x002b4b (   11083):             self._cache = None
+偏移 0x002b6a (   11114):             if self.parent:
+偏移 0x002b86 (   11142):                 self.parent.forget()
+偏移 0x002bab (   11179):             self.backend.remove_pending_result(self)
+偏移 0x002be0 (   11232):             self.backend.forget(self.id)
+偏移 0x002c0a (   11274):     # Parse input
+偏移 0x002c1c (   11292):     # Supported formats:
+偏移 0x002c35 (   11317):     # 1) "task1"
+偏移 0x002c46 (   11334):     # 2) "task2,parent1"
+偏移 0x002c5f (   11359):     # 3) "task3,parent2,parent1"
+偏移 0x002c80 (   11392):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x002cc2 (   11458):     if not ids:
+偏移 0x002cd2 (   11474):         return {
+偏移 0x002ce3 (   11491):             "error": "empty input"
+偏移 0x002d06 (   11526):         }
+偏移 0x002d11 (   11537):     # Construct backend's pending_results
+偏移 0x002d3b (   11579):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x002d7b (   11643):     backend = Backend(pending_results=pending_results)
+偏移 0x002db3 (   11699):     # Build parent chain (last one is the topmost parent)
+偏移 0x002ded (   11757):     parent = None
+偏移 0x002dff (   11775):     for task_id in reversed(ids[1:]):
+偏移 0x002e25 (   11813):         parent = Result(task_id=task_id, backend=backend, parent=parent)
+偏移 0x002e6f (   11887):     result = Result(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x002eb4 (   11956):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x002ef5 (   12021):     result.forget()
+偏移 0x002f09 (   12041):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x002f4a (   12106):     return {
+偏移 0x002f57 (   12119):         "input_ids": ids,
+偏移 0x002f71 (   12145):         "before_pending_results": before_pending,
+偏移 0x002fa3 (   12195):         "after_pending_results": after_pending,
+偏移 0x002fd3 (   12243):         "removed_calls": backend.removed,
+偏移 0x002ffd (   12285):         "forgotten_calls": backend.forgotten,
+偏移 0x00302b (   12331):         "cache_cleared": result._cache is None,
+偏移 0x00305b (   12379):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x0030af (   12463):     }
+偏移 0x0030b7 (   12471): if __name__ == "__main__":
+偏移 0x0030d2 (   12498):     test_input = input().strip()  # Can manually input examples:
+偏移 0x003113 (   12563):     # task1
+偏移 0x00311f (   12575):     # task2,parent1
+偏移 0x003133 (   12595):     # task3,parent2,parent1
+偏移 0x00314f (   12623):     print(correct_function(test_input))
+偏移 0x003189 (   12681): h!X^
+偏移 0x003190 (   12688): def correct_function(test_input):
+偏移 0x0031b2 (   12722):     class Backend:
+偏移 0x0031c5 (   12741):         def __init__(self, pending_results=None):
+偏移 0x0031f7 (   12791):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x003252 (   12882):             self.removed = []
+偏移 0x003270 (   12912):             self.forgotten = []
+偏移 0x003291 (   12945):         def remove_pending_result(self, result):
+偏移 0x0032c2 (   12994):             self.removed.append(result.id)
+偏移 0x0032ed (   13037):             for mapping in self._pending_results:
+偏移 0x00331f (   13087):                 if result.id in mapping:
+偏移 0x003348 (   13128):                     del mapping[result.id]
+偏移 0x003374 (   13172):         def forget(self, task_id):
+偏移 0x003397 (   13207):             self.forgotten.append(task_id)
+偏移 0x0033c3 (   13251):     class Result:
+偏移 0x0033d5 (   13269):         def __init__(self, task_id, backend, parent=None):
+偏移 0x003410 (   13328):             self.id = task_id
+偏移 0x00342e (   13358):             self.backend = backend
+偏移 0x003451 (   13393):             self.parent = parent
+偏移 0x003472 (   13426):             self._cache = "cached-value"
+偏移 0x00349c (   13468):         def forget(self):
+偏移 0x0034b6 (   13494):             self._cache = None
+偏移 0x0034d5 (   13525):             if self.parent:
+偏移 0x0034f1 (   13553):                 self.parent.forget()
+偏移 0x003516 (   13590):             self.backend.remove_pending_result(self)
+偏移 0x00354b (   13643):             self.backend.forget(self.id)
+偏移 0x003575 (   13685):     # Parse input
+偏移 0x003587 (   13703):     # Supported formats:
+偏移 0x0035a0 (   13728):     # 1) "task1"
+偏移 0x0035b1 (   13745):     # 2) "task2,parent1"
+偏移 0x0035ca (   13770):     # 3) "task3,parent2,parent1"
+偏移 0x0035eb (   13803):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x00362d (   13869):     if not ids:
+偏移 0x00363d (   13885):         return {
+偏移 0x00364e (   13902):             "error": "empty input"
+偏移 0x003671 (   13937):         }
+偏移 0x00367c (   13948):     # Construct backend's pending_results
+偏移 0x0036a6 (   13990):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x0036e6 (   14054):     backend = Backend(pending_results=pending_results)
+偏移 0x00371e (   14110):     # Build parent chain (last one is topmost parent)
+偏移 0x003754 (   14164):     parent = None
+偏移 0x003766 (   14182):     for task_id in reversed(ids[1:]):
+偏移 0x00378c (   14220):         parent = Result(task_id=task_id, backend=backend, parent=parent)
+偏移 0x0037d6 (   14294):     result = Result(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x00381b (   14363):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x00385c (   14428):     result.forget()
+偏移 0x003870 (   14448):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x0038b1 (   14513):     return {
+偏移 0x0038be (   14526):         "input_ids": ids,
+偏移 0x0038d8 (   14552):         "before_pending_results": before_pending,
+偏移 0x00390a (   14602):         "after_pending_results": after_pending,
+偏移 0x00393a (   14650):         "removed_calls": backend.removed,
+偏移 0x003964 (   14692):         "forgotten_calls": backend.forgotten,
+偏移 0x003992 (   14738):         "cache_cleared": result._cache is None,
+偏移 0x0039c2 (   14786):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x003a16 (   14870):     }
+偏移 0x003a1e (   14878): if __name__ == "__main__":
+偏移 0x003a39 (   14905):     test_input = input()  # Example inputs:
+偏移 0x003a65 (   14949):     # task1
+偏移 0x003a71 (   14961):     # task2,parent1
+偏移 0x003a85 (   14981):     # task3,parent2,parent1
+偏移 0x003aa1 (   15009):     import json
+偏移 0x003ab1 (   15025):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x003b08 (   15112): def correct_function(test_input):
+偏移 0x003b2a (   15146):     class Backend:
+偏移 0x003b3d (   15165):         def __init__(self, pending_results=None):
+偏移 0x003b6f (   15215):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x003bca (   15306):             self.removed = []
+偏移 0x003be8 (   15336):             self.forgotten = []
+偏移 0x003c09 (   15369):         def remove_pending_result(self, result):
+偏移 0x003c3a (   15418):             self.removed.append(result.id)
+偏移 0x003c65 (   15461):             for mapping in self._pending_results:
+偏移 0x003c97 (   15511):                 if result.id in mapping:
+偏移 0x003cc0 (   15552):                     del mapping[result.id]
+偏移 0x003cec (   15596):         def forget(self, task_id):
+偏移 0x003d0f (   15631):             self.forgotten.append(task_id)
+偏移 0x003d3b (   15675):     class Result:
+偏移 0x003d4d (   15693):         def __init__(self, task_id, backend, parent=None):
+偏移 0x003d88 (   15752):             self.id = task_id
+偏移 0x003da6 (   15782):             self.backend = backend
+偏移 0x003dc9 (   15817):             self.parent = parent
+偏移 0x003dea (   15850):             self._cache = "cached-value"
+偏移 0x003e14 (   15892):         def forget(self):
+偏移 0x003e2e (   15918):             """Forget the result of this task and its parents."""
+偏移 0x003e70 (   15984):             self._cache = None
+偏移 0x003e8f (   16015):             if self.parent:
+偏移 0x003eab (   16043):                 self.parent.forget()
+偏移 0x003ed0 (   16080):             self.backend.remove_pending_result(self)
+偏移 0x003f05 (   16133):             self.backend.forget(self.id)
+偏移 0x003f2f (   16175):     # Parse input
+偏移 0x003f41 (   16193):     # Supported formats:
+偏移 0x003f5a (   16218):     # 1) "task1"
+偏移 0x003f6b (   16235):     # 2) "task2,parent1"
+偏移 0x003f84 (   16260):     # 3) "task3,parent2,parent1"
+偏移 0x003fa5 (   16293):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x003fe7 (   16359):     if not ids:
+偏移 0x003ff7 (   16375):         return {
+偏移 0x004008 (   16392):             "error": "empty input"
+偏移 0x00402b (   16427):         }
+偏移 0x004036 (   16438):     # Construct backend with pending_results
+偏移 0x004063 (   16483):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x0040a3 (   16547):     backend = Backend(pending_results=pending_results)
+偏移 0x0040db (   16603):     # Build parent chain (last one is the topmost parent)
+偏移 0x004115 (   16661):     parent = None
+偏移 0x004127 (   16679):     for task_id in reversed(ids[1:]):
+偏移 0x00414d (   16717):         parent = Result(task_id=task_id, backend=backend, parent=parent)
+偏移 0x004197 (   16791):     result = Result(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x0041dc (   16860):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x00421d (   16925):     result.forget()
+偏移 0x004231 (   16945):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x004272 (   17010):     return {
+偏移 0x00427f (   17023):         "input_ids": ids,
+偏移 0x004299 (   17049):         "before_pending_results": before_pending,
+偏移 0x0042cb (   17099):         "after_pending_results": after_pending,
+偏移 0x0042fb (   17147):         "removed_calls": backend.removed,
+偏移 0x004325 (   17189):         "forgotten_calls": backend.forgotten,
+偏移 0x004353 (   17235):         "cache_cleared": result._cache is None,
+偏移 0x004383 (   17283):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x0043d7 (   17367):     }
+偏移 0x0043df (   17375): if __name__ == "__main__":
+偏移 0x0043fa (   17402):     test_input = input()  # Example inputs:
+偏移 0x004426 (   17446):     # task1
+偏移 0x004432 (   17458):     # task2,parent1
+偏移 0x004446 (   17478):     # task3,parent2,parent1
+偏移 0x004462 (   17506):     import json
+偏移 0x004472 (   17522):     print(json.dumps(correct_function(test_input), indent=2))
+偏移 0x0044c9 (   17609): def correct_function(test_input):
+偏移 0x0044eb (   17643):     class Backend:
+偏移 0x0044fe (   17662):         def __init__(self, pending_results=None):
+偏移 0x004530 (   17712):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x00458b (   17803):             self.removed = []
+偏移 0x0045a9 (   17833):             self.forgotten = []
+偏移 0x0045ca (   17866):         def remove_pending_result(self, result):
+偏移 0x0045fb (   17915):             self.removed.append(result.id)
+偏移 0x004626 (   17958):             for mapping in self._pending_results:
+偏移 0x004658 (   18008):                 if result.id in mapping:
+偏移 0x004681 (   18049):                     del mapping[result.id]
+偏移 0x0046ad (   18093):         def forget(self, task_id):
+偏移 0x0046d0 (   18128):             self.forgotten.append(task_id)
+偏移 0x0046fc (   18172):     class AsyncResult:
+偏移 0x004713 (   18195):         def __init__(self, task_id, backend, parent=None):
+偏移 0x00474e (   18254):             self.id = task_id
+偏移 0x00476c (   18284):             self.backend = backend
+偏移 0x00478f (   18319):             self.parent = parent
+偏移 0x0047b0 (   18352):             self._cache = "cached-value"
+偏移 0x0047da (   18394):         def forget(self):
+偏移 0x0047f4 (   18420):             """Forget the result of this task and its parents."""
+偏移 0x004836 (   18486):             self._cache = None
+偏移 0x004855 (   18517):             if self.parent:
+偏移 0x004871 (   18545):                 self.parent.forget()
+偏移 0x004896 (   18582):             self.backend.remove_pending_result(self)
+偏移 0x0048cb (   18635):             self.backend.forget(self.id)
+偏移 0x0048f5 (   18677):     # Parse input
+偏移 0x004907 (   18695):     # Supported formats:
+偏移 0x004920 (   18720):     # 1) "task1"
+偏移 0x004931 (   18737):     # 2) "task2,parent1"
+偏移 0x00494a (   18762):     # 3) "task3,parent2,parent1"
+偏移 0x00496b (   18795):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x0049ad (   18861):     if not ids:
+偏移 0x0049bd (   18877):         return {
+偏移 0x0049ce (   18894):             "error": "empty input"
+偏移 0x0049f1 (   18929):         }
+偏移 0x0049fc (   18940):     # Construct backend with pending_results
+偏移 0x004a29 (   18985):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x004a69 (   19049):     backend = Backend(pending_results=pending_results)
+偏移 0x004aa1 (   19105):     # Build parent chain (last one is topmost parent)
+偏移 0x004ad7 (   19159):     parent = None
+偏移 0x004ae9 (   19177):     for task_id in reversed(ids[1:]):
+偏移 0x004b0f (   19215):         parent = AsyncResult(task_id=task_id, backend=backend, parent=parent)
+偏移 0x004b5e (   19294):     result = AsyncResult(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x004ba8 (   19368):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x004be9 (   19433):     result.forget()
+偏移 0x004bfd (   19453):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x004c3e (   19518):     return {
+偏移 0x004c4b (   19531):         "input_ids": ids,
+偏移 0x004c65 (   19557):         "before_pending_results": before_pending,
+偏移 0x004c97 (   19607):         "after_pending_results": after_pending,
+偏移 0x004cc7 (   19655):         "removed_calls": backend.removed,
+偏移 0x004cf1 (   19697):         "forgotten_calls": backend.forgotten,
+偏移 0x004d1f (   19743):         "cache_cleared": result._cache is None,
+偏移 0x004d4f (   19791):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x004da3 (   19875):     }
+偏移 0x004dab (   19883): if __name__ == "__main__":
+偏移 0x004dc6 (   19910):     test_input = input().strip()  # Can manually input examples:
+偏移 0x004e07 (   19975):     # task1
+偏移 0x004e13 (   19987):     # task2,parent1
+偏移 0x004e27 (   20007):     # task3,parent2,parent1
+偏移 0x004e43 (   20035):     print(correct_function(test_input))
+偏移 0x004e7d (   20093): h!XI
+偏移 0x004e84 (   20100): def correct_function(test_input):
+偏移 0x004ea6 (   20134):     class Backend:
+偏移 0x004eb9 (   20153):         def __init__(self, pending_results=None):
+偏移 0x004eeb (   20203):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x004f46 (   20294):             self.removed = []
+偏移 0x004f64 (   20324):             self.forgotten = []
+偏移 0x004f85 (   20357):         def remove_pending_result(self, result):
+偏移 0x004fb6 (   20406):             self.removed.append(result.id)
+偏移 0x004fe1 (   20449):             for mapping in self._pending_results:
+偏移 0x005013 (   20499):                 if result.id in mapping:
+偏移 0x00503c (   20540):                     del mapping[result.id]
+偏移 0x005068 (   20584):         def forget(self, task_id):
+偏移 0x00508b (   20619):             self.forgotten.append(task_id)
+偏移 0x0050b7 (   20663):     class Result:
+偏移 0x0050c9 (   20681):         def __init__(self, task_id, backend, parent=None):
+偏移 0x005104 (   20740):             self.id = task_id
+偏移 0x005122 (   20770):             self.backend = backend
+偏移 0x005145 (   20805):             self.parent = parent
+偏移 0x005166 (   20838):             self._cache = "cached-value"
+偏移 0x005190 (   20880):         def forget(self):
+偏移 0x0051aa (   20906):             self._cache = None
+偏移 0x0051c9 (   20937):             if self.parent:
+偏移 0x0051e5 (   20965):                 self.parent.forget()
+偏移 0x00520a (   21002):             self.backend.remove_pending_result(self)
+偏移 0x00523f (   21055):             self.backend.forget(self.id)
+偏移 0x005269 (   21097):     # Parse input
+偏移 0x00527b (   21115):     # Supported formats:
+偏移 0x005294 (   21140):     # 1) "task1"
+偏移 0x0052a5 (   21157):     # 2) "task2,parent1"
+偏移 0x0052be (   21182):     # 3) "task3,parent2,parent1"
+偏移 0x0052df (   21215):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x005321 (   21281):     if not ids:
+偏移 0x005331 (   21297):         return {
+偏移 0x005342 (   21314):             "error": "empty input"
+偏移 0x005365 (   21349):         }
+偏移 0x005370 (   21360):     # Construct backend's pending_results
+偏移 0x00539a (   21402):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x0053da (   21466):     backend = Backend(pending_results=pending_results)
+偏移 0x005412 (   21522):     # Build parent chain (last one is the topmost parent)
+偏移 0x00544c (   21580):     parent = None
+偏移 0x00545e (   21598):     for task_id in reversed(ids[1:]):
+偏移 0x005484 (   21636):         parent = Result(task_id=task_id, backend=backend, parent=parent)
+偏移 0x0054ce (   21710):     result = Result(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x005513 (   21779):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x005554 (   21844):     result.forget()
+偏移 0x005568 (   21864):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x0055a9 (   21929):     return {
+偏移 0x0055b6 (   21942):         "input_ids": ids,
+偏移 0x0055d0 (   21968):         "before_pending_results": before_pending,
+偏移 0x005602 (   22018):         "after_pending_results": after_pending,
+偏移 0x005632 (   22066):         "removed_calls": backend.removed,
+偏移 0x00565c (   22108):         "forgotten_calls": backend.forgotten,
+偏移 0x00568a (   22154):         "cache_cleared": result._cache is None,
+偏移 0x0056ba (   22202):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x00570e (   22286):     }
+偏移 0x005716 (   22294): if __name__ == "__main__":
+偏移 0x005731 (   22321):     test_input = input()  # Can manually input examples:
+偏移 0x00576a (   22378):     # task1
+偏移 0x005776 (   22390):     # task2,parent1
+偏移 0x00578a (   22410):     # task3,parent2,parent1
+偏移 0x0057a6 (   22438):     print(correct_function(test_input))
+偏移 0x0057e0 (   22496): h!X<
+偏移 0x0057e7 (   22503): def correct_function(test_input):
+偏移 0x005809 (   22537):     class Backend:
+偏移 0x00581c (   22556):         def __init__(self, pending_results=None):
+偏移 0x00584e (   22606):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x0058a9 (   22697):             self.removed = []
+偏移 0x0058c7 (   22727):             self.forgotten = []
+偏移 0x0058e8 (   22760):         def remove_pending_result(self, result):
+偏移 0x005919 (   22809):             self.removed.append(result.id)
+偏移 0x005944 (   22852):             for mapping in self._pending_results:
+偏移 0x005976 (   22902):                 if result.id in mapping:
+偏移 0x00599f (   22943):                     del mapping[result.id]
+偏移 0x0059cb (   22987):         def forget(self, task_id):
+偏移 0x0059ee (   23022):             self.forgotten.append(task_id)
+偏移 0x005a1a (   23066):     class Result:
+偏移 0x005a2c (   23084):         def __init__(self, task_id, backend, parent=None):
+偏移 0x005a67 (   23143):             self.id = task_id
+偏移 0x005a85 (   23173):             self.backend = backend
+偏移 0x005aa8 (   23208):             self.parent = parent
+偏移 0x005ac9 (   23241):             self._cache = "cached-value"
+偏移 0x005af3 (   23283):         def forget(self):
+偏移 0x005b0d (   23309):             self._cache = None
+偏移 0x005b2c (   23340):             if self.parent:
+偏移 0x005b48 (   23368):                 self.parent.forget()
+偏移 0x005b6d (   23405):             self.backend.remove_pending_result(self)
+偏移 0x005ba2 (   23458):             self.backend.forget(self.id)
+偏移 0x005bcc (   23500):     # Parse input
+偏移 0x005bde (   23518):     # Supported formats:
+偏移 0x005bf7 (   23543):     # 1) "task1"
+偏移 0x005c08 (   23560):     # 2) "task2,parent1"
+偏移 0x005c21 (   23585):     # 3) "task3,parent2,parent1"
+偏移 0x005c42 (   23618):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x005c84 (   23684):     if not ids:
+偏移 0x005c94 (   23700):         return {
+偏移 0x005ca5 (   23717):             "error": "empty input"
+偏移 0x005cc8 (   23752):         }
+偏移 0x005cd3 (   23763):     # Construct backend's pending_results
+偏移 0x005cfd (   23805):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x005d3d (   23869):     backend = Backend(pending_results=pending_results)
+偏移 0x005d75 (   23925):     # Build parent chain (last one is the topmost parent)
+偏移 0x005daf (   23983):     parent = None
+偏移 0x005dc1 (   24001):     for task_id in reversed(ids[1:]):
+偏移 0x005de7 (   24039):         parent = Result(task_id=task_id, backend=backend, parent=parent)
+偏移 0x005e31 (   24113):     result = Result(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x005e76 (   24182):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x005eb7 (   24247):     result.forget()
+偏移 0x005ecb (   24267):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x005f0c (   24332):     return {
+偏移 0x005f19 (   24345):         "input_ids": ids,
+偏移 0x005f33 (   24371):         "before_pending_results": before_pending,
+偏移 0x005f65 (   24421):         "after_pending_results": after_pending,
+偏移 0x005f95 (   24469):         "removed_calls": backend.removed,
+偏移 0x005fbf (   24511):         "forgotten_calls": backend.forgotten,
+偏移 0x005fed (   24557):         "cache_cleared": result._cache is None,
+偏移 0x00601d (   24605):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x006071 (   24689):     }
+偏移 0x006079 (   24697): if __name__ == "__main__":
+偏移 0x006094 (   24724):     test_input = input()  # Example inputs:
+偏移 0x0060c0 (   24768):     # task1
+偏移 0x0060cc (   24780):     # task2,parent1
+偏移 0x0060e0 (   24800):     # task3,parent2,parent1
+偏移 0x0060fc (   24828):     print(correct_function(test_input))
+偏移 0x006136 (   24886): h!XT
+偏移 0x00613d (   24893): def correct_function(test_input):
+偏移 0x00615f (   24927):     class Backend:
+偏移 0x006172 (   24946):         def __init__(self, pending_results=None):
+偏移 0x0061a4 (   24996):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x0061ff (   25087):             self.removed = []
+偏移 0x00621d (   25117):             self.forgotten = []
+偏移 0x00623e (   25150):         def remove_pending_result(self, result):
+偏移 0x00626f (   25199):             self.removed.append(result.id)
+偏移 0x00629a (   25242):             for mapping in self._pending_results:
+偏移 0x0062cc (   25292):                 if result.id in mapping:
+偏移 0x0062f5 (   25333):                     del mapping[result.id]
+偏移 0x006321 (   25377):         def forget(self, task_id):
+偏移 0x006344 (   25412):             self.forgotten.append(task_id)
+偏移 0x006370 (   25456):     class Result:
+偏移 0x006382 (   25474):         def __init__(self, task_id, backend, parent=None):
+偏移 0x0063bd (   25533):             self.id = task_id
+偏移 0x0063db (   25563):             self.backend = backend
+偏移 0x0063fe (   25598):             self.parent = parent
+偏移 0x00641f (   25631):             self._cache = "cached-value"
+偏移 0x006449 (   25673):         def forget(self):
+偏移 0x006463 (   25699):             self._cache = None
+偏移 0x006482 (   25730):             if self.parent:
+偏移 0x00649e (   25758):                 self.parent.forget()
+偏移 0x0064c3 (   25795):             self.backend.remove_pending_result(self)
+偏移 0x0064f8 (   25848):             self.backend.forget(self.id)
+偏移 0x006522 (   25890):     # Parse input
+偏移 0x006534 (   25908):     # Supported formats:
+偏移 0x00654d (   25933):     # 1) "task1"
+偏移 0x00655e (   25950):     # 2) "task2,parent1"
+偏移 0x006577 (   25975):     # 3) "task3,parent2,parent1"
+偏移 0x006598 (   26008):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x0065da (   26074):     if not ids:
+偏移 0x0065ea (   26090):         return {
+偏移 0x0065fb (   26107):             "error": "empty input"
+偏移 0x00661e (   26142):         }
+偏移 0x006629 (   26153):     # Construct backend with pending_results
+偏移 0x006656 (   26198):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x006696 (   26262):     backend = Backend(pending_results=pending_results)
+偏移 0x0066ce (   26318):     # Build parent chain (last one is the topmost parent)
+偏移 0x006708 (   26376):     parent = None
+偏移 0x00671a (   26394):     for task_id in reversed(ids[1:]):
+偏移 0x006740 (   26432):         parent = Result(task_id=task_id, backend=backend, parent=parent)
+偏移 0x00678a (   26506):     result = Result(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x0067cf (   26575):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x006810 (   26640):     result.forget()
+偏移 0x006824 (   26660):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x006865 (   26725):     return {
+偏移 0x006872 (   26738):         "input_ids": ids,
+偏移 0x00688c (   26764):         "before_pending_results": before_pending,
+偏移 0x0068be (   26814):         "after_pending_results": after_pending,
+偏移 0x0068ee (   26862):         "removed_calls": backend.removed,
+偏移 0x006918 (   26904):         "forgotten_calls": backend.forgotten,
+偏移 0x006946 (   26950):         "cache_cleared": result._cache is None,
+偏移 0x006976 (   26998):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x0069ca (   27082):     }
+偏移 0x0069d2 (   27090): if __name__ == "__main__":
+偏移 0x0069ed (   27117):     test_input = input().strip()  # Can manually input examples:
+偏移 0x006a2e (   27182):     # task1
+偏移 0x006a3a (   27194):     # task2,parent1
+偏移 0x006a4e (   27214):     # task3,parent2,parent1
+偏移 0x006a6a (   27242):     print(correct_function(test_input))
+偏移 0x006aa4 (   27300): h!XQ
+偏移 0x006aab (   27307): def correct_function(test_input):
+偏移 0x006acd (   27341):     class Backend:
+偏移 0x006ae0 (   27360):         def __init__(self, pending_results=None):
+偏移 0x006b12 (   27410):             self._pending_results = pending_results if pending_results is not None else []
+偏移 0x006b6d (   27501):             self.removed = []
+偏移 0x006b8b (   27531):             self.forgotten = []
+偏移 0x006bac (   27564):         def remove_pending_result(self, result):
+偏移 0x006bdd (   27613):             self.removed.append(result.id)
+偏移 0x006c08 (   27656):             for mapping in self._pending_results:
+偏移 0x006c3a (   27706):                 if result.id in mapping:
+偏移 0x006c63 (   27747):                     del mapping[result.id]
+偏移 0x006c8f (   27791):         def forget(self, task_id):
+偏移 0x006cb2 (   27826):             self.forgotten.append(task_id)
+偏移 0x006cde (   27870):     class Result:
+偏移 0x006cf0 (   27888):         def __init__(self, task_id, backend, parent=None):
+偏移 0x006d2b (   27947):             self.id = task_id
+偏移 0x006d49 (   27977):             self.backend = backend
+偏移 0x006d6c (   28012):             self.parent = parent
+偏移 0x006d8d (   28045):             self._cache = "cached-value"
+偏移 0x006db7 (   28087):         def forget(self):
+偏移 0x006dd1 (   28113):             self._cache = None
+偏移 0x006df0 (   28144):             if self.parent:
+偏移 0x006e0c (   28172):                 self.parent.forget()
+偏移 0x006e31 (   28209):             self.backend.remove_pending_result(self)
+偏移 0x006e66 (   28262):             self.backend.forget(self.id)
+偏移 0x006e90 (   28304):     # Parse input
+偏移 0x006ea2 (   28322):     # Supported formats:
+偏移 0x006ebb (   28347):     # 1) "task1"
+偏移 0x006ecc (   28364):     # 2) "task2,parent1"
+偏移 0x006ee5 (   28389):     # 3) "task3,parent2,parent1"
+偏移 0x006f06 (   28422):     ids = [x.strip() for x in test_input.split(",") if x.strip()]
+偏移 0x006f48 (   28488):     if not ids:
+偏移 0x006f58 (   28504):         return {
+偏移 0x006f69 (   28521):             "error": "empty input"
+偏移 0x006f8c (   28556):         }
+偏移 0x006f97 (   28567):     # Construct backend's pending_results
+偏移 0x006fc1 (   28609):     pending_results = [{task_id: "pending" for task_id in ids}]
+偏移 0x007001 (   28673):     backend = Backend(pending_results=pending_results)
+偏移 0x007039 (   28729):     # Build parent chain (last one is the topmost parent)
+偏移 0x007073 (   28787):     parent = None
+偏移 0x007085 (   28805):     for task_id in reversed(ids[1:]):
+偏移 0x0070ab (   28843):         parent = Result(task_id=task_id, backend=backend, parent=parent)
+偏移 0x0070f5 (   28917):     result = Result(task_id=ids[0], backend=backend, parent=parent)
+偏移 0x00713a (   28986):     before_pending = [dict(m) for m in backend._pending_results]
+偏移 0x00717b (   29051):     result.forget()
+偏移 0x00718f (   29071):     after_pending = [dict(m) for m in backend._pending_results]
+偏移 0x0071d0 (   29136):     return {
+偏移 0x0071dd (   29149):         "input_ids": ids,
+偏移 0x0071f7 (   29175):         "before_pending_results": before_pending,
+偏移 0x007229 (   29225):         "after_pending_results": after_pending,
+偏移 0x007259 (   29273):         "removed_calls": backend.removed,
+偏移 0x007283 (   29315):         "forgotten_calls": backend.forgotten,
+偏移 0x0072b1 (   29361):         "cache_cleared": result._cache is None,
+偏移 0x0072e1 (   29409):         "pending_results_empty": all(len(m) == 0 for m in backend._pending_results)
+偏移 0x007335 (   29493):     }
+偏移 0x00733d (   29501): if __name__ == "__main__":
+偏移 0x007358 (   29528):     test_input = input().strip()  # Can manually input examples:
+偏移 0x007399 (   29593):     # task1
+偏移 0x0073a5 (   29605):     # task2,parent1
+偏移 0x0073b9 (   29625):     # task3,parent2,parent1
+偏移 0x0073d5 (   29653):     print(correct_function(test_input))
+偏移 0x007401 (   29697): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 12 个字符串
+  长度   5: 12 个字符串
+  长度   7: 2 个字符串
+  长度   8: 2 个字符串
+  长度   9: 13 个字符串
+  长度  10: 4 个字符串
+  长度  11: 13 个字符串
+  长度  12: 12 个字符串
+  长度  13: 4 个字符串
+  长度  15: 15 个字符串
+  长度  16: 27 个字符串
+  长度  17: 32 个字符串
+  长度  18: 14 个字符串
+  长度  19: 22 个字符串
+  长度  20: 1 个字符串
+  长度  21: 1 个字符串
+  长度  22: 4 个字符串
+  长度  23: 2 个字符串
+  长度  24: 21 个字符串
+  长度  25: 23 个字符串
+  长度  26: 13 个字符串
+  长度  27: 21 个字符串
+  长度  28: 3 个字符串
+  长度  29: 22 个字符串
+  长度  30: 11 个字符串
+  长度  31: 12 个字符串
+  长度  32: 23 个字符串
+  长度  33: 13 个字符串
+  长度  34: 34 个字符串
+  长度  36: 13 个字符串
+  长度  37: 11 个字符串
+  长度  39: 7 个字符串
+  长度  40: 34 个字符串
+  长度  41: 18 个字符串
+  长度  42: 33 个字符串
+  长度  43: 3 个字符串
+  长度  44: 4 个字符串
+  长度  45: 12 个字符串
+  长度  46: 1 个字符串
+  长度  47: 22 个字符串
+  长度  48: 13 个字符串
+  长度  49: 33 个字符串
+  长度  51: 1 个字符串
+  长度  52: 12 个字符串
+  长度  53: 3 个字符串
+  长度  54: 11 个字符串
+  长度  55: 1 个字符串
+  长度  56: 2 个字符串
+  长度  57: 6 个字符串
+  长度  58: 11 个字符串
+  长度  59: 2 个字符串
+  长度  60: 2 个字符串
+  长度  61: 4 个字符串
+  长度  62: 1 个字符串
+  长度  63: 22 个字符串
+  长度  64: 16 个字符串
+  长度  65: 14 个字符串
+  长度  66: 1 个字符串
+  长度  67: 11 个字符串
+  长度  72: 12 个字符串
+  长度  73: 1 个字符串
+  长度  77: 2 个字符串
+  长度  80: 1 个字符串
+  长度  83: 12 个字符串
+  长度  84: 1 个字符串
+  长度  90: 11 个字符串
+  长度 108: 1 个字符串
+  长度 144: 1 个字符串
+  长度 148: 1 个字符串
+  长度 168: 1 个字符串
+  长度 170: 1 个字符串
+
+最长字符串 (长度 170):
+  偏移: 0x000529
+  内容: Integration Test Objective: Verify that after executing a complex workflow, backend._pending_results, which was initially not empty, becomes empty after calling forget().
+
+包含关键词的字符串:
+
+  关键词 'main' (12 个):
+    Providing test input that can be manually debugged directly in __main__.
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 2 个
+
+  关键词 'func' (26 个):
+    difftrust.core.function
+    Function
+    Extracting the correct code into an independent, runnable function.
+    It should not depend on other classes or functions in the project.
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    def correct_function(test_input):
+        print(json.dumps(correct_function(test_input), indent=2))
+    def correct_function(test_input):
+        result = correct_function(test_input)
+    ... 还有 16 个
+
+  关键词 'error' (11 个):
+                "error": "empty input"
+                "error": "empty input"
+                "error": "empty input"
+                "error": "empty input"
+                "error": "empty input"
+                "error": "empty input"
+                "error": "empty input"
+                "error": "empty input"
+                "error": "empty input"
+                "error": "empty input"
+    ... 还有 1 个
+
+  关键词 'code' (3 个):
+    Reference test code arrangement
+    Extracting the correct code into an independent, runnable function.
+    code
+
+  关键词 'task' (164 个):
+    When calling `forget()`, in addition to clearing the cache, recursively processing the parent task, and calling `backend.forget(task_id)`, it is also necessary to call:
+    ""Forget the result of this task and its parents."""
+    result = self.app.AsyncResult(self.task1['id']) 
+    result = self.app.AsyncResult(self.task1['id']) 
+    def test_pending_tasks_released_on_forget(self, celery_setup: CeleryTestSetup): 
+            def forget(self, task_id):
+                self.forgotten.append(task_id)
+            def __init__(self, task_id, backend, parent=None):
+                self.id = task_id
+        # 1) "task1"
+    ... 还有 154 个

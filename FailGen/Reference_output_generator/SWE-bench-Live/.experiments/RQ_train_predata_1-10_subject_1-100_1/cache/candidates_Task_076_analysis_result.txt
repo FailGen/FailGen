@@ -1,0 +1,3061 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_076
+文件大小: 51422 字节
+提取的字符串数量: 1437
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+supervisor/backups/backup.py
+signature
+None
+description
+Requirements Document:
+Background
+Fix an issue where log/exception information was retrieved incorrectly during backup verification in password-incorrect scenarios.
+The original problem was that the slug was retrieved from an incorrect object, causing errors like "'TarFile' object has no attribute 'slug'" when manually restoring backups.
+The correct behavior should be: when the backup password is invalid, throw an error message containing the current backup slug, for example: "Invalid password for backup 93b462f8".
+Goal
+Consolidate the backup verification logic into a standalone, single-function version.
+It should not depend on other modules in the project such as Backup, CoreSys, SecureTarFile, or exception classes.
+Retain key behaviors from the original processing logic:
+Able to open backup files;
+Search for internal archive files ending in .tar or .tar.gz within the tar archive;
+If no internal archive file is found, it is considered valid (metadata only backup);
+If found, continue attempting to "decrypt/read" the internal tar archive;
+If a tarfile.ReadError occurs during the read process, throw an "Invalid password for backup {slug}" error;
+If the outer file does not exist, throw an "Cannot validate backup at xxx, file does not exist!" error.
+Input Design
+For ease of manual debugging, a single function accepts a string input, supporting the following test scenarios:
+file_not_found
+invalid_password
+metadata_only
+compressed_ok
+Expected Behavior
+Input ok: Returns a successful verification message;
+Input file_not_found: Returns a file not found error;
+Input invalid_password: Returns an invalid password error, and uses the backup object's slug in the message;
+Input metadata_only: Returns a successful verification message;
+Input compressed_ok: Returns a successful verification message.
+Reference Test Points (Compiled from the original test code)
+Successful verification: No exception is thrown;
+File not found: Reports "Cannot validate backup at [path], file does not exist!";
+Password error: Reports "Invalid password for backup 93b462f8";
+metadata only scenario: Still considered valid even if there is no internal .tar/.tar.gz file.
+canonical_solution
+import tarfile
+def correct_function(test_input: str) -> str:
+    class SimpleLogger:
+        def __init__(self):
+            self.logs = []
+        def error(self, message: str):
+            self.logs.append(("error", message))
+    logger = SimpleLogger()
+    class LoggedError(Exception):
+        def __init__(self, message: str, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedError):
+        pass
+    class BackupFileNotFoundError(LoggedError):
+        pass
+    class FakeEntry:
+        def __init__(self, name: str):
+            self.name = name
+    class FakeTarFile:
+        def __init__(self, members, extracted_obj=None):
+            self._members = members
+            self._extracted_obj = extracted_obj if extracted_obj is not None else object()
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return self._extracted_obj
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, should_fail=False):
+            if should_fail:
+                raise tarfile.ReadError("Invalid password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    slug = "93b462f8"
+    key = "dummy-key"
+    backup_file = "/tmp/backup_example_enc.tar"
+    scenario = test_input.strip()
+    state = {"compressed": False}
+    def tarfile_open(path, mode):
+        if scenario == "file_not_found":
+            raise FileNotFoundError(path)
+        if scenario == "metadata_only":
+            return FakeTarFile(
+                members=[FakeEntry("backup.json"), FakeEntry("homeassistant.log")]
+            )
+        if scenario == "compressed_ok":
+            state["compressed"] = True
+            return FakeTarFile(
+                members=[FakeEntry("inner_backup.tar.gz")]
+            )
+        return FakeTarFile(
+            members=[FakeEntry("inner_backup.tar")]
+        )
+    def _validate_file() -> None:
+        ending = f".tar{'.gz' if state['compressed'] else ''}"
+        with tarfile_open(backup_file, "r:") as backup:
+            test_tar_name = next(
+                (
+                    entry.name
+                    for entry in backup.getmembers()
+                    if entry.name.endswith(ending)
+                ),
+                None,
+            )
+            if not test_tar_name:
+                # metadata only backup is valid
+                return
+            test_tar_file = backup.extractfile(test_tar_name)
+            try:
+                with SecureTarFile(
+                    ending,
+                    gzip=state["compressed"],
+                    key=key,
+                    mode="r",
+                    fileobj=test_tar_file,
+                    should_fail=(scenario == "invalid_password"),
+                ):
+                    return
+            except tarfile.ReadError as ex:
+                # 这里保留原逻辑语义：
+                # BackupInvalidError(
+                #     f"Invalid password for backup {self.slug}", _LOGGER.error
+                # )
+                raise BackupInvalidError(
+                    f"Invalid password for backup {slug}",
+                    logger.error,
+                ) from ex
+    try:
+        _validate_file()
+        return f"VALID | logs={logger.logs}"
+    except FileNotFoundError as err:
+        raise BackupFileNotFoundError(
+            f"Cannot validate backup at {backup_file}, file does not exist!",
+            logger.error,
+        ) from err
+if __name__ == "__main__":
+    test_input = input()  # 可输入: ok / file_not_found / invalid_password / metadata_only / compressed_ok
+: ok / file_not_found / invalid_password / metadata_only / compressed_ok
+    try:
+        print(correct_function(test_input))
+    except Exception as e:
+        log_func_name = getattr(getattr(e, "log_func", None), "__name__", None)
+        print(f"{type(e).__name__}: {e} | log_func={log_func_name}")
+task_id
+Task_076
+test_cases
+file_not_found
+invalid_password
+metadata_only
+compressed_ok
+imports
+constraints
+additional_information
+code
+import tarfile
+def correct_function(test_input: str):
+    class SimpleLogger:
+        def __init__(self):
+            self.records = []
+        def error(self, message):
+            self.records.append(("error", message))
+    _LOGGER = SimpleLogger()
+    class LoggedException(Exception):
+        def __init__(self, message, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedException):
+        pass
+    class BackupFileNotFoundError(LoggedException):
+        pass
+    class FakeEntry:
+        def __init__(self, name):
+            self.name = name
+    class FakeTarContext:
+        def __init__(self, members):
+            self._members = members
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return f"fileobj:{name}"
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+            if fail:
+                raise tarfile.ReadError("bad password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class BackupObject:
+        def __init__(self, slug, compressed, key, backup_file):
+            self.slug = slug
+            self.compressed = compressed
+            self._key = key
+            self.backup_file = backup_file
+    scenario = test_input.strip()
+    backup = BackupObject(
+        slug="93b462f8",
+        compressed=False,
+        key="dummy-key",
+        backup_file="/tmp/backup_example_enc.tar",
+    )
+    def tarfile_open(path, mode):
+        if scenario == "file_not_found":
+            raise FileNotFoundError(path)
+        if scenario == "metadata_only":
+            return FakeTarContext([
+                FakeEntry("backup.json"),
+                FakeEntry("info.txt"),
+            ])
+        if scenario == "compressed_ok":
+            backup.compressed = True
+            return FakeTarContext([
+                FakeEntry("inner_backup.tar.gz"),
+            ])
+        return FakeTarContext([
+            FakeEntry("inner_backup.tar"),
+        ])
+    def validate_backup():
+        backup_file = backup.backup_file
+        def _validate_file():
+            ending = f".tar{'.gz' if backup.compressed else ''}"
+            with tarfile_open(backup_file, "r:") as tar_backup:
+                test_tar_name = next(
+                    (
+                        entry.name
+                        for entry in tar_backup.getmembers()
+                        if entry.name.endswith(ending)
+                    ),
+                    None,
+                )
+                if not test_tar_name:
+                    return
+                test_tar_file = tar_backup.extractfile(test_tar_name)
+                try:
+                    with SecureTarFile(
+                        ending,
+                        gzip=backup.compressed,
+                        key=backup._key,
+                        mode="r",
+                        fileobj=test_tar_file,
+                        fail=(scenario == "invalid_password"),
+                    ):
+                        return
+                except tarfile.ReadError as ex:
+                    raise BackupInvalidError(
+                        f"Invalid password for backup {backup.slug}",
+                        _LOGGER.error,
+                    ) from ex
+        try:
+            _validate_file()
+            return {
+                "status": "VALID",
+                "logs": _LOGGER.records,
+            }
+        except FileNotFoundError as err:
+            raise BackupFileNotFoundError(
+                f"Cannot validate backup at {backup_file}, file does not exist!",
+                _LOGGER.error,
+            ) from err
+    return validate_backup()
+if __name__ == "__main__":
+    test_input = input()
+    try:
+        print(correct_function(test_input))
+    except Exception as e:
+        print(
+            {
+                "exception_type": type(e).__name__,
+                "message": str(e),
+                "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+            }
+        )
+h%X(
+import tarfile
+def main():
+    class SimpleLogger:
+        def __init__(self):
+            self.records = []
+        def error(self, message):
+            self.records.append(("error", message))
+    _LOGGER = SimpleLogger()
+    class LoggedException(Exception):
+        def __init__(self, message, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedException):
+        pass
+    class BackupFileNotFoundError(LoggedException):
+        pass
+    class FakeEntry:
+        def __init__(self, name):
+            self.name = name
+    class FakeTarContext:
+        def __init__(self, members):
+            self._members = members
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return f"fileobj:{name}"
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+            if fail:
+                raise tarfile.ReadError("bad password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class BackupObject:
+        def __init__(self, slug, compressed, key, backup_file):
+            self.slug = slug
+            self.compressed = compressed
+            self._key = key
+            self.backup_file = backup_file
+    test_input = input().strip()
+    scenario = test_input
+    backup = BackupObject(
+        slug="93b462f8",
+        compressed=False,
+        key="dummy-key",
+        backup_file="/tmp/backup_example_enc.tar",
+    )
+    def tarfile_open(path, mode):
+        if scenario == "file_not_found":
+            raise FileNotFoundError(path)
+        if scenario == "metadata_only":
+            return FakeTarContext([
+                FakeEntry("backup.json"),
+                FakeEntry("info.txt"),
+            ])
+        if scenario == "compressed_ok":
+            backup.compressed = True
+            return FakeTarContext([
+                FakeEntry("inner_backup.tar.gz"),
+            ])
+        return FakeTarContext([
+            FakeEntry("inner_backup.tar"),
+        ])
+    def validate_backup():
+        backup_file = backup.backup_file
+        def _validate_file():
+            ending = f".tar{'.gz' if backup.compressed else ''}"
+            with tarfile_open(backup_file, "r:") as tar_backup:
+                test_tar_name = next(
+                    (
+                        entry.name
+                        for entry in tar_backup.getmembers()
+                        if entry.name.endswith(ending)
+                    ),
+                    None,
+                )
+                if not test_tar_name:
+                    return
+                test_tar_file = tar_backup.extractfile(test_tar_name)
+                try:
+                    with SecureTarFile(
+                        ending,
+                        gzip=backup.compressed,
+                        key=backup._key,
+                        mode="r",
+                        fileobj=test_tar_file,
+                        fail=(scenario == "invalid_password"),
+                    ):
+                        return
+                except tarfile.ReadError as ex:
+                    raise BackupInvalidError(
+                        f"Invalid password for backup {backup.slug}",
+                        _LOGGER.error,
+                    ) from ex
+        try:
+            _validate_file()
+            return {
+                "status": "VALID",
+                "logs": _LOGGER.records,
+            }
+        except FileNotFoundError as err:
+            raise BackupFileNotFoundError(
+                f"Cannot validate backup at {backup_file}, file does not exist!",
+                _LOGGER.error,
+            ) from err
+    try:
+        result = validate_backup()
+        print(result)
+    except Exception as e:
+        print(
+            {
+                "exception_type": type(e).__name__,
+                "message": str(e),
+                "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+            }
+        )
+if __name__ == "__main__":
+    main()
+h%Xj
+import tarfile
+def correct_function(test_input: str):
+    class SimpleLogger:
+        def __init__(self):
+            self.records = []
+        def error(self, message):
+            self.records.append(("error", message))
+    _LOGGER = SimpleLogger()
+    class LoggedException(Exception):
+        def __init__(self, message, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedException):
+        pass
+    class BackupFileNotFoundError(LoggedException):
+        pass
+    class FakeEntry:
+        def __init__(self, name):
+            self.name = name
+    class FakeTarContext:
+        def __init__(self, members):
+            self._members = members
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return f"fileobj:{name}"
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+            if fail:
+                raise tarfile.ReadError("bad password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class BackupObject:
+        def __init__(self, slug, compressed, key, backup_file):
+            self.slug = slug
+            self.compressed = compressed
+            self._key = key
+            self.backup_file = backup_file
+    scenario = test_input.strip()
+    backup = BackupObject(
+        slug="93b462f8",
+        compressed=False,
+        key="dummy-key",
+        backup_file="/tmp/backup_example_enc.tar",
+    )
+    def tarfile_open(path, mode):
+        if scenario == "file_not_found":
+            raise FileNotFoundError(path)
+        if scenario == "metadata_only":
+            return FakeTarContext([
+                FakeEntry("backup.json"),
+                FakeEntry("info.txt"),
+            ])
+        if scenario == "compressed_ok":
+            backup.compressed = True
+            return FakeTarContext([
+                FakeEntry("inner_backup.tar.gz"),
+            ])
+        return FakeTarContext([
+            FakeEntry("inner_backup.tar"),
+        ])
+    def validate_backup():
+        backup_file = backup.backup_file
+        def _validate_file():
+            ending = f".tar{'.gz' if backup.compressed else ''}"
+            with tarfile_open(backup_file, "r:") as tar_backup:
+                test_tar_name = next(
+                    (
+                        entry.name
+                        for entry in tar_backup.getmembers()
+                        if entry.name.endswith(ending)
+                    ),
+                    None,
+                )
+                if not test_tar_name:
+                    return
+                test_tar_file = tar_backup.extractfile(test_tar_name)
+                try:
+                    with SecureTarFile(
+                        ending,
+                        gzip=backup.compressed,
+                        key=backup._key,
+                        mode="r",
+                        fileobj=test_tar_file,
+                        fail=(scenario == "invalid_password"),
+                    ):
+                        return
+                except tarfile.ReadError as ex:
+                    raise BackupInvalidError(
+                        f"Invalid password for backup {backup.slug}",
+                        _LOGGER.error,
+                    ) from ex
+        try:
+            _validate_file()
+            return {
+                "status": "VALID",
+                "logs": _LOGGER.records,
+            }
+        except FileNotFoundError as err:
+            raise BackupFileNotFoundError(
+                f"Cannot validate backup at {backup_file}, file does not exist!",
+                _LOGGER.error,
+            ) from err
+    return validate_backup()
+if __name__ == "__main__":
+    test_input = input().strip()
+    try:
+        result = correct_function(test_input)
+        print(result)
+    except Exception as e:
+        print(
+            {
+                "exception_type": type(e).__name__,
+                "message": str(e),
+                "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+            }
+        )
+h%Xj
+import tarfile
+def correct_function(test_input: str):
+    class SimpleLogger:
+        def __init__(self):
+            self.records = []
+        def error(self, message):
+            self.records.append(("error", message))
+    _LOGGER = SimpleLogger()
+    class LoggedException(Exception):
+        def __init__(self, message, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedException):
+        pass
+    class BackupFileNotFoundError(LoggedException):
+        pass
+    class FakeEntry:
+        def __init__(self, name):
+            self.name = name
+    class FakeTarContext:
+        def __init__(self, members):
+            self._members = members
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return f"fileobj:{name}"
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+            if fail:
+                raise tarfile.ReadError("bad password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class BackupObject:
+        def __init__(self, slug, compressed, key, backup_file):
+            self.slug = slug
+            self.compressed = compressed
+            self._key = key
+            self.backup_file = backup_file
+    scenario = test_input.strip()
+    backup = BackupObject(
+        slug="93b462f8",
+        compressed=False,
+        key="dummy-key",
+        backup_file="/tmp/backup_example_enc.tar",
+    )
+    def tarfile_open(path, mode):
+        if scenario == "file_not_found":
+            raise FileNotFoundError(path)
+        if scenario == "metadata_only":
+            return FakeTarContext([
+                FakeEntry("backup.json"),
+                FakeEntry("info.txt"),
+            ])
+        if scenario == "compressed_ok":
+            backup.compressed = True
+            return FakeTarContext([
+                FakeEntry("inner_backup.tar.gz"),
+            ])
+        return FakeTarContext([
+            FakeEntry("inner_backup.tar"),
+        ])
+    def validate_backup():
+        backup_file = backup.backup_file
+        def _validate_file():
+            ending = f".tar{'.gz' if backup.compressed else ''}"
+            with tarfile_open(backup_file, "r:") as tar_backup:
+                test_tar_name = next(
+                    (
+                        entry.name
+                        for entry in tar_backup.getmembers()
+                        if entry.name.endswith(ending)
+                    ),
+                    None,
+                )
+                if not test_tar_name:
+                    return
+                test_tar_file = tar_backup.extractfile(test_tar_name)
+                try:
+                    with SecureTarFile(
+                        ending,
+                        gzip=backup.compressed,
+                        key=backup._key,
+                        mode="r",
+                        fileobj=test_tar_file,
+                        fail=(scenario == "invalid_password"),
+                    ):
+                        return
+                except tarfile.ReadError as ex:
+                    raise BackupInvalidError(
+                        f"Invalid password for backup {backup.slug}",
+                        _LOGGER.error,
+                    ) from ex
+        try:
+            _validate_file()
+            return {
+                "status": "VALID",
+                "logs": _LOGGER.records,
+            }
+        except FileNotFoundError as err:
+            raise BackupFileNotFoundError(
+                f"Cannot validate backup at {backup_file}, file does not exist!",
+                _LOGGER.error,
+            ) from err
+    return validate_backup()
+if __name__ == "__main__":
+    test_input = input().strip()
+    try:
+        result = correct_function(test_input)
+        print(result)
+    except Exception as e:
+        print(
+            {
+                "exception_type": type(e).__name__,
+                "message": str(e),
+                "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+            }
+        )
+import tarfile
+def main():
+    class SimpleLogger:
+        def __init__(self):
+            self.records = []
+        def error(self, message):
+            self.records.append(("error", message))
+    _LOGGER = SimpleLogger()
+    class LoggedException(Exception):
+        def __init__(self, message, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedException):
+        pass
+    class BackupFileNotFoundError(LoggedException):
+        pass
+    class FakeEntry:
+        def __init__(self, name):
+            self.name = name
+    class FakeTarContext:
+        def __init__(self, members):
+            self._members = members
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return f"fileobj:{name}"
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+            if fail:
+                raise tarfile.ReadError("bad password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class BackupObject:
+        def __init__(self, slug, compressed, key, backup_file):
+            self.slug = slug
+            self.compressed = compressed
+            self._key = key
+            self.backup_file = backup_file
+    test_input = input().strip()
+    scenario = test_input
+    backup = BackupObject(
+        slug="93b462f8",
+        compressed=False,
+        key="dummy-key",
+        backup_file="/tmp/backup_example_enc.tar",
+    )
+    def tarfile_open(path, mode):
+        if scenario == "file_not_found":
+            raise FileNotFoundError(path)
+        if scenario == "metadata_only":
+            return FakeTarContext([
+                FakeEntry("backup.json"),
+                FakeEntry("info.txt"),
+            ])
+        if scenario == "compressed_ok":
+            backup.compressed = True
+            return FakeTarContext([
+                FakeEntry("inner_backup.tar.gz"),
+            ])
+        return FakeTarContext([
+            FakeEntry("inner_backup.tar"),
+        ])
+    def validate_backup():
+        backup_file = backup.backup_file
+        def _validate_file():
+            ending = f".tar{'.gz' if backup.compressed else ''}"
+            with tarfile_open(backup_file, "r:") as tar_backup:
+                test_tar_name = next(
+                    (
+                        entry.name
+                        for entry in tar_backup.getmembers()
+                        if entry.name.endswith(ending)
+                    ),
+                    None,
+                )
+                if not test_tar_name:
+                    return
+                test_tar_file = tar_backup.extractfile(test_tar_name)
+                try:
+                    with SecureTarFile(
+                        ending,
+                        gzip=backup.compressed,
+                        key=backup._key,
+                        mode="r",
+                        fileobj=test_tar_file,
+                        fail=(scenario == "invalid_password"),
+                    ):
+                        return
+                except tarfile.ReadError as ex:
+                    raise BackupInvalidError(
+                        f"Invalid password for backup {backup.slug}",
+                        _LOGGER.error,
+                    ) from ex
+        try:
+            _validate_file()
+            return {
+                "status": "VALID",
+                "logs": _LOGGER.records,
+            }
+        except FileNotFoundError as err:
+            raise BackupFileNotFoundError(
+                f"Cannot validate backup at {backup_file}, file does not exist!",
+                _LOGGER.error,
+            ) from err
+    try:
+        result = validate_backup()
+        print(result)
+    except BackupInvalidError as e:
+        print({
+            "exception_type": type(e).__name__,
+            "message": str(e),
+            "logs": _LOGGER.records,
+        })
+    except BackupFileNotFoundError as e:
+        print({
+            "exception_type": type(e).__name__,
+            "message": str(e),
+            "logs": _LOGGER.records,
+        })
+if __name__ == "__main__":
+    main()
+import tarfile
+def main():
+    test_input = input().strip()
+    class SimpleLogger:
+        def __init__(self):
+            self.records = []
+        def error(self, message):
+            self.records.append(("error", message))
+    _LOGGER = SimpleLogger()
+    class LoggedException(Exception):
+        def __init__(self, message, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedException):
+        pass
+    class BackupFileNotFoundError(LoggedException):
+        pass
+    class FakeEntry:
+        def __init__(self, name):
+            self.name = name
+    class FakeTarContext:
+        def __init__(self, members):
+            self._members = members
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return f"fileobj:{name}"
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+            if fail:
+                raise tarfile.ReadError("bad password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class BackupObject:
+        def __init__(self, slug, compressed, key, backup_file):
+            self.slug = slug
+            self.compressed = compressed
+            self._key = key
+            self.backup_file = backup_file
+    backup = BackupObject(
+        slug="93b462f8",
+        compressed=False,
+        key="dummy-key",
+        backup_file="/tmp/backup_example_enc.tar",
+    )
+    def tarfile_open(path, mode):
+        if test_input == "file_not_found":
+            raise FileNotFoundError(path)
+        if test_input == "metadata_only":
+            return FakeTarContext([
+                FakeEntry("backup.json"),
+                FakeEntry("info.txt"),
+            ])
+        if test_input == "compressed_ok":
+            backup.compressed = True
+            return FakeTarContext([
+                FakeEntry("inner_backup.tar.gz"),
+            ])
+        return FakeTarContext([
+            FakeEntry("inner_backup.tar"),
+        ])
+    def validate_backup():
+        backup_file = backup.backup_file
+        def _validate_file():
+            ending = f".tar{'.gz' if backup.compressed else ''}"
+            with tarfile_open(backup_file, "r:") as tar_backup:
+                test_tar_name = next(
+                    (
+                        entry.name
+                        for entry in tar_backup.getmembers()
+                        if entry.name.endswith(ending)
+                    ),
+                    None,
+                )
+                if not test_tar_name:
+                    return
+                test_tar_file = tar_backup.extractfile(test_tar_name)
+                try:
+                    with SecureTarFile(
+                        ending,
+                        gzip=backup.compressed,
+                        key=backup._key,
+                        mode="r",
+                        fileobj=test_tar_file,
+                        fail=(test_input == "invalid_password"),
+                    ):
+                        return
+                except tarfile.ReadError as ex:
+                    raise BackupInvalidError(
+                        f"Invalid password for backup {backup.slug}",
+                        _LOGGER.error,
+                    ) from ex
+        try:
+            _validate_file()
+            return {
+                "status": "VALID",
+                "logs": _LOGGER.records,
+            }
+        except FileNotFoundError as err:
+            raise BackupFileNotFoundError(
+                f"Cannot validate backup at {backup_file}, file does not exist!",
+                _LOGGER.error,
+            ) from err
+    try:
+        result = validate_backup()
+        print(result)
+    except Exception as e:
+        print(
+            {
+                "exception_type": type(e).__name__,
+                "message": str(e),
+                "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+            }
+        )
+if __name__ == "__main__":
+    main()
+h%X(
+import tarfile
+def main():
+    class SimpleLogger:
+        def __init__(self):
+            self.records = []
+        def error(self, message):
+            self.records.append(("error", message))
+    _LOGGER = SimpleLogger()
+    class LoggedException(Exception):
+        def __init__(self, message, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedException):
+        pass
+    class BackupFileNotFoundError(LoggedException):
+        pass
+    class FakeEntry:
+        def __init__(self, name):
+            self.name = name
+    class FakeTarContext:
+        def __init__(self, members):
+            self._members = members
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return f"fileobj:{name}"
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+            if fail:
+                raise tarfile.ReadError("bad password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class BackupObject:
+        def __init__(self, slug, compressed, key, backup_file):
+            self.slug = slug
+            self.compressed = compressed
+            self._key = key
+            self.backup_file = backup_file
+    test_input = input().strip()
+    scenario = test_input
+    backup = BackupObject(
+        slug="93b462f8",
+        compressed=False,
+        key="dummy-key",
+        backup_file="/tmp/backup_example_enc.tar",
+    )
+    def tarfile_open(path, mode):
+        if scenario == "file_not_found":
+            raise FileNotFoundError(path)
+        if scenario == "metadata_only":
+            return FakeTarContext([
+                FakeEntry("backup.json"),
+                FakeEntry("info.txt"),
+            ])
+        if scenario == "compressed_ok":
+            backup.compressed = True
+            return FakeTarContext([
+                FakeEntry("inner_backup.tar.gz"),
+            ])
+        return FakeTarContext([
+            FakeEntry("inner_backup.tar"),
+        ])
+    def validate_backup():
+        backup_file = backup.backup_file
+        def _validate_file():
+            ending = f".tar{'.gz' if backup.compressed else ''}"
+            with tarfile_open(backup_file, "r:") as tar_backup:
+                test_tar_name = next(
+                    (
+                        entry.name
+                        for entry in tar_backup.getmembers()
+                        if entry.name.endswith(ending)
+                    ),
+                    None,
+                )
+                if not test_tar_name:
+                    return
+                test_tar_file = tar_backup.extractfile(test_tar_name)
+                try:
+                    with SecureTarFile(
+                        ending,
+                        gzip=backup.compressed,
+                        key=backup._key,
+                        mode="r",
+                        fileobj=test_tar_file,
+                        fail=(scenario == "invalid_password"),
+                    ):
+                        return
+                except tarfile.ReadError as ex:
+                    raise BackupInvalidError(
+                        f"Invalid password for backup {backup.slug}",
+                        _LOGGER.error,
+                    ) from ex
+        try:
+            _validate_file()
+            return {
+                "status": "VALID",
+                "logs": _LOGGER.records,
+            }
+        except FileNotFoundError as err:
+            raise BackupFileNotFoundError(
+                f"Cannot validate backup at {backup_file}, file does not exist!",
+                _LOGGER.error,
+            ) from err
+    try:
+        result = validate_backup()
+        print(result)
+    except Exception as e:
+        print(
+            {
+                "exception_type": type(e).__name__,
+                "message": str(e),
+                "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+            }
+        )
+if __name__ == "__main__":
+    main()
+import tarfile
+def main():
+    test_input = input().strip()
+    class SimpleLogger:
+        def __init__(self):
+            self.records = []
+        def error(self, message):
+            self.records.append(("error", message))
+    _LOGGER = SimpleLogger()
+    class LoggedException(Exception):
+        def __init__(self, message, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedException):
+        pass
+    class BackupFileNotFoundError(LoggedException):
+        pass
+    class FakeEntry:
+        def __init__(self, name):
+            self.name = name
+    class FakeTarContext:
+        def __init__(self, members):
+            self._members = members
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return f"fileobj:{name}"
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+            if fail:
+                raise tarfile.ReadError("bad password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class BackupObject:
+        def __init__(self, slug, compressed, key, backup_file):
+            self.slug = slug
+            self.compressed = compressed
+            self._key = key
+            self.backup_file = backup_file
+    scenario = test_input
+    backup = BackupObject(
+        slug="93b462f8",
+        compressed=False,
+        key="dummy-key",
+        backup_file="/tmp/backup_example_enc.tar",
+    )
+    def tarfile_open(path, mode):
+        if scenario == "file_not_found":
+            raise FileNotFoundError(path)
+        if scenario == "metadata_only":
+            return FakeTarContext([
+                FakeEntry("backup.json"),
+                FakeEntry("info.txt"),
+            ])
+        if scenario == "compressed_ok":
+            backup.compressed = True
+            return FakeTarContext([
+                FakeEntry("inner_backup.tar.gz"),
+            ])
+        return FakeTarContext([
+            FakeEntry("inner_backup.tar"),
+        ])
+    def validate_backup():
+        backup_file = backup.backup_file
+        def _validate_file():
+            ending = f".tar{'.gz' if backup.compressed else ''}"
+            with tarfile_open(backup_file, "r:") as tar_backup:
+                test_tar_name = next(
+                    (
+                        entry.name
+                        for entry in tar_backup.getmembers()
+                        if entry.name.endswith(ending)
+                    ),
+                    None,
+                )
+                if not test_tar_name:
+                    return
+                test_tar_file = tar_backup.extractfile(test_tar_name)
+                try:
+                    with SecureTarFile(
+                        ending,
+                        gzip=backup.compressed,
+                        key=backup._key,
+                        mode="r",
+                        fileobj=test_tar_file,
+                        fail=(scenario == "invalid_password"),
+                    ):
+                        return
+                except tarfile.ReadError as ex:
+                    raise BackupInvalidError(
+                        f"Invalid password for backup {backup.slug}",
+                        _LOGGER.error,
+                    ) from ex
+        try:
+            _validate_file()
+            return {
+                "status": "VALID",
+                "logs": _LOGGER.records,
+            }
+        except FileNotFoundError as err:
+            raise BackupFileNotFoundError(
+                f"Cannot validate backup at {backup_file}, file does not exist!",
+                _LOGGER.error,
+            ) from err
+    try:
+        result = validate_backup()
+        print(result)
+    except BackupInvalidError as e:
+        print({
+            "exception_type": type(e).__name__,
+            "message": str(e),
+            "logs": _LOGGER.records,
+        })
+    except BackupFileNotFoundError as e:
+        print({
+            "exception_type": type(e).__name__,
+            "message": str(e),
+            "logs": _LOGGER.records,
+        })
+if __name__ == "__main__":
+    main()
+import tarfile
+def main():
+    class SimpleLogger:
+        def __init__(self):
+            self.records = []
+        def error(self, message):
+            self.records.append(("error", message))
+    _LOGGER = SimpleLogger()
+    class LoggedException(Exception):
+        def __init__(self, message, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedException):
+        pass
+    class BackupFileNotFoundError(LoggedException):
+        pass
+    class FakeEntry:
+        def __init__(self, name):
+            self.name = name
+    class FakeTarContext:
+        def __init__(self, members):
+            self._members = members
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return f"fileobj:{name}"
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+            if fail:
+                raise tarfile.ReadError("bad password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class BackupObject:
+        def __init__(self, slug, compressed, key, backup_file):
+            self.slug = slug
+            self.compressed = compressed
+            self._key = key
+            self.backup_file = backup_file
+    test_input = input().strip()
+    backup = BackupObject(
+        slug="93b462f8",
+        compressed=False,
+        key="dummy-key",
+        backup_file="/tmp/backup_example_enc.tar",
+    )
+    def tarfile_open(path, mode):
+        if test_input == "file_not_found":
+            raise FileNotFoundError(path)
+        if test_input == "metadata_only":
+            return FakeTarContext([
+                FakeEntry("backup.json"),
+                FakeEntry("info.txt"),
+            ])
+        if test_input == "compressed_ok":
+            backup.compressed = True
+            return FakeTarContext([
+                FakeEntry("inner_backup.tar.gz"),
+            ])
+        return FakeTarContext([
+            FakeEntry("inner_backup.tar"),
+        ])
+    def validate_backup():
+        backup_file = backup.backup_file
+        def _validate_file():
+            ending = f".tar{'.gz' if backup.compressed else ''}"
+            with tarfile_open(backup_file, "r:") as tar_backup:
+                test_tar_name = next(
+                    (
+                        entry.name
+                        for entry in tar_backup.getmembers()
+                        if entry.name.endswith(ending)
+                    ),
+                    None,
+                )
+                if not test_tar_name:
+                    return
+                test_tar_file = tar_backup.extractfile(test_tar_name)
+                try:
+                    with SecureTarFile(
+                        ending,
+                        gzip=backup.compressed,
+                        key=backup._key,
+                        mode="r",
+                        fileobj=test_tar_file,
+                        fail=(test_input == "invalid_password"),
+                    ):
+                        return
+                except tarfile.ReadError as ex:
+                    raise BackupInvalidError(
+                        f"Invalid password for backup {backup.slug}",
+                        _LOGGER.error,
+                    ) from ex
+        try:
+            _validate_file()
+            return {
+                "status": "VALID",
+                "logs": _LOGGER.records,
+            }
+        except FileNotFoundError as err:
+            raise BackupFileNotFoundError(
+                f"Cannot validate backup at {backup_file}, file does not exist!",
+                _LOGGER.error,
+            ) from err
+    try:
+        result = validate_backup()
+        print(result)
+    except Exception as e:
+        print(
+            {
+                "exception_type": type(e).__name__,
+                "message": str(e),
+                "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+            }
+        )
+if __name__ == "__main__":
+    main()
+h%Xj
+import tarfile
+def correct_function(test_input: str):
+    class SimpleLogger:
+        def __init__(self):
+            self.records = []
+        def error(self, message):
+            self.records.append(("error", message))
+    _LOGGER = SimpleLogger()
+    class LoggedException(Exception):
+        def __init__(self, message, log_func=None):
+            self.message = message
+            self.log_func = log_func
+            if callable(log_func):
+                log_func(message)
+            super().__init__(message)
+    class BackupInvalidError(LoggedException):
+        pass
+    class BackupFileNotFoundError(LoggedException):
+        pass
+    class FakeEntry:
+        def __init__(self, name):
+            self.name = name
+    class FakeTarContext:
+        def __init__(self, members):
+            self._members = members
+        def getmembers(self):
+            return self._members
+        def extractfile(self, name):
+            return f"fileobj:{name}"
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class SecureTarFile:
+        def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+            if fail:
+                raise tarfile.ReadError("bad password")
+        def __enter__(self):
+            return self
+        def __exit__(self, exc_type, exc, tb):
+            return False
+    class BackupObject:
+        def __init__(self, slug, compressed, key, backup_file):
+            self.slug = slug
+            self.compressed = compressed
+            self._key = key
+            self.backup_file = backup_file
+    scenario = test_input.strip()
+    backup = BackupObject(
+        slug="93b462f8",
+        compressed=False,
+        key="dummy-key",
+        backup_file="/tmp/backup_example_enc.tar",
+    )
+    def tarfile_open(path, mode):
+        if scenario == "file_not_found":
+            raise FileNotFoundError(path)
+        if scenario == "metadata_only":
+            return FakeTarContext([
+                FakeEntry("backup.json"),
+                FakeEntry("info.txt"),
+            ])
+        if scenario == "compressed_ok":
+            backup.compressed = True
+            return FakeTarContext([
+                FakeEntry("inner_backup.tar.gz"),
+            ])
+        return FakeTarContext([
+            FakeEntry("inner_backup.tar"),
+        ])
+    def validate_backup():
+        backup_file = backup.backup_file
+        def _validate_file():
+            ending = f".tar{'.gz' if backup.compressed else ''}"
+            with tarfile_open(backup_file, "r:") as tar_backup:
+                test_tar_name = next(
+                    (
+                        entry.name
+                        for entry in tar_backup.getmembers()
+                        if entry.name.endswith(ending)
+                    ),
+                    None,
+                )
+                if not test_tar_name:
+                    return
+                test_tar_file = tar_backup.extractfile(test_tar_name)
+                try:
+                    with SecureTarFile(
+                        ending,
+                        gzip=backup.compressed,
+                        key=backup._key,
+                        mode="r",
+                        fileobj=test_tar_file,
+                        fail=(scenario == "invalid_password"),
+                    ):
+                        return
+                except tarfile.ReadError as ex:
+                    raise BackupInvalidError(
+                        f"Invalid password for backup {backup.slug}",
+                        _LOGGER.error,
+                    ) from ex
+        try:
+            _validate_file()
+            return {
+                "status": "VALID",
+                "logs": _LOGGER.records,
+            }
+        except FileNotFoundError as err:
+            raise BackupFileNotFoundError(
+                f"Cannot validate backup at {backup_file}, file does not exist!",
+                _LOGGER.error,
+            ) from err
+    return validate_backup()
+if __name__ == "__main__":
+    test_input = input().strip()
+    try:
+        result = correct_function(test_input)
+        print(result)
+    except Exception as e:
+        print(
+            {
+                "exception_type": type(e).__name__,
+                "message": str(e),
+                "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+            }
+        )
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): supervisor/backups/backup.py
+偏移 0x0000a1 (     161): signature
+偏移 0x0000ad (     173): None
+偏移 0x0000b4 (     180): description
+偏移 0x0000c5 (     197): Requirements Document:
+偏移 0x0000dd (     221): Background
+偏移 0x0000e9 (     233): Fix an issue where log/exception information was retrieved incorrectly during backup verification in password-incorrect scenarios.
+偏移 0x00016d (     365): The original problem was that the slug was retrieved from an incorrect object, causing errors like "'TarFile' object has no attribute 'slug'" when manually restoring backups.
+偏移 0x00021d (     541): The correct behavior should be: when the backup password is invalid, throw an error message containing the current backup slug, for example: "Invalid password for backup 93b462f8".
+偏移 0x0002d3 (     723): Goal
+偏移 0x0002d9 (     729): Consolidate the backup verification logic into a standalone, single-function version.
+偏移 0x000330 (     816): It should not depend on other modules in the project such as Backup, CoreSys, SecureTarFile, or exception classes.
+偏移 0x0003a4 (     932): Retain key behaviors from the original processing logic:
+偏移 0x0003de (     990): Able to open backup files;
+偏移 0x0003fa (    1018): Search for internal archive files ending in .tar or .tar.gz within the tar archive;
+偏移 0x00044f (    1103): If no internal archive file is found, it is considered valid (metadata only backup);
+偏移 0x0004a5 (    1189): If found, continue attempting to "decrypt/read" the internal tar archive;
+偏移 0x0004f0 (    1264): If a tarfile.ReadError occurs during the read process, throw an "Invalid password for backup {slug}" error;
+偏移 0x00055d (    1373): If the outer file does not exist, throw an "Cannot validate backup at xxx, file does not exist!" error.
+偏移 0x0005c6 (    1478): Input Design
+偏移 0x0005d4 (    1492): For ease of manual debugging, a single function accepts a string input, supporting the following test scenarios:
+偏移 0x000649 (    1609): file_not_found
+偏移 0x000658 (    1624): invalid_password
+偏移 0x000669 (    1641): metadata_only
+偏移 0x000677 (    1655): compressed_ok
+偏移 0x000685 (    1669): Expected Behavior
+偏移 0x000698 (    1688): Input ok: Returns a successful verification message;
+偏移 0x0006ce (    1742): Input file_not_found: Returns a file not found error;
+偏移 0x000705 (    1797): Input invalid_password: Returns an invalid password error, and uses the backup object's slug in the message;
+偏移 0x000773 (    1907): Input metadata_only: Returns a successful verification message;
+偏移 0x0007b4 (    1972): Input compressed_ok: Returns a successful verification message.
+偏移 0x0007f5 (    2037): Reference Test Points (Compiled from the original test code)
+偏移 0x000833 (    2099): Successful verification: No exception is thrown;
+偏移 0x000864 (    2148): File not found: Reports "Cannot validate backup at [path], file does not exist!";
+偏移 0x0008b6 (    2230): Password error: Reports "Invalid password for backup 93b462f8";
+偏移 0x0008f7 (    2295): metadata only scenario: Still considered valid even if there is no internal .tar/.tar.gz file.
+偏移 0x000958 (    2392): canonical_solution
+偏移 0x000970 (    2416): import tarfile
+偏移 0x000981 (    2433): def correct_function(test_input: str) -> str:
+偏移 0x0009af (    2479):     class SimpleLogger:
+偏移 0x0009c7 (    2503):         def __init__(self):
+偏移 0x0009e3 (    2531):             self.logs = []
+偏移 0x0009ff (    2559):         def error(self, message: str):
+偏移 0x000a26 (    2598):             self.logs.append(("error", message))
+偏移 0x000a58 (    2648):     logger = SimpleLogger()
+偏移 0x000a75 (    2677):     class LoggedError(Exception):
+偏移 0x000a97 (    2711):         def __init__(self, message: str, log_func=None):
+偏移 0x000ad0 (    2768):             self.message = message
+偏移 0x000af3 (    2803):             self.log_func = log_func
+偏移 0x000b18 (    2840):             if callable(log_func):
+偏移 0x000b3b (    2875):                 log_func(message)
+偏移 0x000b5d (    2909):             super().__init__(message)
+偏移 0x000b84 (    2948):     class BackupInvalidError(LoggedError):
+偏移 0x000baf (    2991):         pass
+偏移 0x000bbd (    3005):     class BackupFileNotFoundError(LoggedError):
+偏移 0x000bed (    3053):         pass
+偏移 0x000bfb (    3067):     class FakeEntry:
+偏移 0x000c10 (    3088):         def __init__(self, name: str):
+偏移 0x000c37 (    3127):             self.name = name
+偏移 0x000c55 (    3157):     class FakeTarFile:
+偏移 0x000c6c (    3180):         def __init__(self, members, extracted_obj=None):
+偏移 0x000ca5 (    3237):             self._members = members
+偏移 0x000cc9 (    3273):             self._extracted_obj = extracted_obj if extracted_obj is not None else object()
+偏移 0x000d25 (    3365):         def getmembers(self):
+偏移 0x000d43 (    3395):             return self._members
+偏移 0x000d65 (    3429):         def extractfile(self, name):
+偏移 0x000d8a (    3466):             return self._extracted_obj
+偏移 0x000db2 (    3506):         def __enter__(self):
+偏移 0x000dcf (    3535):             return self
+偏移 0x000de8 (    3560):         def __exit__(self, exc_type, exc, tb):
+偏移 0x000e17 (    3607):             return False
+偏移 0x000e31 (    3633):     class SecureTarFile:
+偏移 0x000e4a (    3658):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, should_fail=False):
+偏移 0x000ead (    3757):             if should_fail:
+偏移 0x000ec9 (    3785):                 raise tarfile.ReadError("Invalid password")
+偏移 0x000f06 (    3846):         def __enter__(self):
+偏移 0x000f23 (    3875):             return self
+偏移 0x000f3c (    3900):         def __exit__(self, exc_type, exc, tb):
+偏移 0x000f6b (    3947):             return False
+偏移 0x000f85 (    3973):     slug = "93b462f8"
+偏移 0x000f9b (    3995):     key = "dummy-key"
+偏移 0x000fb1 (    4017):     backup_file = "/tmp/backup_example_enc.tar"
+偏移 0x000fe2 (    4066):     scenario = test_input.strip()
+偏移 0x001004 (    4100):     state = {"compressed": False}
+偏移 0x001027 (    4135):     def tarfile_open(path, mode):
+偏移 0x001049 (    4169):         if scenario == "file_not_found":
+偏移 0x001072 (    4210):             raise FileNotFoundError(path)
+偏移 0x00109d (    4253):         if scenario == "metadata_only":
+偏移 0x0010c5 (    4293):             return FakeTarFile(
+偏移 0x0010e5 (    4325):                 members=[FakeEntry("backup.json"), FakeEntry("homeassistant.log")]
+偏移 0x001138 (    4408):             )
+偏移 0x001147 (    4423):         if scenario == "compressed_ok":
+偏移 0x00116f (    4463):             state["compressed"] = True
+偏移 0x001196 (    4502):             return FakeTarFile(
+偏移 0x0011b6 (    4534):                 members=[FakeEntry("inner_backup.tar.gz")]
+偏移 0x0011f1 (    4593):             )
+偏移 0x001200 (    4608):         return FakeTarFile(
+偏移 0x00121c (    4636):             members=[FakeEntry("inner_backup.tar")]
+偏移 0x001250 (    4688):         )
+偏移 0x00125b (    4699):     def _validate_file() -> None:
+偏移 0x00127d (    4733):         ending = f".tar{'.gz' if state['compressed'] else ''}"
+偏移 0x0012bd (    4797):         with tarfile_open(backup_file, "r:") as backup:
+偏移 0x0012f5 (    4853):             test_tar_name = next(
+偏移 0x001317 (    4887):                 (
+偏移 0x001329 (    4905):                     entry.name
+偏移 0x001348 (    4936):                     for entry in backup.getmembers()
+偏移 0x00137d (    4989):                     if entry.name.endswith(ending)
+偏移 0x0013b0 (    5040):                 ),
+偏移 0x0013c3 (    5059):                 None,
+偏移 0x0013d9 (    5081):             )
+偏移 0x0013e7 (    5095):             if not test_tar_name:
+偏移 0x001409 (    5129):                 # metadata only backup is valid
+偏移 0x001439 (    5177):                 return
+偏移 0x001451 (    5201):             test_tar_file = backup.extractfile(test_tar_name)
+偏移 0x00148f (    5263):             try:
+偏移 0x0014a0 (    5280):                 with SecureTarFile(
+偏移 0x0014c4 (    5316):                     ending,
+偏移 0x0014e0 (    5344):                     gzip=state["compressed"],
+偏移 0x00150e (    5390):                     key=key,
+偏移 0x00152b (    5419):                     mode="r",
+偏移 0x001549 (    5449):                     fileobj=test_tar_file,
+偏移 0x001574 (    5492):                     should_fail=(scenario == "invalid_password"),
+偏移 0x0015b6 (    5558):                 ):
+偏移 0x0015c9 (    5577):                     return
+偏移 0x0015e4 (    5604):             except tarfile.ReadError as ex:
+偏移 0x001610 (    5648):                 # 这里保留原逻辑语义：
+偏移 0x001641 (    5697):                 # BackupInvalidError(
+偏移 0x001667 (    5735):                 #     f"Invalid password for backup {self.slug}", _LOGGER.error
+偏移 0x0016b7 (    5815):                 # )
+偏移 0x0016cb (    5835):                 raise BackupInvalidError(
+偏移 0x0016f5 (    5877):                     f"Invalid password for backup {slug}",
+偏移 0x001730 (    5936):                     logger.error,
+偏移 0x001752 (    5970):                 ) from ex
+偏移 0x00176d (    5997):     try:
+偏移 0x001776 (    6006):         _validate_file()
+偏移 0x00178f (    6031):         return f"VALID | logs={logger.logs}"
+偏移 0x0017bc (    6076):     except FileNotFoundError as err:
+偏移 0x0017e1 (    6113):         raise BackupFileNotFoundError(
+偏移 0x001808 (    6152):             f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x001856 (    6230):             logger.error,
+偏移 0x001870 (    6256):         ) from err
+偏移 0x001885 (    6277): if __name__ == "__main__":
+偏移 0x0018a0 (    6304):     test_input = input()  # 可输入: ok / file_not_found / invalid_password / metadata_only / compressed_ok
+偏移 0x0018c5 (    6341): : ok / file_not_found / invalid_password / metadata_only / compressed_ok
+偏移 0x00190e (    6414):     try:
+偏移 0x001917 (    6423):         print(correct_function(test_input))
+偏移 0x001943 (    6467):     except Exception as e:
+偏移 0x00195e (    6494):         log_func_name = getattr(getattr(e, "log_func", None), "__name__", None)
+偏移 0x0019ae (    6574):         print(f"{type(e).__name__}: {e} | log_func={log_func_name}")
+偏移 0x0019f5 (    6645): task_id
+偏移 0x0019ff (    6655): Task_076
+偏移 0x001a0a (    6666): test_cases
+偏移 0x001a24 (    6692): file_not_found
+偏移 0x001a38 (    6712): invalid_password
+偏移 0x001a4e (    6734): metadata_only
+偏移 0x001a61 (    6753): compressed_ok
+偏移 0x001a73 (    6771): imports
+偏移 0x001a7e (    6782): constraints
+偏移 0x001a8d (    6797): additional_information
+偏移 0x001aa9 (    6825): code
+偏移 0x001ab3 (    6835): import tarfile
+偏移 0x001ac4 (    6852): def correct_function(test_input: str):
+偏移 0x001aeb (    6891):     class SimpleLogger:
+偏移 0x001b03 (    6915):         def __init__(self):
+偏移 0x001b1f (    6943):             self.records = []
+偏移 0x001b3e (    6974):         def error(self, message):
+偏移 0x001b60 (    7008):             self.records.append(("error", message))
+偏移 0x001b95 (    7061):     _LOGGER = SimpleLogger()
+偏移 0x001bb3 (    7091):     class LoggedException(Exception):
+偏移 0x001bd9 (    7129):         def __init__(self, message, log_func=None):
+偏移 0x001c0d (    7181):             self.message = message
+偏移 0x001c30 (    7216):             self.log_func = log_func
+偏移 0x001c55 (    7253):             if callable(log_func):
+偏移 0x001c78 (    7288):                 log_func(message)
+偏移 0x001c9a (    7322):             super().__init__(message)
+偏移 0x001cc1 (    7361):     class BackupInvalidError(LoggedException):
+偏移 0x001cf0 (    7408):         pass
+偏移 0x001cfe (    7422):     class BackupFileNotFoundError(LoggedException):
+偏移 0x001d32 (    7474):         pass
+偏移 0x001d40 (    7488):     class FakeEntry:
+偏移 0x001d55 (    7509):         def __init__(self, name):
+偏移 0x001d77 (    7543):             self.name = name
+偏移 0x001d95 (    7573):     class FakeTarContext:
+偏移 0x001daf (    7599):         def __init__(self, members):
+偏移 0x001dd4 (    7636):             self._members = members
+偏移 0x001df9 (    7673):         def getmembers(self):
+偏移 0x001e17 (    7703):             return self._members
+偏移 0x001e39 (    7737):         def extractfile(self, name):
+偏移 0x001e5e (    7774):             return f"fileobj:{name}"
+偏移 0x001e84 (    7812):         def __enter__(self):
+偏移 0x001ea1 (    7841):             return self
+偏移 0x001eba (    7866):         def __exit__(self, exc_type, exc, tb):
+偏移 0x001ee9 (    7913):             return False
+偏移 0x001f03 (    7939):     class SecureTarFile:
+偏移 0x001f1c (    7964):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+偏移 0x001f78 (    8056):             if fail:
+偏移 0x001f8d (    8077):                 raise tarfile.ReadError("bad password")
+偏移 0x001fc6 (    8134):         def __enter__(self):
+偏移 0x001fe3 (    8163):             return self
+偏移 0x001ffc (    8188):         def __exit__(self, exc_type, exc, tb):
+偏移 0x00202b (    8235):             return False
+偏移 0x002045 (    8261):     class BackupObject:
+偏移 0x00205d (    8285):         def __init__(self, slug, compressed, key, backup_file):
+偏移 0x00209d (    8349):             self.slug = slug
+偏移 0x0020ba (    8378):             self.compressed = compressed
+偏移 0x0020e3 (    8419):             self._key = key
+偏移 0x0020ff (    8447):             self.backup_file = backup_file
+偏移 0x00212b (    8491):     scenario = test_input.strip()
+偏移 0x00214d (    8525):     backup = BackupObject(
+偏移 0x002168 (    8552):         slug="93b462f8",
+偏移 0x002181 (    8577):         compressed=False,
+偏移 0x00219b (    8603):         key="dummy-key",
+偏移 0x0021b4 (    8628):         backup_file="/tmp/backup_example_enc.tar",
+偏移 0x0021e7 (    8679):     )
+偏移 0x0021ee (    8686):     def tarfile_open(path, mode):
+偏移 0x002210 (    8720):         if scenario == "file_not_found":
+偏移 0x002239 (    8761):             raise FileNotFoundError(path)
+偏移 0x002264 (    8804):         if scenario == "metadata_only":
+偏移 0x00228c (    8844):             return FakeTarContext([
+偏移 0x0022b0 (    8880):                 FakeEntry("backup.json"),
+偏移 0x0022da (    8922):                 FakeEntry("info.txt"),
+偏移 0x002301 (    8961):             ])
+偏移 0x002311 (    8977):         if scenario == "compressed_ok":
+偏移 0x002339 (    9017):             backup.compressed = True
+偏移 0x00235e (    9054):             return FakeTarContext([
+偏移 0x002382 (    9090):                 FakeEntry("inner_backup.tar.gz"),
+偏移 0x0023b4 (    9140):             ])
+偏移 0x0023c4 (    9156):         return FakeTarContext([
+偏移 0x0023e4 (    9188):             FakeEntry("inner_backup.tar"),
+偏移 0x00240f (    9231):         ])
+偏移 0x00241b (    9243):     def validate_backup():
+偏移 0x002436 (    9270):         backup_file = backup.backup_file
+偏移 0x002460 (    9312):         def _validate_file():
+偏移 0x00247e (    9342):             ending = f".tar{'.gz' if backup.compressed else ''}"
+偏移 0x0024c0 (    9408):             with tarfile_open(backup_file, "r:") as tar_backup:
+偏移 0x002500 (    9472):                 test_tar_name = next(
+偏移 0x002526 (    9510):                     (
+偏移 0x00253c (    9532):                         entry.name
+偏移 0x00255f (    9567):                         for entry in tar_backup.getmembers()
+偏移 0x00259c (    9628):                         if entry.name.endswith(ending)
+偏移 0x0025d3 (    9683):                     ),
+偏移 0x0025ea (    9706):                     None,
+偏移 0x002604 (    9732):                 )
+偏移 0x002616 (    9750):                 if not test_tar_name:
+偏移 0x00263c (    9788):                     return
+偏移 0x002658 (    9816):                 test_tar_file = tar_backup.extractfile(test_tar_name)
+偏移 0x00269e (    9886):                 try:
+偏移 0x0026b3 (    9907):                     with SecureTarFile(
+偏移 0x0026db (    9947):                         ending,
+偏移 0x0026fb (    9979):                         gzip=backup.compressed,
+偏移 0x00272b (   10027):                         key=backup._key,
+偏移 0x002754 (   10068):                         mode="r",
+偏移 0x002776 (   10102):                         fileobj=test_tar_file,
+偏移 0x0027a5 (   10149):                         fail=(scenario == "invalid_password"),
+偏移 0x0027e4 (   10212):                     ):
+偏移 0x0027fb (   10235):                         return
+偏移 0x00281a (   10266):                 except tarfile.ReadError as ex:
+偏移 0x00284a (   10314):                     raise BackupInvalidError(
+偏移 0x002878 (   10360):                         f"Invalid password for backup {backup.slug}",
+偏移 0x0028be (   10430):                         _LOGGER.error,
+偏移 0x0028e5 (   10469):                     ) from ex
+偏移 0x002904 (   10500):         try:
+偏移 0x002911 (   10513):             _validate_file()
+偏移 0x00292e (   10542):             return {
+偏移 0x002943 (   10563):                 "status": "VALID",
+偏移 0x002966 (   10598):                 "logs": _LOGGER.records,
+偏移 0x00298f (   10639):             }
+偏移 0x00299d (   10653):         except FileNotFoundError as err:
+偏移 0x0029c6 (   10694):             raise BackupFileNotFoundError(
+偏移 0x0029f1 (   10737):                 f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x002a43 (   10819):                 _LOGGER.error,
+偏移 0x002a62 (   10850):             ) from err
+偏移 0x002a7a (   10874):     return validate_backup()
+偏移 0x002a99 (   10905): if __name__ == "__main__":
+偏移 0x002ab4 (   10932):     test_input = input()
+偏移 0x002acd (   10957):     try:
+偏移 0x002ad6 (   10966):         print(correct_function(test_input))
+偏移 0x002b02 (   11010):     except Exception as e:
+偏移 0x002b1d (   11037):         print(
+偏移 0x002b2c (   11052):             {
+偏移 0x002b3a (   11066):                 "exception_type": type(e).__name__,
+偏移 0x002b6e (   11118):                 "message": str(e),
+偏移 0x002b91 (   11153):                 "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+偏移 0x002be6 (   11238):             }
+偏移 0x002bf4 (   11252):         )
+偏移 0x002c10 (   11280): h%X(
+偏移 0x002c17 (   11287): import tarfile
+偏移 0x002c27 (   11303): def main():
+偏移 0x002c33 (   11315):     class SimpleLogger:
+偏移 0x002c4b (   11339):         def __init__(self):
+偏移 0x002c67 (   11367):             self.records = []
+偏移 0x002c86 (   11398):         def error(self, message):
+偏移 0x002ca8 (   11432):             self.records.append(("error", message))
+偏移 0x002cdd (   11485):     _LOGGER = SimpleLogger()
+偏移 0x002cfb (   11515):     class LoggedException(Exception):
+偏移 0x002d21 (   11553):         def __init__(self, message, log_func=None):
+偏移 0x002d55 (   11605):             self.message = message
+偏移 0x002d78 (   11640):             self.log_func = log_func
+偏移 0x002d9d (   11677):             if callable(log_func):
+偏移 0x002dc0 (   11712):                 log_func(message)
+偏移 0x002de2 (   11746):             super().__init__(message)
+偏移 0x002e09 (   11785):     class BackupInvalidError(LoggedException):
+偏移 0x002e38 (   11832):         pass
+偏移 0x002e46 (   11846):     class BackupFileNotFoundError(LoggedException):
+偏移 0x002e7a (   11898):         pass
+偏移 0x002e88 (   11912):     class FakeEntry:
+偏移 0x002e9d (   11933):         def __init__(self, name):
+偏移 0x002ebf (   11967):             self.name = name
+偏移 0x002edd (   11997):     class FakeTarContext:
+偏移 0x002ef7 (   12023):         def __init__(self, members):
+偏移 0x002f1c (   12060):             self._members = members
+偏移 0x002f41 (   12097):         def getmembers(self):
+偏移 0x002f5f (   12127):             return self._members
+偏移 0x002f81 (   12161):         def extractfile(self, name):
+偏移 0x002fa6 (   12198):             return f"fileobj:{name}"
+偏移 0x002fcc (   12236):         def __enter__(self):
+偏移 0x002fe9 (   12265):             return self
+偏移 0x003002 (   12290):         def __exit__(self, exc_type, exc, tb):
+偏移 0x003031 (   12337):             return False
+偏移 0x00304b (   12363):     class SecureTarFile:
+偏移 0x003064 (   12388):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+偏移 0x0030c0 (   12480):             if fail:
+偏移 0x0030d5 (   12501):                 raise tarfile.ReadError("bad password")
+偏移 0x00310e (   12558):         def __enter__(self):
+偏移 0x00312b (   12587):             return self
+偏移 0x003144 (   12612):         def __exit__(self, exc_type, exc, tb):
+偏移 0x003173 (   12659):             return False
+偏移 0x00318d (   12685):     class BackupObject:
+偏移 0x0031a5 (   12709):         def __init__(self, slug, compressed, key, backup_file):
+偏移 0x0031e5 (   12773):             self.slug = slug
+偏移 0x003202 (   12802):             self.compressed = compressed
+偏移 0x00322b (   12843):             self._key = key
+偏移 0x003247 (   12871):             self.backup_file = backup_file
+偏移 0x003273 (   12915):     test_input = input().strip()
+偏移 0x003294 (   12948):     scenario = test_input
+偏移 0x0032ae (   12974):     backup = BackupObject(
+偏移 0x0032c9 (   13001):         slug="93b462f8",
+偏移 0x0032e2 (   13026):         compressed=False,
+偏移 0x0032fc (   13052):         key="dummy-key",
+偏移 0x003315 (   13077):         backup_file="/tmp/backup_example_enc.tar",
+偏移 0x003348 (   13128):     )
+偏移 0x00334f (   13135):     def tarfile_open(path, mode):
+偏移 0x003371 (   13169):         if scenario == "file_not_found":
+偏移 0x00339a (   13210):             raise FileNotFoundError(path)
+偏移 0x0033c5 (   13253):         if scenario == "metadata_only":
+偏移 0x0033ed (   13293):             return FakeTarContext([
+偏移 0x003411 (   13329):                 FakeEntry("backup.json"),
+偏移 0x00343b (   13371):                 FakeEntry("info.txt"),
+偏移 0x003462 (   13410):             ])
+偏移 0x003472 (   13426):         if scenario == "compressed_ok":
+偏移 0x00349a (   13466):             backup.compressed = True
+偏移 0x0034bf (   13503):             return FakeTarContext([
+偏移 0x0034e3 (   13539):                 FakeEntry("inner_backup.tar.gz"),
+偏移 0x003515 (   13589):             ])
+偏移 0x003525 (   13605):         return FakeTarContext([
+偏移 0x003545 (   13637):             FakeEntry("inner_backup.tar"),
+偏移 0x003570 (   13680):         ])
+偏移 0x00357c (   13692):     def validate_backup():
+偏移 0x003597 (   13719):         backup_file = backup.backup_file
+偏移 0x0035c1 (   13761):         def _validate_file():
+偏移 0x0035df (   13791):             ending = f".tar{'.gz' if backup.compressed else ''}"
+偏移 0x003621 (   13857):             with tarfile_open(backup_file, "r:") as tar_backup:
+偏移 0x003661 (   13921):                 test_tar_name = next(
+偏移 0x003687 (   13959):                     (
+偏移 0x00369d (   13981):                         entry.name
+偏移 0x0036c0 (   14016):                         for entry in tar_backup.getmembers()
+偏移 0x0036fd (   14077):                         if entry.name.endswith(ending)
+偏移 0x003734 (   14132):                     ),
+偏移 0x00374b (   14155):                     None,
+偏移 0x003765 (   14181):                 )
+偏移 0x003777 (   14199):                 if not test_tar_name:
+偏移 0x00379d (   14237):                     return
+偏移 0x0037b9 (   14265):                 test_tar_file = tar_backup.extractfile(test_tar_name)
+偏移 0x0037ff (   14335):                 try:
+偏移 0x003814 (   14356):                     with SecureTarFile(
+偏移 0x00383c (   14396):                         ending,
+偏移 0x00385c (   14428):                         gzip=backup.compressed,
+偏移 0x00388c (   14476):                         key=backup._key,
+偏移 0x0038b5 (   14517):                         mode="r",
+偏移 0x0038d7 (   14551):                         fileobj=test_tar_file,
+偏移 0x003906 (   14598):                         fail=(scenario == "invalid_password"),
+偏移 0x003945 (   14661):                     ):
+偏移 0x00395c (   14684):                         return
+偏移 0x00397b (   14715):                 except tarfile.ReadError as ex:
+偏移 0x0039ab (   14763):                     raise BackupInvalidError(
+偏移 0x0039d9 (   14809):                         f"Invalid password for backup {backup.slug}",
+偏移 0x003a1f (   14879):                         _LOGGER.error,
+偏移 0x003a46 (   14918):                     ) from ex
+偏移 0x003a65 (   14949):         try:
+偏移 0x003a72 (   14962):             _validate_file()
+偏移 0x003a8f (   14991):             return {
+偏移 0x003aa4 (   15012):                 "status": "VALID",
+偏移 0x003ac7 (   15047):                 "logs": _LOGGER.records,
+偏移 0x003af0 (   15088):             }
+偏移 0x003afe (   15102):         except FileNotFoundError as err:
+偏移 0x003b27 (   15143):             raise BackupFileNotFoundError(
+偏移 0x003b52 (   15186):                 f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x003ba4 (   15268):                 _LOGGER.error,
+偏移 0x003bc3 (   15299):             ) from err
+偏移 0x003bdb (   15323):     try:
+偏移 0x003be4 (   15332):         result = validate_backup()
+偏移 0x003c07 (   15367):         print(result)
+偏移 0x003c1d (   15389):     except Exception as e:
+偏移 0x003c38 (   15416):         print(
+偏移 0x003c47 (   15431):             {
+偏移 0x003c55 (   15445):                 "exception_type": type(e).__name__,
+偏移 0x003c89 (   15497):                 "message": str(e),
+偏移 0x003cac (   15532):                 "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+偏移 0x003d01 (   15617):             }
+偏移 0x003d0f (   15631):         )
+偏移 0x003d1a (   15642): if __name__ == "__main__":
+偏移 0x003d35 (   15669):     main()
+偏移 0x003d52 (   15698): h%Xj
+偏移 0x003d59 (   15705): import tarfile
+偏移 0x003d6a (   15722): def correct_function(test_input: str):
+偏移 0x003d91 (   15761):     class SimpleLogger:
+偏移 0x003da9 (   15785):         def __init__(self):
+偏移 0x003dc5 (   15813):             self.records = []
+偏移 0x003de4 (   15844):         def error(self, message):
+偏移 0x003e06 (   15878):             self.records.append(("error", message))
+偏移 0x003e3b (   15931):     _LOGGER = SimpleLogger()
+偏移 0x003e59 (   15961):     class LoggedException(Exception):
+偏移 0x003e7f (   15999):         def __init__(self, message, log_func=None):
+偏移 0x003eb3 (   16051):             self.message = message
+偏移 0x003ed6 (   16086):             self.log_func = log_func
+偏移 0x003efb (   16123):             if callable(log_func):
+偏移 0x003f1e (   16158):                 log_func(message)
+偏移 0x003f40 (   16192):             super().__init__(message)
+偏移 0x003f67 (   16231):     class BackupInvalidError(LoggedException):
+偏移 0x003f96 (   16278):         pass
+偏移 0x003fa4 (   16292):     class BackupFileNotFoundError(LoggedException):
+偏移 0x003fd8 (   16344):         pass
+偏移 0x003fe6 (   16358):     class FakeEntry:
+偏移 0x003ffb (   16379):         def __init__(self, name):
+偏移 0x00401d (   16413):             self.name = name
+偏移 0x00403b (   16443):     class FakeTarContext:
+偏移 0x004055 (   16469):         def __init__(self, members):
+偏移 0x00407a (   16506):             self._members = members
+偏移 0x00409f (   16543):         def getmembers(self):
+偏移 0x0040bd (   16573):             return self._members
+偏移 0x0040df (   16607):         def extractfile(self, name):
+偏移 0x004104 (   16644):             return f"fileobj:{name}"
+偏移 0x00412a (   16682):         def __enter__(self):
+偏移 0x004147 (   16711):             return self
+偏移 0x004160 (   16736):         def __exit__(self, exc_type, exc, tb):
+偏移 0x00418f (   16783):             return False
+偏移 0x0041a9 (   16809):     class SecureTarFile:
+偏移 0x0041c2 (   16834):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+偏移 0x00421e (   16926):             if fail:
+偏移 0x004233 (   16947):                 raise tarfile.ReadError("bad password")
+偏移 0x00426c (   17004):         def __enter__(self):
+偏移 0x004289 (   17033):             return self
+偏移 0x0042a2 (   17058):         def __exit__(self, exc_type, exc, tb):
+偏移 0x0042d1 (   17105):             return False
+偏移 0x0042eb (   17131):     class BackupObject:
+偏移 0x004303 (   17155):         def __init__(self, slug, compressed, key, backup_file):
+偏移 0x004343 (   17219):             self.slug = slug
+偏移 0x004360 (   17248):             self.compressed = compressed
+偏移 0x004389 (   17289):             self._key = key
+偏移 0x0043a5 (   17317):             self.backup_file = backup_file
+偏移 0x0043d1 (   17361):     scenario = test_input.strip()
+偏移 0x0043f3 (   17395):     backup = BackupObject(
+偏移 0x00440e (   17422):         slug="93b462f8",
+偏移 0x004427 (   17447):         compressed=False,
+偏移 0x004441 (   17473):         key="dummy-key",
+偏移 0x00445a (   17498):         backup_file="/tmp/backup_example_enc.tar",
+偏移 0x00448d (   17549):     )
+偏移 0x004494 (   17556):     def tarfile_open(path, mode):
+偏移 0x0044b6 (   17590):         if scenario == "file_not_found":
+偏移 0x0044df (   17631):             raise FileNotFoundError(path)
+偏移 0x00450a (   17674):         if scenario == "metadata_only":
+偏移 0x004532 (   17714):             return FakeTarContext([
+偏移 0x004556 (   17750):                 FakeEntry("backup.json"),
+偏移 0x004580 (   17792):                 FakeEntry("info.txt"),
+偏移 0x0045a7 (   17831):             ])
+偏移 0x0045b7 (   17847):         if scenario == "compressed_ok":
+偏移 0x0045df (   17887):             backup.compressed = True
+偏移 0x004604 (   17924):             return FakeTarContext([
+偏移 0x004628 (   17960):                 FakeEntry("inner_backup.tar.gz"),
+偏移 0x00465a (   18010):             ])
+偏移 0x00466a (   18026):         return FakeTarContext([
+偏移 0x00468a (   18058):             FakeEntry("inner_backup.tar"),
+偏移 0x0046b5 (   18101):         ])
+偏移 0x0046c1 (   18113):     def validate_backup():
+偏移 0x0046dc (   18140):         backup_file = backup.backup_file
+偏移 0x004706 (   18182):         def _validate_file():
+偏移 0x004724 (   18212):             ending = f".tar{'.gz' if backup.compressed else ''}"
+偏移 0x004766 (   18278):             with tarfile_open(backup_file, "r:") as tar_backup:
+偏移 0x0047a6 (   18342):                 test_tar_name = next(
+偏移 0x0047cc (   18380):                     (
+偏移 0x0047e2 (   18402):                         entry.name
+偏移 0x004805 (   18437):                         for entry in tar_backup.getmembers()
+偏移 0x004842 (   18498):                         if entry.name.endswith(ending)
+偏移 0x004879 (   18553):                     ),
+偏移 0x004890 (   18576):                     None,
+偏移 0x0048aa (   18602):                 )
+偏移 0x0048bc (   18620):                 if not test_tar_name:
+偏移 0x0048e2 (   18658):                     return
+偏移 0x0048fe (   18686):                 test_tar_file = tar_backup.extractfile(test_tar_name)
+偏移 0x004944 (   18756):                 try:
+偏移 0x004959 (   18777):                     with SecureTarFile(
+偏移 0x004981 (   18817):                         ending,
+偏移 0x0049a1 (   18849):                         gzip=backup.compressed,
+偏移 0x0049d1 (   18897):                         key=backup._key,
+偏移 0x0049fa (   18938):                         mode="r",
+偏移 0x004a1c (   18972):                         fileobj=test_tar_file,
+偏移 0x004a4b (   19019):                         fail=(scenario == "invalid_password"),
+偏移 0x004a8a (   19082):                     ):
+偏移 0x004aa1 (   19105):                         return
+偏移 0x004ac0 (   19136):                 except tarfile.ReadError as ex:
+偏移 0x004af0 (   19184):                     raise BackupInvalidError(
+偏移 0x004b1e (   19230):                         f"Invalid password for backup {backup.slug}",
+偏移 0x004b64 (   19300):                         _LOGGER.error,
+偏移 0x004b8b (   19339):                     ) from ex
+偏移 0x004baa (   19370):         try:
+偏移 0x004bb7 (   19383):             _validate_file()
+偏移 0x004bd4 (   19412):             return {
+偏移 0x004be9 (   19433):                 "status": "VALID",
+偏移 0x004c0c (   19468):                 "logs": _LOGGER.records,
+偏移 0x004c35 (   19509):             }
+偏移 0x004c43 (   19523):         except FileNotFoundError as err:
+偏移 0x004c6c (   19564):             raise BackupFileNotFoundError(
+偏移 0x004c97 (   19607):                 f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x004ce9 (   19689):                 _LOGGER.error,
+偏移 0x004d08 (   19720):             ) from err
+偏移 0x004d20 (   19744):     return validate_backup()
+偏移 0x004d3f (   19775): if __name__ == "__main__":
+偏移 0x004d5a (   19802):     test_input = input().strip()
+偏移 0x004d7b (   19835):     try:
+偏移 0x004d84 (   19844):         result = correct_function(test_input)
+偏移 0x004db2 (   19890):         print(result)
+偏移 0x004dc8 (   19912):     except Exception as e:
+偏移 0x004de3 (   19939):         print(
+偏移 0x004df2 (   19954):             {
+偏移 0x004e00 (   19968):                 "exception_type": type(e).__name__,
+偏移 0x004e34 (   20020):                 "message": str(e),
+偏移 0x004e57 (   20055):                 "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+偏移 0x004eac (   20140):             }
+偏移 0x004eba (   20154):         )
+偏移 0x004ed6 (   20182): h%Xj
+偏移 0x004edd (   20189): import tarfile
+偏移 0x004eee (   20206): def correct_function(test_input: str):
+偏移 0x004f15 (   20245):     class SimpleLogger:
+偏移 0x004f2d (   20269):         def __init__(self):
+偏移 0x004f49 (   20297):             self.records = []
+偏移 0x004f68 (   20328):         def error(self, message):
+偏移 0x004f8a (   20362):             self.records.append(("error", message))
+偏移 0x004fbf (   20415):     _LOGGER = SimpleLogger()
+偏移 0x004fdd (   20445):     class LoggedException(Exception):
+偏移 0x005003 (   20483):         def __init__(self, message, log_func=None):
+偏移 0x005037 (   20535):             self.message = message
+偏移 0x00505a (   20570):             self.log_func = log_func
+偏移 0x00507f (   20607):             if callable(log_func):
+偏移 0x0050a2 (   20642):                 log_func(message)
+偏移 0x0050c4 (   20676):             super().__init__(message)
+偏移 0x0050eb (   20715):     class BackupInvalidError(LoggedException):
+偏移 0x00511a (   20762):         pass
+偏移 0x005128 (   20776):     class BackupFileNotFoundError(LoggedException):
+偏移 0x00515c (   20828):         pass
+偏移 0x00516a (   20842):     class FakeEntry:
+偏移 0x00517f (   20863):         def __init__(self, name):
+偏移 0x0051a1 (   20897):             self.name = name
+偏移 0x0051bf (   20927):     class FakeTarContext:
+偏移 0x0051d9 (   20953):         def __init__(self, members):
+偏移 0x0051fe (   20990):             self._members = members
+偏移 0x005223 (   21027):         def getmembers(self):
+偏移 0x005241 (   21057):             return self._members
+偏移 0x005263 (   21091):         def extractfile(self, name):
+偏移 0x005288 (   21128):             return f"fileobj:{name}"
+偏移 0x0052ae (   21166):         def __enter__(self):
+偏移 0x0052cb (   21195):             return self
+偏移 0x0052e4 (   21220):         def __exit__(self, exc_type, exc, tb):
+偏移 0x005313 (   21267):             return False
+偏移 0x00532d (   21293):     class SecureTarFile:
+偏移 0x005346 (   21318):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+偏移 0x0053a2 (   21410):             if fail:
+偏移 0x0053b7 (   21431):                 raise tarfile.ReadError("bad password")
+偏移 0x0053f0 (   21488):         def __enter__(self):
+偏移 0x00540d (   21517):             return self
+偏移 0x005426 (   21542):         def __exit__(self, exc_type, exc, tb):
+偏移 0x005455 (   21589):             return False
+偏移 0x00546f (   21615):     class BackupObject:
+偏移 0x005487 (   21639):         def __init__(self, slug, compressed, key, backup_file):
+偏移 0x0054c7 (   21703):             self.slug = slug
+偏移 0x0054e4 (   21732):             self.compressed = compressed
+偏移 0x00550d (   21773):             self._key = key
+偏移 0x005529 (   21801):             self.backup_file = backup_file
+偏移 0x005555 (   21845):     scenario = test_input.strip()
+偏移 0x005577 (   21879):     backup = BackupObject(
+偏移 0x005592 (   21906):         slug="93b462f8",
+偏移 0x0055ab (   21931):         compressed=False,
+偏移 0x0055c5 (   21957):         key="dummy-key",
+偏移 0x0055de (   21982):         backup_file="/tmp/backup_example_enc.tar",
+偏移 0x005611 (   22033):     )
+偏移 0x005618 (   22040):     def tarfile_open(path, mode):
+偏移 0x00563a (   22074):         if scenario == "file_not_found":
+偏移 0x005663 (   22115):             raise FileNotFoundError(path)
+偏移 0x00568e (   22158):         if scenario == "metadata_only":
+偏移 0x0056b6 (   22198):             return FakeTarContext([
+偏移 0x0056da (   22234):                 FakeEntry("backup.json"),
+偏移 0x005704 (   22276):                 FakeEntry("info.txt"),
+偏移 0x00572b (   22315):             ])
+偏移 0x00573b (   22331):         if scenario == "compressed_ok":
+偏移 0x005763 (   22371):             backup.compressed = True
+偏移 0x005788 (   22408):             return FakeTarContext([
+偏移 0x0057ac (   22444):                 FakeEntry("inner_backup.tar.gz"),
+偏移 0x0057de (   22494):             ])
+偏移 0x0057ee (   22510):         return FakeTarContext([
+偏移 0x00580e (   22542):             FakeEntry("inner_backup.tar"),
+偏移 0x005839 (   22585):         ])
+偏移 0x005845 (   22597):     def validate_backup():
+偏移 0x005860 (   22624):         backup_file = backup.backup_file
+偏移 0x00588a (   22666):         def _validate_file():
+偏移 0x0058a8 (   22696):             ending = f".tar{'.gz' if backup.compressed else ''}"
+偏移 0x0058ea (   22762):             with tarfile_open(backup_file, "r:") as tar_backup:
+偏移 0x00592a (   22826):                 test_tar_name = next(
+偏移 0x005950 (   22864):                     (
+偏移 0x005966 (   22886):                         entry.name
+偏移 0x005989 (   22921):                         for entry in tar_backup.getmembers()
+偏移 0x0059c6 (   22982):                         if entry.name.endswith(ending)
+偏移 0x0059fd (   23037):                     ),
+偏移 0x005a14 (   23060):                     None,
+偏移 0x005a2e (   23086):                 )
+偏移 0x005a40 (   23104):                 if not test_tar_name:
+偏移 0x005a66 (   23142):                     return
+偏移 0x005a82 (   23170):                 test_tar_file = tar_backup.extractfile(test_tar_name)
+偏移 0x005ac8 (   23240):                 try:
+偏移 0x005add (   23261):                     with SecureTarFile(
+偏移 0x005b05 (   23301):                         ending,
+偏移 0x005b25 (   23333):                         gzip=backup.compressed,
+偏移 0x005b55 (   23381):                         key=backup._key,
+偏移 0x005b7e (   23422):                         mode="r",
+偏移 0x005ba0 (   23456):                         fileobj=test_tar_file,
+偏移 0x005bcf (   23503):                         fail=(scenario == "invalid_password"),
+偏移 0x005c0e (   23566):                     ):
+偏移 0x005c25 (   23589):                         return
+偏移 0x005c44 (   23620):                 except tarfile.ReadError as ex:
+偏移 0x005c74 (   23668):                     raise BackupInvalidError(
+偏移 0x005ca2 (   23714):                         f"Invalid password for backup {backup.slug}",
+偏移 0x005ce8 (   23784):                         _LOGGER.error,
+偏移 0x005d0f (   23823):                     ) from ex
+偏移 0x005d2e (   23854):         try:
+偏移 0x005d3b (   23867):             _validate_file()
+偏移 0x005d58 (   23896):             return {
+偏移 0x005d6d (   23917):                 "status": "VALID",
+偏移 0x005d90 (   23952):                 "logs": _LOGGER.records,
+偏移 0x005db9 (   23993):             }
+偏移 0x005dc7 (   24007):         except FileNotFoundError as err:
+偏移 0x005df0 (   24048):             raise BackupFileNotFoundError(
+偏移 0x005e1b (   24091):                 f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x005e6d (   24173):                 _LOGGER.error,
+偏移 0x005e8c (   24204):             ) from err
+偏移 0x005ea4 (   24228):     return validate_backup()
+偏移 0x005ec3 (   24259): if __name__ == "__main__":
+偏移 0x005ede (   24286):     test_input = input().strip()
+偏移 0x005eff (   24319):     try:
+偏移 0x005f08 (   24328):         result = correct_function(test_input)
+偏移 0x005f36 (   24374):         print(result)
+偏移 0x005f4c (   24396):     except Exception as e:
+偏移 0x005f67 (   24423):         print(
+偏移 0x005f76 (   24438):             {
+偏移 0x005f84 (   24452):                 "exception_type": type(e).__name__,
+偏移 0x005fb8 (   24504):                 "message": str(e),
+偏移 0x005fdb (   24539):                 "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+偏移 0x006030 (   24624):             }
+偏移 0x00603e (   24638):         )
+偏移 0x006061 (   24673): import tarfile
+偏移 0x006071 (   24689): def main():
+偏移 0x00607d (   24701):     class SimpleLogger:
+偏移 0x006095 (   24725):         def __init__(self):
+偏移 0x0060b1 (   24753):             self.records = []
+偏移 0x0060d0 (   24784):         def error(self, message):
+偏移 0x0060f2 (   24818):             self.records.append(("error", message))
+偏移 0x006127 (   24871):     _LOGGER = SimpleLogger()
+偏移 0x006145 (   24901):     class LoggedException(Exception):
+偏移 0x00616b (   24939):         def __init__(self, message, log_func=None):
+偏移 0x00619f (   24991):             self.message = message
+偏移 0x0061c2 (   25026):             self.log_func = log_func
+偏移 0x0061e7 (   25063):             if callable(log_func):
+偏移 0x00620a (   25098):                 log_func(message)
+偏移 0x00622c (   25132):             super().__init__(message)
+偏移 0x006253 (   25171):     class BackupInvalidError(LoggedException):
+偏移 0x006282 (   25218):         pass
+偏移 0x006290 (   25232):     class BackupFileNotFoundError(LoggedException):
+偏移 0x0062c4 (   25284):         pass
+偏移 0x0062d2 (   25298):     class FakeEntry:
+偏移 0x0062e7 (   25319):         def __init__(self, name):
+偏移 0x006309 (   25353):             self.name = name
+偏移 0x006327 (   25383):     class FakeTarContext:
+偏移 0x006341 (   25409):         def __init__(self, members):
+偏移 0x006366 (   25446):             self._members = members
+偏移 0x00638b (   25483):         def getmembers(self):
+偏移 0x0063a9 (   25513):             return self._members
+偏移 0x0063cb (   25547):         def extractfile(self, name):
+偏移 0x0063f0 (   25584):             return f"fileobj:{name}"
+偏移 0x006416 (   25622):         def __enter__(self):
+偏移 0x006433 (   25651):             return self
+偏移 0x00644c (   25676):         def __exit__(self, exc_type, exc, tb):
+偏移 0x00647b (   25723):             return False
+偏移 0x006495 (   25749):     class SecureTarFile:
+偏移 0x0064ae (   25774):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+偏移 0x00650a (   25866):             if fail:
+偏移 0x00651f (   25887):                 raise tarfile.ReadError("bad password")
+偏移 0x006558 (   25944):         def __enter__(self):
+偏移 0x006575 (   25973):             return self
+偏移 0x00658e (   25998):         def __exit__(self, exc_type, exc, tb):
+偏移 0x0065bd (   26045):             return False
+偏移 0x0065d7 (   26071):     class BackupObject:
+偏移 0x0065ef (   26095):         def __init__(self, slug, compressed, key, backup_file):
+偏移 0x00662f (   26159):             self.slug = slug
+偏移 0x00664c (   26188):             self.compressed = compressed
+偏移 0x006675 (   26229):             self._key = key
+偏移 0x006691 (   26257):             self.backup_file = backup_file
+偏移 0x0066bd (   26301):     test_input = input().strip()
+偏移 0x0066de (   26334):     scenario = test_input
+偏移 0x0066f8 (   26360):     backup = BackupObject(
+偏移 0x006713 (   26387):         slug="93b462f8",
+偏移 0x00672c (   26412):         compressed=False,
+偏移 0x006746 (   26438):         key="dummy-key",
+偏移 0x00675f (   26463):         backup_file="/tmp/backup_example_enc.tar",
+偏移 0x006792 (   26514):     )
+偏移 0x006799 (   26521):     def tarfile_open(path, mode):
+偏移 0x0067bb (   26555):         if scenario == "file_not_found":
+偏移 0x0067e4 (   26596):             raise FileNotFoundError(path)
+偏移 0x00680f (   26639):         if scenario == "metadata_only":
+偏移 0x006837 (   26679):             return FakeTarContext([
+偏移 0x00685b (   26715):                 FakeEntry("backup.json"),
+偏移 0x006885 (   26757):                 FakeEntry("info.txt"),
+偏移 0x0068ac (   26796):             ])
+偏移 0x0068bc (   26812):         if scenario == "compressed_ok":
+偏移 0x0068e4 (   26852):             backup.compressed = True
+偏移 0x006909 (   26889):             return FakeTarContext([
+偏移 0x00692d (   26925):                 FakeEntry("inner_backup.tar.gz"),
+偏移 0x00695f (   26975):             ])
+偏移 0x00696f (   26991):         return FakeTarContext([
+偏移 0x00698f (   27023):             FakeEntry("inner_backup.tar"),
+偏移 0x0069ba (   27066):         ])
+偏移 0x0069c6 (   27078):     def validate_backup():
+偏移 0x0069e1 (   27105):         backup_file = backup.backup_file
+偏移 0x006a0b (   27147):         def _validate_file():
+偏移 0x006a29 (   27177):             ending = f".tar{'.gz' if backup.compressed else ''}"
+偏移 0x006a6b (   27243):             with tarfile_open(backup_file, "r:") as tar_backup:
+偏移 0x006aab (   27307):                 test_tar_name = next(
+偏移 0x006ad1 (   27345):                     (
+偏移 0x006ae7 (   27367):                         entry.name
+偏移 0x006b0a (   27402):                         for entry in tar_backup.getmembers()
+偏移 0x006b47 (   27463):                         if entry.name.endswith(ending)
+偏移 0x006b7e (   27518):                     ),
+偏移 0x006b95 (   27541):                     None,
+偏移 0x006baf (   27567):                 )
+偏移 0x006bc1 (   27585):                 if not test_tar_name:
+偏移 0x006be7 (   27623):                     return
+偏移 0x006c03 (   27651):                 test_tar_file = tar_backup.extractfile(test_tar_name)
+偏移 0x006c49 (   27721):                 try:
+偏移 0x006c5e (   27742):                     with SecureTarFile(
+偏移 0x006c86 (   27782):                         ending,
+偏移 0x006ca6 (   27814):                         gzip=backup.compressed,
+偏移 0x006cd6 (   27862):                         key=backup._key,
+偏移 0x006cff (   27903):                         mode="r",
+偏移 0x006d21 (   27937):                         fileobj=test_tar_file,
+偏移 0x006d50 (   27984):                         fail=(scenario == "invalid_password"),
+偏移 0x006d8f (   28047):                     ):
+偏移 0x006da6 (   28070):                         return
+偏移 0x006dc5 (   28101):                 except tarfile.ReadError as ex:
+偏移 0x006df5 (   28149):                     raise BackupInvalidError(
+偏移 0x006e23 (   28195):                         f"Invalid password for backup {backup.slug}",
+偏移 0x006e69 (   28265):                         _LOGGER.error,
+偏移 0x006e90 (   28304):                     ) from ex
+偏移 0x006eaf (   28335):         try:
+偏移 0x006ebc (   28348):             _validate_file()
+偏移 0x006ed9 (   28377):             return {
+偏移 0x006eee (   28398):                 "status": "VALID",
+偏移 0x006f11 (   28433):                 "logs": _LOGGER.records,
+偏移 0x006f3a (   28474):             }
+偏移 0x006f48 (   28488):         except FileNotFoundError as err:
+偏移 0x006f71 (   28529):             raise BackupFileNotFoundError(
+偏移 0x006f9c (   28572):                 f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x006fee (   28654):                 _LOGGER.error,
+偏移 0x00700d (   28685):             ) from err
+偏移 0x007025 (   28709):     try:
+偏移 0x00702e (   28718):         result = validate_backup()
+偏移 0x007051 (   28753):         print(result)
+偏移 0x007067 (   28775):     except BackupInvalidError as e:
+偏移 0x00708b (   28811):         print({
+偏移 0x00709b (   28827):             "exception_type": type(e).__name__,
+偏移 0x0070cb (   28875):             "message": str(e),
+偏移 0x0070ea (   28906):             "logs": _LOGGER.records,
+偏移 0x00710f (   28943):         })
+偏移 0x00711a (   28954):     except BackupFileNotFoundError as e:
+偏移 0x007143 (   28995):         print({
+偏移 0x007153 (   29011):             "exception_type": type(e).__name__,
+偏移 0x007183 (   29059):             "message": str(e),
+偏移 0x0071a2 (   29090):             "logs": _LOGGER.records,
+偏移 0x0071c7 (   29127):         })
+偏移 0x0071d3 (   29139): if __name__ == "__main__":
+偏移 0x0071ee (   29166):     main()
+偏移 0x007212 (   29202): import tarfile
+偏移 0x007223 (   29219): def main():
+偏移 0x00722f (   29231):     test_input = input().strip()
+偏移 0x007251 (   29265):     class SimpleLogger:
+偏移 0x007269 (   29289):         def __init__(self):
+偏移 0x007285 (   29317):             self.records = []
+偏移 0x0072a4 (   29348):         def error(self, message):
+偏移 0x0072c6 (   29382):             self.records.append(("error", message))
+偏移 0x0072fb (   29435):     _LOGGER = SimpleLogger()
+偏移 0x007319 (   29465):     class LoggedException(Exception):
+偏移 0x00733f (   29503):         def __init__(self, message, log_func=None):
+偏移 0x007373 (   29555):             self.message = message
+偏移 0x007396 (   29590):             self.log_func = log_func
+偏移 0x0073bb (   29627):             if callable(log_func):
+偏移 0x0073de (   29662):                 log_func(message)
+偏移 0x007400 (   29696):             super().__init__(message)
+偏移 0x007427 (   29735):     class BackupInvalidError(LoggedException):
+偏移 0x007456 (   29782):         pass
+偏移 0x007464 (   29796):     class BackupFileNotFoundError(LoggedException):
+偏移 0x007498 (   29848):         pass
+偏移 0x0074a6 (   29862):     class FakeEntry:
+偏移 0x0074bb (   29883):         def __init__(self, name):
+偏移 0x0074dd (   29917):             self.name = name
+偏移 0x0074fb (   29947):     class FakeTarContext:
+偏移 0x007515 (   29973):         def __init__(self, members):
+偏移 0x00753a (   30010):             self._members = members
+偏移 0x00755f (   30047):         def getmembers(self):
+偏移 0x00757d (   30077):             return self._members
+偏移 0x00759f (   30111):         def extractfile(self, name):
+偏移 0x0075c4 (   30148):             return f"fileobj:{name}"
+偏移 0x0075ea (   30186):         def __enter__(self):
+偏移 0x007607 (   30215):             return self
+偏移 0x007620 (   30240):         def __exit__(self, exc_type, exc, tb):
+偏移 0x00764f (   30287):             return False
+偏移 0x007669 (   30313):     class SecureTarFile:
+偏移 0x007682 (   30338):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+偏移 0x0076de (   30430):             if fail:
+偏移 0x0076f3 (   30451):                 raise tarfile.ReadError("bad password")
+偏移 0x00772c (   30508):         def __enter__(self):
+偏移 0x007749 (   30537):             return self
+偏移 0x007762 (   30562):         def __exit__(self, exc_type, exc, tb):
+偏移 0x007791 (   30609):             return False
+偏移 0x0077ab (   30635):     class BackupObject:
+偏移 0x0077c3 (   30659):         def __init__(self, slug, compressed, key, backup_file):
+偏移 0x007803 (   30723):             self.slug = slug
+偏移 0x007820 (   30752):             self.compressed = compressed
+偏移 0x007849 (   30793):             self._key = key
+偏移 0x007865 (   30821):             self.backup_file = backup_file
+偏移 0x007891 (   30865):     backup = BackupObject(
+偏移 0x0078ac (   30892):         slug="93b462f8",
+偏移 0x0078c5 (   30917):         compressed=False,
+偏移 0x0078df (   30943):         key="dummy-key",
+偏移 0x0078f8 (   30968):         backup_file="/tmp/backup_example_enc.tar",
+偏移 0x00792b (   31019):     )
+偏移 0x007932 (   31026):     def tarfile_open(path, mode):
+偏移 0x007954 (   31060):         if test_input == "file_not_found":
+偏移 0x00797f (   31103):             raise FileNotFoundError(path)
+偏移 0x0079aa (   31146):         if test_input == "metadata_only":
+偏移 0x0079d4 (   31188):             return FakeTarContext([
+偏移 0x0079f8 (   31224):                 FakeEntry("backup.json"),
+偏移 0x007a22 (   31266):                 FakeEntry("info.txt"),
+偏移 0x007a49 (   31305):             ])
+偏移 0x007a59 (   31321):         if test_input == "compressed_ok":
+偏移 0x007a83 (   31363):             backup.compressed = True
+偏移 0x007aa8 (   31400):             return FakeTarContext([
+偏移 0x007acc (   31436):                 FakeEntry("inner_backup.tar.gz"),
+偏移 0x007afe (   31486):             ])
+偏移 0x007b0e (   31502):         return FakeTarContext([
+偏移 0x007b2e (   31534):             FakeEntry("inner_backup.tar"),
+偏移 0x007b59 (   31577):         ])
+偏移 0x007b65 (   31589):     def validate_backup():
+偏移 0x007b80 (   31616):         backup_file = backup.backup_file
+偏移 0x007baa (   31658):         def _validate_file():
+偏移 0x007bc8 (   31688):             ending = f".tar{'.gz' if backup.compressed else ''}"
+偏移 0x007c0a (   31754):             with tarfile_open(backup_file, "r:") as tar_backup:
+偏移 0x007c4a (   31818):                 test_tar_name = next(
+偏移 0x007c70 (   31856):                     (
+偏移 0x007c86 (   31878):                         entry.name
+偏移 0x007ca9 (   31913):                         for entry in tar_backup.getmembers()
+偏移 0x007ce6 (   31974):                         if entry.name.endswith(ending)
+偏移 0x007d1d (   32029):                     ),
+偏移 0x007d34 (   32052):                     None,
+偏移 0x007d4e (   32078):                 )
+偏移 0x007d60 (   32096):                 if not test_tar_name:
+偏移 0x007d86 (   32134):                     return
+偏移 0x007da2 (   32162):                 test_tar_file = tar_backup.extractfile(test_tar_name)
+偏移 0x007de8 (   32232):                 try:
+偏移 0x007dfd (   32253):                     with SecureTarFile(
+偏移 0x007e25 (   32293):                         ending,
+偏移 0x007e45 (   32325):                         gzip=backup.compressed,
+偏移 0x007e75 (   32373):                         key=backup._key,
+偏移 0x007e9e (   32414):                         mode="r",
+偏移 0x007ec0 (   32448):                         fileobj=test_tar_file,
+偏移 0x007eef (   32495):                         fail=(test_input == "invalid_password"),
+偏移 0x007f30 (   32560):                     ):
+偏移 0x007f47 (   32583):                         return
+偏移 0x007f66 (   32614):                 except tarfile.ReadError as ex:
+偏移 0x007f96 (   32662):                     raise BackupInvalidError(
+偏移 0x007fc4 (   32708):                         f"Invalid password for backup {backup.slug}",
+偏移 0x00800a (   32778):                         _LOGGER.error,
+偏移 0x008031 (   32817):                     ) from ex
+偏移 0x008050 (   32848):         try:
+偏移 0x00805d (   32861):             _validate_file()
+偏移 0x00807a (   32890):             return {
+偏移 0x00808f (   32911):                 "status": "VALID",
+偏移 0x0080b2 (   32946):                 "logs": _LOGGER.records,
+偏移 0x0080db (   32987):             }
+偏移 0x0080e9 (   33001):         except FileNotFoundError as err:
+偏移 0x008112 (   33042):             raise BackupFileNotFoundError(
+偏移 0x00813d (   33085):                 f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x00818f (   33167):                 _LOGGER.error,
+偏移 0x0081ae (   33198):             ) from err
+偏移 0x0081c6 (   33222):     try:
+偏移 0x0081cf (   33231):         result = validate_backup()
+偏移 0x0081f2 (   33266):         print(result)
+偏移 0x008208 (   33288):     except Exception as e:
+偏移 0x008223 (   33315):         print(
+偏移 0x008232 (   33330):             {
+偏移 0x008240 (   33344):                 "exception_type": type(e).__name__,
+偏移 0x008274 (   33396):                 "message": str(e),
+偏移 0x008297 (   33431):                 "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+偏移 0x0082ec (   33516):             }
+偏移 0x0082fa (   33530):         )
+偏移 0x008306 (   33542): if __name__ == "__main__":
+偏移 0x008321 (   33569):     main()
+偏移 0x00833e (   33598): h%X(
+偏移 0x008345 (   33605): import tarfile
+偏移 0x008355 (   33621): def main():
+偏移 0x008361 (   33633):     class SimpleLogger:
+偏移 0x008379 (   33657):         def __init__(self):
+偏移 0x008395 (   33685):             self.records = []
+偏移 0x0083b4 (   33716):         def error(self, message):
+偏移 0x0083d6 (   33750):             self.records.append(("error", message))
+偏移 0x00840b (   33803):     _LOGGER = SimpleLogger()
+偏移 0x008429 (   33833):     class LoggedException(Exception):
+偏移 0x00844f (   33871):         def __init__(self, message, log_func=None):
+偏移 0x008483 (   33923):             self.message = message
+偏移 0x0084a6 (   33958):             self.log_func = log_func
+偏移 0x0084cb (   33995):             if callable(log_func):
+偏移 0x0084ee (   34030):                 log_func(message)
+偏移 0x008510 (   34064):             super().__init__(message)
+偏移 0x008537 (   34103):     class BackupInvalidError(LoggedException):
+偏移 0x008566 (   34150):         pass
+偏移 0x008574 (   34164):     class BackupFileNotFoundError(LoggedException):
+偏移 0x0085a8 (   34216):         pass
+偏移 0x0085b6 (   34230):     class FakeEntry:
+偏移 0x0085cb (   34251):         def __init__(self, name):
+偏移 0x0085ed (   34285):             self.name = name
+偏移 0x00860b (   34315):     class FakeTarContext:
+偏移 0x008625 (   34341):         def __init__(self, members):
+偏移 0x00864a (   34378):             self._members = members
+偏移 0x00866f (   34415):         def getmembers(self):
+偏移 0x00868d (   34445):             return self._members
+偏移 0x0086af (   34479):         def extractfile(self, name):
+偏移 0x0086d4 (   34516):             return f"fileobj:{name}"
+偏移 0x0086fa (   34554):         def __enter__(self):
+偏移 0x008717 (   34583):             return self
+偏移 0x008730 (   34608):         def __exit__(self, exc_type, exc, tb):
+偏移 0x00875f (   34655):             return False
+偏移 0x008779 (   34681):     class SecureTarFile:
+偏移 0x008792 (   34706):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+偏移 0x0087ee (   34798):             if fail:
+偏移 0x008803 (   34819):                 raise tarfile.ReadError("bad password")
+偏移 0x00883c (   34876):         def __enter__(self):
+偏移 0x008859 (   34905):             return self
+偏移 0x008872 (   34930):         def __exit__(self, exc_type, exc, tb):
+偏移 0x0088a1 (   34977):             return False
+偏移 0x0088bb (   35003):     class BackupObject:
+偏移 0x0088d3 (   35027):         def __init__(self, slug, compressed, key, backup_file):
+偏移 0x008913 (   35091):             self.slug = slug
+偏移 0x008930 (   35120):             self.compressed = compressed
+偏移 0x008959 (   35161):             self._key = key
+偏移 0x008975 (   35189):             self.backup_file = backup_file
+偏移 0x0089a1 (   35233):     test_input = input().strip()
+偏移 0x0089c2 (   35266):     scenario = test_input
+偏移 0x0089dc (   35292):     backup = BackupObject(
+偏移 0x0089f7 (   35319):         slug="93b462f8",
+偏移 0x008a10 (   35344):         compressed=False,
+偏移 0x008a2a (   35370):         key="dummy-key",
+偏移 0x008a43 (   35395):         backup_file="/tmp/backup_example_enc.tar",
+偏移 0x008a76 (   35446):     )
+偏移 0x008a7d (   35453):     def tarfile_open(path, mode):
+偏移 0x008a9f (   35487):         if scenario == "file_not_found":
+偏移 0x008ac8 (   35528):             raise FileNotFoundError(path)
+偏移 0x008af3 (   35571):         if scenario == "metadata_only":
+偏移 0x008b1b (   35611):             return FakeTarContext([
+偏移 0x008b3f (   35647):                 FakeEntry("backup.json"),
+偏移 0x008b69 (   35689):                 FakeEntry("info.txt"),
+偏移 0x008b90 (   35728):             ])
+偏移 0x008ba0 (   35744):         if scenario == "compressed_ok":
+偏移 0x008bc8 (   35784):             backup.compressed = True
+偏移 0x008bed (   35821):             return FakeTarContext([
+偏移 0x008c11 (   35857):                 FakeEntry("inner_backup.tar.gz"),
+偏移 0x008c43 (   35907):             ])
+偏移 0x008c53 (   35923):         return FakeTarContext([
+偏移 0x008c73 (   35955):             FakeEntry("inner_backup.tar"),
+偏移 0x008c9e (   35998):         ])
+偏移 0x008caa (   36010):     def validate_backup():
+偏移 0x008cc5 (   36037):         backup_file = backup.backup_file
+偏移 0x008cef (   36079):         def _validate_file():
+偏移 0x008d0d (   36109):             ending = f".tar{'.gz' if backup.compressed else ''}"
+偏移 0x008d4f (   36175):             with tarfile_open(backup_file, "r:") as tar_backup:
+偏移 0x008d8f (   36239):                 test_tar_name = next(
+偏移 0x008db5 (   36277):                     (
+偏移 0x008dcb (   36299):                         entry.name
+偏移 0x008dee (   36334):                         for entry in tar_backup.getmembers()
+偏移 0x008e2b (   36395):                         if entry.name.endswith(ending)
+偏移 0x008e62 (   36450):                     ),
+偏移 0x008e79 (   36473):                     None,
+偏移 0x008e93 (   36499):                 )
+偏移 0x008ea5 (   36517):                 if not test_tar_name:
+偏移 0x008ecb (   36555):                     return
+偏移 0x008ee7 (   36583):                 test_tar_file = tar_backup.extractfile(test_tar_name)
+偏移 0x008f2d (   36653):                 try:
+偏移 0x008f42 (   36674):                     with SecureTarFile(
+偏移 0x008f6a (   36714):                         ending,
+偏移 0x008f8a (   36746):                         gzip=backup.compressed,
+偏移 0x008fba (   36794):                         key=backup._key,
+偏移 0x008fe3 (   36835):                         mode="r",
+偏移 0x009005 (   36869):                         fileobj=test_tar_file,
+偏移 0x009034 (   36916):                         fail=(scenario == "invalid_password"),
+偏移 0x009073 (   36979):                     ):
+偏移 0x00908a (   37002):                         return
+偏移 0x0090a9 (   37033):                 except tarfile.ReadError as ex:
+偏移 0x0090d9 (   37081):                     raise BackupInvalidError(
+偏移 0x009107 (   37127):                         f"Invalid password for backup {backup.slug}",
+偏移 0x00914d (   37197):                         _LOGGER.error,
+偏移 0x009174 (   37236):                     ) from ex
+偏移 0x009193 (   37267):         try:
+偏移 0x0091a0 (   37280):             _validate_file()
+偏移 0x0091bd (   37309):             return {
+偏移 0x0091d2 (   37330):                 "status": "VALID",
+偏移 0x0091f5 (   37365):                 "logs": _LOGGER.records,
+偏移 0x00921e (   37406):             }
+偏移 0x00922c (   37420):         except FileNotFoundError as err:
+偏移 0x009255 (   37461):             raise BackupFileNotFoundError(
+偏移 0x009280 (   37504):                 f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x0092d2 (   37586):                 _LOGGER.error,
+偏移 0x0092f1 (   37617):             ) from err
+偏移 0x009309 (   37641):     try:
+偏移 0x009312 (   37650):         result = validate_backup()
+偏移 0x009335 (   37685):         print(result)
+偏移 0x00934b (   37707):     except Exception as e:
+偏移 0x009366 (   37734):         print(
+偏移 0x009375 (   37749):             {
+偏移 0x009383 (   37763):                 "exception_type": type(e).__name__,
+偏移 0x0093b7 (   37815):                 "message": str(e),
+偏移 0x0093da (   37850):                 "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+偏移 0x00942f (   37935):             }
+偏移 0x00943d (   37949):         )
+偏移 0x009448 (   37960): if __name__ == "__main__":
+偏移 0x009463 (   37987):     main()
+偏移 0x009487 (   38023): import tarfile
+偏移 0x009498 (   38040): def main():
+偏移 0x0094a4 (   38052):     test_input = input().strip()
+偏移 0x0094c6 (   38086):     class SimpleLogger:
+偏移 0x0094de (   38110):         def __init__(self):
+偏移 0x0094fa (   38138):             self.records = []
+偏移 0x009519 (   38169):         def error(self, message):
+偏移 0x00953b (   38203):             self.records.append(("error", message))
+偏移 0x009570 (   38256):     _LOGGER = SimpleLogger()
+偏移 0x00958e (   38286):     class LoggedException(Exception):
+偏移 0x0095b4 (   38324):         def __init__(self, message, log_func=None):
+偏移 0x0095e8 (   38376):             self.message = message
+偏移 0x00960b (   38411):             self.log_func = log_func
+偏移 0x009630 (   38448):             if callable(log_func):
+偏移 0x009653 (   38483):                 log_func(message)
+偏移 0x009675 (   38517):             super().__init__(message)
+偏移 0x00969c (   38556):     class BackupInvalidError(LoggedException):
+偏移 0x0096cb (   38603):         pass
+偏移 0x0096d9 (   38617):     class BackupFileNotFoundError(LoggedException):
+偏移 0x00970d (   38669):         pass
+偏移 0x00971b (   38683):     class FakeEntry:
+偏移 0x009730 (   38704):         def __init__(self, name):
+偏移 0x009752 (   38738):             self.name = name
+偏移 0x009770 (   38768):     class FakeTarContext:
+偏移 0x00978a (   38794):         def __init__(self, members):
+偏移 0x0097af (   38831):             self._members = members
+偏移 0x0097d4 (   38868):         def getmembers(self):
+偏移 0x0097f2 (   38898):             return self._members
+偏移 0x009814 (   38932):         def extractfile(self, name):
+偏移 0x009839 (   38969):             return f"fileobj:{name}"
+偏移 0x00985f (   39007):         def __enter__(self):
+偏移 0x00987c (   39036):             return self
+偏移 0x009895 (   39061):         def __exit__(self, exc_type, exc, tb):
+偏移 0x0098c4 (   39108):             return False
+偏移 0x0098de (   39134):     class SecureTarFile:
+偏移 0x0098f7 (   39159):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+偏移 0x009953 (   39251):             if fail:
+偏移 0x009968 (   39272):                 raise tarfile.ReadError("bad password")
+偏移 0x0099a1 (   39329):         def __enter__(self):
+偏移 0x0099be (   39358):             return self
+偏移 0x0099d7 (   39383):         def __exit__(self, exc_type, exc, tb):
+偏移 0x009a06 (   39430):             return False
+偏移 0x009a20 (   39456):     class BackupObject:
+偏移 0x009a38 (   39480):         def __init__(self, slug, compressed, key, backup_file):
+偏移 0x009a78 (   39544):             self.slug = slug
+偏移 0x009a95 (   39573):             self.compressed = compressed
+偏移 0x009abe (   39614):             self._key = key
+偏移 0x009ada (   39642):             self.backup_file = backup_file
+偏移 0x009b06 (   39686):     scenario = test_input
+偏移 0x009b20 (   39712):     backup = BackupObject(
+偏移 0x009b3b (   39739):         slug="93b462f8",
+偏移 0x009b54 (   39764):         compressed=False,
+偏移 0x009b6e (   39790):         key="dummy-key",
+偏移 0x009b87 (   39815):         backup_file="/tmp/backup_example_enc.tar",
+偏移 0x009bba (   39866):     )
+偏移 0x009bc1 (   39873):     def tarfile_open(path, mode):
+偏移 0x009be3 (   39907):         if scenario == "file_not_found":
+偏移 0x009c0c (   39948):             raise FileNotFoundError(path)
+偏移 0x009c37 (   39991):         if scenario == "metadata_only":
+偏移 0x009c5f (   40031):             return FakeTarContext([
+偏移 0x009c83 (   40067):                 FakeEntry("backup.json"),
+偏移 0x009cad (   40109):                 FakeEntry("info.txt"),
+偏移 0x009cd4 (   40148):             ])
+偏移 0x009ce4 (   40164):         if scenario == "compressed_ok":
+偏移 0x009d0c (   40204):             backup.compressed = True
+偏移 0x009d31 (   40241):             return FakeTarContext([
+偏移 0x009d55 (   40277):                 FakeEntry("inner_backup.tar.gz"),
+偏移 0x009d87 (   40327):             ])
+偏移 0x009d97 (   40343):         return FakeTarContext([
+偏移 0x009db7 (   40375):             FakeEntry("inner_backup.tar"),
+偏移 0x009de2 (   40418):         ])
+偏移 0x009dee (   40430):     def validate_backup():
+偏移 0x009e09 (   40457):         backup_file = backup.backup_file
+偏移 0x009e33 (   40499):         def _validate_file():
+偏移 0x009e51 (   40529):             ending = f".tar{'.gz' if backup.compressed else ''}"
+偏移 0x009e93 (   40595):             with tarfile_open(backup_file, "r:") as tar_backup:
+偏移 0x009ed3 (   40659):                 test_tar_name = next(
+偏移 0x009ef9 (   40697):                     (
+偏移 0x009f0f (   40719):                         entry.name
+偏移 0x009f32 (   40754):                         for entry in tar_backup.getmembers()
+偏移 0x009f6f (   40815):                         if entry.name.endswith(ending)
+偏移 0x009fa6 (   40870):                     ),
+偏移 0x009fbd (   40893):                     None,
+偏移 0x009fd7 (   40919):                 )
+偏移 0x009fe9 (   40937):                 if not test_tar_name:
+偏移 0x00a00f (   40975):                     return
+偏移 0x00a02b (   41003):                 test_tar_file = tar_backup.extractfile(test_tar_name)
+偏移 0x00a071 (   41073):                 try:
+偏移 0x00a086 (   41094):                     with SecureTarFile(
+偏移 0x00a0ae (   41134):                         ending,
+偏移 0x00a0ce (   41166):                         gzip=backup.compressed,
+偏移 0x00a0fe (   41214):                         key=backup._key,
+偏移 0x00a127 (   41255):                         mode="r",
+偏移 0x00a149 (   41289):                         fileobj=test_tar_file,
+偏移 0x00a178 (   41336):                         fail=(scenario == "invalid_password"),
+偏移 0x00a1b7 (   41399):                     ):
+偏移 0x00a1ce (   41422):                         return
+偏移 0x00a1ed (   41453):                 except tarfile.ReadError as ex:
+偏移 0x00a21d (   41501):                     raise BackupInvalidError(
+偏移 0x00a24b (   41547):                         f"Invalid password for backup {backup.slug}",
+偏移 0x00a291 (   41617):                         _LOGGER.error,
+偏移 0x00a2b8 (   41656):                     ) from ex
+偏移 0x00a2d7 (   41687):         try:
+偏移 0x00a2e4 (   41700):             _validate_file()
+偏移 0x00a301 (   41729):             return {
+偏移 0x00a316 (   41750):                 "status": "VALID",
+偏移 0x00a339 (   41785):                 "logs": _LOGGER.records,
+偏移 0x00a362 (   41826):             }
+偏移 0x00a370 (   41840):         except FileNotFoundError as err:
+偏移 0x00a399 (   41881):             raise BackupFileNotFoundError(
+偏移 0x00a3c4 (   41924):                 f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x00a416 (   42006):                 _LOGGER.error,
+偏移 0x00a435 (   42037):             ) from err
+偏移 0x00a44d (   42061):     try:
+偏移 0x00a456 (   42070):         result = validate_backup()
+偏移 0x00a479 (   42105):         print(result)
+偏移 0x00a48f (   42127):     except BackupInvalidError as e:
+偏移 0x00a4b3 (   42163):         print({
+偏移 0x00a4c3 (   42179):             "exception_type": type(e).__name__,
+偏移 0x00a4f3 (   42227):             "message": str(e),
+偏移 0x00a512 (   42258):             "logs": _LOGGER.records,
+偏移 0x00a537 (   42295):         })
+偏移 0x00a542 (   42306):     except BackupFileNotFoundError as e:
+偏移 0x00a56b (   42347):         print({
+偏移 0x00a57b (   42363):             "exception_type": type(e).__name__,
+偏移 0x00a5ab (   42411):             "message": str(e),
+偏移 0x00a5ca (   42442):             "logs": _LOGGER.records,
+偏移 0x00a5ef (   42479):         })
+偏移 0x00a5fc (   42492): if __name__ == "__main__":
+偏移 0x00a617 (   42519):     main()
+偏移 0x00a63b (   42555): import tarfile
+偏移 0x00a64b (   42571): def main():
+偏移 0x00a657 (   42583):     class SimpleLogger:
+偏移 0x00a66f (   42607):         def __init__(self):
+偏移 0x00a68b (   42635):             self.records = []
+偏移 0x00a6aa (   42666):         def error(self, message):
+偏移 0x00a6cc (   42700):             self.records.append(("error", message))
+偏移 0x00a701 (   42753):     _LOGGER = SimpleLogger()
+偏移 0x00a71f (   42783):     class LoggedException(Exception):
+偏移 0x00a745 (   42821):         def __init__(self, message, log_func=None):
+偏移 0x00a779 (   42873):             self.message = message
+偏移 0x00a79c (   42908):             self.log_func = log_func
+偏移 0x00a7c1 (   42945):             if callable(log_func):
+偏移 0x00a7e4 (   42980):                 log_func(message)
+偏移 0x00a806 (   43014):             super().__init__(message)
+偏移 0x00a82d (   43053):     class BackupInvalidError(LoggedException):
+偏移 0x00a85c (   43100):         pass
+偏移 0x00a86a (   43114):     class BackupFileNotFoundError(LoggedException):
+偏移 0x00a89e (   43166):         pass
+偏移 0x00a8ac (   43180):     class FakeEntry:
+偏移 0x00a8c1 (   43201):         def __init__(self, name):
+偏移 0x00a8e3 (   43235):             self.name = name
+偏移 0x00a901 (   43265):     class FakeTarContext:
+偏移 0x00a91b (   43291):         def __init__(self, members):
+偏移 0x00a940 (   43328):             self._members = members
+偏移 0x00a965 (   43365):         def getmembers(self):
+偏移 0x00a983 (   43395):             return self._members
+偏移 0x00a9a5 (   43429):         def extractfile(self, name):
+偏移 0x00a9ca (   43466):             return f"fileobj:{name}"
+偏移 0x00a9f0 (   43504):         def __enter__(self):
+偏移 0x00aa0d (   43533):             return self
+偏移 0x00aa26 (   43558):         def __exit__(self, exc_type, exc, tb):
+偏移 0x00aa55 (   43605):             return False
+偏移 0x00aa6f (   43631):     class SecureTarFile:
+偏移 0x00aa88 (   43656):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+偏移 0x00aae4 (   43748):             if fail:
+偏移 0x00aaf9 (   43769):                 raise tarfile.ReadError("bad password")
+偏移 0x00ab32 (   43826):         def __enter__(self):
+偏移 0x00ab4f (   43855):             return self
+偏移 0x00ab68 (   43880):         def __exit__(self, exc_type, exc, tb):
+偏移 0x00ab97 (   43927):             return False
+偏移 0x00abb1 (   43953):     class BackupObject:
+偏移 0x00abc9 (   43977):         def __init__(self, slug, compressed, key, backup_file):
+偏移 0x00ac09 (   44041):             self.slug = slug
+偏移 0x00ac26 (   44070):             self.compressed = compressed
+偏移 0x00ac4f (   44111):             self._key = key
+偏移 0x00ac6b (   44139):             self.backup_file = backup_file
+偏移 0x00ac97 (   44183):     test_input = input().strip()
+偏移 0x00acb8 (   44216):     backup = BackupObject(
+偏移 0x00acd3 (   44243):         slug="93b462f8",
+偏移 0x00acec (   44268):         compressed=False,
+偏移 0x00ad06 (   44294):         key="dummy-key",
+偏移 0x00ad1f (   44319):         backup_file="/tmp/backup_example_enc.tar",
+偏移 0x00ad52 (   44370):     )
+偏移 0x00ad59 (   44377):     def tarfile_open(path, mode):
+偏移 0x00ad7b (   44411):         if test_input == "file_not_found":
+偏移 0x00ada6 (   44454):             raise FileNotFoundError(path)
+偏移 0x00add1 (   44497):         if test_input == "metadata_only":
+偏移 0x00adfb (   44539):             return FakeTarContext([
+偏移 0x00ae1f (   44575):                 FakeEntry("backup.json"),
+偏移 0x00ae49 (   44617):                 FakeEntry("info.txt"),
+偏移 0x00ae70 (   44656):             ])
+偏移 0x00ae80 (   44672):         if test_input == "compressed_ok":
+偏移 0x00aeaa (   44714):             backup.compressed = True
+偏移 0x00aecf (   44751):             return FakeTarContext([
+偏移 0x00aef3 (   44787):                 FakeEntry("inner_backup.tar.gz"),
+偏移 0x00af25 (   44837):             ])
+偏移 0x00af35 (   44853):         return FakeTarContext([
+偏移 0x00af55 (   44885):             FakeEntry("inner_backup.tar"),
+偏移 0x00af80 (   44928):         ])
+偏移 0x00af8c (   44940):     def validate_backup():
+偏移 0x00afa7 (   44967):         backup_file = backup.backup_file
+偏移 0x00afd1 (   45009):         def _validate_file():
+偏移 0x00afef (   45039):             ending = f".tar{'.gz' if backup.compressed else ''}"
+偏移 0x00b031 (   45105):             with tarfile_open(backup_file, "r:") as tar_backup:
+偏移 0x00b071 (   45169):                 test_tar_name = next(
+偏移 0x00b097 (   45207):                     (
+偏移 0x00b0ad (   45229):                         entry.name
+偏移 0x00b0d0 (   45264):                         for entry in tar_backup.getmembers()
+偏移 0x00b10d (   45325):                         if entry.name.endswith(ending)
+偏移 0x00b144 (   45380):                     ),
+偏移 0x00b15b (   45403):                     None,
+偏移 0x00b175 (   45429):                 )
+偏移 0x00b187 (   45447):                 if not test_tar_name:
+偏移 0x00b1ad (   45485):                     return
+偏移 0x00b1c9 (   45513):                 test_tar_file = tar_backup.extractfile(test_tar_name)
+偏移 0x00b20f (   45583):                 try:
+偏移 0x00b224 (   45604):                     with SecureTarFile(
+偏移 0x00b24c (   45644):                         ending,
+偏移 0x00b26c (   45676):                         gzip=backup.compressed,
+偏移 0x00b29c (   45724):                         key=backup._key,
+偏移 0x00b2c5 (   45765):                         mode="r",
+偏移 0x00b2e7 (   45799):                         fileobj=test_tar_file,
+偏移 0x00b316 (   45846):                         fail=(test_input == "invalid_password"),
+偏移 0x00b357 (   45911):                     ):
+偏移 0x00b36e (   45934):                         return
+偏移 0x00b38d (   45965):                 except tarfile.ReadError as ex:
+偏移 0x00b3bd (   46013):                     raise BackupInvalidError(
+偏移 0x00b3eb (   46059):                         f"Invalid password for backup {backup.slug}",
+偏移 0x00b431 (   46129):                         _LOGGER.error,
+偏移 0x00b458 (   46168):                     ) from ex
+偏移 0x00b477 (   46199):         try:
+偏移 0x00b484 (   46212):             _validate_file()
+偏移 0x00b4a1 (   46241):             return {
+偏移 0x00b4b6 (   46262):                 "status": "VALID",
+偏移 0x00b4d9 (   46297):                 "logs": _LOGGER.records,
+偏移 0x00b502 (   46338):             }
+偏移 0x00b510 (   46352):         except FileNotFoundError as err:
+偏移 0x00b539 (   46393):             raise BackupFileNotFoundError(
+偏移 0x00b564 (   46436):                 f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x00b5b6 (   46518):                 _LOGGER.error,
+偏移 0x00b5d5 (   46549):             ) from err
+偏移 0x00b5ed (   46573):     try:
+偏移 0x00b5f6 (   46582):         result = validate_backup()
+偏移 0x00b619 (   46617):         print(result)
+偏移 0x00b62f (   46639):     except Exception as e:
+偏移 0x00b64a (   46666):         print(
+偏移 0x00b659 (   46681):             {
+偏移 0x00b667 (   46695):                 "exception_type": type(e).__name__,
+偏移 0x00b69b (   46747):                 "message": str(e),
+偏移 0x00b6be (   46782):                 "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+偏移 0x00b713 (   46867):             }
+偏移 0x00b721 (   46881):         )
+偏移 0x00b72c (   46892): if __name__ == "__main__":
+偏移 0x00b747 (   46919):     main()
+偏移 0x00b764 (   46948): h%Xj
+偏移 0x00b76b (   46955): import tarfile
+偏移 0x00b77c (   46972): def correct_function(test_input: str):
+偏移 0x00b7a3 (   47011):     class SimpleLogger:
+偏移 0x00b7bb (   47035):         def __init__(self):
+偏移 0x00b7d7 (   47063):             self.records = []
+偏移 0x00b7f6 (   47094):         def error(self, message):
+偏移 0x00b818 (   47128):             self.records.append(("error", message))
+偏移 0x00b84d (   47181):     _LOGGER = SimpleLogger()
+偏移 0x00b86b (   47211):     class LoggedException(Exception):
+偏移 0x00b891 (   47249):         def __init__(self, message, log_func=None):
+偏移 0x00b8c5 (   47301):             self.message = message
+偏移 0x00b8e8 (   47336):             self.log_func = log_func
+偏移 0x00b90d (   47373):             if callable(log_func):
+偏移 0x00b930 (   47408):                 log_func(message)
+偏移 0x00b952 (   47442):             super().__init__(message)
+偏移 0x00b979 (   47481):     class BackupInvalidError(LoggedException):
+偏移 0x00b9a8 (   47528):         pass
+偏移 0x00b9b6 (   47542):     class BackupFileNotFoundError(LoggedException):
+偏移 0x00b9ea (   47594):         pass
+偏移 0x00b9f8 (   47608):     class FakeEntry:
+偏移 0x00ba0d (   47629):         def __init__(self, name):
+偏移 0x00ba2f (   47663):             self.name = name
+偏移 0x00ba4d (   47693):     class FakeTarContext:
+偏移 0x00ba67 (   47719):         def __init__(self, members):
+偏移 0x00ba8c (   47756):             self._members = members
+偏移 0x00bab1 (   47793):         def getmembers(self):
+偏移 0x00bacf (   47823):             return self._members
+偏移 0x00baf1 (   47857):         def extractfile(self, name):
+偏移 0x00bb16 (   47894):             return f"fileobj:{name}"
+偏移 0x00bb3c (   47932):         def __enter__(self):
+偏移 0x00bb59 (   47961):             return self
+偏移 0x00bb72 (   47986):         def __exit__(self, exc_type, exc, tb):
+偏移 0x00bba1 (   48033):             return False
+偏移 0x00bbbb (   48059):     class SecureTarFile:
+偏移 0x00bbd4 (   48084):         def __init__(self, name, gzip=False, key=None, mode="r", fileobj=None, fail=False):
+偏移 0x00bc30 (   48176):             if fail:
+偏移 0x00bc45 (   48197):                 raise tarfile.ReadError("bad password")
+偏移 0x00bc7e (   48254):         def __enter__(self):
+偏移 0x00bc9b (   48283):             return self
+偏移 0x00bcb4 (   48308):         def __exit__(self, exc_type, exc, tb):
+偏移 0x00bce3 (   48355):             return False
+偏移 0x00bcfd (   48381):     class BackupObject:
+偏移 0x00bd15 (   48405):         def __init__(self, slug, compressed, key, backup_file):
+偏移 0x00bd55 (   48469):             self.slug = slug
+偏移 0x00bd72 (   48498):             self.compressed = compressed
+偏移 0x00bd9b (   48539):             self._key = key
+偏移 0x00bdb7 (   48567):             self.backup_file = backup_file
+偏移 0x00bde3 (   48611):     scenario = test_input.strip()
+偏移 0x00be05 (   48645):     backup = BackupObject(
+偏移 0x00be20 (   48672):         slug="93b462f8",
+偏移 0x00be39 (   48697):         compressed=False,
+偏移 0x00be53 (   48723):         key="dummy-key",
+偏移 0x00be6c (   48748):         backup_file="/tmp/backup_example_enc.tar",
+偏移 0x00be9f (   48799):     )
+偏移 0x00bea6 (   48806):     def tarfile_open(path, mode):
+偏移 0x00bec8 (   48840):         if scenario == "file_not_found":
+偏移 0x00bef1 (   48881):             raise FileNotFoundError(path)
+偏移 0x00bf1c (   48924):         if scenario == "metadata_only":
+偏移 0x00bf44 (   48964):             return FakeTarContext([
+偏移 0x00bf68 (   49000):                 FakeEntry("backup.json"),
+偏移 0x00bf92 (   49042):                 FakeEntry("info.txt"),
+偏移 0x00bfb9 (   49081):             ])
+偏移 0x00bfc9 (   49097):         if scenario == "compressed_ok":
+偏移 0x00bff1 (   49137):             backup.compressed = True
+偏移 0x00c016 (   49174):             return FakeTarContext([
+偏移 0x00c03a (   49210):                 FakeEntry("inner_backup.tar.gz"),
+偏移 0x00c06c (   49260):             ])
+偏移 0x00c07c (   49276):         return FakeTarContext([
+偏移 0x00c09c (   49308):             FakeEntry("inner_backup.tar"),
+偏移 0x00c0c7 (   49351):         ])
+偏移 0x00c0d3 (   49363):     def validate_backup():
+偏移 0x00c0ee (   49390):         backup_file = backup.backup_file
+偏移 0x00c118 (   49432):         def _validate_file():
+偏移 0x00c136 (   49462):             ending = f".tar{'.gz' if backup.compressed else ''}"
+偏移 0x00c178 (   49528):             with tarfile_open(backup_file, "r:") as tar_backup:
+偏移 0x00c1b8 (   49592):                 test_tar_name = next(
+偏移 0x00c1de (   49630):                     (
+偏移 0x00c1f4 (   49652):                         entry.name
+偏移 0x00c217 (   49687):                         for entry in tar_backup.getmembers()
+偏移 0x00c254 (   49748):                         if entry.name.endswith(ending)
+偏移 0x00c28b (   49803):                     ),
+偏移 0x00c2a2 (   49826):                     None,
+偏移 0x00c2bc (   49852):                 )
+偏移 0x00c2ce (   49870):                 if not test_tar_name:
+偏移 0x00c2f4 (   49908):                     return
+偏移 0x00c310 (   49936):                 test_tar_file = tar_backup.extractfile(test_tar_name)
+偏移 0x00c356 (   50006):                 try:
+偏移 0x00c36b (   50027):                     with SecureTarFile(
+偏移 0x00c393 (   50067):                         ending,
+偏移 0x00c3b3 (   50099):                         gzip=backup.compressed,
+偏移 0x00c3e3 (   50147):                         key=backup._key,
+偏移 0x00c40c (   50188):                         mode="r",
+偏移 0x00c42e (   50222):                         fileobj=test_tar_file,
+偏移 0x00c45d (   50269):                         fail=(scenario == "invalid_password"),
+偏移 0x00c49c (   50332):                     ):
+偏移 0x00c4b3 (   50355):                         return
+偏移 0x00c4d2 (   50386):                 except tarfile.ReadError as ex:
+偏移 0x00c502 (   50434):                     raise BackupInvalidError(
+偏移 0x00c530 (   50480):                         f"Invalid password for backup {backup.slug}",
+偏移 0x00c576 (   50550):                         _LOGGER.error,
+偏移 0x00c59d (   50589):                     ) from ex
+偏移 0x00c5bc (   50620):         try:
+偏移 0x00c5c9 (   50633):             _validate_file()
+偏移 0x00c5e6 (   50662):             return {
+偏移 0x00c5fb (   50683):                 "status": "VALID",
+偏移 0x00c61e (   50718):                 "logs": _LOGGER.records,
+偏移 0x00c647 (   50759):             }
+偏移 0x00c655 (   50773):         except FileNotFoundError as err:
+偏移 0x00c67e (   50814):             raise BackupFileNotFoundError(
+偏移 0x00c6a9 (   50857):                 f"Cannot validate backup at {backup_file}, file does not exist!",
+偏移 0x00c6fb (   50939):                 _LOGGER.error,
+偏移 0x00c71a (   50970):             ) from err
+偏移 0x00c732 (   50994):     return validate_backup()
+偏移 0x00c751 (   51025): if __name__ == "__main__":
+偏移 0x00c76c (   51052):     test_input = input().strip()
+偏移 0x00c78d (   51085):     try:
+偏移 0x00c796 (   51094):         result = correct_function(test_input)
+偏移 0x00c7c4 (   51140):         print(result)
+偏移 0x00c7da (   51162):     except Exception as e:
+偏移 0x00c7f5 (   51189):         print(
+偏移 0x00c804 (   51204):             {
+偏移 0x00c812 (   51218):                 "exception_type": type(e).__name__,
+偏移 0x00c846 (   51270):                 "message": str(e),
+偏移 0x00c869 (   51305):                 "log_func": getattr(getattr(e, "log_func", None), "__name__", None),
+偏移 0x00c8be (   51390):             }
+偏移 0x00c8cc (   51404):         )
+偏移 0x00c8da (   51418): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 11 个字符串
+  长度   5: 10 个字符串
+  长度   7: 2 个字符串
+  长度   8: 14 个字符串
+  长度   9: 10 个字符串
+  长度  10: 22 个字符串
+  长度  11: 8 个字符串
+  长度  12: 33 个字符串
+  长度  13: 34 个字符串
+  长度  14: 41 个字符串
+  长度  15: 4 个字符串
+  长度  16: 3 个字符串
+  长度  17: 12 个字符串
+  长度  18: 4 个字符串
+  长度  19: 1 个字符串
+  长度  20: 41 个字符串
+  长度  21: 22 个字符串
+  长度  22: 34 个字符串
+  长度  23: 44 个字符串
+  长度  24: 55 个字符串
+  长度  25: 36 个字符串
+  长度  26: 53 个字符串
+  长度  27: 25 个字符串
+  长度  28: 71 个字符串
+  长度  29: 42 个字符串
+  长度  30: 25 个字符串
+  长度  31: 22 个字符串
+  长度  32: 20 个字符串
+  长度  33: 63 个字符串
+  长度  34: 56 个字符串
+  长度  35: 34 个字符串
+  长度  36: 57 个字符串
+  长度  37: 42 个字符串
+  长度  38: 29 个字符串
+  长度  39: 28 个字符串
+  长度  40: 61 个字符串
+  长度  41: 26 个字符串
+  长度  42: 34 个字符串
+  长度  43: 3 个字符串
+  长度  44: 1 个字符串
+  长度  45: 15 个字符串
+  长度  46: 42 个字符串
+  长度  47: 27 个字符串
+  长度  48: 2 个字符串
+  长度  49: 10 个字符串
+  长度  50: 11 个字符串
+  长度  51: 39 个字符串
+  长度  52: 2 个字符串
+  长度  53: 1 个字符串
+  长度  54: 10 个字符串
+  长度  55: 11 个字符串
+  长度  56: 3 个字符串
+  长度  58: 2 个字符串
+  长度  59: 1 个字符串
+  长度  60: 11 个字符串
+  长度  61: 1 个字符串
+  长度  62: 9 个字符串
+  长度  63: 23 个字符串
+  长度  64: 12 个字符串
+  长度  65: 1 个字符串
+  长度  68: 1 个字符串
+  长度  69: 20 个字符串
+  长度  72: 1 个字符串
+  长度  73: 1 个字符串
+  长度  77: 1 个字符串
+  长度  79: 2 个字符串
+  长度  81: 11 个字符串
+  长度  82: 1 个字符串
+  长度  83: 1 个字符串
+  长度  84: 9 个字符串
+  长度  85: 1 个字符串
+  长度  90: 1 个字符串
+  长度  91: 10 个字符串
+  长度  94: 1 个字符串
+  长度  98: 1 个字符串
+  长度 103: 2 个字符串
+  长度 107: 1 个字符串
+  长度 108: 1 个字符串
+  长度 112: 1 个字符串
+  长度 114: 1 个字符串
+  长度 130: 1 个字符串
+  长度 174: 1 个字符串
+  长度 180: 1 个字符串
+
+最长字符串 (长度 180):
+  偏移: 0x00021d
+  内容: The correct behavior should be: when the backup password is invalid, throw an error message containing the current backup slug, for example: "Invalid password for backup 93b462f8".
+
+包含关键词的字符串:
+
+  关键词 'main' (23 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    ... 还有 13 个
+
+  关键词 'func' (68 个):
+    difftrust.core.function
+    Function
+    Consolidate the backup verification logic into a standalone, single-function version.
+    For ease of manual debugging, a single function accepts a string input, supporting the following test scenarios:
+    def correct_function(test_input: str) -> str:
+            def __init__(self, message: str, log_func=None):
+                self.log_func = log_func
+                if callable(log_func):
+                    log_func(message)
+            print(correct_function(test_input))
+    ... 还有 58 个
+
+  关键词 'error' (146 个):
+    The original problem was that the slug was retrieved from an incorrect object, causing errors like "'TarFile' object has no attribute 'slug'" when manually restoring backups.
+    The correct behavior should be: when the backup password is invalid, throw an error message containing the current backup slug, for example: "Invalid password for backup 93b462f8".
+    If a tarfile.ReadError occurs during the read process, throw an "Invalid password for backup {slug}" error;
+    If the outer file does not exist, throw an "Cannot validate backup at xxx, file does not exist!" error.
+    Input file_not_found: Returns a file not found error;
+    Input invalid_password: Returns an invalid password error, and uses the backup object's slug in the message;
+    Password error: Reports "Invalid password for backup 93b462f8";
+            def error(self, message: str):
+                self.logs.append(("error", message))
+        class LoggedError(Exception):
+    ... 还有 136 个
+
+  关键词 'string' (1 个):
+    For ease of manual debugging, a single function accepts a string input, supporting the following test scenarios:
+
+  关键词 'data' (19 个):
+    If no internal archive file is found, it is considered valid (metadata only backup);
+    metadata_only
+    Input metadata_only: Returns a successful verification message;
+    metadata only scenario: Still considered valid even if there is no internal .tar/.tar.gz file.
+            if scenario == "metadata_only":
+                    # metadata only backup is valid
+        test_input = input()  # 可输入: ok / file_not_found / invalid_password / metadata_only / compressed_ok
+    : ok / file_not_found / invalid_password / metadata_only / compressed_ok
+    metadata_only
+            if scenario == "metadata_only":
+    ... 还有 9 个
+
+  关键词 'code' (2 个):
+    Reference Test Points (Compiled from the original test code)
+    code
+
+  关键词 'file' (280 个):
+    The original problem was that the slug was retrieved from an incorrect object, causing errors like "'TarFile' object has no attribute 'slug'" when manually restoring backups.
+    It should not depend on other modules in the project such as Backup, CoreSys, SecureTarFile, or exception classes.
+    Able to open backup files;
+    Search for internal archive files ending in .tar or .tar.gz within the tar archive;
+    If no internal archive file is found, it is considered valid (metadata only backup);
+    If a tarfile.ReadError occurs during the read process, throw an "Invalid password for backup {slug}" error;
+    If the outer file does not exist, throw an "Cannot validate backup at xxx, file does not exist!" error.
+    file_not_found
+    Input file_not_found: Returns a file not found error;
+    File not found: Reports "Cannot validate backup at [path], file does not exist!";
+    ... 还有 270 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_076

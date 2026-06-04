@@ -1,0 +1,110 @@
+def correct_function(test_input):
+    import uuid
+    from urllib.parse import unquote
+
+    TMP_BASE_PATH = "/tmp/gitingest"
+
+    def _is_valid_git_commit_hash(value: str) -> bool:
+        if not value:
+            return False
+        if len(value) not in (7, 8, 9, 10, 12, 16, 20, 24, 32, 40):
+            # 放宽一点也可以，但这里保留基本判断
+            pass
+        return all(c in "0123456789abcdefABCDEF" for c in value) and len(value) >= 7
+
+    def _parse_url(url: str) -> dict:
+        """
+        Parses a Git repository URL into a structured query dictionary.
+        Supports both http:// and https:// and preserves original scheme.
+        """
+        url = url.split(" ")[0]
+        url = unquote(url)
+
+        if not url.startswith(("https://", "http://")):
+            url = "https://" + url
+
+        scheme = "https"
+        if url.startswith("http://"):
+            scheme = "http"
+        elif url.startswith("https://"):
+            scheme = "https"
+
+        url_parts = url.split("/")
+        if len(url_parts) < 5:
+            # 例如 https://github.com/user/repo 至少 split 后长度为 5
+            pass
+
+        if len(url_parts) < 4:
+            raise ValueError("Invalid repository URL. Please provide a valid Git repository URL.")
+
+        domain = url_parts[2]
+        path_parts = url_parts[3:]
+
+        if len(path_parts) < 2:
+            raise ValueError("Invalid repository URL. Please provide a valid Git repository URL.")
+
+        user_name = path_parts[0]
+        repo_name = path_parts[1]
+        _id = str(uuid.uuid4())
+        slug = f"{user_name}-{repo_name}"
+
+        parsed = {
+            "user_name": user_name,
+            "repo_name": repo_name,
+            "type": None,
+            "branch": None,
+            "commit": None,
+            "subpath": "/",
+            "local_path": f"{TMP_BASE_PATH}/{_id}/{slug}",
+            "url": f"{scheme}://{domain}/{user_name}/{repo_name}",
+            "slug": slug,
+            "id": _id,
+        }
+
+        if len(path_parts) > 2 and (path_parts[2] == "issues" or path_parts[2] == "pull"):
+            return parsed
+
+        if len(path_parts) < 4:
+            return parsed
+
+        parsed["type"] = path_parts[2]
+        commit = path_parts[3]
+
+        if _is_valid_git_commit_hash(commit):
+            parsed["commit"] = commit
+            if len(path_parts) > 4:
+                parsed["subpath"] += "/".join(path_parts[4:])
+        else:
+            parsed["branch"] = commit
+            if len(path_parts) > 4:
+                parsed["subpath"] += "/".join(path_parts[4:])
+
+        return parsed
+
+    result = _parse_url(test_input)
+    return str(result)
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+"""
+测试输入1:
+https://github.com/user/repo
+
+测试输入2:
+http://github.com/user/repo
+
+测试输入3:
+gitlab.com/user/repo
+
+测试输入4:
+https://bitbucket.org/user/repo/tree/main/src
+
+测试输入5:
+http://github.com/user/repo/blob/abcdef1/README.md
+
+测试输入6:
+https://github.com/user/repo/issues/123
+"""

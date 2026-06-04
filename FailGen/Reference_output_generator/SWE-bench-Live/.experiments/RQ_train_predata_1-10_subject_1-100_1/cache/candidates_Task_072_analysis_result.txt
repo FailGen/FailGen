@@ -1,0 +1,2277 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_072
+文件大小: 40834 字节
+提取的字符串数量: 1044
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+ Lib/fontTools/subset/__init__.py
+signature
+None
+description
+Requirements Document:
+Background
+The requirement stems from a change: [subset] Prune unused user name IDs even with --name-IDs='*'.
+Meaning: When --name-IDs='*', only "predefined name IDs (<256)" and "user-defined name IDs (>255) actually referenced by other tables in the font" should be retained.
+Unused user-defined name IDs should be pruned as usual, even under --name-IDs='*'.
+Target Behavior
+First, collect nameIDs referenced by other tables in the font, such as STAT.ElidedFallbackNameID.
+The final set of retained nameIDs consists of:
+IDs specified by options.name_IDs;
+IDs actually referenced by other tables;
+If options.name_IDs contains "*", then additionally retain all predefined name IDs <256.
+Then, further filtering is performed according to the following rules:
+If `name_legacy=False`, only Unicode name records are retained;
+If `name_languages` does not contain "*", only records with `langID` in the whitelist are retained;
+If `obfuscate_names=True`, the content of a specific `nameID` is rewritten according to the rules.
+Fixed Issue:
+The old behavior incorrectly retained all user-defined name IDs when `--name-IDs='*'`.
+The correct behavior should be:
+* indicates that only all predefined name IDs are retained;
+User-defined name IDs must still be "actually used" to be retained.
+Test Case Summary
+Test Case 1: `test_prune_user_name_IDs_with_keep_all`
+The initial font contains a batch of raw name records, and their `keepNameIDs` are recorded.
+Ten more user-defined name IDs that are not referenced by any table are added.
+Settings:
+options.name_IDs = ["*"]
+options.name_legacy = True
+options.name_languages ​​= ["*"]
+= ["*"]
+After subsettization, the expected outcomes are:
+All new user name IDs > 255 are pruned;
+The final retained nameIDs are equal to the original keepNameIDs.
+Test Case 2: test_prune_unused_user_name_IDs_with_keep_all
+Initially, there are a batch of original name records in the font, recording their keepNameIDs.
+Add 10 unused user-defined name IDs.
+Add another user-defined name ID as "Test STAT";
+Create the STAT table and set STAT.ElidedFallbackNameID = this newly added ID.
+Settings:
+options.name_IDs = ["*"]
+options.name_legacy = True
+options.name_languages ​​= ["*"] After subsetation, the expected outcomes are:
+= ["*"] After subsetation, the expected outcomes are:
+Unused user-defined name IDs are pruned;
+The user-defined name ID referenced by STAT is preserved;
+The final preserved nameIDs == keepNameIDs ∪ {STAT reference ID}.
+ {STAT reference ID}.
+canonical_solution
+import json
+def correct_function(test_input):
+    data = json.loads(test_input)
+    names = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    def collect_seen_name_ids(refs):
+        seen = set()
+        for _, value in refs.items():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, int):
+                        seen.add(item)
+        return seen
+    def is_unicode(rec):
+        return bool(rec.get("isUnicode", True))
+    seen = collect_seen_name_ids(references)
+    explicit_name_ids = set()
+    for x in options.get("name_IDs", []):
+        if x != "*":
+            explicit_name_ids.add(int(x))
+    nameIDs = set(explicit_name_ids) | seen
+    # 这段逻辑不能丢：
+    # if "*" in options.name_IDs:
+    #     nameIDs |= {n.nameID for n in self.names if n.nameID < 256}
+    if "*" in options.get("name_IDs", []):
+        nameIDs |= {int(n["nameID"]) for n in names if int(n["nameID"]) < 256}
+    # 这段逻辑也不能丢：
+    # self.names = [n for n in self.names if n.nameID in nameIDs]
+    filtered = [n.copy() for n in names if int(n["nameID"]) in nameIDs]
+    if not options.get("name_legacy", True):
+        filtered = [n for n in filtered if is_unicode(n)]
+    if "*" not in options.get("name_languages", ["*"]):
+        allowed_langs = {int(x) for x in options.get("name_languages", []) if x != "*"}
+        filtered = [n for n in filtered if int(n.get("langID", 0)) in allowed_langs]
+    if options.get("obfuscate_names", False):
+        namerecs = []
+        for n in filtered:
+            nid = int(n["nameID"])
+            m = n.copy()
+            if nid in [1, 4]:
+                m["string"] = ".\\x7f(utf_16_be)" if is_unicode(m) else ".\\x7f"
+            elif nid in [2, 6]:
+                m["string"] = "\\x7f(utf_16_be)" if is_unicode(m) else "\\x7f"
+            elif nid == 3:
+                m["string"] = ""
+            elif nid in [16, 17, 18]:
+                continue
+            namerecs.append(m)
+        filtered = namerecs
+    result = {
+        "remaining_name_records": filtered,
+        "remaining_nameIDs": sorted({int(n["nameID"]) for n in filtered}),
+    }
+    return json.dumps(result, ensure_ascii=False)
+if __name__ == "__main__":
+    test_inputs = [
+        # 测试1：name_IDs=["*"]，未使用的用户自定义 nameID 会被裁剪，只保留 <256
+name_IDs=["*"]
+ nameID 
+ <256
+        json.dumps({
+            "name_records": [
+                {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+                {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+                {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": True},
+                {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+                {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": True}
+            ],
+            "options": {
+                "name_IDs": ["*"],
+                "name_legacy": True,
+                "name_languages": ["*"],
+                "obfuscate_names": False
+            },
+            "references": {}
+        }, ensure_ascii=False),
+        # 测试2：name_IDs=["*"]，但 300 被 STAT 引用，因此 300 会保留
+name_IDs=["*"]
+ 300 
+ STAT 
+ 300 
+        json.dumps({
+            "name_records": [
+                {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+                {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+                {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": True},
+                {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+                {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": True},
+                {"nameID": 300, "string": "Test STAT", "langID": 1033, "isUnicode": True}
+            ],
+            "options": {
+                "name_IDs": ["*"],
+                "name_legacy": True,
+                "name_languages": ["*"],
+                "obfuscate_names": False
+            },
+            "references": {
+                "STAT.ElidedFallbackNameID": 300
+            }
+        }, ensure_ascii=False),
+        # 测试3：显式指定数字 nameID，不使用 *，则只保留显式指定和被引用的
+ nameID
+        json.dumps({
+            "name_records": [
+                {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+                {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+                {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+                {"nameID": 300, "string": "Used by STAT", "langID": 1033, "isUnicode": True}
+            ],
+            "options": {
+                "name_IDs": [1, 2],
+                "name_legacy": True,
+                "name_languages": ["*"],
+                "obfuscate_names": False
+            },
+            "references": {
+                "STAT.ElidedFallbackNameID": 300
+            }
+        }, ensure_ascii=False),
+        # 测试4：测试 name_legacy=False，会过滤掉非 Unicode 记录
+ name_legacy=False
+ Unicode 
+        json.dumps({
+            "name_records": [
+                {"nameID": 1, "string": "Family Unicode", "langID": 1033, "isUnicode": True},
+                {"nameID": 1, "string": "Family NonUnicode", "langID": 1033, "isUnicode": False},
+                {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True}
+            ],
+            "options": {
+                "name_IDs": ["*"],
+                "name_legacy": False,
+                "name_languages": ["*"],
+                "obfuscate_names": False
+            },
+            "references": {}
+        }, ensure_ascii=False),
+        # 测试5：测试语言过滤
+        json.dumps({
+            "name_records": [
+                {"nameID": 1, "string": "Family EN", "langID": 1033, "isUnicode": True},
+                {"nameID": 1, "string": "Family ZH", "langID": 2052, "isUnicode": True},
+                {"nameID": 2, "string": "Regular EN", "langID": 1033, "isUnicode": True}
+            ],
+            "options": {
+                "name_IDs": ["*"],
+                "name_legacy": True,
+                "name_languages": [1033],
+                "obfuscate_names": False
+            },
+            "references": {}
+        }, ensure_ascii=False)
+    ]
+    print("请选择一个测试输入，复制后粘贴运行：\n")
+\n")
+    for i, t in enumerate(test_inputs, 1):
+        print(f"--- test_input_{i} ---")
+        print(t)
+        print()
+    test_input = input()
+    print(correct_function(test_input))
+task_id
+Task_072
+test_cases
+{"name_records": [{"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": true}, {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": true}, {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": true}, {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": true}, {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": true}], "options": {"name_IDs": ["*"], "name_legacy": true, "name_languages": ["*"], "obfuscate_names": false}, "references": {}}
+{"name_records": [{"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": true}, {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": true}, {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": true}, {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": true}, {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": true}, {"nameID": 300, "string": "Test STAT", "langID": 1033, "isUnicode": true}], "options": {"name_IDs": ["*"], "name_legacy": true, "name_languages": ["*"], "obfuscate_names": false}, "references": {"STAT.ElidedFallbackNameID": 300}}
+{"name_records": [{"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": true}, {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": true}, {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": true}, {"nameID": 300, "string": "Used by STAT", "langID": 1033, "isUnicode": true}], "options": {"name_IDs": [1, 2], "name_legacy": true, "name_languages": ["*"], "obfuscate_names": false}, "references": {"STAT.ElidedFallbackNameID": 300}}
+{"name_records": [{"nameID": 1, "string": "Family Unicode", "langID": 1033, "isUnicode": true}, {"nameID": 1, "string": "Family NonUnicode", "langID": 1033, "isUnicode": false}, {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": true}], "options": {"name_IDs": ["*"], "name_legacy": false, "name_languages": ["*"], "obfuscate_names": false}, "references": {}}
+{"name_records": [{"nameID": 1, "string": "Family EN", "langID": 1033, "isUnicode": true}, {"nameID": 1, "string": "Family ZH", "langID": 2052, "isUnicode": true}, {"nameID": 2, "string": "Regular EN", "langID": 1033, "isUnicode": true}], "options": {"name_IDs": ["*"], "name_legacy": true, "name_languages": [1033], "obfuscate_names": false}, "references": {}}
+imports
+constraints
+additional_information
+code
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    # Extract components from input
+    names = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    
+    # Collect name IDs referenced by other tables
+    def collect_referenced_ids(refs):
+        seen = set()
+        for value in refs.values():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                seen.update(v for v in value if isinstance(v, int))
+        return seen
+    
+    referenced_ids = collect_referenced_ids(references)
+    
+    # Process name IDs from options
+    option_name_ids = options.get("name_IDs", [])
+    explicit_ids = set()
+    for x in option_name_ids:
+        if x != "*":
+            explicit_ids.add(int(x))
+    
+    # Determine which name IDs to keep
+    keep_ids = set(explicit_ids) | referenced_ids
+    
+    # If '*' is in name_IDs, add all predefined IDs (<256)
+    if "*" in option_name_ids:
+        keep_ids.update(n["nameID"] for n in names if n["nameID"] < 256)
+    
+    # First filtering: by name ID
+    filtered = [n for n in names if n["nameID"] in keep_ids]
+    
+    # Second filtering: by Unicode if name_legacy=False
+    if not options.get("name_legacy", True):
+        filtered = [n for n in filtered if n.get("isUnicode", True)]
+    
+    # Third filtering: by language if name_languages doesn't contain '*'
+    name_languages = options.get("name_languages", ["*"])
+    if "*" not in name_languages:
+        allowed_langs = {int(x) for x in name_languages if x != "*"}
+        filtered = [n for n in filtered if n.get("langID", 0) in allowed_langs]
+    
+    # Handle name obfuscation if needed
+    if options.get("obfuscate_names", False):
+        obfuscated = []
+        for n in filtered:
+            nid = n["nameID"]
+            new_rec = n.copy()
+            is_unicode = n.get("isUnicode", True)
+            
+            if nid in [1, 4]:
+                new_rec["string"] = ".\\x7f(utf_16_be)" if is_unicode else ".\\x7f"
+            elif nid in [2, 6]:
+                new_rec["string"] = "\\x7f(utf_16_be)" if is_unicode else "\\x7f"
+            elif nid == 3:
+                new_rec["string"] = ""
+            elif nid in [16, 17, 18]:
+                continue  # skip these records
+            obfuscated.append(new_rec)
+        filtered = obfuscated
+    
+    # Prepare the result
+    result = {
+        "remaining_name_records": filtered,
+        "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+    }
+    
+    # Output the result as JSON
+    print(json.dumps(result, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    # Extract components from the input
+    names = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    
+    # Collect name IDs referenced by other tables
+    def collect_referenced_ids(refs):
+        seen = set()
+        for value in refs.values():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                seen.update(x for x in value if isinstance(x, int))
+        return seen
+    
+    referenced_ids = collect_referenced_ids(references)
+    
+    # Process name IDs from options
+    option_name_ids = options.get("name_IDs", [])
+    explicit_ids = set()
+    keep_all_predefined = False
+    
+    for x in option_name_ids:
+        if x == "*":
+            keep_all_predefined = True
+        else:
+            explicit_ids.add(int(x))
+    
+    # Determine which name IDs to keep
+    keep_ids = set(explicit_ids) | referenced_ids
+    
+    if keep_all_predefined:
+        keep_ids.update(n["nameID"] for n in names if n["nameID"] < 256)
+    
+    # First filtering: by name ID
+    filtered = [n for n in names if n["nameID"] in keep_ids]
+    
+    # Second filtering: by Unicode requirement
+    if not options.get("name_legacy", True):
+        filtered = [n for n in filtered if n.get("isUnicode", True)]
+    
+    # Third filtering: by language ID
+    name_languages = options.get("name_languages", ["*"])
+    if "*" not in name_languages:
+        allowed_langs = {int(x) for x in name_languages if x != "*"}
+        filtered = [n for n in filtered if int(n.get("langID", 0)) in allowed_langs]
+    
+    # Handle name obfuscation if needed
+    if options.get("obfuscate_names", False):
+        obfuscated = []
+        for n in filtered:
+            nid = n["nameID"]
+            new_rec = n.copy()
+            if nid in [1, 4]:
+                new_rec["string"] = ".\\x7f(utf_16_be)" if n.get("isUnicode", True) else ".\\x7f"
+            elif nid in [2, 6]:
+                new_rec["string"] = "\\x7f(utf_16_be)" if n.get("isUnicode", True) else "\\x7f"
+            elif nid == 3:
+                new_rec["string"] = ""
+            elif nid in [16, 17, 18]:
+                continue  # skip these records
+            obfuscated.append(new_rec)
+        filtered = obfuscated
+    
+    # Prepare the output
+    result = {
+        "remaining_name_records": filtered,
+        "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+    }
+    
+    # Output the result as JSON
+    print(json.dumps(result, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    names = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    def collect_referenced_name_ids(refs):
+        seen = set()
+        for _, value in refs.items():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, int):
+                        seen.add(item)
+        return seen
+    def is_unicode(rec):
+        return rec.get("isUnicode", True)
+    # Get name IDs referenced by other tables
+    referenced_ids = collect_referenced_name_ids(references)
+    # Process name IDs from options
+    explicit_name_ids = set()
+    option_name_ids = options.get("name_IDs", [])
+    for x in option_name_ids:
+        if x != "*":
+            explicit_name_ids.add(int(x))
+    # Combine explicitly specified IDs and referenced IDs
+    name_ids_to_keep = set(explicit_name_ids) | referenced_ids
+    # If '*' is in options, add all predefined name IDs (<256)
+    if "*" in option_name_ids:
+        name_ids_to_keep |= {n["nameID"] for n in names if n["nameID"] < 256}
+    # First filtering: by name ID
+    filtered = [n for n in names if n["nameID"] in name_ids_to_keep]
+    # Second filtering: by Unicode if name_legacy is False
+    if not options.get("name_legacy", True):
+        filtered = [n for n in filtered if is_unicode(n)]
+    # Third filtering: by language ID if not '*'
+    if "*" not in options.get("name_languages", ["*"]):
+        allowed_langs = {int(x) for x in options.get("name_languages", []) if x != "*"}
+        filtered = [n for n in filtered if n.get("langID") in allowed_langs]
+    # Handle name obfuscation if needed
+    if options.get("obfuscate_names", False):
+        obfuscated = []
+        for n in filtered:
+            nid = n["nameID"]
+            new_rec = n.copy()
+            if nid in [1, 4]:
+                new_rec["string"] = ".\\x7f(utf_16_be)" if is_unicode(new_rec) else ".\\x7f"
+            elif nid in [2, 6]:
+                new_rec["string"] = "\\x7f(utf_16_be)" if is_unicode(new_rec) else "\\x7f"
+            elif nid == 3:
+                new_rec["string"] = ""
+            elif nid in [16, 17, 18]:
+                continue  # Skip these records
+            obfuscated.append(new_rec)
+        filtered = obfuscated
+    # Prepare the output
+    result = {
+        "remaining_name_records": filtered,
+        "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+    }
+    
+    # Output the result as JSON
+    print(json.dumps(result, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    names = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    def collect_referenced_name_ids(refs):
+        seen = set()
+        for value in refs.values():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, int):
+                        seen.add(item)
+        return seen
+    def is_unicode(rec):
+        return rec.get("isUnicode", True)
+    # Get name IDs referenced by other tables
+    referenced_ids = collect_referenced_name_ids(references)
+    # Process name_IDs option
+    name_ids_option = options.get("name_IDs", [])
+    explicit_ids = set()
+    keep_all_predefined = False
+    
+    for x in name_ids_option:
+        if x == "*":
+            keep_all_predefined = True
+        else:
+            explicit_ids.add(int(x))
+    # Determine which name IDs to keep
+    keep_ids = set(explicit_ids) | referenced_ids
+    
+    if keep_all_predefined:
+        # Add all predefined name IDs (<256)
+        keep_ids |= {n["nameID"] for n in names if n["nameID"] < 256}
+    # First filter by name IDs
+    filtered = [n for n in names if n["nameID"] in keep_ids]
+    # Filter by Unicode-only if needed
+    if not options.get("name_legacy", True):
+        filtered = [n for n in filtered if is_unicode(n)]
+    # Filter by language if needed
+    name_languages = options.get("name_languages", ["*"])
+    if "*" not in name_languages:
+        allowed_langs = {int(x) for x in name_languages if x != "*"}
+        filtered = [n for n in filtered if n.get("langID", 0) in allowed_langs]
+    # Obfuscate names if needed
+    if options.get("obfuscate_names", False):
+        obfuscated = []
+        for n in filtered:
+            nid = n["nameID"]
+            new_rec = n.copy()
+            if nid in [1, 4]:
+                new_rec["string"] = ".\\x7f(utf_16_be)" if is_unicode(new_rec) else ".\\x7f"
+            elif nid in [2, 6]:
+                new_rec["string"] = "\\x7f(utf_16_be)" if is_unicode(new_rec) else "\\x7f"
+            elif nid == 3:
+                new_rec["string"] = ""
+            elif nid in [16, 17, 18]:
+                continue  # Skip these name IDs
+            obfuscated.append(new_rec)
+        filtered = obfuscated
+    # Prepare output
+    result = {
+        "remaining_name_records": filtered,
+        "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+    }
+    
+    # Output the result as JSON
+    print(json.dumps(result, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    # Extract components from the input
+    name_records = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    
+    # Collect name IDs referenced by other tables
+    def collect_referenced_ids(refs):
+        seen = set()
+        for value in refs.values():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                seen.update(v for v in value if isinstance(v, int))
+        return seen
+    
+    referenced_ids = collect_referenced_ids(references)
+    
+    # Determine which name IDs to keep
+    name_ids_to_keep = set()
+    
+    # Add explicitly specified name IDs
+    for name_id in options.get("name_IDs", []):
+        if name_id != "*":
+            name_ids_to_keep.add(int(name_id))
+    
+    # Add referenced name IDs
+    name_ids_to_keep.update(referenced_ids)
+    
+    # If '*' is in name_IDs, add all predefined name IDs (<256)
+    if "*" in options.get("name_IDs", []):
+        name_ids_to_keep.update(
+            record["nameID"] for record in name_records 
+            if record["nameID"] < 256
+        )
+    
+    # First filtering: keep only records with name IDs we want to retain
+    filtered_records = [
+        record for record in name_records 
+        if record["nameID"] in name_ids_to_keep
+    ]
+    
+    # Second filtering: name_legacy=False keeps only Unicode records
+    if not options.get("name_legacy", True):
+        filtered_records = [
+            record for record in filtered_records 
+            if record.get("isUnicode", True)
+        ]
+    
+    # Third filtering: name_languages whitelist
+    name_languages = options.get("name_languages", ["*"])
+    if "*" not in name_languages:
+        allowed_langs = {int(lang) for lang in name_languages if lang != "*"}
+        filtered_records = [
+            record for record in filtered_records 
+            if int(record.get("langID", 0)) in allowed_langs
+        ]
+    
+    # Fourth filtering: obfuscate names if requested
+    if options.get("obfuscate_names", False):
+        obfuscated_records = []
+        for record in filtered_records:
+            new_record = record.copy()
+            name_id = record["nameID"]
+            is_unicode = record.get("isUnicode", True)
+            
+            if name_id in [1, 4]:
+                new_record["string"] = ".\\x7f(utf_16_be)" if is_unicode else ".\\x7f"
+            elif name_id in [2, 6]:
+                new_record["string"] = "\\x7f(utf_16_be)" if is_unicode else "\\x7f"
+            elif name_id == 3:
+                new_record["string"] = ""
+            elif name_id in [16, 17, 18]:
+                continue  # skip these records
+            
+            obfuscated_records.append(new_record)
+        filtered_records = obfuscated_records
+    
+    # Prepare the output
+    output = {
+        "remaining_name_records": filtered_records,
+        "remaining_nameIDs": sorted({record["nameID"] for record in filtered_records})
+    }
+    
+    # Print the JSON output
+    print(json.dumps(output, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    # Extract components from the input
+    name_records = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    
+    # Step 1: Collect nameIDs referenced by other tables
+    referenced_ids = set()
+    for value in references.values():
+        if isinstance(value, int):
+            referenced_ids.add(value)
+        elif isinstance(value, list):
+            referenced_ids.update(v for v in value if isinstance(v, int))
+    
+    # Step 2: Determine which name IDs to keep
+    name_ids_to_keep = set()
+    
+    # Add explicitly specified name IDs
+    name_ids_option = options.get("name_IDs", [])
+    for name_id in name_ids_option:
+        if name_id != "*":
+            name_ids_to_keep.add(int(name_id))
+    
+    # Add referenced name IDs
+    name_ids_to_keep.update(referenced_ids)
+    
+    # If '*' is in name_IDs, add all predefined name IDs (<256)
+    if "*" in name_ids_option:
+        name_ids_to_keep.update(
+            int(record["nameID"]) for record in name_records 
+            if int(record["nameID"]) < 256
+        )
+    
+    # Step 3: Filter name records based on the determined name IDs
+    filtered_records = [
+        record for record in name_records 
+        if int(record["nameID"]) in name_ids_to_keep
+    ]
+    
+    # Step 4: Apply additional filters
+    # Filter by Unicode records if name_legacy is False
+    if not options.get("name_legacy", True):
+        filtered_records = [
+            record for record in filtered_records 
+            if record.get("isUnicode", True)
+        ]
+    
+    # Filter by language if name_languages doesn't contain '*'
+    name_languages = options.get("name_languages", ["*"])
+    if "*" not in name_languages:
+        allowed_langs = {int(lang) for lang in name_languages}
+        filtered_records = [
+            record for record in filtered_records 
+            if int(record.get("langID", 0)) in allowed_langs
+        ]
+    
+    # Apply name obfuscation if needed
+    if options.get("obfuscate_names", False):
+        obfuscated_records = []
+        for record in filtered_records:
+            new_record = record.copy()
+            name_id = int(record["nameID"])
+            is_unicode = record.get("isUnicode", True)
+            
+            if name_id in [1, 4]:
+                new_record["string"] = ".\\x7f(utf_16_be)" if is_unicode else ".\\x7f"
+            elif name_id in [2, 6]:
+                new_record["string"] = "\\x7f(utf_16_be)" if is_unicode else "\\x7f"
+            elif name_id == 3:
+                new_record["string"] = ""
+            elif name_id in [16, 17, 18]:
+                continue  # Skip these records
+            
+            obfuscated_records.append(new_record)
+        filtered_records = obfuscated_records
+    
+    # Prepare the output
+    output = {
+        "remaining_name_records": filtered_records,
+        "remaining_nameIDs": sorted({int(record["nameID"]) for record in filtered_records})
+    }
+    
+    # Print the output as JSON
+    print(json.dumps(output, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    names = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    def collect_referenced_name_ids(refs):
+        seen = set()
+        for _, value in refs.items():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, int):
+                        seen.add(item)
+        return seen
+    def is_unicode(rec):
+        return rec.get("isUnicode", True)
+    # Get name IDs referenced by other tables
+    referenced_ids = collect_referenced_name_ids(references)
+    # Process name_IDs option
+    explicit_name_ids = set()
+    option_name_ids = options.get("name_IDs", [])
+    for x in option_name_ids:
+        if x != "*":
+            explicit_name_ids.add(int(x))
+    # Initial set of name IDs to keep
+    name_ids_to_keep = set(explicit_name_ids) | referenced_ids
+    # If '*' is specified, add all predefined name IDs (<256)
+    if "*" in option_name_ids:
+        name_ids_to_keep |= {n["nameID"] for n in names if n["nameID"] < 256}
+    # First filtering: by name ID
+    filtered = [n.copy() for n in names if n["nameID"] in name_ids_to_keep]
+    # Second filtering: by Unicode requirement
+    if not options.get("name_legacy", True):
+        filtered = [n for n in filtered if is_unicode(n)]
+    # Third filtering: by language ID
+    name_languages = options.get("name_languages", ["*"])
+    if "*" not in name_languages:
+        allowed_langs = {int(x) for x in name_languages if x != "*"}
+        filtered = [n for n in filtered if n.get("langID", 0) in allowed_langs]
+    # Optional name obfuscation
+    if options.get("obfuscate_names", False):
+        obfuscated = []
+        for n in filtered:
+            nid = n["nameID"]
+            m = n.copy()
+            if nid in [1, 4]:
+                m["string"] = ".\\x7f(utf_16_be)" if is_unicode(m) else ".\\x7f"
+            elif nid in [2, 6]:
+                m["string"] = "\\x7f(utf_16_be)" if is_unicode(m) else "\\x7f"
+            elif nid == 3:
+                m["string"] = ""
+            elif nid in [16, 17, 18]:
+                continue
+            obfuscated.append(m)
+        filtered = obfuscated
+    # Prepare output
+    result = {
+        "remaining_name_records": filtered,
+        "remaining_nameIDs": sorted({n["nameID"] for n in filtered}),
+    }
+    
+    # Output the result as JSON
+    print(json.dumps(result, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    names = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    def collect_seen_name_ids(refs):
+        seen = set()
+        for _, value in refs.items():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, int):
+                        seen.add(item)
+        return seen
+    def is_unicode(rec):
+        return bool(rec.get("isUnicode", True))
+    seen = collect_seen_name_ids(references)
+    explicit_name_ids = set()
+    option_name_ids = options.get("name_IDs", [])
+    for x in option_name_ids:
+        if x != "*":
+            explicit_name_ids.add(int(x))
+    nameIDs = set(explicit_name_ids) | seen
+    # If "*" is in name_IDs, add all predefined name IDs (<256)
+    if "*" in option_name_ids:
+        nameIDs |= {int(n["nameID"]) for n in names if int(n["nameID"]) < 256}
+    # First filter by nameIDs
+    filtered = [n.copy() for n in names if int(n["nameID"]) in nameIDs]
+    # Then filter by name_legacy
+    if not options.get("name_legacy", True):
+        filtered = [n for n in filtered if is_unicode(n)]
+    # Then filter by name_languages
+    if "*" not in options.get("name_languages", ["*"]):
+        allowed_langs = {int(x) for x in options.get("name_languages", []) if x != "*"}
+        filtered = [n for n in filtered if int(n.get("langID", 0)) in allowed_langs]
+    # Finally handle obfuscation if needed
+    if options.get("obfuscate_names", False):
+        namerecs = []
+        for n in filtered:
+            nid = int(n["nameID"])
+            m = n.copy()
+            if nid in [1, 4]:
+                m["string"] = ".\\x7f(utf_16_be)" if is_unicode(m) else ".\\x7f"
+            elif nid in [2, 6]:
+                m["string"] = "\\x7f(utf_16_be)" if is_unicode(m) else "\\x7f"
+            elif nid == 3:
+                m["string"] = ""
+            elif nid in [16, 17, 18]:
+                continue
+            namerecs.append(m)
+        filtered = namerecs
+    # Prepare the output
+    result = {
+        "remaining_name_records": filtered,
+        "remaining_nameIDs": sorted({int(n["nameID"]) for n in filtered}),
+    }
+    
+    # Output the result as JSON
+    print(json.dumps(result, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+h%XV
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    names = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    def collect_referenced_name_ids(refs):
+        seen = set()
+        for _, value in refs.items():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, int):
+                        seen.add(item)
+        return seen
+    def is_unicode(rec):
+        return rec.get("isUnicode", True)
+    # Get name IDs referenced by other tables
+    referenced_ids = collect_referenced_name_ids(references)
+    
+    # Process name IDs from options
+    option_name_ids = options.get("name_IDs", [])
+    explicit_ids = set()
+    keep_all_predefined = False
+    
+    for x in option_name_ids:
+        if x == "*":
+            keep_all_predefined = True
+        else:
+            explicit_ids.add(int(x))
+    
+    # Determine which name IDs to keep
+    name_ids_to_keep = set(explicit_ids) | referenced_ids
+    
+    # Add all predefined name IDs (<256) if '*' was specified
+    if keep_all_predefined:
+        name_ids_to_keep |= {n["nameID"] for n in names if n["nameID"] < 256}
+    
+    # First filtering: keep only records with matching name IDs
+    filtered = [n for n in names if n["nameID"] in name_ids_to_keep]
+    
+    # Second filtering: name_legacy
+    if not options.get("name_legacy", True):
+        filtered = [n for n in filtered if is_unicode(n)]
+    
+    # Third filtering: name_languages
+    name_languages = options.get("name_languages", ["*"])
+    if "*" not in name_languages:
+        allowed_langs = {int(x) for x in name_languages if x != "*"}
+        filtered = [n for n in filtered if n.get("langID") in allowed_langs]
+    
+    # Fourth filtering: obfuscate_names
+    if options.get("obfuscate_names", False):
+        obfuscated = []
+        for n in filtered:
+            nid = n["nameID"]
+            new_rec = n.copy()
+            if nid in [1, 4]:
+                new_rec["string"] = ".\\x7f(utf_16_be)" if is_unicode(new_rec) else ".\\x7f"
+            elif nid in [2, 6]:
+                new_rec["string"] = "\\x7f(utf_16_be)" if is_unicode(new_rec) else "\\x7f"
+            elif nid == 3:
+                new_rec["string"] = ""
+            elif nid in [16, 17, 18]:
+                continue  # skip these records
+            obfuscated.append(new_rec)
+        filtered = obfuscated
+    
+    # Prepare the output
+    result = {
+        "remaining_name_records": filtered,
+        "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+    }
+    
+    # Output the result as JSON
+    print(json.dumps(result, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+h%Xp
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    # Extract components from the input
+    names = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+    
+    # Helper function to collect referenced name IDs
+    def collect_referenced_ids(refs):
+        seen = set()
+        for value in refs.values():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                seen.update(x for x in value if isinstance(x, int))
+        return seen
+    
+    # Get name IDs referenced by other tables
+    referenced_ids = collect_referenced_ids(references)
+    
+    # Process name_IDs option
+    name_ids_option = options.get("name_IDs", [])
+    explicit_ids = set()
+    keep_all_predefined = False
+    
+    for x in name_ids_option:
+        if x == "*":
+            keep_all_predefined = True
+        else:
+            explicit_ids.add(int(x))
+    
+    # Determine which name IDs to keep
+    keep_ids = set(explicit_ids) | referenced_ids
+    
+    # Add all predefined name IDs (<256) if '*' was specified
+    if keep_all_predefined:
+        keep_ids.update(n["nameID"] for n in names if n["nameID"] < 256)
+    
+    # First filtering: by name ID
+    filtered = [n for n in names if n["nameID"] in keep_ids]
+    
+    # Second filtering: by Unicode if name_legacy=False
+    if not options.get("name_legacy", True):
+        filtered = [n for n in filtered if n.get("isUnicode", True)]
+    
+    # Third filtering: by language if name_languages doesn't contain '*'
+    name_languages = options.get("name_languages", ["*"])
+    if "*" not in name_languages:
+        allowed_langs = {int(x) for x in name_languages if x != "*"}
+        filtered = [n for n in filtered if n.get("langID", 0) in allowed_langs]
+    
+    # Handle name obfuscation if needed
+    if options.get("obfuscate_names", False):
+        obfuscated = []
+        for n in filtered:
+            nid = n["nameID"]
+            new_rec = n.copy()
+            is_unicode = n.get("isUnicode", True)
+            
+            if nid in [1, 4]:
+                new_rec["string"] = ".\\x7f(utf_16_be)" if is_unicode else ".\\x7f"
+            elif nid in [2, 6]:
+                new_rec["string"] = "\\x7f(utf_16_be)" if is_unicode else "\\x7f"
+            elif nid == 3:
+                new_rec["string"] = ""
+            elif nid in [16, 17, 18]:
+                continue  # Skip these records
+            obfuscated.append(new_rec)
+        filtered = obfuscated
+    
+    # Prepare the result
+    result = {
+        "remaining_name_records": filtered,
+        "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+    }
+    
+    # Output the result as JSON
+    print(json.dumps(result, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129):  Lib/fontTools/subset/__init__.py
+偏移 0x0000a5 (     165): signature
+偏移 0x0000b1 (     177): None
+偏移 0x0000b8 (     184): description
+偏移 0x0000c9 (     201): Requirements Document:
+偏移 0x0000e1 (     225): Background
+偏移 0x0000ec (     236): The requirement stems from a change: [subset] Prune unused user name IDs even with --name-IDs='*'.
+偏移 0x000150 (     336): Meaning: When --name-IDs='*', only "predefined name IDs (<256)" and "user-defined name IDs (>255) actually referenced by other tables in the font" should be retained.
+偏移 0x0001f8 (     504): Unused user-defined name IDs should be pruned as usual, even under --name-IDs='*'.
+偏移 0x00024c (     588): Target Behavior
+偏移 0x00025c (     604): First, collect nameIDs referenced by other tables in the font, such as STAT.ElidedFallbackNameID.
+偏移 0x0002bf (     703): The final set of retained nameIDs consists of:
+偏移 0x0002ef (     751): IDs specified by options.name_IDs;
+偏移 0x000313 (     787): IDs actually referenced by other tables;
+偏移 0x00033d (     829): If options.name_IDs contains "*", then additionally retain all predefined name IDs <256.
+偏移 0x000397 (     919): Then, further filtering is performed according to the following rules:
+偏移 0x0003df (     991): If `name_legacy=False`, only Unicode name records are retained;
+偏移 0x000420 (    1056): If `name_languages` does not contain "*", only records with `langID` in the whitelist are retained;
+偏移 0x000485 (    1157): If `obfuscate_names=True`, the content of a specific `nameID` is rewritten according to the rules.
+偏移 0x0004e9 (    1257): Fixed Issue:
+偏移 0x0004f6 (    1270): The old behavior incorrectly retained all user-defined name IDs when `--name-IDs='*'`.
+偏移 0x00054e (    1358): The correct behavior should be:
+偏移 0x00056f (    1391): * indicates that only all predefined name IDs are retained;
+偏移 0x0005ac (    1452): User-defined name IDs must still be "actually used" to be retained.
+偏移 0x0005f1 (    1521): Test Case Summary
+偏移 0x000604 (    1540): Test Case 1: `test_prune_user_name_IDs_with_keep_all`
+偏移 0x00063b (    1595): The initial font contains a batch of raw name records, and their `keepNameIDs` are recorded.
+偏移 0x000699 (    1689): Ten more user-defined name IDs that are not referenced by any table are added.
+偏移 0x0006e9 (    1769): Settings:
+偏移 0x0006f4 (    1780): options.name_IDs = ["*"]
+偏移 0x00070e (    1806): options.name_legacy = True
+偏移 0x00072a (    1834): options.name_languages ​​= ["*"]
+偏移 0x000747 (    1863): = ["*"]
+偏移 0x00074f (    1871): After subsettization, the expected outcomes are:
+偏移 0x000781 (    1921): All new user name IDs > 255 are pruned;
+偏移 0x0007aa (    1962): The final retained nameIDs are equal to the original keepNameIDs.
+偏移 0x0007ed (    2029): Test Case 2: test_prune_unused_user_name_IDs_with_keep_all
+偏移 0x000829 (    2089): Initially, there are a batch of original name records in the font, recording their keepNameIDs.
+偏移 0x00088a (    2186): Add 10 unused user-defined name IDs.
+偏移 0x0008b0 (    2224): Add another user-defined name ID as "Test STAT";
+偏移 0x0008e2 (    2274): Create the STAT table and set STAT.ElidedFallbackNameID = this newly added ID.
+偏移 0x000932 (    2354): Settings:
+偏移 0x00093c (    2364): options.name_IDs = ["*"]
+偏移 0x000955 (    2389): options.name_legacy = True
+偏移 0x000970 (    2416): options.name_languages ​​= ["*"] After subsetation, the expected outcomes are:
+偏移 0x00098d (    2445): = ["*"] After subsetation, the expected outcomes are:
+偏移 0x0009c3 (    2499): Unused user-defined name IDs are pruned;
+偏移 0x0009ec (    2540): The user-defined name ID referenced by STAT is preserved;
+偏移 0x000a26 (    2598): The final preserved nameIDs == keepNameIDs ∪ {STAT reference ID}.
+偏移 0x000a54 (    2644):  {STAT reference ID}.
+偏移 0x000a6c (    2668): canonical_solution
+偏移 0x000a84 (    2692): import json
+偏移 0x000a92 (    2706): def correct_function(test_input):
+偏移 0x000ab4 (    2740):     data = json.loads(test_input)
+偏移 0x000ad7 (    2775):     names = data.get("name_records", [])
+偏移 0x000b00 (    2816):     options = data.get("options", {})
+偏移 0x000b26 (    2854):     references = data.get("references", {})
+偏移 0x000b53 (    2899):     def collect_seen_name_ids(refs):
+偏移 0x000b78 (    2936):         seen = set()
+偏移 0x000b8d (    2957):         for _, value in refs.items():
+偏移 0x000bb3 (    2995):             if isinstance(value, int):
+偏移 0x000bda (    3034):                 seen.add(value)
+偏移 0x000bfa (    3066):             elif isinstance(value, list):
+偏移 0x000c24 (    3108):                 for item in value:
+偏移 0x000c47 (    3143):                     if isinstance(item, int):
+偏移 0x000c75 (    3189):                         seen.add(item)
+偏移 0x000c9c (    3228):         return seen
+偏移 0x000cb1 (    3249):     def is_unicode(rec):
+偏移 0x000cca (    3274):         return bool(rec.get("isUnicode", True))
+偏移 0x000cfb (    3323):     seen = collect_seen_name_ids(references)
+偏移 0x000d29 (    3369):     explicit_name_ids = set()
+偏移 0x000d47 (    3399):     for x in options.get("name_IDs", []):
+偏移 0x000d71 (    3441):         if x != "*":
+偏移 0x000d86 (    3462):             explicit_name_ids.add(int(x))
+偏移 0x000db1 (    3505):     nameIDs = set(explicit_name_ids) | seen
+偏移 0x000dde (    3550):     # 这段逻辑不能丢：
+偏移 0x000dfd (    3581):     # if "*" in options.name_IDs:
+偏移 0x000e1f (    3615):     #     nameIDs |= {n.nameID for n in self.names if n.nameID < 256}
+偏移 0x000e65 (    3685):     if "*" in options.get("name_IDs", []):
+偏移 0x000e90 (    3728):         nameIDs |= {int(n["nameID"]) for n in names if int(n["nameID"]) < 256}
+偏移 0x000ee0 (    3808):     # 这段逻辑也不能丢：
+偏移 0x000f02 (    3842):     # self.names = [n for n in self.names if n.nameID in nameIDs]
+偏移 0x000f44 (    3908):     filtered = [n.copy() for n in names if int(n["nameID"]) in nameIDs]
+偏移 0x000f8d (    3981):     if not options.get("name_legacy", True):
+偏移 0x000fba (    4026):         filtered = [n for n in filtered if is_unicode(n)]
+偏移 0x000ff5 (    4085):     if "*" not in options.get("name_languages", ["*"]):
+偏移 0x00102d (    4141):         allowed_langs = {int(x) for x in options.get("name_languages", []) if x != "*"}
+偏移 0x001085 (    4229):         filtered = [n for n in filtered if int(n.get("langID", 0)) in allowed_langs]
+偏移 0x0010db (    4315):     if options.get("obfuscate_names", False):
+偏移 0x001109 (    4361):         namerecs = []
+偏移 0x00111f (    4383):         for n in filtered:
+偏移 0x00113a (    4410):             nid = int(n["nameID"])
+偏移 0x00115d (    4445):             m = n.copy()
+偏移 0x001176 (    4470):             if nid in [1, 4]:
+偏移 0x001194 (    4500):                 m["string"] = ".\\x7f(utf_16_be)" if is_unicode(m) else ".\\x7f"
+偏移 0x0011e5 (    4581):             elif nid in [2, 6]:
+偏移 0x001205 (    4613):                 m["string"] = "\\x7f(utf_16_be)" if is_unicode(m) else "\\x7f"
+偏移 0x001254 (    4692):             elif nid == 3:
+偏移 0x00126f (    4719):                 m["string"] = ""
+偏移 0x001290 (    4752):             elif nid in [16, 17, 18]:
+偏移 0x0012b6 (    4790):                 continue
+偏移 0x0012cf (    4815):             namerecs.append(m)
+偏移 0x0012ee (    4846):         filtered = namerecs
+偏移 0x00130b (    4875):     result = {
+偏移 0x00131a (    4890):         "remaining_name_records": filtered,
+偏移 0x001346 (    4934):         "remaining_nameIDs": sorted({int(n["nameID"]) for n in filtered}),
+偏移 0x001391 (    5009):     }
+偏移 0x001397 (    5015):     return json.dumps(result, ensure_ascii=False)
+偏移 0x0013cb (    5067): if __name__ == "__main__":
+偏移 0x0013e6 (    5094):     test_inputs = [
+偏移 0x0013fa (    5114):         # 测试1：name_IDs=["*"]，未使用的用户自定义 nameID 会被裁剪，只保留 <256
+偏移 0x00140e (    5134): name_IDs=["*"]
+偏移 0x00143a (    5178):  nameID 
+偏移 0x00145a (    5210):  <256
+偏移 0x001460 (    5216):         json.dumps({
+偏移 0x001475 (    5237):             "name_records": [
+偏移 0x001493 (    5267):                 {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+偏移 0x0014e9 (    5353):                 {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+偏移 0x001540 (    5440):                 {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": True},
+偏移 0x00159e (    5534):                 {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+偏移 0x0015f6 (    5622):                 {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": True}
+偏移 0x00164d (    5709):             ],
+偏移 0x00165c (    5724):             "options": {
+偏移 0x001675 (    5749):                 "name_IDs": ["*"],
+偏移 0x001698 (    5784):                 "name_legacy": True,
+偏移 0x0016bd (    5821):                 "name_languages": ["*"],
+偏移 0x0016e6 (    5862):                 "obfuscate_names": False
+偏移 0x00170f (    5903):             },
+偏移 0x00171e (    5918):             "references": {}
+偏移 0x00173b (    5947):         }, ensure_ascii=False),
+偏移 0x00175c (    5980):         # 测试2：name_IDs=["*"]，但 300 被 STAT 引用，因此 300 会保留
+偏移 0x001770 (    6000): name_IDs=["*"]
+偏移 0x001784 (    6020):  300 
+偏移 0x00178c (    6028):  STAT 
+偏移 0x0017a1 (    6049):  300 
+偏移 0x0017b0 (    6064):         json.dumps({
+偏移 0x0017c5 (    6085):             "name_records": [
+偏移 0x0017e3 (    6115):                 {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+偏移 0x001839 (    6201):                 {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+偏移 0x001890 (    6288):                 {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": True},
+偏移 0x0018ee (    6382):                 {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+偏移 0x001946 (    6470):                 {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": True},
+偏移 0x00199e (    6558):                 {"nameID": 300, "string": "Test STAT", "langID": 1033, "isUnicode": True}
+偏移 0x0019f8 (    6648):             ],
+偏移 0x001a07 (    6663):             "options": {
+偏移 0x001a20 (    6688):                 "name_IDs": ["*"],
+偏移 0x001a43 (    6723):                 "name_legacy": True,
+偏移 0x001a68 (    6760):                 "name_languages": ["*"],
+偏移 0x001a91 (    6801):                 "obfuscate_names": False
+偏移 0x001aba (    6842):             },
+偏移 0x001ac9 (    6857):             "references": {
+偏移 0x001ae5 (    6885):                 "STAT.ElidedFallbackNameID": 300
+偏移 0x001b16 (    6934):             }
+偏移 0x001b24 (    6948):         }, ensure_ascii=False),
+偏移 0x001b45 (    6981):         # 测试3：显式指定数字 nameID，不使用 *，则只保留显式指定和被引用的
+偏移 0x001b6b (    7019):  nameID
+偏移 0x001bab (    7083):         json.dumps({
+偏移 0x001bc0 (    7104):             "name_records": [
+偏移 0x001bde (    7134):                 {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+偏移 0x001c34 (    7220):                 {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+偏移 0x001c8b (    7307):                 {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+偏移 0x001ce3 (    7395):                 {"nameID": 300, "string": "Used by STAT", "langID": 1033, "isUnicode": True}
+偏移 0x001d40 (    7488):             ],
+偏移 0x001d4f (    7503):             "options": {
+偏移 0x001d68 (    7528):                 "name_IDs": [1, 2],
+偏移 0x001d8c (    7564):                 "name_legacy": True,
+偏移 0x001db1 (    7601):                 "name_languages": ["*"],
+偏移 0x001dda (    7642):                 "obfuscate_names": False
+偏移 0x001e03 (    7683):             },
+偏移 0x001e12 (    7698):             "references": {
+偏移 0x001e2e (    7726):                 "STAT.ElidedFallbackNameID": 300
+偏移 0x001e5f (    7775):             }
+偏移 0x001e6d (    7789):         }, ensure_ascii=False),
+偏移 0x001e8e (    7822):         # 测试4：测试 name_legacy=False，会过滤掉非 Unicode 记录
+偏移 0x001ea8 (    7848):  name_legacy=False
+偏移 0x001ecc (    7884):  Unicode 
+偏移 0x001edc (    7900):         json.dumps({
+偏移 0x001ef1 (    7921):             "name_records": [
+偏移 0x001f0f (    7951):                 {"nameID": 1, "string": "Family Unicode", "langID": 1033, "isUnicode": True},
+偏移 0x001f6d (    8045):                 {"nameID": 1, "string": "Family NonUnicode", "langID": 1033, "isUnicode": False},
+偏移 0x001fcf (    8143):                 {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True}
+偏移 0x002026 (    8230):             ],
+偏移 0x002035 (    8245):             "options": {
+偏移 0x00204e (    8270):                 "name_IDs": ["*"],
+偏移 0x002071 (    8305):                 "name_legacy": False,
+偏移 0x002097 (    8343):                 "name_languages": ["*"],
+偏移 0x0020c0 (    8384):                 "obfuscate_names": False
+偏移 0x0020e9 (    8425):             },
+偏移 0x0020f8 (    8440):             "references": {}
+偏移 0x002115 (    8469):         }, ensure_ascii=False),
+偏移 0x002136 (    8502):         # 测试5：测试语言过滤
+偏移 0x00215d (    8541):         json.dumps({
+偏移 0x002172 (    8562):             "name_records": [
+偏移 0x002190 (    8592):                 {"nameID": 1, "string": "Family EN", "langID": 1033, "isUnicode": True},
+偏移 0x0021e9 (    8681):                 {"nameID": 1, "string": "Family ZH", "langID": 2052, "isUnicode": True},
+偏移 0x002242 (    8770):                 {"nameID": 2, "string": "Regular EN", "langID": 1033, "isUnicode": True}
+偏移 0x00229b (    8859):             ],
+偏移 0x0022aa (    8874):             "options": {
+偏移 0x0022c3 (    8899):                 "name_IDs": ["*"],
+偏移 0x0022e6 (    8934):                 "name_legacy": True,
+偏移 0x00230b (    8971):                 "name_languages": [1033],
+偏移 0x002335 (    9013):                 "obfuscate_names": False
+偏移 0x00235e (    9054):             },
+偏移 0x00236d (    9069):             "references": {}
+偏移 0x00238a (    9098):         }, ensure_ascii=False)
+偏移 0x0023a9 (    9129):     ]
+偏移 0x0023b0 (    9136):     print("请选择一个测试输入，复制后粘贴运行：\n")
+偏移 0x0023f1 (    9201): \n")
+偏移 0x0023f6 (    9206):     for i, t in enumerate(test_inputs, 1):
+偏移 0x002421 (    9249):         print(f"--- test_input_{i} ---")
+偏移 0x00244a (    9290):         print(t)
+偏移 0x00245b (    9307):         print()
+偏移 0x00246c (    9324):     test_input = input()
+偏移 0x002485 (    9349):     print(correct_function(test_input))
+偏移 0x0024af (    9391): task_id
+偏移 0x0024b9 (    9401): Task_072
+偏移 0x0024c4 (    9412): test_cases
+偏移 0x0024d9 (    9433): {"name_records": [{"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": true}, {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": true}, {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": true}, {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": true}, {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": true}], "options": {"name_IDs": ["*"], "name_legacy": true, "name_languages": ["*"], "obfuscate_names": false}, "references": {}}
+偏移 0x0026d9 (    9945): {"name_records": [{"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": true}, {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": true}, {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": true}, {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": true}, {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": true}, {"nameID": 300, "string": "Test STAT", "langID": 1033, "isUnicode": true}], "options": {"name_IDs": ["*"], "name_legacy": true, "name_languages": ["*"], "obfuscate_names": false}, "references": {"STAT.ElidedFallbackNameID": 300}}
+偏移 0x002944 (   10564): {"name_records": [{"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": true}, {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": true}, {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": true}, {"nameID": 300, "string": "Used by STAT", "langID": 1033, "isUnicode": true}], "options": {"name_IDs": [1, 2], "name_legacy": true, "name_languages": ["*"], "obfuscate_names": false}, "references": {"STAT.ElidedFallbackNameID": 300}}
+偏移 0x002b1d (   11037): {"name_records": [{"nameID": 1, "string": "Family Unicode", "langID": 1033, "isUnicode": true}, {"nameID": 1, "string": "Family NonUnicode", "langID": 1033, "isUnicode": false}, {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": true}], "options": {"name_IDs": ["*"], "name_legacy": false, "name_languages": ["*"], "obfuscate_names": false}, "references": {}}
+偏移 0x002c9b (   11419): {"name_records": [{"nameID": 1, "string": "Family EN", "langID": 1033, "isUnicode": true}, {"nameID": 1, "string": "Family ZH", "langID": 2052, "isUnicode": true}, {"nameID": 2, "string": "Regular EN", "langID": 1033, "isUnicode": true}], "options": {"name_IDs": ["*"], "name_legacy": true, "name_languages": [1033], "obfuscate_names": false}, "references": {}}
+偏移 0x002e09 (   11785): imports
+偏移 0x002e14 (   11796): constraints
+偏移 0x002e23 (   11811): additional_information
+偏移 0x002e3f (   11839): code
+偏移 0x002e49 (   11849): import json
+偏移 0x002e56 (   11862): def main():
+偏移 0x002e62 (   11874):     # Read input from stdin
+偏移 0x002e7e (   11902):     test_input = input().strip()
+偏移 0x002e9f (   11935):     
+偏移 0x002ea4 (   11940):     # Parse the input JSON
+偏移 0x002ebf (   11967):     data = json.loads(test_input)
+偏移 0x002ee1 (   12001):     
+偏移 0x002ee6 (   12006):     # Extract components from input
+偏移 0x002f0a (   12042):     names = data.get("name_records", [])
+偏移 0x002f33 (   12083):     options = data.get("options", {})
+偏移 0x002f59 (   12121):     references = data.get("references", {})
+偏移 0x002f85 (   12165):     
+偏移 0x002f8a (   12170):     # Collect name IDs referenced by other tables
+偏移 0x002fbc (   12220):     def collect_referenced_ids(refs):
+偏移 0x002fe2 (   12258):         seen = set()
+偏移 0x002ff7 (   12279):         for value in refs.values():
+偏移 0x00301b (   12315):             if isinstance(value, int):
+偏移 0x003042 (   12354):                 seen.add(value)
+偏移 0x003062 (   12386):             elif isinstance(value, list):
+偏移 0x00308c (   12428):                 seen.update(v for v in value if isinstance(v, int))
+偏移 0x0030d0 (   12496):         return seen
+偏移 0x0030e4 (   12516):     
+偏移 0x0030e9 (   12521):     referenced_ids = collect_referenced_ids(references)
+偏移 0x003121 (   12577):     
+偏移 0x003126 (   12582):     # Process name IDs from options
+偏移 0x00314a (   12618):     option_name_ids = options.get("name_IDs", [])
+偏移 0x00317c (   12668):     explicit_ids = set()
+偏移 0x003195 (   12693):     for x in option_name_ids:
+偏移 0x0031b3 (   12723):         if x != "*":
+偏移 0x0031c8 (   12744):             explicit_ids.add(int(x))
+偏移 0x0031ed (   12781):     
+偏移 0x0031f2 (   12786):     # Determine which name IDs to keep
+偏移 0x003219 (   12825):     keep_ids = set(explicit_ids) | referenced_ids
+偏移 0x00324b (   12875):     
+偏移 0x003250 (   12880):     # If '*' is in name_IDs, add all predefined IDs (<256)
+偏移 0x00328b (   12939):     if "*" in option_name_ids:
+偏移 0x0032aa (   12970):         keep_ids.update(n["nameID"] for n in names if n["nameID"] < 256)
+偏移 0x0032f3 (   13043):     
+偏移 0x0032f8 (   13048):     # First filtering: by name ID
+偏移 0x00331a (   13082):     filtered = [n for n in names if n["nameID"] in keep_ids]
+偏移 0x003357 (   13143):     
+偏移 0x00335c (   13148):     # Second filtering: by Unicode if name_legacy=False
+偏移 0x003394 (   13204):     if not options.get("name_legacy", True):
+偏移 0x0033c1 (   13249):         filtered = [n for n in filtered if n.get("isUnicode", True)]
+偏移 0x003406 (   13318):     
+偏移 0x00340b (   13323):     # Third filtering: by language if name_languages doesn't contain '*'
+偏移 0x003454 (   13396):     name_languages = options.get("name_languages", ["*"])
+偏移 0x00348e (   13454):     if "*" not in name_languages:
+偏移 0x0034b0 (   13488):         allowed_langs = {int(x) for x in name_languages if x != "*"}
+偏移 0x0034f5 (   13557):         filtered = [n for n in filtered if n.get("langID", 0) in allowed_langs]
+偏移 0x003545 (   13637):     
+偏移 0x00354a (   13642):     # Handle name obfuscation if needed
+偏移 0x003572 (   13682):     if options.get("obfuscate_names", False):
+偏移 0x0035a0 (   13728):         obfuscated = []
+偏移 0x0035b8 (   13752):         for n in filtered:
+偏移 0x0035d3 (   13779):             nid = n["nameID"]
+偏移 0x0035f1 (   13809):             new_rec = n.copy()
+偏移 0x003610 (   13840):             is_unicode = n.get("isUnicode", True)
+偏移 0x003642 (   13890):             
+偏移 0x00364f (   13903):             if nid in [1, 4]:
+偏移 0x00366d (   13933):                 new_rec["string"] = ".\\x7f(utf_16_be)" if is_unicode else ".\\x7f"
+偏移 0x0036c1 (   14017):             elif nid in [2, 6]:
+偏移 0x0036e1 (   14049):                 new_rec["string"] = "\\x7f(utf_16_be)" if is_unicode else "\\x7f"
+偏移 0x003733 (   14131):             elif nid == 3:
+偏移 0x00374e (   14158):                 new_rec["string"] = ""
+偏移 0x003775 (   14197):             elif nid in [16, 17, 18]:
+偏移 0x00379b (   14235):                 continue  # skip these records
+偏移 0x0037ca (   14282):             obfuscated.append(new_rec)
+偏移 0x0037f1 (   14321):         filtered = obfuscated
+偏移 0x00380f (   14351):     
+偏移 0x003814 (   14356):     # Prepare the result
+偏移 0x00382d (   14381):     result = {
+偏移 0x00383c (   14396):         "remaining_name_records": filtered,
+偏移 0x003868 (   14440):         "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+偏移 0x0038ad (   14509):     }
+偏移 0x0038b3 (   14515):     
+偏移 0x0038b8 (   14520):     # Output the result as JSON
+偏移 0x0038d8 (   14552):     print(json.dumps(result, ensure_ascii=False))
+偏移 0x00390b (   14603): if __name__ == "__main__":
+偏移 0x003926 (   14630):     main()
+偏移 0x00394a (   14666): import json
+偏移 0x003957 (   14679): def main():
+偏移 0x003963 (   14691):     # Read input from stdin
+偏移 0x00397f (   14719):     test_input = input().strip()
+偏移 0x0039a0 (   14752):     
+偏移 0x0039a5 (   14757):     # Parse the input JSON
+偏移 0x0039c0 (   14784):     data = json.loads(test_input)
+偏移 0x0039e2 (   14818):     
+偏移 0x0039e7 (   14823):     # Extract components from the input
+偏移 0x003a0f (   14863):     names = data.get("name_records", [])
+偏移 0x003a38 (   14904):     options = data.get("options", {})
+偏移 0x003a5e (   14942):     references = data.get("references", {})
+偏移 0x003a8a (   14986):     
+偏移 0x003a8f (   14991):     # Collect name IDs referenced by other tables
+偏移 0x003ac1 (   15041):     def collect_referenced_ids(refs):
+偏移 0x003ae7 (   15079):         seen = set()
+偏移 0x003afc (   15100):         for value in refs.values():
+偏移 0x003b20 (   15136):             if isinstance(value, int):
+偏移 0x003b47 (   15175):                 seen.add(value)
+偏移 0x003b67 (   15207):             elif isinstance(value, list):
+偏移 0x003b91 (   15249):                 seen.update(x for x in value if isinstance(x, int))
+偏移 0x003bd5 (   15317):         return seen
+偏移 0x003be9 (   15337):     
+偏移 0x003bee (   15342):     referenced_ids = collect_referenced_ids(references)
+偏移 0x003c26 (   15398):     
+偏移 0x003c2b (   15403):     # Process name IDs from options
+偏移 0x003c4f (   15439):     option_name_ids = options.get("name_IDs", [])
+偏移 0x003c81 (   15489):     explicit_ids = set()
+偏移 0x003c9a (   15514):     keep_all_predefined = False
+偏移 0x003cba (   15546):     
+偏移 0x003cbf (   15551):     for x in option_name_ids:
+偏移 0x003cdd (   15581):         if x == "*":
+偏移 0x003cf2 (   15602):             keep_all_predefined = True
+偏移 0x003d19 (   15641):         else:
+偏移 0x003d27 (   15655):             explicit_ids.add(int(x))
+偏移 0x003d4c (   15692):     
+偏移 0x003d51 (   15697):     # Determine which name IDs to keep
+偏移 0x003d78 (   15736):     keep_ids = set(explicit_ids) | referenced_ids
+偏移 0x003daa (   15786):     
+偏移 0x003daf (   15791):     if keep_all_predefined:
+偏移 0x003dcb (   15819):         keep_ids.update(n["nameID"] for n in names if n["nameID"] < 256)
+偏移 0x003e14 (   15892):     
+偏移 0x003e19 (   15897):     # First filtering: by name ID
+偏移 0x003e3b (   15931):     filtered = [n for n in names if n["nameID"] in keep_ids]
+偏移 0x003e78 (   15992):     
+偏移 0x003e7d (   15997):     # Second filtering: by Unicode requirement
+偏移 0x003eac (   16044):     if not options.get("name_legacy", True):
+偏移 0x003ed9 (   16089):         filtered = [n for n in filtered if n.get("isUnicode", True)]
+偏移 0x003f1e (   16158):     
+偏移 0x003f23 (   16163):     # Third filtering: by language ID
+偏移 0x003f49 (   16201):     name_languages = options.get("name_languages", ["*"])
+偏移 0x003f83 (   16259):     if "*" not in name_languages:
+偏移 0x003fa5 (   16293):         allowed_langs = {int(x) for x in name_languages if x != "*"}
+偏移 0x003fea (   16362):         filtered = [n for n in filtered if int(n.get("langID", 0)) in allowed_langs]
+偏移 0x00403f (   16447):     
+偏移 0x004044 (   16452):     # Handle name obfuscation if needed
+偏移 0x00406c (   16492):     if options.get("obfuscate_names", False):
+偏移 0x00409a (   16538):         obfuscated = []
+偏移 0x0040b2 (   16562):         for n in filtered:
+偏移 0x0040cd (   16589):             nid = n["nameID"]
+偏移 0x0040eb (   16619):             new_rec = n.copy()
+偏移 0x00410a (   16650):             if nid in [1, 4]:
+偏移 0x004128 (   16680):                 new_rec["string"] = ".\\x7f(utf_16_be)" if n.get("isUnicode", True) else ".\\x7f"
+偏移 0x00418a (   16778):             elif nid in [2, 6]:
+偏移 0x0041aa (   16810):                 new_rec["string"] = "\\x7f(utf_16_be)" if n.get("isUnicode", True) else "\\x7f"
+偏移 0x00420a (   16906):             elif nid == 3:
+偏移 0x004225 (   16933):                 new_rec["string"] = ""
+偏移 0x00424c (   16972):             elif nid in [16, 17, 18]:
+偏移 0x004272 (   17010):                 continue  # skip these records
+偏移 0x0042a1 (   17057):             obfuscated.append(new_rec)
+偏移 0x0042c8 (   17096):         filtered = obfuscated
+偏移 0x0042e6 (   17126):     
+偏移 0x0042eb (   17131):     # Prepare the output
+偏移 0x004304 (   17156):     result = {
+偏移 0x004313 (   17171):         "remaining_name_records": filtered,
+偏移 0x00433f (   17215):         "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+偏移 0x004384 (   17284):     }
+偏移 0x00438a (   17290):     
+偏移 0x00438f (   17295):     # Output the result as JSON
+偏移 0x0043af (   17327):     print(json.dumps(result, ensure_ascii=False))
+偏移 0x0043e2 (   17378): if __name__ == "__main__":
+偏移 0x0043fd (   17405):     main()
+偏移 0x004421 (   17441): import json
+偏移 0x00442e (   17454): def main():
+偏移 0x00443a (   17466):     # Read input from stdin
+偏移 0x004456 (   17494):     test_input = input().strip()
+偏移 0x004477 (   17527):     
+偏移 0x00447c (   17532):     # Parse the input JSON
+偏移 0x004497 (   17559):     data = json.loads(test_input)
+偏移 0x0044b9 (   17593):     
+偏移 0x0044be (   17598):     names = data.get("name_records", [])
+偏移 0x0044e7 (   17639):     options = data.get("options", {})
+偏移 0x00450d (   17677):     references = data.get("references", {})
+偏移 0x00453a (   17722):     def collect_referenced_name_ids(refs):
+偏移 0x004565 (   17765):         seen = set()
+偏移 0x00457a (   17786):         for _, value in refs.items():
+偏移 0x0045a0 (   17824):             if isinstance(value, int):
+偏移 0x0045c7 (   17863):                 seen.add(value)
+偏移 0x0045e7 (   17895):             elif isinstance(value, list):
+偏移 0x004611 (   17937):                 for item in value:
+偏移 0x004634 (   17972):                     if isinstance(item, int):
+偏移 0x004662 (   18018):                         seen.add(item)
+偏移 0x004689 (   18057):         return seen
+偏移 0x00469e (   18078):     def is_unicode(rec):
+偏移 0x0046b7 (   18103):         return rec.get("isUnicode", True)
+偏移 0x0046e2 (   18146):     # Get name IDs referenced by other tables
+偏移 0x004710 (   18192):     referenced_ids = collect_referenced_name_ids(references)
+偏移 0x00474e (   18254):     # Process name IDs from options
+偏移 0x004772 (   18290):     explicit_name_ids = set()
+偏移 0x004790 (   18320):     option_name_ids = options.get("name_IDs", [])
+偏移 0x0047c2 (   18370):     for x in option_name_ids:
+偏移 0x0047e0 (   18400):         if x != "*":
+偏移 0x0047f5 (   18421):             explicit_name_ids.add(int(x))
+偏移 0x004820 (   18464):     # Combine explicitly specified IDs and referenced IDs
+偏移 0x00485a (   18522):     name_ids_to_keep = set(explicit_name_ids) | referenced_ids
+偏移 0x00489a (   18586):     # If '*' is in options, add all predefined name IDs (<256)
+偏移 0x0048d9 (   18649):     if "*" in option_name_ids:
+偏移 0x0048f8 (   18680):         name_ids_to_keep |= {n["nameID"] for n in names if n["nameID"] < 256}
+偏移 0x004947 (   18759):     # First filtering: by name ID
+偏移 0x004969 (   18793):     filtered = [n for n in names if n["nameID"] in name_ids_to_keep]
+偏移 0x0049af (   18863):     # Second filtering: by Unicode if name_legacy is False
+偏移 0x0049ea (   18922):     if not options.get("name_legacy", True):
+偏移 0x004a17 (   18967):         filtered = [n for n in filtered if is_unicode(n)]
+偏移 0x004a52 (   19026):     # Third filtering: by language ID if not '*'
+偏移 0x004a83 (   19075):     if "*" not in options.get("name_languages", ["*"]):
+偏移 0x004abb (   19131):         allowed_langs = {int(x) for x in options.get("name_languages", []) if x != "*"}
+偏移 0x004b13 (   19219):         filtered = [n for n in filtered if n.get("langID") in allowed_langs]
+偏移 0x004b61 (   19297):     # Handle name obfuscation if needed
+偏移 0x004b89 (   19337):     if options.get("obfuscate_names", False):
+偏移 0x004bb7 (   19383):         obfuscated = []
+偏移 0x004bcf (   19407):         for n in filtered:
+偏移 0x004bea (   19434):             nid = n["nameID"]
+偏移 0x004c08 (   19464):             new_rec = n.copy()
+偏移 0x004c27 (   19495):             if nid in [1, 4]:
+偏移 0x004c45 (   19525):                 new_rec["string"] = ".\\x7f(utf_16_be)" if is_unicode(new_rec) else ".\\x7f"
+偏移 0x004ca2 (   19618):             elif nid in [2, 6]:
+偏移 0x004cc2 (   19650):                 new_rec["string"] = "\\x7f(utf_16_be)" if is_unicode(new_rec) else "\\x7f"
+偏移 0x004d1d (   19741):             elif nid == 3:
+偏移 0x004d38 (   19768):                 new_rec["string"] = ""
+偏移 0x004d5f (   19807):             elif nid in [16, 17, 18]:
+偏移 0x004d85 (   19845):                 continue  # Skip these records
+偏移 0x004db4 (   19892):             obfuscated.append(new_rec)
+偏移 0x004ddb (   19931):         filtered = obfuscated
+偏移 0x004dfa (   19962):     # Prepare the output
+偏移 0x004e13 (   19987):     result = {
+偏移 0x004e22 (   20002):         "remaining_name_records": filtered,
+偏移 0x004e4e (   20046):         "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+偏移 0x004e93 (   20115):     }
+偏移 0x004e99 (   20121):     
+偏移 0x004e9e (   20126):     # Output the result as JSON
+偏移 0x004ebe (   20158):     print(json.dumps(result, ensure_ascii=False))
+偏移 0x004ef1 (   20209): if __name__ == "__main__":
+偏移 0x004f0c (   20236):     main()
+偏移 0x004f30 (   20272): import json
+偏移 0x004f3d (   20285): def main():
+偏移 0x004f49 (   20297):     # Read input from stdin
+偏移 0x004f65 (   20325):     test_input = input().strip()
+偏移 0x004f86 (   20358):     
+偏移 0x004f8b (   20363):     # Parse the input JSON
+偏移 0x004fa6 (   20390):     data = json.loads(test_input)
+偏移 0x004fc8 (   20424):     
+偏移 0x004fcd (   20429):     names = data.get("name_records", [])
+偏移 0x004ff6 (   20470):     options = data.get("options", {})
+偏移 0x00501c (   20508):     references = data.get("references", {})
+偏移 0x005049 (   20553):     def collect_referenced_name_ids(refs):
+偏移 0x005074 (   20596):         seen = set()
+偏移 0x005089 (   20617):         for value in refs.values():
+偏移 0x0050ad (   20653):             if isinstance(value, int):
+偏移 0x0050d4 (   20692):                 seen.add(value)
+偏移 0x0050f4 (   20724):             elif isinstance(value, list):
+偏移 0x00511e (   20766):                 for item in value:
+偏移 0x005141 (   20801):                     if isinstance(item, int):
+偏移 0x00516f (   20847):                         seen.add(item)
+偏移 0x005196 (   20886):         return seen
+偏移 0x0051ab (   20907):     def is_unicode(rec):
+偏移 0x0051c4 (   20932):         return rec.get("isUnicode", True)
+偏移 0x0051ef (   20975):     # Get name IDs referenced by other tables
+偏移 0x00521d (   21021):     referenced_ids = collect_referenced_name_ids(references)
+偏移 0x00525b (   21083):     # Process name_IDs option
+偏移 0x005279 (   21113):     name_ids_option = options.get("name_IDs", [])
+偏移 0x0052ab (   21163):     explicit_ids = set()
+偏移 0x0052c4 (   21188):     keep_all_predefined = False
+偏移 0x0052e4 (   21220):     
+偏移 0x0052e9 (   21225):     for x in name_ids_option:
+偏移 0x005307 (   21255):         if x == "*":
+偏移 0x00531c (   21276):             keep_all_predefined = True
+偏移 0x005343 (   21315):         else:
+偏移 0x005351 (   21329):             explicit_ids.add(int(x))
+偏移 0x005377 (   21367):     # Determine which name IDs to keep
+偏移 0x00539e (   21406):     keep_ids = set(explicit_ids) | referenced_ids
+偏移 0x0053d0 (   21456):     
+偏移 0x0053d5 (   21461):     if keep_all_predefined:
+偏移 0x0053f1 (   21489):         # Add all predefined name IDs (<256)
+偏移 0x00541e (   21534):         keep_ids |= {n["nameID"] for n in names if n["nameID"] < 256}
+偏移 0x005465 (   21605):     # First filter by name IDs
+偏移 0x005484 (   21636):     filtered = [n for n in names if n["nameID"] in keep_ids]
+偏移 0x0054c2 (   21698):     # Filter by Unicode-only if needed
+偏移 0x0054e9 (   21737):     if not options.get("name_legacy", True):
+偏移 0x005516 (   21782):         filtered = [n for n in filtered if is_unicode(n)]
+偏移 0x005551 (   21841):     # Filter by language if needed
+偏移 0x005574 (   21876):     name_languages = options.get("name_languages", ["*"])
+偏移 0x0055ae (   21934):     if "*" not in name_languages:
+偏移 0x0055d0 (   21968):         allowed_langs = {int(x) for x in name_languages if x != "*"}
+偏移 0x005615 (   22037):         filtered = [n for n in filtered if n.get("langID", 0) in allowed_langs]
+偏移 0x005666 (   22118):     # Obfuscate names if needed
+偏移 0x005686 (   22150):     if options.get("obfuscate_names", False):
+偏移 0x0056b4 (   22196):         obfuscated = []
+偏移 0x0056cc (   22220):         for n in filtered:
+偏移 0x0056e7 (   22247):             nid = n["nameID"]
+偏移 0x005705 (   22277):             new_rec = n.copy()
+偏移 0x005724 (   22308):             if nid in [1, 4]:
+偏移 0x005742 (   22338):                 new_rec["string"] = ".\\x7f(utf_16_be)" if is_unicode(new_rec) else ".\\x7f"
+偏移 0x00579f (   22431):             elif nid in [2, 6]:
+偏移 0x0057bf (   22463):                 new_rec["string"] = "\\x7f(utf_16_be)" if is_unicode(new_rec) else "\\x7f"
+偏移 0x00581a (   22554):             elif nid == 3:
+偏移 0x005835 (   22581):                 new_rec["string"] = ""
+偏移 0x00585c (   22620):             elif nid in [16, 17, 18]:
+偏移 0x005882 (   22658):                 continue  # Skip these name IDs
+偏移 0x0058b2 (   22706):             obfuscated.append(new_rec)
+偏移 0x0058d9 (   22745):         filtered = obfuscated
+偏移 0x0058f8 (   22776):     # Prepare output
+偏移 0x00590d (   22797):     result = {
+偏移 0x00591c (   22812):         "remaining_name_records": filtered,
+偏移 0x005948 (   22856):         "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+偏移 0x00598d (   22925):     }
+偏移 0x005993 (   22931):     
+偏移 0x005998 (   22936):     # Output the result as JSON
+偏移 0x0059b8 (   22968):     print(json.dumps(result, ensure_ascii=False))
+偏移 0x0059eb (   23019): if __name__ == "__main__":
+偏移 0x005a06 (   23046):     main()
+偏移 0x005a2a (   23082): import json
+偏移 0x005a37 (   23095): def main():
+偏移 0x005a43 (   23107):     # Read input from stdin
+偏移 0x005a5f (   23135):     test_input = input().strip()
+偏移 0x005a80 (   23168):     
+偏移 0x005a85 (   23173):     # Parse the input JSON
+偏移 0x005aa0 (   23200):     data = json.loads(test_input)
+偏移 0x005ac2 (   23234):     
+偏移 0x005ac7 (   23239):     # Extract components from the input
+偏移 0x005aef (   23279):     name_records = data.get("name_records", [])
+偏移 0x005b1f (   23327):     options = data.get("options", {})
+偏移 0x005b45 (   23365):     references = data.get("references", {})
+偏移 0x005b71 (   23409):     
+偏移 0x005b76 (   23414):     # Collect name IDs referenced by other tables
+偏移 0x005ba8 (   23464):     def collect_referenced_ids(refs):
+偏移 0x005bce (   23502):         seen = set()
+偏移 0x005be3 (   23523):         for value in refs.values():
+偏移 0x005c07 (   23559):             if isinstance(value, int):
+偏移 0x005c2e (   23598):                 seen.add(value)
+偏移 0x005c4e (   23630):             elif isinstance(value, list):
+偏移 0x005c78 (   23672):                 seen.update(v for v in value if isinstance(v, int))
+偏移 0x005cbc (   23740):         return seen
+偏移 0x005cd0 (   23760):     
+偏移 0x005cd5 (   23765):     referenced_ids = collect_referenced_ids(references)
+偏移 0x005d0d (   23821):     
+偏移 0x005d12 (   23826):     # Determine which name IDs to keep
+偏移 0x005d39 (   23865):     name_ids_to_keep = set()
+偏移 0x005d56 (   23894):     
+偏移 0x005d5b (   23899):     # Add explicitly specified name IDs
+偏移 0x005d83 (   23939):     for name_id in options.get("name_IDs", []):
+偏移 0x005db3 (   23987):         if name_id != "*":
+偏移 0x005dce (   24014):             name_ids_to_keep.add(int(name_id))
+偏移 0x005dfd (   24061):     
+偏移 0x005e02 (   24066):     # Add referenced name IDs
+偏移 0x005e20 (   24096):     name_ids_to_keep.update(referenced_ids)
+偏移 0x005e4c (   24140):     
+偏移 0x005e51 (   24145):     # If '*' is in name_IDs, add all predefined name IDs (<256)
+偏移 0x005e91 (   24209):     if "*" in options.get("name_IDs", []):
+偏移 0x005ebc (   24252):         name_ids_to_keep.update(
+偏移 0x005edd (   24285):             record["nameID"] for record in name_records 
+偏移 0x005f16 (   24342):             if record["nameID"] < 256
+偏移 0x005f3c (   24380):         )
+偏移 0x005f46 (   24390):     
+偏移 0x005f4b (   24395):     # First filtering: keep only records with name IDs we want to retain
+偏移 0x005f94 (   24468):     filtered_records = [
+偏移 0x005fad (   24493):         record for record in name_records 
+偏移 0x005fd8 (   24536):         if record["nameID"] in name_ids_to_keep
+偏移 0x006008 (   24584):     ]
+偏移 0x00600e (   24590):     
+偏移 0x006013 (   24595):     # Second filtering: name_legacy=False keeps only Unicode records
+偏移 0x006058 (   24664):     if not options.get("name_legacy", True):
+偏移 0x006085 (   24709):         filtered_records = [
+偏移 0x0060a2 (   24738):             record for record in filtered_records 
+偏移 0x0060d5 (   24789):             if record.get("isUnicode", True)
+偏移 0x006102 (   24834):         ]
+偏移 0x00610c (   24844):     
+偏移 0x006111 (   24849):     # Third filtering: name_languages whitelist
+偏移 0x006141 (   24897):     name_languages = options.get("name_languages", ["*"])
+偏移 0x00617b (   24955):     if "*" not in name_languages:
+偏移 0x00619d (   24989):         allowed_langs = {int(lang) for lang in name_languages if lang != "*"}
+偏移 0x0061eb (   25067):         filtered_records = [
+偏移 0x006208 (   25096):             record for record in filtered_records 
+偏移 0x00623b (   25147):             if int(record.get("langID", 0)) in allowed_langs
+偏移 0x006278 (   25208):         ]
+偏移 0x006282 (   25218):     
+偏移 0x006287 (   25223):     # Fourth filtering: obfuscate names if requested
+偏移 0x0062bc (   25276):     if options.get("obfuscate_names", False):
+偏移 0x0062ea (   25322):         obfuscated_records = []
+偏移 0x00630a (   25354):         for record in filtered_records:
+偏移 0x006332 (   25394):             new_record = record.copy()
+偏移 0x006359 (   25433):             name_id = record["nameID"]
+偏移 0x006380 (   25472):             is_unicode = record.get("isUnicode", True)
+偏移 0x0063b7 (   25527):             
+偏移 0x0063c4 (   25540):             if name_id in [1, 4]:
+偏移 0x0063e6 (   25574):                 new_record["string"] = ".\\x7f(utf_16_be)" if is_unicode else ".\\x7f"
+偏移 0x00643d (   25661):             elif name_id in [2, 6]:
+偏移 0x006461 (   25697):                 new_record["string"] = "\\x7f(utf_16_be)" if is_unicode else "\\x7f"
+偏移 0x0064b6 (   25782):             elif name_id == 3:
+偏移 0x0064d5 (   25813):                 new_record["string"] = ""
+偏移 0x0064ff (   25855):             elif name_id in [16, 17, 18]:
+偏移 0x006529 (   25897):                 continue  # skip these records
+偏移 0x006558 (   25944):             
+偏移 0x006565 (   25957):             obfuscated_records.append(new_record)
+偏移 0x006597 (   26007):         filtered_records = obfuscated_records
+偏移 0x0065c5 (   26053):     
+偏移 0x0065ca (   26058):     # Prepare the output
+偏移 0x0065e3 (   26083):     output = {
+偏移 0x0065f2 (   26098):         "remaining_name_records": filtered_records,
+偏移 0x006626 (   26150):         "remaining_nameIDs": sorted({record["nameID"] for record in filtered_records})
+偏移 0x00667d (   26237):     }
+偏移 0x006683 (   26243):     
+偏移 0x006688 (   26248):     # Print the JSON output
+偏移 0x0066a4 (   26276):     print(json.dumps(output, ensure_ascii=False))
+偏移 0x0066d7 (   26327): if __name__ == "__main__":
+偏移 0x0066f2 (   26354):     main()
+偏移 0x006716 (   26390): import json
+偏移 0x006723 (   26403): def main():
+偏移 0x00672f (   26415):     # Read input from stdin
+偏移 0x00674b (   26443):     test_input = input().strip()
+偏移 0x00676c (   26476):     
+偏移 0x006771 (   26481):     # Parse the input JSON
+偏移 0x00678c (   26508):     data = json.loads(test_input)
+偏移 0x0067ae (   26542):     
+偏移 0x0067b3 (   26547):     # Extract components from the input
+偏移 0x0067db (   26587):     name_records = data.get("name_records", [])
+偏移 0x00680b (   26635):     options = data.get("options", {})
+偏移 0x006831 (   26673):     references = data.get("references", {})
+偏移 0x00685d (   26717):     
+偏移 0x006862 (   26722):     # Step 1: Collect nameIDs referenced by other tables
+偏移 0x00689b (   26779):     referenced_ids = set()
+偏移 0x0068b6 (   26806):     for value in references.values():
+偏移 0x0068dc (   26844):         if isinstance(value, int):
+偏移 0x0068ff (   26879):             referenced_ids.add(value)
+偏移 0x006925 (   26917):         elif isinstance(value, list):
+偏移 0x00694b (   26955):             referenced_ids.update(v for v in value if isinstance(v, int))
+偏移 0x006995 (   27029):     
+偏移 0x00699a (   27034):     # Step 2: Determine which name IDs to keep
+偏移 0x0069c9 (   27081):     name_ids_to_keep = set()
+偏移 0x0069e6 (   27110):     
+偏移 0x0069eb (   27115):     # Add explicitly specified name IDs
+偏移 0x006a13 (   27155):     name_ids_option = options.get("name_IDs", [])
+偏移 0x006a45 (   27205):     for name_id in name_ids_option:
+偏移 0x006a69 (   27241):         if name_id != "*":
+偏移 0x006a84 (   27268):             name_ids_to_keep.add(int(name_id))
+偏移 0x006ab3 (   27315):     
+偏移 0x006ab8 (   27320):     # Add referenced name IDs
+偏移 0x006ad6 (   27350):     name_ids_to_keep.update(referenced_ids)
+偏移 0x006b02 (   27394):     
+偏移 0x006b07 (   27399):     # If '*' is in name_IDs, add all predefined name IDs (<256)
+偏移 0x006b47 (   27463):     if "*" in name_ids_option:
+偏移 0x006b66 (   27494):         name_ids_to_keep.update(
+偏移 0x006b87 (   27527):             int(record["nameID"]) for record in name_records 
+偏移 0x006bc5 (   27589):             if int(record["nameID"]) < 256
+偏移 0x006bf0 (   27632):         )
+偏移 0x006bfa (   27642):     
+偏移 0x006bff (   27647):     # Step 3: Filter name records based on the determined name IDs
+偏移 0x006c42 (   27714):     filtered_records = [
+偏移 0x006c5b (   27739):         record for record in name_records 
+偏移 0x006c86 (   27782):         if int(record["nameID"]) in name_ids_to_keep
+偏移 0x006cbb (   27835):     ]
+偏移 0x006cc1 (   27841):     
+偏移 0x006cc6 (   27846):     # Step 4: Apply additional filters
+偏移 0x006ced (   27885):     # Filter by Unicode records if name_legacy is False
+偏移 0x006d25 (   27941):     if not options.get("name_legacy", True):
+偏移 0x006d52 (   27986):         filtered_records = [
+偏移 0x006d6f (   28015):             record for record in filtered_records 
+偏移 0x006da2 (   28066):             if record.get("isUnicode", True)
+偏移 0x006dcf (   28111):         ]
+偏移 0x006dd9 (   28121):     
+偏移 0x006dde (   28126):     # Filter by language if name_languages doesn't contain '*'
+偏移 0x006e1d (   28189):     name_languages = options.get("name_languages", ["*"])
+偏移 0x006e57 (   28247):     if "*" not in name_languages:
+偏移 0x006e79 (   28281):         allowed_langs = {int(lang) for lang in name_languages}
+偏移 0x006eb8 (   28344):         filtered_records = [
+偏移 0x006ed5 (   28373):             record for record in filtered_records 
+偏移 0x006f08 (   28424):             if int(record.get("langID", 0)) in allowed_langs
+偏移 0x006f45 (   28485):         ]
+偏移 0x006f4f (   28495):     
+偏移 0x006f54 (   28500):     # Apply name obfuscation if needed
+偏移 0x006f7b (   28539):     if options.get("obfuscate_names", False):
+偏移 0x006fa9 (   28585):         obfuscated_records = []
+偏移 0x006fc9 (   28617):         for record in filtered_records:
+偏移 0x006ff1 (   28657):             new_record = record.copy()
+偏移 0x007018 (   28696):             name_id = int(record["nameID"])
+偏移 0x007044 (   28740):             is_unicode = record.get("isUnicode", True)
+偏移 0x00707b (   28795):             
+偏移 0x007088 (   28808):             if name_id in [1, 4]:
+偏移 0x0070aa (   28842):                 new_record["string"] = ".\\x7f(utf_16_be)" if is_unicode else ".\\x7f"
+偏移 0x007101 (   28929):             elif name_id in [2, 6]:
+偏移 0x007125 (   28965):                 new_record["string"] = "\\x7f(utf_16_be)" if is_unicode else "\\x7f"
+偏移 0x00717a (   29050):             elif name_id == 3:
+偏移 0x007199 (   29081):                 new_record["string"] = ""
+偏移 0x0071c3 (   29123):             elif name_id in [16, 17, 18]:
+偏移 0x0071ed (   29165):                 continue  # Skip these records
+偏移 0x00721c (   29212):             
+偏移 0x007229 (   29225):             obfuscated_records.append(new_record)
+偏移 0x00725b (   29275):         filtered_records = obfuscated_records
+偏移 0x007289 (   29321):     
+偏移 0x00728e (   29326):     # Prepare the output
+偏移 0x0072a7 (   29351):     output = {
+偏移 0x0072b6 (   29366):         "remaining_name_records": filtered_records,
+偏移 0x0072ea (   29418):         "remaining_nameIDs": sorted({int(record["nameID"]) for record in filtered_records})
+偏移 0x007346 (   29510):     }
+偏移 0x00734c (   29516):     
+偏移 0x007351 (   29521):     # Print the output as JSON
+偏移 0x007370 (   29552):     print(json.dumps(output, ensure_ascii=False))
+偏移 0x0073a3 (   29603): if __name__ == "__main__":
+偏移 0x0073be (   29630):     main()
+偏移 0x0073e2 (   29666): import json
+偏移 0x0073ef (   29679): def main():
+偏移 0x0073fb (   29691):     # Read input from stdin
+偏移 0x007417 (   29719):     test_input = input().strip()
+偏移 0x007438 (   29752):     
+偏移 0x00743d (   29757):     # Parse the input JSON
+偏移 0x007458 (   29784):     data = json.loads(test_input)
+偏移 0x00747a (   29818):     
+偏移 0x00747f (   29823):     names = data.get("name_records", [])
+偏移 0x0074a8 (   29864):     options = data.get("options", {})
+偏移 0x0074ce (   29902):     references = data.get("references", {})
+偏移 0x0074fb (   29947):     def collect_referenced_name_ids(refs):
+偏移 0x007526 (   29990):         seen = set()
+偏移 0x00753b (   30011):         for _, value in refs.items():
+偏移 0x007561 (   30049):             if isinstance(value, int):
+偏移 0x007588 (   30088):                 seen.add(value)
+偏移 0x0075a8 (   30120):             elif isinstance(value, list):
+偏移 0x0075d2 (   30162):                 for item in value:
+偏移 0x0075f5 (   30197):                     if isinstance(item, int):
+偏移 0x007623 (   30243):                         seen.add(item)
+偏移 0x00764a (   30282):         return seen
+偏移 0x00765f (   30303):     def is_unicode(rec):
+偏移 0x007678 (   30328):         return rec.get("isUnicode", True)
+偏移 0x0076a3 (   30371):     # Get name IDs referenced by other tables
+偏移 0x0076d1 (   30417):     referenced_ids = collect_referenced_name_ids(references)
+偏移 0x00770f (   30479):     # Process name_IDs option
+偏移 0x00772d (   30509):     explicit_name_ids = set()
+偏移 0x00774b (   30539):     option_name_ids = options.get("name_IDs", [])
+偏移 0x00777d (   30589):     for x in option_name_ids:
+偏移 0x00779b (   30619):         if x != "*":
+偏移 0x0077b0 (   30640):             explicit_name_ids.add(int(x))
+偏移 0x0077db (   30683):     # Initial set of name IDs to keep
+偏移 0x007801 (   30721):     name_ids_to_keep = set(explicit_name_ids) | referenced_ids
+偏移 0x007841 (   30785):     # If '*' is specified, add all predefined name IDs (<256)
+偏移 0x00787f (   30847):     if "*" in option_name_ids:
+偏移 0x00789e (   30878):         name_ids_to_keep |= {n["nameID"] for n in names if n["nameID"] < 256}
+偏移 0x0078ed (   30957):     # First filtering: by name ID
+偏移 0x00790f (   30991):     filtered = [n.copy() for n in names if n["nameID"] in name_ids_to_keep]
+偏移 0x00795c (   31068):     # Second filtering: by Unicode requirement
+偏移 0x00798b (   31115):     if not options.get("name_legacy", True):
+偏移 0x0079b8 (   31160):         filtered = [n for n in filtered if is_unicode(n)]
+偏移 0x0079f3 (   31219):     # Third filtering: by language ID
+偏移 0x007a19 (   31257):     name_languages = options.get("name_languages", ["*"])
+偏移 0x007a53 (   31315):     if "*" not in name_languages:
+偏移 0x007a75 (   31349):         allowed_langs = {int(x) for x in name_languages if x != "*"}
+偏移 0x007aba (   31418):         filtered = [n for n in filtered if n.get("langID", 0) in allowed_langs]
+偏移 0x007b0b (   31499):     # Optional name obfuscation
+偏移 0x007b2b (   31531):     if options.get("obfuscate_names", False):
+偏移 0x007b59 (   31577):         obfuscated = []
+偏移 0x007b71 (   31601):         for n in filtered:
+偏移 0x007b8c (   31628):             nid = n["nameID"]
+偏移 0x007baa (   31658):             m = n.copy()
+偏移 0x007bc3 (   31683):             if nid in [1, 4]:
+偏移 0x007be1 (   31713):                 m["string"] = ".\\x7f(utf_16_be)" if is_unicode(m) else ".\\x7f"
+偏移 0x007c32 (   31794):             elif nid in [2, 6]:
+偏移 0x007c52 (   31826):                 m["string"] = "\\x7f(utf_16_be)" if is_unicode(m) else "\\x7f"
+偏移 0x007ca1 (   31905):             elif nid == 3:
+偏移 0x007cbc (   31932):                 m["string"] = ""
+偏移 0x007cdd (   31965):             elif nid in [16, 17, 18]:
+偏移 0x007d03 (   32003):                 continue
+偏移 0x007d1c (   32028):             obfuscated.append(m)
+偏移 0x007d3d (   32061):         filtered = obfuscated
+偏移 0x007d5c (   32092):     # Prepare output
+偏移 0x007d71 (   32113):     result = {
+偏移 0x007d80 (   32128):         "remaining_name_records": filtered,
+偏移 0x007dac (   32172):         "remaining_nameIDs": sorted({n["nameID"] for n in filtered}),
+偏移 0x007df2 (   32242):     }
+偏移 0x007df8 (   32248):     
+偏移 0x007dfd (   32253):     # Output the result as JSON
+偏移 0x007e1d (   32285):     print(json.dumps(result, ensure_ascii=False))
+偏移 0x007e50 (   32336): if __name__ == "__main__":
+偏移 0x007e6b (   32363):     main()
+偏移 0x007e8f (   32399): import json
+偏移 0x007e9c (   32412): def main():
+偏移 0x007ea8 (   32424):     # Read input from stdin
+偏移 0x007ec4 (   32452):     test_input = input().strip()
+偏移 0x007ee5 (   32485):     
+偏移 0x007eea (   32490):     # Parse the input JSON
+偏移 0x007f05 (   32517):     data = json.loads(test_input)
+偏移 0x007f27 (   32551):     
+偏移 0x007f2c (   32556):     names = data.get("name_records", [])
+偏移 0x007f55 (   32597):     options = data.get("options", {})
+偏移 0x007f7b (   32635):     references = data.get("references", {})
+偏移 0x007fa8 (   32680):     def collect_seen_name_ids(refs):
+偏移 0x007fcd (   32717):         seen = set()
+偏移 0x007fe2 (   32738):         for _, value in refs.items():
+偏移 0x008008 (   32776):             if isinstance(value, int):
+偏移 0x00802f (   32815):                 seen.add(value)
+偏移 0x00804f (   32847):             elif isinstance(value, list):
+偏移 0x008079 (   32889):                 for item in value:
+偏移 0x00809c (   32924):                     if isinstance(item, int):
+偏移 0x0080ca (   32970):                         seen.add(item)
+偏移 0x0080f1 (   33009):         return seen
+偏移 0x008106 (   33030):     def is_unicode(rec):
+偏移 0x00811f (   33055):         return bool(rec.get("isUnicode", True))
+偏移 0x008150 (   33104):     seen = collect_seen_name_ids(references)
+偏移 0x00817e (   33150):     explicit_name_ids = set()
+偏移 0x00819c (   33180):     option_name_ids = options.get("name_IDs", [])
+偏移 0x0081ce (   33230):     for x in option_name_ids:
+偏移 0x0081ec (   33260):         if x != "*":
+偏移 0x008201 (   33281):             explicit_name_ids.add(int(x))
+偏移 0x00822c (   33324):     nameIDs = set(explicit_name_ids) | seen
+偏移 0x008259 (   33369):     # If "*" is in name_IDs, add all predefined name IDs (<256)
+偏移 0x008299 (   33433):     if "*" in option_name_ids:
+偏移 0x0082b8 (   33464):         nameIDs |= {int(n["nameID"]) for n in names if int(n["nameID"]) < 256}
+偏移 0x008308 (   33544):     # First filter by nameIDs
+偏移 0x008326 (   33574):     filtered = [n.copy() for n in names if int(n["nameID"]) in nameIDs]
+偏移 0x00836f (   33647):     # Then filter by name_legacy
+偏移 0x008390 (   33680):     if not options.get("name_legacy", True):
+偏移 0x0083bd (   33725):         filtered = [n for n in filtered if is_unicode(n)]
+偏移 0x0083f8 (   33784):     # Then filter by name_languages
+偏移 0x00841c (   33820):     if "*" not in options.get("name_languages", ["*"]):
+偏移 0x008454 (   33876):         allowed_langs = {int(x) for x in options.get("name_languages", []) if x != "*"}
+偏移 0x0084ac (   33964):         filtered = [n for n in filtered if int(n.get("langID", 0)) in allowed_langs]
+偏移 0x008502 (   34050):     # Finally handle obfuscation if needed
+偏移 0x00852d (   34093):     if options.get("obfuscate_names", False):
+偏移 0x00855b (   34139):         namerecs = []
+偏移 0x008571 (   34161):         for n in filtered:
+偏移 0x00858c (   34188):             nid = int(n["nameID"])
+偏移 0x0085af (   34223):             m = n.copy()
+偏移 0x0085c8 (   34248):             if nid in [1, 4]:
+偏移 0x0085e6 (   34278):                 m["string"] = ".\\x7f(utf_16_be)" if is_unicode(m) else ".\\x7f"
+偏移 0x008637 (   34359):             elif nid in [2, 6]:
+偏移 0x008657 (   34391):                 m["string"] = "\\x7f(utf_16_be)" if is_unicode(m) else "\\x7f"
+偏移 0x0086a6 (   34470):             elif nid == 3:
+偏移 0x0086c1 (   34497):                 m["string"] = ""
+偏移 0x0086e2 (   34530):             elif nid in [16, 17, 18]:
+偏移 0x008708 (   34568):                 continue
+偏移 0x008721 (   34593):             namerecs.append(m)
+偏移 0x008740 (   34624):         filtered = namerecs
+偏移 0x00875d (   34653):     # Prepare the output
+偏移 0x008776 (   34678):     result = {
+偏移 0x008785 (   34693):         "remaining_name_records": filtered,
+偏移 0x0087b1 (   34737):         "remaining_nameIDs": sorted({int(n["nameID"]) for n in filtered}),
+偏移 0x0087fc (   34812):     }
+偏移 0x008802 (   34818):     
+偏移 0x008807 (   34823):     # Output the result as JSON
+偏移 0x008827 (   34855):     print(json.dumps(result, ensure_ascii=False))
+偏移 0x00885a (   34906): if __name__ == "__main__":
+偏移 0x008875 (   34933):     main()
+偏移 0x008892 (   34962): h%XV
+偏移 0x008899 (   34969): import json
+偏移 0x0088a6 (   34982): def main():
+偏移 0x0088b2 (   34994):     # Read input from stdin
+偏移 0x0088ce (   35022):     test_input = input().strip()
+偏移 0x0088ef (   35055):     
+偏移 0x0088f4 (   35060):     # Parse the input JSON
+偏移 0x00890f (   35087):     data = json.loads(test_input)
+偏移 0x008931 (   35121):     
+偏移 0x008936 (   35126):     names = data.get("name_records", [])
+偏移 0x00895f (   35167):     options = data.get("options", {})
+偏移 0x008985 (   35205):     references = data.get("references", {})
+偏移 0x0089b2 (   35250):     def collect_referenced_name_ids(refs):
+偏移 0x0089dd (   35293):         seen = set()
+偏移 0x0089f2 (   35314):         for _, value in refs.items():
+偏移 0x008a18 (   35352):             if isinstance(value, int):
+偏移 0x008a3f (   35391):                 seen.add(value)
+偏移 0x008a5f (   35423):             elif isinstance(value, list):
+偏移 0x008a89 (   35465):                 for item in value:
+偏移 0x008aac (   35500):                     if isinstance(item, int):
+偏移 0x008ada (   35546):                         seen.add(item)
+偏移 0x008b01 (   35585):         return seen
+偏移 0x008b16 (   35606):     def is_unicode(rec):
+偏移 0x008b2f (   35631):         return rec.get("isUnicode", True)
+偏移 0x008b5a (   35674):     # Get name IDs referenced by other tables
+偏移 0x008b88 (   35720):     referenced_ids = collect_referenced_name_ids(references)
+偏移 0x008bc5 (   35781):     
+偏移 0x008bca (   35786):     # Process name IDs from options
+偏移 0x008bee (   35822):     option_name_ids = options.get("name_IDs", [])
+偏移 0x008c20 (   35872):     explicit_ids = set()
+偏移 0x008c39 (   35897):     keep_all_predefined = False
+偏移 0x008c59 (   35929):     
+偏移 0x008c5e (   35934):     for x in option_name_ids:
+偏移 0x008c7c (   35964):         if x == "*":
+偏移 0x008c91 (   35985):             keep_all_predefined = True
+偏移 0x008cb8 (   36024):         else:
+偏移 0x008cc6 (   36038):             explicit_ids.add(int(x))
+偏移 0x008ceb (   36075):     
+偏移 0x008cf0 (   36080):     # Determine which name IDs to keep
+偏移 0x008d17 (   36119):     name_ids_to_keep = set(explicit_ids) | referenced_ids
+偏移 0x008d51 (   36177):     
+偏移 0x008d56 (   36182):     # Add all predefined name IDs (<256) if '*' was specified
+偏移 0x008d94 (   36244):     if keep_all_predefined:
+偏移 0x008db0 (   36272):         name_ids_to_keep |= {n["nameID"] for n in names if n["nameID"] < 256}
+偏移 0x008dfe (   36350):     
+偏移 0x008e03 (   36355):     # First filtering: keep only records with matching name IDs
+偏移 0x008e43 (   36419):     filtered = [n for n in names if n["nameID"] in name_ids_to_keep]
+偏移 0x008e88 (   36488):     
+偏移 0x008e8d (   36493):     # Second filtering: name_legacy
+偏移 0x008eb1 (   36529):     if not options.get("name_legacy", True):
+偏移 0x008ede (   36574):         filtered = [n for n in filtered if is_unicode(n)]
+偏移 0x008f18 (   36632):     
+偏移 0x008f1d (   36637):     # Third filtering: name_languages
+偏移 0x008f43 (   36675):     name_languages = options.get("name_languages", ["*"])
+偏移 0x008f7d (   36733):     if "*" not in name_languages:
+偏移 0x008f9f (   36767):         allowed_langs = {int(x) for x in name_languages if x != "*"}
+偏移 0x008fe4 (   36836):         filtered = [n for n in filtered if n.get("langID") in allowed_langs]
+偏移 0x009031 (   36913):     
+偏移 0x009036 (   36918):     # Fourth filtering: obfuscate_names
+偏移 0x00905e (   36958):     if options.get("obfuscate_names", False):
+偏移 0x00908c (   37004):         obfuscated = []
+偏移 0x0090a4 (   37028):         for n in filtered:
+偏移 0x0090bf (   37055):             nid = n["nameID"]
+偏移 0x0090dd (   37085):             new_rec = n.copy()
+偏移 0x0090fc (   37116):             if nid in [1, 4]:
+偏移 0x00911a (   37146):                 new_rec["string"] = ".\\x7f(utf_16_be)" if is_unicode(new_rec) else ".\\x7f"
+偏移 0x009177 (   37239):             elif nid in [2, 6]:
+偏移 0x009197 (   37271):                 new_rec["string"] = "\\x7f(utf_16_be)" if is_unicode(new_rec) else "\\x7f"
+偏移 0x0091f2 (   37362):             elif nid == 3:
+偏移 0x00920d (   37389):                 new_rec["string"] = ""
+偏移 0x009234 (   37428):             elif nid in [16, 17, 18]:
+偏移 0x00925a (   37466):                 continue  # skip these records
+偏移 0x009289 (   37513):             obfuscated.append(new_rec)
+偏移 0x0092b0 (   37552):         filtered = obfuscated
+偏移 0x0092ce (   37582):     
+偏移 0x0092d3 (   37587):     # Prepare the output
+偏移 0x0092ec (   37612):     result = {
+偏移 0x0092fb (   37627):         "remaining_name_records": filtered,
+偏移 0x009327 (   37671):         "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+偏移 0x00936c (   37740):     }
+偏移 0x009372 (   37746):     
+偏移 0x009377 (   37751):     # Output the result as JSON
+偏移 0x009397 (   37783):     print(json.dumps(result, ensure_ascii=False))
+偏移 0x0093ca (   37834): if __name__ == "__main__":
+偏移 0x0093e5 (   37861):     main()
+偏移 0x009402 (   37890): h%Xp
+偏移 0x009409 (   37897): import json
+偏移 0x009416 (   37910): def main():
+偏移 0x009422 (   37922):     # Read input from stdin
+偏移 0x00943e (   37950):     test_input = input().strip()
+偏移 0x00945f (   37983):     
+偏移 0x009464 (   37988):     # Parse the input JSON
+偏移 0x00947f (   38015):     data = json.loads(test_input)
+偏移 0x0094a1 (   38049):     
+偏移 0x0094a6 (   38054):     # Extract components from the input
+偏移 0x0094ce (   38094):     names = data.get("name_records", [])
+偏移 0x0094f7 (   38135):     options = data.get("options", {})
+偏移 0x00951d (   38173):     references = data.get("references", {})
+偏移 0x009549 (   38217):     
+偏移 0x00954e (   38222):     # Helper function to collect referenced name IDs
+偏移 0x009583 (   38275):     def collect_referenced_ids(refs):
+偏移 0x0095a9 (   38313):         seen = set()
+偏移 0x0095be (   38334):         for value in refs.values():
+偏移 0x0095e2 (   38370):             if isinstance(value, int):
+偏移 0x009609 (   38409):                 seen.add(value)
+偏移 0x009629 (   38441):             elif isinstance(value, list):
+偏移 0x009653 (   38483):                 seen.update(x for x in value if isinstance(x, int))
+偏移 0x009697 (   38551):         return seen
+偏移 0x0096ab (   38571):     
+偏移 0x0096b0 (   38576):     # Get name IDs referenced by other tables
+偏移 0x0096de (   38622):     referenced_ids = collect_referenced_ids(references)
+偏移 0x009716 (   38678):     
+偏移 0x00971b (   38683):     # Process name_IDs option
+偏移 0x009739 (   38713):     name_ids_option = options.get("name_IDs", [])
+偏移 0x00976b (   38763):     explicit_ids = set()
+偏移 0x009784 (   38788):     keep_all_predefined = False
+偏移 0x0097a4 (   38820):     
+偏移 0x0097a9 (   38825):     for x in name_ids_option:
+偏移 0x0097c7 (   38855):         if x == "*":
+偏移 0x0097dc (   38876):             keep_all_predefined = True
+偏移 0x009803 (   38915):         else:
+偏移 0x009811 (   38929):             explicit_ids.add(int(x))
+偏移 0x009836 (   38966):     
+偏移 0x00983b (   38971):     # Determine which name IDs to keep
+偏移 0x009862 (   39010):     keep_ids = set(explicit_ids) | referenced_ids
+偏移 0x009894 (   39060):     
+偏移 0x009899 (   39065):     # Add all predefined name IDs (<256) if '*' was specified
+偏移 0x0098d7 (   39127):     if keep_all_predefined:
+偏移 0x0098f3 (   39155):         keep_ids.update(n["nameID"] for n in names if n["nameID"] < 256)
+偏移 0x00993c (   39228):     
+偏移 0x009941 (   39233):     # First filtering: by name ID
+偏移 0x009963 (   39267):     filtered = [n for n in names if n["nameID"] in keep_ids]
+偏移 0x0099a0 (   39328):     
+偏移 0x0099a5 (   39333):     # Second filtering: by Unicode if name_legacy=False
+偏移 0x0099dd (   39389):     if not options.get("name_legacy", True):
+偏移 0x009a0a (   39434):         filtered = [n for n in filtered if n.get("isUnicode", True)]
+偏移 0x009a4f (   39503):     
+偏移 0x009a54 (   39508):     # Third filtering: by language if name_languages doesn't contain '*'
+偏移 0x009a9d (   39581):     name_languages = options.get("name_languages", ["*"])
+偏移 0x009ad7 (   39639):     if "*" not in name_languages:
+偏移 0x009af9 (   39673):         allowed_langs = {int(x) for x in name_languages if x != "*"}
+偏移 0x009b3e (   39742):         filtered = [n for n in filtered if n.get("langID", 0) in allowed_langs]
+偏移 0x009b8e (   39822):     
+偏移 0x009b93 (   39827):     # Handle name obfuscation if needed
+偏移 0x009bbb (   39867):     if options.get("obfuscate_names", False):
+偏移 0x009be9 (   39913):         obfuscated = []
+偏移 0x009c01 (   39937):         for n in filtered:
+偏移 0x009c1c (   39964):             nid = n["nameID"]
+偏移 0x009c3a (   39994):             new_rec = n.copy()
+偏移 0x009c59 (   40025):             is_unicode = n.get("isUnicode", True)
+偏移 0x009c8b (   40075):             
+偏移 0x009c98 (   40088):             if nid in [1, 4]:
+偏移 0x009cb6 (   40118):                 new_rec["string"] = ".\\x7f(utf_16_be)" if is_unicode else ".\\x7f"
+偏移 0x009d0a (   40202):             elif nid in [2, 6]:
+偏移 0x009d2a (   40234):                 new_rec["string"] = "\\x7f(utf_16_be)" if is_unicode else "\\x7f"
+偏移 0x009d7c (   40316):             elif nid == 3:
+偏移 0x009d97 (   40343):                 new_rec["string"] = ""
+偏移 0x009dbe (   40382):             elif nid in [16, 17, 18]:
+偏移 0x009de4 (   40420):                 continue  # Skip these records
+偏移 0x009e13 (   40467):             obfuscated.append(new_rec)
+偏移 0x009e3a (   40506):         filtered = obfuscated
+偏移 0x009e58 (   40536):     
+偏移 0x009e5d (   40541):     # Prepare the result
+偏移 0x009e76 (   40566):     result = {
+偏移 0x009e85 (   40581):         "remaining_name_records": filtered,
+偏移 0x009eb1 (   40625):         "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+偏移 0x009ef6 (   40694):     }
+偏移 0x009efc (   40700):     
+偏移 0x009f01 (   40705):     # Output the result as JSON
+偏移 0x009f21 (   40737):     print(json.dumps(result, ensure_ascii=False))
+偏移 0x009f54 (   40788): if __name__ == "__main__":
+偏移 0x009f6f (   40815):     main()
+偏移 0x009f7e (   40830): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 102 个字符串
+  长度   5: 17 个字符串
+  长度   6: 1 个字符串
+  长度   7: 4 个字符串
+  长度   8: 3 个字符串
+  长度   9: 10 个字符串
+  长度  10: 12 个字符串
+  长度  11: 23 个字符串
+  长度  12: 7 个字符串
+  长度  13: 7 个字符串
+  长度  14: 24 个字符串
+  长度  15: 3 个字符串
+  长度  16: 1 个字符串
+  长度  17: 1 个字符串
+  长度  18: 2 个字符串
+  长度  19: 11 个字符串
+  长度  20: 27 个字符串
+  长度  21: 3 个字符串
+  长度  22: 2 个字符串
+  长度  23: 8 个字符串
+  长度  24: 35 个字符串
+  长度  26: 44 个字符串
+  长度  27: 19 个字符串
+  长度  28: 10 个字符串
+  长度  29: 46 个字符串
+  长度  30: 18 个字符串
+  长度  31: 40 个字符串
+  长度  32: 18 个字符串
+  长度  33: 30 个字符串
+  长度  34: 15 个字符串
+  长度  35: 16 个字符串
+  长度  36: 12 个字符串
+  长度  37: 38 个字符串
+  长度  38: 44 个字符串
+  长度  39: 15 个字符串
+  长度  40: 21 个字符串
+  长度  41: 24 个字符串
+  长度  42: 11 个字符串
+  长度  43: 25 个字符串
+  长度  44: 16 个字符串
+  长度  45: 24 个字符串
+  长度  46: 13 个字符串
+  长度  47: 9 个字符串
+  长度  48: 5 个字符串
+  长度  49: 31 个字符串
+  长度  50: 4 个字符串
+  长度  51: 3 个字符串
+  长度  52: 3 个字符串
+  长度  53: 2 个字符串
+  长度  54: 2 个字符串
+  长度  55: 11 个字符串
+  长度  56: 2 个字符串
+  长度  57: 17 个字符串
+  长度  58: 3 个字符串
+  长度  59: 2 个字符串
+  长度  60: 10 个字符串
+  长度  61: 4 个字符串
+  长度  62: 5 个字符串
+  长度  63: 5 个字符串
+  长度  65: 3 个字符串
+  长度  66: 1 个字符串
+  长度  67: 5 个字符串
+  长度  68: 18 个字符串
+  长度  69: 3 个字符串
+  长度  70: 1 个字符串
+  长度  71: 2 个字符串
+  长度  72: 6 个字符串
+  长度  73: 1 个字符串
+  长度  74: 2 个字符串
+  长度  75: 1 个字符串
+  长度  76: 2 个字符串
+  长度  77: 4 个字符串
+  长度  78: 8 个字符串
+  长度  79: 4 个字符串
+  长度  80: 3 个字符串
+  长度  81: 2 个字符串
+  长度  82: 1 个字符串
+  长度  83: 2 个字符串
+  长度  84: 5 个字符串
+  长度  85: 3 个字符串
+  长度  86: 9 个字符串
+  长度  87: 7 个字符串
+  长度  88: 4 个字符串
+  长度  89: 1 个字符串
+  长度  90: 3 个字符串
+  长度  91: 1 个字符串
+  长度  92: 5 个字符串
+  长度  93: 3 个字符串
+  长度  95: 2 个字符串
+  长度  97: 3 个字符串
+  长度  98: 2 个字符串
+  长度  99: 1 个字符串
+  长度 166: 1 个字符串
+  长度 361: 1 个字符串
+  长度 373: 1 个字符串
+  长度 464: 1 个字符串
+  长度 503: 1 个字符串
+  长度 610: 1 个字符串
+
+最长字符串 (长度 610):
+  偏移: 0x0026d9
+  内容: {"name_records": [{"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": true}, {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": true}, {"nameID": 4, "string": "Family Regular",...
+
+包含关键词的字符串:
+
+  关键词 'main' (53 个):
+            "remaining_name_records": filtered,
+            "remaining_nameIDs": sorted({int(n["nameID"]) for n in filtered}),
+    if __name__ == "__main__":
+    def main():
+            "remaining_name_records": filtered,
+            "remaining_nameIDs": sorted({n["nameID"] for n in filtered})
+    if __name__ == "__main__":
+        main()
+    def main():
+            "remaining_name_records": filtered,
+    ... 还有 43 个
+
+  关键词 'func' (5 个):
+    difftrust.core.function
+    Function
+    def correct_function(test_input):
+        print(correct_function(test_input))
+        # Helper function to collect referenced name IDs
+
+  关键词 'string' (59 个):
+                    m["string"] = ".\\x7f(utf_16_be)" if is_unicode(m) else ".\\x7f"
+                    m["string"] = "\\x7f(utf_16_be)" if is_unicode(m) else "\\x7f"
+                    m["string"] = ""
+                    {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+                    {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+                    {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": True},
+                    {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+                    {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": True}
+                    {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+                    {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+    ... 还有 49 个
+
+  关键词 'data' (44 个):
+        data = json.loads(test_input)
+        names = data.get("name_records", [])
+        options = data.get("options", {})
+        references = data.get("references", {})
+        data = json.loads(test_input)
+        names = data.get("name_records", [])
+        options = data.get("options", {})
+        references = data.get("references", {})
+        data = json.loads(test_input)
+        names = data.get("name_records", [])
+    ... 还有 34 个
+
+  关键词 'code' (87 个):
+    If `name_legacy=False`, only Unicode name records are retained;
+        def is_unicode(rec):
+            return bool(rec.get("isUnicode", True))
+            filtered = [n for n in filtered if is_unicode(n)]
+                    m["string"] = ".\\x7f(utf_16_be)" if is_unicode(m) else ".\\x7f"
+                    m["string"] = "\\x7f(utf_16_be)" if is_unicode(m) else "\\x7f"
+                    {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+                    {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+                    {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": True},
+                    {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+    ... 还有 77 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_072

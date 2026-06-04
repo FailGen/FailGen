@@ -1,0 +1,131 @@
+Requirements Document:
+
+This requirement stems from a compatibility fix in xarray for pandas' copy-on-write behavior. The relevant PR and historical background are as follows:
+
+Support pandas copy-on-write behavior #8846
+
+Goal: Adapt to pandas' copy-on-write mode
+
+Phenomenon: Under `pd.set_option("mode.copy_on_write", True)`, the underlying array returned by pandas may be read-only.
+
+Risk: Subsequent logic in xarray relies on writable arrays; returning a read-only array may cause failure.
+
+Emit a warning when converting datetime or timedelta values ​​to nanosecond precision #7201
+
+Goal: Ensure datetime/timedelta data is consistently converted to nanosecond precision.
+
+Reason: Pandas 2.x has become more lenient in handling time precision, but xarray still requires conversion to nanosecond precision to maintain compatibility and stable behavior.
+
+I. Requirement Goal: Implement an independent function to simulate `_possibly_convert_objects(values)`. Core Behavior:
+
+Functional Requirements
+Input: An array of data
+If the data is:
+datetime64
+timedelta64
+Then convert it to nanosecond precision as much as possible, i.e.:
+datetime64[ns]
+timedelta64[ns]
+The returned result must be a writable array
+If pandas copy-on-write mode causes the returned array to be read-only:
+Try setting result.flags.writeable = True first.
+If this fails, execute copy() to generate a writable array.
+II. Core Logic
+The core of the original repair code is as follows:
+
+def _possibly_convert_objects(values):
+as_series = pd.Series(values.ravel(), copy=False)
+if as_series.dtype.kind in "mM":
+as_series = _as_nanosecond_precision(as_series)
+result = np.asarray(as_series).reshape(values.shape)
+if not result.flags.writeable:
+# GH8843, Pandas copy-on-write mode creates read-only arrays by default.
+
+try:
+result.flags.writeable = True
+
+except ValueError:
+
+result = result.copy()
+
+return result
+
+III. Test Requirements
+
+1. Pandas copy-on-write writability test
+
+Test data:
+
+np.array(["a", "bc", "def"], dtype=object)
+
+np.array(["2019-01-01", "2019-01-02", "2019-01-03"], dtype="datetime64[ns]")
+
+Requirement:
+
+Under pd.set_option("mode.copy_on_write", True)
+
+The result after function processing must:
+
+flags.writeable == True
+
+2. Datetime conversion related test
+
+The following input should be covered:
+
+np.datetime64("2000-01-01", "ns")
+np.datetime64("2000-01-01", "s")
+np.array([np.datetime64("2000-01-01", "ns")])
+np.array([np.datetime64("2000-01-01", "s")])
+Requirement:
+
+The final dtype should be datetime64[ns]
+
+3. Timedelta Conversion Related Tests
+
+The following input should be covered:
+
+np.timedelta64(10, "ns")
+np.timedelta64(10, "s")
+np.array([np.timedelta64(10, "ns")])
+np.array([np.timedelta64(10, "s")])
+Requirement:
+
+The final dtype should be datetime64[ns] timedelta64[ns]
+
+IV. Independent Implementation Requirements
+
+To facilitate manual debugging, the output must meet the following requirements:
+
+Do not depend on xarray project internal functions
+
+Do not depend on _as_nanosecond_precision
+
+Write directly as an executable Python single file
+
+Input is read through input()
+
+The output function's processing result must include at least:
+
+The converted array content
+
+writable dtype
+
+V. Suggested Test Input
+
+You can manually input the following test data:
+
+1. object array
+
+{"data": ["a", "bc", "def"], "dtype": "object"}
+
+2. datetime64[ns]
+
+{"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}
+
+3. datetime64[s]
+
+{"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}
+4. timedelta64[s]
+{"data": [10, 20, 30], "dtype": "timedelta64[s]"}
+5. timedelta64[ns]
+{"data": [10, 20, 30], "dtype": "timedelta64[ns]"}

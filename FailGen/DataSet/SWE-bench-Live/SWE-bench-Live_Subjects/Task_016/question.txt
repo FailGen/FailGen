@@ -1,0 +1,57 @@
+Requirements Document:
+
+Problem Background
+The behavior of `losses.sparse_categorical_crossentropy` is inconsistent in two cases: `ignore_class is None` and `ignore_class is not None`.
+
+In the backend implementation, if the target and output have the same number of dimensions and `target.shape[-1] == 1`, the last dimension of the target is automatically removed; however, in the loss layer wrapper logic, when `ignore_class` is passed in, the preprocessing does not handle this case, leading to inconsistent results.
+
+Fix Target
+In `sparse_categorical_crossentropy(y_true, y_pred, from_logits=False, ignore_class=None, axis=-1)`:
+
+If `y_true` and `y_pred` have the same number of dimensions and `y_true.shape[-1] == 1`, squeeze `y_true` first.
+
+If `ignore_class` is set:
+Calculate the valid position mask: `valid_mask = (y_true != ignore_class)`.
+
+Set y_true for the ignored positions to zero.
+
+Set y_pred for the ignored positions to zero across all categories.
+
+Call the sparse categorical crossentropy main computation logic.
+
+Finally, set the loss for the ignored positions to 0.0.
+
+Return the loss for each position.
+
+Test Objective: Verify when `ignore_class=-1`:
+
+Input:
+y_true = [[-1, 2]]
+logits = [[[0.854, 0.698, 0.598], [0.088, 0.86, 0.018]]]
+Configuration:
+from_logits=True
+ignore_class=-1
+reduction=None
+Expected Output (approximately):
+
+[[0.0, 1.48012]]
+Additional Notes:
+
+In the original test, the 3 in `assertAllClose([[0.0, 1.48012]], loss, 3)` was actually treated as a large tolerance, and the check was not strict enough.
+
+It is recommended to use the default precision or a smaller tolerance.
+
+Test code example
+
+def test_ignore_class(): 
+y_true = np.array([[-1, 2]]) 
+logits = np.array([[[0.854, 0.698, 0.598], [0.088, 0.86, 0.018]]]) 
+loss = sparse_categorical_crossentropy( 
+y_true, 
+logits, 
+from_logits=True, 
+ignore_class=-1, 
+axis=-1, 
+) 
+expected = np.array([[0.0, 1.48012]]) 
+np.testing.assert_allclose(loss, expected, rtol=1e-5, atol=1e-5)

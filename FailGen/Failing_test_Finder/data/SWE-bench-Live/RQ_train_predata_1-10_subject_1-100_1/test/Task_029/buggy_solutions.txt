@@ -1,0 +1,244 @@
+import json
+import sys
+
+
+def correct_function(test_input):
+    class TimeResponseData:
+        def __init__(
+            self, t, y, x=None, u=None,
+            output_labels=None, input_labels=None, state_labels=None,
+            title=None, transpose=False, return_x=False,
+            issiso=False, squeeze=False, sysname=None,
+            trace_labels=None, trace_types=None, plot_inputs=False
+        ):
+            self.t = t
+            self.y = y
+            self.x = x
+            self.u = u
+            self.output_labels = output_labels
+            self.input_labels = input_labels
+            self.state_labels = state_labels
+            self.title = title
+            self.transpose = transpose
+            self.return_x = return_x
+            self.issiso = issiso
+            self.squeeze = squeeze
+            self.sysname = sysname
+            self.trace_labels = trace_labels
+            self.trace_types = trace_types
+            self.plot_inputs = plot_inputs
+
+            self.noutputs = len(y) if y is not None else 0
+            self.ninputs = len(u) if u is not None else 0
+            self.nstates = len(x) if x is not None else 0
+
+            # 判断是单 trace 还是多 trace
+            # 单 trace: y[o][t]
+            # 多 trace: y[o][trace][t]
+            if self.noutputs > 0 and len(y[0]) > 0 and isinstance(y[0][0], list):
+                self.ntraces = len(y[0])
+            else:
+                self.ntraces = 0
+
+        def summary(self):
+            return {
+                "title": self.title,
+                "ninputs": self.ninputs,
+                "noutputs": self.noutputs,
+                "nstates": self.nstates,
+                "ntraces": self.ntraces,
+                "trace_labels": self.trace_labels,
+                "trace_types": self.trace_types,
+                "t": self.t,
+                "y": self.y,
+                "u": self.u,
+                "x": self.x,
+            }
+
+    def allclose(a, b, tol=1e-9):
+        if len(a) != len(b):
+            return False
+        return all(abs(float(x) - float(y)) <= tol for x, y in zip(a, b))
+
+    def make_empty_3d(dim1, dim2, dim3):
+        return [[[None for _ in range(dim3)] for _ in range(dim2)] for _ in range(dim1)]
+
+    def combine_time_responses(response_list, trace_labels=None, title=None):
+        if not response_list:
+            raise ValueError("response_list cannot be empty")
+
+        base = response_list[0]
+        title = base.title if title is None else title
+        ntraces = max(1, base.ntraces)
+        nstates = base.nstates
+
+        for response in response_list[1:]:
+            if not allclose(base.t, response.t):
+                raise ValueError("all responses must have the same time vector")
+
+            if base.ninputs != response.ninputs or base.noutputs != response.noutputs:
+                raise ValueError(
+                    "all responses must have the same number of inputs, outputs, and states"
+                )
+
+            if nstates != response.nstates:
+                nstates = 0
+
+            ntraces += max(1, response.ntraces)
+
+        inputs = make_empty_3d(base.ninputs, ntraces, len(base.t))
+        outputs = make_empty_3d(base.noutputs, ntraces, len(base.t))
+        states = make_empty_3d(nstates, ntraces, len(base.t)) if nstates else None
+
+        if trace_labels is None:
+            generate_trace_labels = True
+            trace_labels = []
+        elif len(trace_labels) != ntraces:
+            raise ValueError("number of trace labels does not match number of traces")
+        else:
+            generate_trace_labels = False
+
+        offset = 0
+        trace_types = []
+
+        for response in response_list:
+            if response.ntraces == 0:
+                # 单 trace
+                for i in range(response.ninputs):
+                    inputs[i][offset] = response.u[i][:]
+                for i in range(response.noutputs):
+                    outputs[i][offset] = response.y[i][:]
+                if nstates and response.x is not None:
+                    for i in range(response.nstates):
+                        states[i][offset] = response.x[i][:]
+
+                if generate_trace_labels:
+                    trace_labels.append(response.title)
+
+                if response.trace_types is None:
+                    trace_types.append(None)
+                else:
+                    trace_types.append(response.types[0])
+
+                offset += 1
+
+            else:
+                # 多 trace
+                for tr in range(response.ntraces):
+                    for i in range(response.ninputs):
+                        inputs[i][offset] = response.u[i][tr][:]
+                    for i in range(response.noutputs):
+                        outputs[i][offset] = response.y[i][tr][:]
+                    if nstates and response.x is not None:
+                        for i in range(response.nstates):
+                            states[i][offset] = response.x[i][tr][:]
+
+                    if generate_trace_labels:
+                        if response.trace_labels is not None:
+                            trace_labels.append(response.trace_labels[tr])
+                        else:
+                            trace_labels.append(f"{response.title}, trace {tr}")
+
+                    offset += 1
+
+                if response.trace_types is not None:
+                    trace_types += response.trace_types
+                else:
+                    trace_types += [None] * response.ntraces
+
+        return TimeResponseData(
+            base.t, outputs, states, inputs,
+            output_labels=base.output_labels,
+            input_labels=base.input_labels,
+            state_labels=base.state_labels if nstates else None,
+            title=title,
+            transpose=base.transpose,
+            return_x=base.return_x,
+            issiso=base.issiso,
+            squeeze=base.squeeze,
+            sysname=base.sysname,
+            trace_labels=trace_labels,
+            trace_types=trace_types,
+            plot_inputs=base.plot_inputs
+        )
+
+    def build_response(obj):
+        return TimeResponseData(
+            t=obj["t"],
+            y=obj["y"],
+            x=obj.get("x"),
+            u=obj.get("u"),
+            title=obj.get("title"),
+            trace_labels=obj.get("trace_labels"),
+            trace_types=obj.get("trace_types"),
+            output_labels=obj.get("output_labels"),
+            input_labels=obj.get("input_labels"),
+            state_labels=obj.get("state_labels"),
+            transpose=obj.get("transpose", False),
+            return_x=obj.get("return_x", False),
+            issiso=obj.get("issiso", False),
+            squeeze=obj.get("squeeze", False),
+            sysname=obj.get("sysname"),
+            plot_inputs=obj.get("plot_inputs", False),
+        )
+
+    if isinstance(test_input, str):
+        test_input = json.loads(test_input)
+
+    mode = test_input.get("mode", "combine")
+    responses = [build_response(r) for r in test_input.get("responses", [])]
+    trace_labels = test_input.get("trace_labels")
+    title = test_input.get("title")
+
+    if mode == "combine":
+        result = combine_time_responses(responses, trace_labels=trace_labels, title=title)
+        return result.summary()
+
+    return {"error": "unsupported mode"}
+
+
+if __name__ == "__main__":
+    test_input = sys.stdin.read().strip()  # 改成读取全部输入，支持多行 JSON
+
+# 这里请你给出几个测试输入方便我手工调试
+# 1) 自动生成 trace_labels
+# {
+#   "mode":"combine",
+#   "responses":[
+#     {"title":"resp1","t":[0,1],"u":[[1,2]],"y":[[10,20]],"x":[[7,8]],"trace_labels":null,"trace_types":null},
+#     {"title":"test","t":[0,1],"u":[[[1,2],[3,4]]],"y":[[[10,20],[30,40]]],"x":[[[5,6],[7,8]]],"trace_labels":null,"trace_types":null}
+#   ]
+# }
+#
+# 2) 两个单 trace 合并
+# {
+#   "mode":"combine",
+#   "responses":[
+#     {"title":"resp1","t":[0,1,2],"u":[[1,2,3]],"y":[[10,20,30]],"x":[[7,8,9]],"trace_labels":null,"trace_types":null},
+#     {"title":"resp2","t":[0,1,2],"u":[[4,5,6]],"y":[[40,50,60]],"x":[[1,2,3]],"trace_labels":null,"trace_types":null}
+#   ]
+# }
+#
+# 3) 自定义 trace_labels
+# {
+#   "mode":"combine",
+#   "trace_labels":["T1","T2","T3"],
+#   "responses":[
+#     {"title":"resp1","t":[0,1],"u":[[1,2]],"y":[[10,20]],"x":[[7,8]],"trace_labels":null,"trace_types":null},
+#     {"title":"test","t":[0,1],"u":[[[1,2],[3,4]]],"y":[[[10,20],[30,40]]],"x":[[[5,6],[7,8]]],"trace_labels":null,"trace_types":null}
+#   ]
+# }
+#
+# 4) 时间不一致异常
+# {
+#   "mode":"combine",
+#   "responses":[
+#     {"title":"resp1","t":[0,1],"u":[[1,2]],"y":[[10,20]],"x":[[7,8]],"trace_labels":null,"trace_types":null},
+#     {"title":"resp2","t":[0,2],"u":[[3,4]],"y":[[30,40]],"x":[[5,6]],"trace_labels":null,"trace_types":null}
+#   ]
+# }
+
+    try:
+        print(correct_function(test_input))
+    except Exception as e:
+        print({"error": str(e)})

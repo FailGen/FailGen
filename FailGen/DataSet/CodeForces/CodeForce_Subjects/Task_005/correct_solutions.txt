@@ -1,0 +1,178 @@
+from typing import List, Tuple
+from collections import defaultdict
+
+def PalindromePalindrome(s: str, lr: List[Tuple[int, int]]) -> List[int]:
+    """
+    Find the longest double-palindrome for each query range.
+    A double-palindrome is a palindrome that contains another palindrome.
+    
+    Args:
+        s: Input string (1-indexed when processing)
+        lr: List of (left, right) query ranges (1-indexed, inclusive)
+    
+    Returns:
+        List of answers for each query
+    """
+    n = len(s)
+    q = len(lr)
+    
+    # Convert to 1-indexed string
+    s = ' ' + s
+    
+    # Query structure
+    queries = [{'x': l, 'y': r, 'id': i, 'ans': 0} for i, (l, r) in enumerate(lr)]
+    
+    def build_palindrome_tree(string, length):
+        """Build palindrome tree (Eertree) for the string"""
+        root_odd = 1
+        root_even = 2
+        
+        pam = defaultdict(lambda: defaultdict(int))
+        fath = [0] * (length * 2 + 10)
+        len_arr = [0] * (length * 2 + 10)
+        
+        fath[root_even] = root_odd
+        len_arr[root_odd] = -1
+        
+        now = root_odd
+        tot = root_even
+        ed = [0] * (length + 5)
+        
+        for i in range(1, length + 1):
+            c = ord(string[i]) - ord('a')
+            
+            # Find suffix palindrome
+            while string[i] != string[i - len_arr[now] - 1]:
+                now = fath[now]
+            
+            if not pam[now][c]:
+                tot += 1
+                pam[now][c] = tot
+                len_arr[tot] = len_arr[now] + 2
+            
+            temp = pam[now][c]
+            now = fath[now]
+            
+            while now and string[i] != string[i - len_arr[now] - 1]:
+                now = fath[now]
+            
+            if now:
+                fath[temp] = pam[now][c]
+            else:
+                fath[temp] = root_even
+            
+            now = temp
+            ed[i] = now
+        
+        return pam, fath, len_arr, ed, tot
+    
+    def build_tree_structure(fath, tot):
+        """Build tree from parent array"""
+        children = defaultdict(list)
+        for i in range(2, tot + 1):
+            children[fath[i]].append(i)
+        return children
+    
+    def dfs_tree(node, children, len_arr, st, dfn_arr, ot_arr, dfn_counter):
+        """DFS to build sparse table and DFS order"""
+        dfn_counter[0] += 1
+        dfn_arr[node] = dfn_counter[0]
+        
+        for i in range(1, 21):
+            st[node][i] = st[st[node][i-1]][i-1]
+        
+        for child in children[node]:
+            st[child][0] = node
+            dfs_tree(child, children, len_arr, st, dfn_arr, ot_arr, dfn_counter)
+        
+        ot_arr[node] = dfn_counter[0]
+    
+    def manacher(string, length):
+        """Manacher's algorithm for longest palindrome"""
+        a = ['|']
+        for i in range(1, length + 1):
+            a.append(string[i])
+            a.append('|')
+        
+        m = len(a) - 1
+        p = [0] * (m + 5)
+        mid = r = 0
+        max_len = 0
+        
+        for i in range(1, m + 1):
+            if i <= r:
+                p[i] = min(p[2 * mid - i], r - i + 1)
+            
+            while i + p[i] <= m and i - p[i] >= 1 and a[i + p[i]] == a[i - p[i]]:
+                p[i] += 1
+            
+            if i + p[i] - 1 >= r:
+                mid = i
+                r = i + p[i] - 1
+            
+            max_len = max(max_len, p[i] - 1)
+        
+        return a, p, max_len
+    
+    def process_direction(string, length, queries_list):
+        """Process string in one direction"""
+        pam, fath, len_arr, ed, tot = build_palindrome_tree(string, length)
+        children = build_tree_structure(fath, tot)
+        
+        # Build sparse table and DFS order
+        st = [[0] * 21 for _ in range(tot + 5)]
+        dfn_arr = [0] * (tot + 5)
+        ot_arr = [0] * (tot + 5)
+        dfn_counter = [0]
+        dfs_tree(1, children, len_arr, st, dfn_arr, ot_arr, dfn_counter)
+        
+        # Calculate f values (longest border)
+        f = [0] * (tot + 5)
+        for i in range(2, tot + 1):
+            f[i] = len_arr[fath[i]]
+        
+        node_ids = sorted(range(1, tot + 1), key=lambda x: len_arr[x])
+        
+        for node in node_ids:
+            for child in children[node]:
+                f[child] = max(f[child], f[node])
+            for c in range(26):
+                if pam[node][c]:
+                    f[pam[node][c]] = max(f[pam[node][c]], f[node])
+        
+        # Process queries for this direction
+        for query in queries_list:
+            tmp = ed[query['y']]
+            for j in range(20, -1, -1):
+                if st[tmp][j] and len_arr[st[tmp][j]] > query['y'] - query['x'] + 1:
+                    tmp = st[tmp][j]
+            
+            if len_arr[tmp] > query['y'] - query['x'] + 1:
+                tmp = fath[tmp]
+            
+            if len_arr[tmp] > 0:
+                query['ans'] = max(query['ans'], f[tmp])
+    
+    # Process forward direction
+    process_direction(s, n, queries)
+    
+    # Process backward direction
+    s_rev = ' ' + s[1:][::-1]
+    queries_rev = []
+    for query in queries:
+        queries_rev.append({
+            'x': n - query['y'] + 1,
+            'y': n - query['x'] + 1,
+            'id': query['id'],
+            'ans': query['ans']
+        })
+    
+    process_direction(s_rev, n, queries_rev)
+    
+    # Merge results
+    for i in range(q):
+        queries[i]['ans'] = max(queries[i]['ans'], queries_rev[i]['ans'])
+    
+    # Sort by original order and extract answers
+    queries.sort(key=lambda x: x['id'])
+    return [query['ans'] for query in queries]

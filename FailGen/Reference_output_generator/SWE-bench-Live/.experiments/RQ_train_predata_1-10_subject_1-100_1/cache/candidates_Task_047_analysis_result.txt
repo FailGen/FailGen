@@ -1,0 +1,3091 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_047
+文件大小: 58055 字节
+提取的字符串数量: 1438
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+(src/cfnlint/jsonschema/_resolvers_cfn.py
+signature
+None
+description
+Requirements Document:
+Background
+This change comes from PR #3920: Allow Fn::Transform alongside keys in mappings.
+The goal is to allow Fn::Transform to exist as a co-located key in CloudFormation Mappings without affecting Fn::FindInMap's validation of other normal mapping keys.
+Problem Description
+In the old logic, when Fn::Transform exists in addition to normal mapping keys in Mappings, Fn::FindInMap might misjudge this scenario as invalid when validating the first parameter (map name).
+The actual requirements are:
+Fn::Transform can coexist with normal mapping keys;
+If Fn::Transform exists in Mappings, an error should not be immediately raised when the map name does not match;
+Requirement Goal
+Implement a standalone function that does not depend on other classes, utility functions, or context objects within the project, directly receiving test input and performing core validation and parsing logic similar to Fn::FindInMap.
+Input Format
+The input is a dictionary containing:
+instance: An array of Fn::FindInMap parameters to be parsed
+mappings: Mappings definitions
+Example:
+"instance": ["A", "B", "C"],
+"mappings": {
+"foo": {"first": {"second": "bar"}},
+"Fn::Transform": "foobar",
+"A": {"B": {"C": "VALUE"}}
+Processing Rules
+instance must be an array of length 3 or 4; otherwise, no result is returned.
+A fourth parameter {"DefaultValue": ...} is supported.
+When there is no normal mapping in Mappings but Fn::Transform exists, no error is reported; it is skipped.
+When the first parameter, map name, is not in a normal mapping key:
+If DefaultValue is provided, the default value is returned.
+If Mappings contains... If `Fn::Transform` is selected, skip the error; otherwise, return an error. When a mapping is matched: If the mapping itself is a transform node, skip it; validate the second and third level keys; if a value is found, return it; if not, determine whether to return a default value or an error based on the existence of `DefaultValue`.
+Test code organization
+The original test intent is as follows:
+@pytest.mark.parametrize( 
+"name,instance,response", 
+"Valid FindInMap using transform key (maybe) with fn", 
+{"Fn::FindInMap": [{"Ref": "AWS::Region"}, "B", "C"]}, 
+[], 
+"Valid FindInMap using transform key (maybe)", 
+{"Fn::FindInMap": ["A", "B", "C"]}, 
+[], 
+def test_find_in_map_with_transform(name, instance, response): 
+context = Context( 
+mappings=Mappings.create_from_dict( 
+"foo": {"first": {"second": "bar"}}, 
+"Fn::Transform": "foobar", 
+resources={}, 
+) `_resolve(name, instance, response, context=context)`
+This standalone implementation is described below.
+For easier manual debugging, the correct code is provided below:
+It does not depend on pytest;
+It does not depend on project-specific Validator, Context, Mappings, is_function, etc.;
+It runs directly from a dictionary input;
+It will output the parsing result or error message;
+It retains the key logic:
+if mappings_has_transform:
+continue
+canonical_solution
+import ast
+def correct_function(test_input):
+    """
+    独立运行版 FindInMap 解析函数
+ FindInMap 
+    输入格式:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        或
+        "instance": [{"Ref": "AWS::Region"}, "B", "C"]
+        或
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        "mappings": {
+            "foo": {"first": {"second": "bar"}},
+            "Fn::Transform": "foobar",
+            "A": {"B": {"C": "VALUE"}}
+        }
+    }
+    """
+    def is_ref_pseudo(x):
+        return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+            "AWS::AccountId",
+            "AWS::Region",
+            "AWS::Partition",
+            "AWS::StackId",
+            "AWS::StackName",
+            "AWS::URLSuffix",
+            "AWS::NoValue",
+            "AWS::NotificationARNs",
+        }
+    def is_transform_mapping_value(v):
+        # 粗略判断：非 dict 或 dict 结构不符合两层 mapping，则认为不是普通 mapping
+ dict 
+ dict 
+ mapping
+ mapping
+        if not isinstance(v, dict):
+            return True
+        return False
+    def get_normal_maps(mappings):
+        result = {}
+        for k, v in mappings.items():
+            if k == "Fn::Transform":
+                continue
+            if isinstance(v, dict):
+                result[k] = v
+        return result
+    instance = test_input.get("instance")
+    mappings = test_input.get("mappings", {})
+    if not isinstance(instance, list):
+        return {
+            "ok": False,
+            "error": "instance must be an array",
+            "results": []
+        }
+    if len(instance) not in [3, 4]:
+        return {
+            "ok": False,
+            "error": "instance length must be 3 or 4",
+            "results": []
+        }
+    mappings_has_transform = "Fn::Transform" in mappings
+    normal_maps = get_normal_maps(mappings)
+    default_value_found = False
+    default_value = None
+    if len(instance) == 4:
+        options = instance[3]
+        if isinstance(options, dict) and "DefaultValue" in options:
+            default_value_found = True
+            default_value = options["DefaultValue"]
+    # 对应原逻辑：
+    # if not default_value_found and not validator.context.mappings.maps:
+    #     if validator.context.mappings.is_transform:
+    #         return
+    if not default_value_found and not normal_maps:
+        if mappings_has_transform:
+            return {
+                "ok": True,
+                "error": None,
+                "results": [],
+                "note": "Only Fn::Transform exists in mappings, skip validation"
+            }
+        return {
+            "ok": False,
+            "error": f"{instance[0]!r} is not one of {list(normal_maps.keys())!r}",
+            "results": []
+        }
+    map_name_expr = instance[0]
+    top_key_expr = instance[1]
+    second_key_expr = instance[2]
+    results = []
+    found_valid_combination = False
+    # 简化处理伪参数 Ref
+ Ref
+    if is_ref_pseudo(map_name_expr):
+        return {
+            "ok": True,
+            "error": None,
+            "results": [],
+            "note": "Map name is pseudo Ref, skipped like original logic"
+        }
+    # 简化：这里只支持 map_name 为字符串
+ map_name 
+    candidate_map_names = [map_name_expr]
+    for map_name in candidate_map_names:
+        if not isinstance(map_name, str):
+            continue
+        if map_name not in normal_maps:
+            if not default_value_found:
+                # 下面这段逻辑不能丢
+                # Validated again as Fn::Transform can be used along side
+                # other key/values
+                if mappings_has_transform:
+                    continue
+                results.append({
+                    "ok": False,
+                    "error": f"{map_name!r} is not one of {list(normal_maps.keys())!r}",
+                    "path": [0]
+                })
+            continue
+        selected_map = normal_maps[map_name]
+        if is_transform_mapping_value(selected_map):
+            continue
+        if is_ref_pseudo(second_key_expr):
+            continue
+        # 简化：若 top_key 是伪参数 Ref，独立版不做全量枚举，只跳过
+ top_key 
+ Ref
+        if is_ref_pseudo(top_key_expr):
+            continue
+        candidate_top_keys = [top_key_expr]
+        for top_key in candidate_top_keys:
+            if isinstance(top_key, int):
+                top_key = str(top_key)
+            if not isinstance(top_key, str):
+                continue
+            top_level_keys = list(selected_map.keys())
+            if top_key not in top_level_keys:
+                if not default_value_found:
+                    results.append({
+                        "ok": False,
+                        "error": f"{top_key!r} is not one of {top_level_keys!r} for mapping {map_name!r}",
+                        "path": [1]
+                    })
+                continue
+            top_value = selected_map[top_key]
+            if not top_key or not isinstance(top_value, dict):
+                continue
+            candidate_second_keys = [second_key_expr]
+            for second_key in candidate_second_keys:
+                if isinstance(second_key, int):
+                    second_key = str(second_key)
+                if not isinstance(second_key, str):
+                    continue
+                second_level_keys = list(top_value.keys())
+                if second_key not in second_level_keys:
+                    if not default_value_found:
+                        results.append({
+                            "ok": False,
+                            "error": f"{second_key!r} is not one of {second_level_keys!r} for mapping {map_name!r} and key {top_key!r}",
+                            "path": [2]
+                        })
+                    continue
+                found_valid_combination = True
+                results.append({
+                    "ok": True,
+                    "value": top_value[second_key],
+                    "path": ["Mappings", map_name, top_key, second_key]
+                })
+    if not found_valid_combination:
+        if default_value_found:
+            return {
+                "ok": True,
+                "error": None,
+                "results": [{
+                    "ok": True,
+                    "value": default_value,
+                    "path": [4, "DefaultValue"]
+                }]
+            }
+        return {
+            "ok": False,
+            "error": "No valid mapping combination found",
+            "results": results
+        }
+    return {
+        "ok": True,
+        "error": None,
+        "results": results
+    }
+if __name__ == "__main__":
+    # 这里给出几个测试输入，方便手工调试：
+    # 1.
+    # {"instance": ["A", "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar"}}
+    #
+    # 2.
+    # {"instance": ["A", "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar", "A": {"B": {"C": "VALUE"}}}}
+    #
+    # 3.
+    # {"instance": ["A", "B", "X"], "mappings": {"A": {"B": {"C": "VALUE"}}}}
+    #
+    # 4.
+    # {"instance": ["A", "B", "X", {"DefaultValue": "DEFAULT"}], "mappings": {"A": {"B": {"C": "VALUE"}}}}
+    #
+    # 5.
+    # {"instance": [{"Ref": "AWS::Region"}, "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar"}}
+    test_input = input()
+    test_input = ast.literal_eval(test_input)
+    print(correct_function(test_input))
+task_id
+Task_047
+test_cases
+k{"instance": ["A", "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar"}}
+{"instance": ["A", "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar", "A": {"B": {"C": "VALUE"}}}}
+G{"instance": ["A", "B", "X"], "mappings": {"A": {"B": {"C": "VALUE"}}}}
+d{"instance": ["A", "B", "X", {"DefaultValue": "DEFAULT"}], "mappings": {"A": {"B": {"C": "VALUE"}}}}
+~{"instance": [{"Ref": "AWS::Region"}, "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar"}}
+imports
+constraints
+additional_information
+code
+import ast
+def find_in_map(test_input):
+    """
+    Standalone implementation of Fn::FindInMap validation logic
+    Input format:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        or
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        "mappings": {
+            "foo": {"first": {"second": "bar"}},
+            "Fn::Transform": "foobar",
+            "A": {"B": {"C": "VALUE"}}
+        }
+    }
+    """
+    def is_ref_pseudo(x):
+        return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+            "AWS::AccountId",
+            "AWS::Region",
+            "AWS::Partition",
+            "AWS::StackId",
+            "AWS::StackName",
+            "AWS::URLSuffix",
+            "AWS::NoValue",
+            "AWS::NotificationARNs",
+        }
+    def is_transform_mapping_value(v):
+        if not isinstance(v, dict):
+            return True
+        return False
+    def get_normal_maps(mappings):
+        result = {}
+        for k, v in mappings.items():
+            if k == "Fn::Transform":
+                continue
+            if isinstance(v, dict):
+                result[k] = v
+        return result
+    instance = test_input.get("instance")
+    mappings = test_input.get("mappings", {})
+    if not isinstance(instance, list):
+        return {"error": "instance must be an array"}
+    if len(instance) not in [3, 4]:
+        return {"error": "instance length must be 3 or 4"}
+    mappings_has_transform = "Fn::Transform" in mappings
+    normal_maps = get_normal_maps(mappings)
+    default_value = None
+    if len(instance) == 4:
+        options = instance[3]
+        if isinstance(options, dict) and "DefaultValue" in options:
+            default_value = options["DefaultValue"]
+    if not default_value and not normal_maps:
+        if mappings_has_transform:
+            return {"result": None, "note": "Only Fn::Transform exists in mappings"}
+        return {"error": f"No valid mappings found"}
+    map_name = instance[0]
+    top_key = instance[1]
+    second_key = instance[2]
+    if is_ref_pseudo(map_name):
+        return {"result": None, "note": "Map name is pseudo Ref, skipped"}
+    if not isinstance(map_name, str):
+        return {"error": "Map name must be a string"}
+    if map_name not in normal_maps:
+        if default_value is not None:
+            return {"result": default_value, "source": "default"}
+        if mappings_has_transform:
+            return {"error": f"Map name '{map_name}' not found (Fn::Transform present)"}
+        return {"error": f"Map name '{map_name}' not found"}
+    selected_map = normal_maps[map_name]
+    if is_transform_mapping_value(selected_map):
+        return {"result": None, "note": "Selected map is a transform value"}
+    if is_ref_pseudo(top_key):
+        return {"result": None, "note": "Top key is pseudo Ref, skipped"}
+    if not isinstance(top_key, (str, int)):
+        return {"error": "Top key must be string or number"}
+    top_key = str(top_key) if isinstance(top_key, int) else top_key
+    if top_key not in selected_map:
+        if default_value is not None:
+            return {"result": default_value, "source": "default"}
+        return {"error": f"Top key '{top_key}' not found in map '{map_name}'"}
+    top_value = selected_map[top_key]
+    if not isinstance(top_value, dict):
+        return {"error": f"Top value for key '{top_key}' is not a mapping"}
+    if is_ref_pseudo(second_key):
+        return {"result": None, "note": "Second key is pseudo Ref, skipped"}
+    if not isinstance(second_key, (str, int)):
+        return {"error": "Second key must be string or number"}
+    second_key = str(second_key) if isinstance(second_key, int) else second_key
+    if second_key not in top_value:
+        if default_value is not None:
+            return {"result": default_value, "source": "default"}
+        return {"error": f"Second key '{second_key}' not found in map '{map_name}' at key '{top_key}'"}
+    return {"result": top_value[second_key], "source": "mapping"}
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = input()
+    
+    try:
+        # Safely evaluate the input string to a Python object
+        test_input = ast.literal_eval(input_data)
+        
+        # Process the input
+        result = find_in_map(test_input)
+        
+        # Print the result
+        print(result)
+    except (SyntaxError, ValueError) as e:
+        print({"error": f"Invalid input format: {str(e)}"})
+    except Exception as e:
+        print({"error": f"Unexpected error: {str(e)}"})
+h%XO
+import ast
+def find_in_map(test_input):
+    """
+    Standalone implementation of Fn::FindInMap validation and parsing logic.
+    Input format:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        or
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        "mappings": {
+            "normal_map": {"key1": {"subkey1": "value"}},
+            "Fn::Transform": "transform_value",
+            ...
+        }
+    }
+    """
+    def is_ref_pseudo(x):
+        return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+            "AWS::AccountId", "AWS::Region", "AWS::Partition",
+            "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+            "AWS::NoValue", "AWS::NotificationARNs"
+        }
+    instance = test_input.get("instance", [])
+    mappings = test_input.get("mappings", {})
+    # Validate instance format
+    if not isinstance(instance, list) or len(instance) not in (3, 4):
+        return {"ok": False, "error": "instance must be an array of length 3 or 4"}
+    # Check for default value
+    default_value = None
+    has_default = len(instance) == 4 and isinstance(instance[3], dict) and "DefaultValue" in instance[3]
+    if has_default:
+        default_value = instance[3]["DefaultValue"]
+    map_name, top_key, second_key = instance[:3]
+    normal_maps = {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+    has_transform = "Fn::Transform" in mappings
+    # Handle pseudo parameters
+    if is_ref_pseudo(map_name):
+        return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+    # Check if map_name exists in normal maps
+    if isinstance(map_name, str) and map_name in normal_maps:
+        mapping = normal_maps[map_name]
+        
+        # Handle top level key
+        if is_ref_pseudo(top_key):
+            return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+            
+        if isinstance(top_key, (str, int)):
+            top_key = str(top_key)
+            if top_key in mapping:
+                top_value = mapping[top_key]
+                
+                # Handle second level key
+                if is_ref_pseudo(second_key):
+                    return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+                    
+                if isinstance(second_key, (str, int)):
+                    second_key = str(second_key)
+                    if isinstance(top_value, dict) and second_key in top_value:
+                        return {"ok": True, "value": top_value[second_key]}
+                    elif has_default:
+                        return {"ok": True, "value": default_value}
+                    else:
+                        return {"ok": False, "error": f"Second level key '{second_key}' not found in mapping"}
+                else:
+                    return {"ok": False, "error": "Second level key must be string or number"}
+            elif has_default:
+                return {"ok": True, "value": default_value}
+            else:
+                return {"ok": False, "error": f"Top level key '{top_key}' not found in mapping"}
+        else:
+            return {"ok": False, "error": "Top level key must be string or number"}
+    elif has_transform:
+        return {"ok": True, "value": None, "note": "Skipped due to Fn::Transform presence"}
+    elif has_default:
+        return {"ok": True, "value": default_value}
+    else:
+        return {"ok": False, "error": f"Map name '{map_name}' not found in mappings"}
+if __name__ == "__main__":
+    # Read input from stdin
+    input_str = input()
+    
+    # Parse the input safely
+    try:
+        test_input = ast.literal_eval(input_str)
+    except (ValueError, SyntaxError) as e:
+        print({"ok": False, "error": f"Invalid input format: {str(e)}"})
+        exit()
+    
+    # Process and print result
+    result = find_in_map(test_input)
+    print(result)
+h%XR
+import ast
+def resolve_find_in_map(test_input):
+    """
+    Standalone implementation of Fn::FindInMap resolver that handles the case
+    where Fn::Transform can coexist with normal mapping keys in CloudFormation Mappings.
+    
+    Input format:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        or
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        "mappings": {
+            "normal_map": {"key1": {"subkey1": "value"}},
+            "Fn::Transform": "transform_value",
+            ...
+        }
+    }
+    """
+    
+    def is_ref_pseudo(x):
+        """Check if the value is a CloudFormation pseudo parameter reference"""
+        return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+            "AWS::AccountId", "AWS::Region", "AWS::Partition",
+            "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+            "AWS::NoValue", "AWS::NotificationARNs"
+        }
+    def get_normal_maps(mappings):
+        """Extract normal (non-Fn::Transform) mappings from the input"""
+        return {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+    # Validate input structure
+    instance = test_input.get("instance", [])
+    mappings = test_input.get("mappings", {})
+    
+    if not isinstance(instance, list):
+        return {"ok": False, "error": "instance must be an array"}
+    
+    if len(instance) not in (3, 4):
+        return {"ok": False, "error": "instance length must be 3 or 4"}
+    
+    # Extract default value if present
+    default_value = None
+    has_default = len(instance) == 4 and isinstance(instance[3], dict) and "DefaultValue" in instance[3]
+    if has_default:
+        default_value = instance[3]["DefaultValue"]
+    
+    # Get normal mappings (excluding Fn::Transform)
+    normal_maps = get_normal_maps(mappings)
+    mappings_has_transform = "Fn::Transform" in mappings
+    
+    # Handle pseudo parameters in map name
+    map_name = instance[0]
+    if is_ref_pseudo(map_name):
+        return {"ok": True, "value": None, "note": "Skipped pseudo parameter reference"}
+    
+    # Check if map name exists in normal mappings
+    if isinstance(map_name, str) and map_name in normal_maps:
+        mapping = normal_maps[map_name]
+        top_key = instance[1]
+        second_key = instance[2]
+        
+        # Handle pseudo parameters in keys
+        if is_ref_pseudo(top_key) or is_ref_pseudo(second_key):
+            return {"ok": True, "value": None, "note": "Skipped pseudo parameter reference"}
+        
+        # Convert numeric keys to strings
+        if isinstance(top_key, int):
+            top_key = str(top_key)
+        if isinstance(second_key, int):
+            second_key = str(second_key)
+        
+        # Check top level key
+        if isinstance(top_key, str) and top_key in mapping:
+            top_value = mapping[top_key]
+            if isinstance(top_value, dict):
+                # Check second level key
+                if isinstance(second_key, str) and second_key in top_value:
+                    return {
+                        "ok": True,
+                        "value": top_value[second_key],
+                        "path": [map_name, top_key, second_key]
+                    }
+                elif not has_default:
+                    return {
+                        "ok": False,
+                        "error": f"'{second_key}' is not found in mapping '{map_name}' under key '{top_key}'"
+                    }
+            elif not has_default:
+                return {
+                    "ok": False,
+                    "error": f"Top-level key '{top_key}' in mapping '{map_name}' does not contain sub-mappings"
+                }
+        elif not has_default:
+            return {
+                "ok": False,
+                "error": f"'{top_key}' is not found in mapping '{map_name}'"
+            }
+    
+    # If we get here, no valid mapping was found
+    if has_default:
+        return {"ok": True, "value": default_value, "note": "Used default value"}
+    elif mappings_has_transform:
+        return {"ok": True, "value": None, "note": "Skipped due to Fn::Transform presence"}
+    else:
+        return {
+            "ok": False,
+            "error": f"'{map_name}' is not found in Mappings" if isinstance(map_name, str) else "Invalid map name"
+        }
+if __name__ == "__main__":
+    # Read input from stdin and parse as Python literal
+    input_str = input()
+    try:
+        test_input = ast.literal_eval(input_str)
+        result = resolve_find_in_map(test_input)
+        print(result)
+    except (SyntaxError, ValueError) as e:
+        print({"ok": False, "error": f"Invalid input format: {str(e)}"})
+h%X/
+import json
+def resolve_find_in_map(test_input):
+    """
+    Standalone implementation of Fn::FindInMap resolver that handles the case
+    where Fn::Transform can coexist with normal mapping keys.
+    
+    Input format:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        or
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        
+        "mappings": {
+            "normal_map": {"key1": {"subkey1": "value1"}},
+            "Fn::Transform": "transform_value",
+            "other_map": {"key2": {"subkey2": "value2"}}
+        }
+    }
+    """
+    
+    def is_pseudo_parameter(ref_dict):
+        """Check if a dict is a CloudFormation pseudo parameter reference"""
+        if not isinstance(ref_dict, dict):
+            return False
+        if "Ref" not in ref_dict:
+            return False
+        pseudo_params = {
+            "AWS::AccountId", "AWS::Region", "AWS::Partition",
+            "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+            "AWS::NoValue", "AWS::NotificationARNs"
+        }
+        return ref_dict["Ref"] in pseudo_params
+    
+    def get_normal_mappings(mappings):
+        """Extract normal mappings (excluding Fn::Transform)"""
+        return {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+    
+    # Parse input
+    instance = test_input.get("instance", [])
+    mappings = test_input.get("mappings", {})
+    
+    # Validate instance format
+    if not isinstance(instance, list) or len(instance) not in (3, 4):
+        return {
+            "ok": False,
+            "error": "Fn::FindInMap requires an array of 3 or 4 parameters",
+            "results": []
+        }
+    
+    # Check for default value
+    default_value = None
+    has_default = len(instance) == 4 and isinstance(instance[3], dict) and "DefaultValue" in instance[3]
+    if has_default:
+        default_value = instance[3]["DefaultValue"]
+    
+    # Get normal mappings (excluding Fn::Transform)
+    normal_mappings = get_normal_mappings(mappings)
+    has_transform = "Fn::Transform" in mappings
+    
+    # Handle pseudo parameters in map name (skip validation)
+    map_name = instance[0]
+    if isinstance(map_name, dict) and is_pseudo_parameter(map_name):
+        return {
+            "ok": True,
+            "error": None,
+            "results": [],
+            "note": "Skipped validation for pseudo parameter map name"
+        }
+    
+    # If no normal mappings and no default value, return error unless there's a transform
+    if not normal_mappings and not has_default:
+        if has_transform:
+            return {
+                "ok": True,
+                "error": None,
+                "results": [],
+                "note": "No normal mappings found but Fn::Transform exists"
+            }
+        return {
+            "ok": False,
+            "error": f"No valid mappings found (tried to access {map_name!r})",
+            "results": []
+        }
+    
+    # If map name isn't in normal mappings
+    if isinstance(map_name, str) and map_name not in normal_mappings:
+        if has_default:
+            return {
+                "ok": True,
+                "error": None,
+                "results": [{
+                    "ok": True,
+                    "value": default_value,
+                    "path": ["DefaultValue"]
+                }]
+            }
+        if has_transform:
+            return {
+                "ok": True,
+                "error": None,
+                "results": [],
+                "note": "Map name not found but Fn::Transform exists"
+            }
+        return {
+            "ok": False,
+            "error": f"Mapping {map_name!r} not found in {list(normal_mappings.keys())!r}",
+            "results": []
+        }
+    
+    # Proceed with normal mapping lookup
+    if not isinstance(map_name, str):
+        return {
+            "ok": False,
+            "error": f"Map name must be a string, got {map_name!r}",
+            "results": []
+        }
+    
+    top_map = normal_mappings.get(map_name, {})
+    top_key = instance[1]
+    second_key = instance[2]
+    
+    # Handle pseudo parameters in keys (skip validation)
+    if isinstance(top_key, dict) and is_pseudo_parameter(top_key):
+        return {
+            "ok": True,
+            "error": None,
+            "results": [],
+            "note": "Skipped validation for pseudo parameter top key"
+        }
+    if isinstance(second_key, dict) and is_pseudo_parameter(second_key):
+        return {
+            "ok": True,
+            "error": None,
+            "results": [],
+            "note": "Skipped validation for pseudo parameter second key"
+        }
+    
+    # Validate top key
+    if not isinstance(top_key, (str, int)):
+        return {
+            "ok": False,
+            "error": f"Top level key must be string or number, got {top_key!r}",
+            "results": []
+        }
+    
+    top_key = str(top_key)
+    if top_key not in top_map:
+        if has_default:
+            return {
+                "ok": True,
+                "error": None,
+                "results": [{
+                    "ok": True,
+                    "value": default_value,
+                    "path": ["DefaultValue"]
+                }]
+            }
+        return {
+            "ok": False,
+            "error": f"Top level key {top_key!r} not found in mapping {map_name!r}",
+            "results": []
+        }
+    
+    second_map = top_map.get(top_key, {})
+    
+    # Validate second key
+    if not isinstance(second_key, (str, int)):
+        return {
+            "ok": False,
+            "error": f"Second level key must be string or number, got {second_key!r}",
+            "results": []
+        }
+    
+    second_key = str(second_key)
+    if second_key not in second_map:
+        if has_default:
+            return {
+                "ok": True,
+                "error": None,
+                "results": [{
+                    "ok": True,
+                    "value": default_value,
+                    "path": ["DefaultValue"]
+                }]
+            }
+        return {
+            "ok": False,
+            "error": f"Second level key {second_key!r} not found in mapping {map_name!r} and top key {top_key!r}",
+            "results": []
+        }
+    
+    # Success case - return the found value
+    return {
+        "ok": True,
+        "error": None,
+        "results": [{
+            "ok": True,
+            "value": second_map[second_key],
+            "path": [map_name, top_key, second_key]
+        }]
+    }
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = input().strip()
+    
+    try:
+        # Parse JSON input
+        test_input = json.loads(input_data)
+        
+        # Process the input
+        result = resolve_find_in_map(test_input)
+        
+        # Output the result as JSON
+        print(json.dumps(result, indent=2))
+    except json.JSONDecodeError:
+        print(json.dumps({
+            "ok": False,
+            "error": "Invalid JSON input",
+            "results": []
+        }, indent=2))
+    except Exception as e:
+        print(json.dumps({
+            "ok": False,
+            "error": f"Unexpected error: {str(e)}",
+            "results": []
+        }, indent=2))
+import ast
+def find_in_map(test_input):
+    """
+    Standalone implementation of Fn::FindInMap validation logic.
+    Input format:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        or
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        "mappings": {
+            "normal_mapping": {"key1": {"subkey1": "value"}},
+            "Fn::Transform": "transform_value",
+            ...
+        }
+    }
+    """
+    def is_ref_pseudo(x):
+        return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+            "AWS::AccountId", "AWS::Region", "AWS::Partition",
+            "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+            "AWS::NoValue", "AWS::NotificationARNs"
+        }
+    instance = test_input.get("instance", [])
+    mappings = test_input.get("mappings", {})
+    # Validate instance format
+    if not isinstance(instance, list) or len(instance) not in (3, 4):
+        return {"ok": False, "error": "instance must be an array of length 3 or 4"}
+    # Check for default value
+    default_value = None
+    if len(instance) == 4:
+        options = instance[3]
+        if isinstance(options, dict) and "DefaultValue" in options:
+            default_value = options["DefaultValue"]
+    map_name, top_key, second_key = instance[0], instance[1], instance[2]
+    mappings_has_transform = "Fn::Transform" in mappings
+    # Skip if map_name is a pseudo parameter Ref
+    if is_ref_pseudo(map_name):
+        return {"ok": True, "value": None, "note": "Skipped pseudo parameter Ref"}
+    # Get normal mappings (excluding Fn::Transform)
+    normal_maps = {k: v for k, v in mappings.items() 
+                  if k != "Fn::Transform" and isinstance(v, dict)}
+    # If no normal maps and no default value, but has transform, skip error
+    if not normal_maps and mappings_has_transform and default_value is None:
+        return {"ok": True, "value": None, "note": "Only Fn::Transform exists"}
+    # If map_name not found in normal maps
+    if not isinstance(map_name, str) or map_name not in normal_maps:
+        if default_value is not None:
+            return {"ok": True, "value": default_value}
+        if mappings_has_transform:
+            return {"ok": True, "value": None, "note": "Map not found but Fn::Transform exists"}
+        return {"ok": False, "error": f"Map name '{map_name}' not found in mappings"}
+    # Process top level key
+    top_level_map = normal_maps[map_name]
+    if not isinstance(top_key, (str, int)):
+        if default_value is not None:
+            return {"ok": True, "value": default_value}
+        return {"ok": False, "error": f"Top key '{top_key}' must be string or number"}
+    top_key = str(top_key) if isinstance(top_key, int) else top_key
+    if top_key not in top_level_map:
+        if default_value is not None:
+            return {"ok": True, "value": default_value}
+        return {"ok": False, "error": f"Top key '{top_key}' not found in map '{map_name}'"}
+    # Process second level key
+    second_level_map = top_level_map[top_key]
+    if not isinstance(second_level_map, dict):
+        if default_value is not None:
+            return {"ok": True, "value": default_value}
+        return {"ok": False, "error": f"No sub-mapping found for key '{top_key}' in map '{map_name}'"}
+    if not isinstance(second_key, (str, int)):
+        if default_value is not None:
+            return {"ok": True, "value": default_value}
+        return {"ok": False, "error": f"Second key '{second_key}' must be string or number"}
+    second_key = str(second_key) if isinstance(second_key, int) else second_key
+    if second_key not in second_level_map:
+        if default_value is not None:
+            return {"ok": True, "value": default_value}
+        return {"ok": False, "error": f"Second key '{second_key}' not found in map '{map_name}.{top_key}'"}
+    return {"ok": True, "value": second_level_map[second_key]}
+if __name__ == "__main__":
+    # Read input from stdin and parse as JSON
+    input_str = input()
+    try:
+        test_input = ast.literal_eval(input_str)
+    except (ValueError, SyntaxError) as e:
+        print({"ok": False, "error": f"Invalid input format: {str(e)}"})
+        exit()
+    # Process the input and print the result
+    result = find_in_map(test_input)
+    print(result)
+h%XS
+import ast
+def resolve_find_in_map(test_input):
+    """
+    Standalone implementation of Fn::FindInMap resolver that handles the case
+    where Fn::Transform can coexist with normal mapping keys.
+    
+    Input format:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        or
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        "mappings": {
+            "normal_map": {"key1": {"subkey1": "value"}},
+            "Fn::Transform": "transform_value",
+            ...
+        }
+    }
+    """
+    
+    def is_ref_pseudo(x):
+        """Check if value is a CloudFormation pseudo parameter reference"""
+        return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+            "AWS::AccountId", "AWS::Region", "AWS::Partition",
+            "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+            "AWS::NoValue", "AWS::NotificationARNs"
+        }
+    def get_normal_maps(mappings):
+        """Get only normal mappings (excluding Fn::Transform)"""
+        return {k: v for k, v in mappings.items() 
+                if k != "Fn::Transform" and isinstance(v, dict)}
+    # Parse input
+    instance = test_input.get("instance", [])
+    mappings = test_input.get("mappings", {})
+    
+    # Validate basic input structure
+    if not isinstance(instance, list):
+        return {"ok": False, "error": "instance must be an array"}
+    
+    if len(instance) not in (3, 4):
+        return {"ok": False, "error": "instance must have 3 or 4 elements"}
+    
+    # Check for default value
+    default_value = None
+    has_default = len(instance) == 4 and isinstance(instance[3], dict) and "DefaultValue" in instance[3]
+    if has_default:
+        default_value = instance[3]["DefaultValue"]
+    
+    # Get normal maps (excluding Fn::Transform)
+    normal_maps = get_normal_maps(mappings)
+    has_transform = "Fn::Transform" in mappings
+    
+    # Handle pseudo parameters in map name
+    map_name = instance[0]
+    if is_ref_pseudo(map_name):
+        return {"ok": True, "value": None, "note": "Skipped pseudo parameter map name"}
+    
+    # Check if map exists
+    if isinstance(map_name, str) and map_name not in normal_maps:
+        if has_default:
+            return {"ok": True, "value": default_value}
+        if has_transform:
+            return {"ok": True, "value": None, "note": "Skipped due to Fn::Transform presence"}
+        return {"ok": False, "error": f"Map '{map_name}' not found in Mappings"}
+    
+    # Proceed with normal lookup
+    if not isinstance(map_name, str) or map_name not in normal_maps:
+        return {"ok": False, "error": "Invalid map name"}
+    
+    mapping = normal_maps[map_name]
+    top_key = instance[1]
+    second_key = instance[2]
+    
+    # Handle pseudo parameters in keys
+    if is_ref_pseudo(top_key) or is_ref_pseudo(second_key):
+        return {"ok": True, "value": None, "note": "Skipped pseudo parameter key"}
+    
+    # Convert numeric keys to strings
+    if isinstance(top_key, int):
+        top_key = str(top_key)
+    if isinstance(second_key, int):
+        second_key = str(second_key)
+    
+    # Validate top level key
+    if not isinstance(top_key, str) or top_key not in mapping:
+        if has_default:
+            return {"ok": True, "value": default_value}
+        return {"ok": False, "error": f"Top key '{top_key}' not found in map '{map_name}'"}
+    
+    top_level = mapping[top_key]
+    if not isinstance(top_level, dict):
+        if has_default:
+            return {"ok": True, "value": default_value}
+        return {"ok": False, "error": f"Top level value for key '{top_key}' is not a mapping"}
+    
+    # Validate second level key
+    if not isinstance(second_key, str) or second_key not in top_level:
+        if has_default:
+            return {"ok": True, "value": default_value}
+        return {"ok": False, "error": f"Second key '{second_key}' not found in map '{map_name}.{top_key}'"}
+    
+    # Return found value
+    return {"ok": True, "value": top_level[second_key]}
+if __name__ == "__main__":
+    # Read input from stdin
+    input_str = input()
+    
+    # Parse the input (using ast.literal_eval for safety)
+    try:
+        test_input = ast.literal_eval(input_str)
+    except (SyntaxError, ValueError) as e:
+        print({"ok": False, "error": f"Invalid input format: {str(e)}"})
+        exit()
+    
+    # Process and print result
+    result = resolve_find_in_map(test_input)
+    print(result)
+import ast
+def find_in_map(test_input):
+    """
+    Standalone implementation of Fn::FindInMap validation logic.
+    Input format:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        or
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        "mappings": {
+            "normal": {"key": {"subkey": "value"}},
+            "Fn::Transform": "transform_value"
+        }
+    }
+    """
+    instance = test_input.get("instance", [])
+    mappings = test_input.get("mappings", {})
+    # Validate instance format
+    if not isinstance(instance, list) or len(instance) not in (3, 4):
+        return {"error": "Fn::FindInMap requires an array of 3 or 4 elements"}
+    # Extract parameters
+    map_name = instance[0]
+    top_key = instance[1]
+    second_key = instance[2]
+    default_value = None
+    
+    if len(instance) == 4:
+        default_options = instance[3]
+        if isinstance(default_options, dict) and "DefaultValue" in default_options:
+            default_value = default_options["DefaultValue"]
+    # Check if mappings has transform
+    has_transform = "Fn::Transform" in mappings
+    
+    # Get normal mappings (excluding Fn::Transform)
+    normal_maps = {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+    # Handle case where map_name is not found
+    if isinstance(map_name, str) and map_name not in normal_maps:
+        if has_transform:
+            # Skip error if transform exists
+            if default_value is not None:
+                return {"value": default_value}
+            return {"error": None}  # Skip validation
+        elif default_value is not None:
+            return {"value": default_value}
+        else:
+            return {"error": f"'{map_name}' is not found in Mappings"}
+    # If map_name is found, proceed with validation
+    if isinstance(map_name, str) and map_name in normal_maps:
+        mapping = normal_maps[map_name]
+        
+        # Check top level key
+        if not isinstance(top_key, (str, int)):
+            if default_value is not None:
+                return {"value": default_value}
+            return {"error": f"Top level key '{top_key}' must be string or number"}
+            
+        top_key_str = str(top_key)
+        if top_key_str not in mapping:
+            if default_value is not None:
+                return {"value": default_value}
+            return {"error": f"Top level key '{top_key_str}' not found in mapping '{map_name}'"}
+        
+        top_level = mapping[top_key_str]
+        
+        # Check second level key
+        if not isinstance(second_key, (str, int)):
+            if default_value is not None:
+                return {"value": default_value}
+            return {"error": f"Second level key '{second_key}' must be string or number"}
+            
+        second_key_str = str(second_key)
+        if not isinstance(top_level, dict) or second_key_str not in top_level:
+            if default_value is not None:
+                return {"value": default_value}
+            return {"error": f"Second level key '{second_key_str}' not found in mapping '{map_name}.{top_key_str}'"}
+        
+        return {"value": top_level[second_key_str]}
+    
+    # Handle pseudo parameters (like AWS::Region)
+    if isinstance(map_name, dict) and "Ref" in map_name:
+        return {"error": None}  # Skip validation for pseudo parameters
+    
+    # Default case (shouldn't normally reach here)
+    if default_value is not None:
+        return {"value": default_value}
+    return {"error": "Invalid mapping configuration"}
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = input()
+    
+    # Parse input (expecting JSON-like format)
+    try:
+        test_input = ast.literal_eval(input_data)
+    except (SyntaxError, ValueError) as e:
+        print({"error": f"Invalid input format: {str(e)}"})
+        exit(1)
+    
+    # Process and print result
+    result = find_in_map(test_input)
+    print(result)
+import ast
+def find_in_map(test_input):
+    """
+    Standalone implementation of Fn::FindInMap validation logic
+    Input format:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        or
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        "mappings": {
+            "normal_map": {"key1": {"subkey": "value"}},
+            "Fn::Transform": "transform_value"
+        }
+    }
+    """
+    def is_pseudo_ref(value):
+        return isinstance(value, dict) and "Ref" in value and value["Ref"] in {
+            "AWS::AccountId", "AWS::Region", "AWS::Partition", 
+            "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+            "AWS::NoValue", "AWS::NotificationARNs"
+        }
+    instance = test_input.get("instance", [])
+    mappings = test_input.get("mappings", {})
+    # Validate instance format
+    if not isinstance(instance, list) or len(instance) not in (3, 4):
+        return {"ok": False, "error": "instance must be an array of length 3 or 4"}
+    # Extract parameters
+    map_name = instance[0]
+    top_key = instance[1]
+    second_key = instance[2]
+    default_value = None
+    has_default = False
+    if len(instance) == 4:
+        options = instance[3]
+        if isinstance(options, dict) and "DefaultValue" in options:
+            has_default = True
+            default_value = options["DefaultValue"]
+    # Check for transform in mappings
+    mappings_has_transform = "Fn::Transform" in mappings
+    normal_maps = {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+    # Handle pseudo parameters
+    if is_pseudo_ref(map_name):
+        return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+    # Check if map_name exists in normal maps
+    if isinstance(map_name, str) and map_name in normal_maps:
+        mapping = normal_maps[map_name]
+        
+        # Handle top level key
+        if is_pseudo_ref(top_key):
+            return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+            
+        if isinstance(top_key, (str, int)):
+            top_key = str(top_key)
+            if top_key in mapping:
+                top_level = mapping[top_key]
+                
+                # Handle second level key
+                if is_pseudo_ref(second_key):
+                    return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+                    
+                if isinstance(second_key, (str, int)):
+                    second_key = str(second_key)
+                    if isinstance(top_level, dict) and second_key in top_level:
+                        return {"ok": True, "value": top_level[second_key]}
+                    elif has_default:
+                        return {"ok": True, "value": default_value}
+                    else:
+                        return {"ok": False, "error": f"Second level key '{second_key}' not found"}
+                else:
+                    return {"ok": False, "error": "Second key must be string or number"}
+            elif has_default:
+                return {"ok": True, "value": default_value}
+            else:
+                return {"ok": False, "error": f"Top level key '{top_key}' not found"}
+        else:
+            return {"ok": False, "error": "Top key must be string or number"}
+    elif mappings_has_transform:
+        if has_default:
+            return {"ok": True, "value": default_value}
+        else:
+            return {"ok": True, "value": None, "note": "Skipped due to Fn::Transform presence"}
+    elif has_default:
+        return {"ok": True, "value": default_value}
+    else:
+        return {"ok": False, "error": f"Map name '{map_name}' not found"}
+if __name__ == "__main__":
+    # Read input from stdin
+    input_str = input()
+    
+    try:
+        # Safely evaluate the input string to a dictionary
+        test_input = ast.literal_eval(input_str)
+        
+        # Validate input structure
+        if not isinstance(test_input, dict) or "instance" not in test_input:
+            print({"ok": False, "error": "Invalid input format"})
+        else:
+            # Process the input and print the result
+            result = find_in_map(test_input)
+            print(result)
+    except (ValueError, SyntaxError) as e:
+        print({"ok": False, "error": f"Invalid input: {str(e)}"})
+import ast
+def find_in_map(test_input):
+    """
+    Standalone implementation of Fn::FindInMap validation logic
+    Input format:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        or
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        "mappings": {
+            "normal": {"key": {"subkey": "value"}},
+            "Fn::Transform": "transform_value"
+        }
+    }
+    """
+    instance = test_input.get("instance", [])
+    mappings = test_input.get("mappings", {})
+    # Validate instance format
+    if not isinstance(instance, list) or len(instance) not in (3, 4):
+        return {"ok": False, "error": "instance must be an array of length 3 or 4"}
+    # Extract parameters
+    map_name = instance[0]
+    top_key = instance[1]
+    second_key = instance[2]
+    default_value = None
+    has_default = False
+    if len(instance) == 4:
+        options = instance[3]
+        if isinstance(options, dict) and "DefaultValue" in options:
+            has_default = True
+            default_value = options["DefaultValue"]
+    # Check if mappings has transform
+    has_transform = "Fn::Transform" in mappings
+    # Get normal mappings (excluding Fn::Transform)
+    normal_maps = {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+    # Handle case where map_name is not found
+    if isinstance(map_name, str) and map_name not in normal_maps:
+        if has_default:
+            return {"ok": True, "value": default_value, "source": "default"}
+        if has_transform:
+            return {"ok": True, "value": None, "note": "Skipped due to Fn::Transform presence"}
+        return {"ok": False, "error": f"Map name '{map_name}' not found in mappings"}
+    # If map_name is not a string (like a Ref), we can't process it in this simplified version
+    if not isinstance(map_name, str):
+        return {"ok": True, "value": None, "note": "Non-string map name skipped"}
+    # Get the specific map
+    current_map = normal_maps.get(map_name, {})
+    # Check top level key
+    if not isinstance(current_map, dict):
+        if has_default:
+            return {"ok": True, "value": default_value, "source": "default"}
+        return {"ok": False, "error": f"Top level key '{top_key}' not found in map '{map_name}'"}
+    # Handle non-string top keys
+    if not isinstance(top_key, str):
+        if has_default:
+            return {"ok": True, "value": default_value, "source": "default"}
+        return {"ok": False, "error": "Top key must be a string"}
+    # Check if top key exists
+    if top_key not in current_map:
+        if has_default:
+            return {"ok": True, "value": default_value, "source": "default"}
+        return {"ok": False, "error": f"Top level key '{top_key}' not found in map '{map_name}'"}
+    top_value = current_map[top_key]
+    # Check second level
+    if not isinstance(top_value, dict):
+        if has_default:
+            return {"ok": True, "value": default_value, "source": "default"}
+        return {"ok": False, "error": f"Second level structure not found for key '{top_key}'"}
+    # Handle non-string second keys
+    if not isinstance(second_key, str):
+        if has_default:
+            return {"ok": True, "value": default_value, "source": "default"}
+        return {"ok": False, "error": "Second key must be a string"}
+    # Check if second key exists
+    if second_key not in top_value:
+        if has_default:
+            return {"ok": True, "value": default_value, "source": "default"}
+        return {"ok": False, "error": f"Second level key '{second_key}' not found under '{top_key}'"}
+    # Success case
+    return {"ok": True, "value": top_value[second_key], "source": "mapping"}
+if __name__ == "__main__":
+    # Read input from stdin
+    input_str = input()
+    
+    try:
+        # Safely evaluate the input string to a dictionary
+        test_input = ast.literal_eval(input_str)
+        
+        # Validate input structure
+        if not isinstance(test_input, dict) or "instance" not in test_input:
+            print({"ok": False, "error": "Input must be a dictionary with 'instance' key"})
+        else:
+            # Process the input
+            result = find_in_map(test_input)
+            print(result)
+    except (SyntaxError, ValueError) as e:
+        print({"ok": False, "error": f"Invalid input format: {str(e)}"})
+import ast
+def find_in_map_processor(test_input):
+    """
+    Processes Fn::FindInMap operations according to CloudFormation rules.
+    Input format:
+    {
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+        or
+        "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+        "mappings": {
+            "normal_map": {"key1": {"subkey1": "value"}},
+            "Fn::Transform": "transform_value",
+            ...
+        }
+    }
+    """
+    def is_pseudo_ref(value):
+        return isinstance(value, dict) and "Ref" in value and value["Ref"] in {
+            "AWS::AccountId", "AWS::Region", "AWS::Partition",
+            "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+            "AWS::NoValue", "AWS::NotificationARNs"
+        }
+    instance = test_input.get("instance", [])
+    mappings = test_input.get("mappings", {})
+    # Validate instance format
+    if not isinstance(instance, list) or len(instance) not in (3, 4):
+        return {"error": "Fn::FindInMap requires an array of 3 or 4 elements"}
+    # Extract parameters
+    map_name = instance[0]
+    top_key = instance[1]
+    second_key = instance[2]
+    default_value = instance[3]["DefaultValue"] if len(instance) == 4 and isinstance(instance[3], dict) and "DefaultValue" in instance[3] else None
+    # Handle pseudo parameters
+    if is_pseudo_ref(map_name):
+        return {"result": None, "note": "Skipped pseudo parameter"}
+    # Get normal mappings (excluding Fn::Transform)
+    normal_maps = {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+    has_transform = "Fn::Transform" in mappings
+    # Check if map exists
+    if isinstance(map_name, str) and map_name not in normal_maps:
+        if default_value is not None:
+            return {"result": default_value, "source": "default"}
+        if has_transform:
+            return {"error": None, "note": "Skipped due to Fn::Transform presence"}
+        return {"error": f"Map '{map_name}' not found in Mappings"}
+    # If map_name is not a string or not found (with default value)
+    if not isinstance(map_name, str) or map_name not in normal_maps:
+        if default_value is not None:
+            return {"result": default_value, "source": "default"}
+        return {"error": "Invalid map name"}
+    # Get the map
+    selected_map = normal_maps[map_name]
+    # Handle top level key
+    if is_pseudo_ref(top_key):
+        return {"result": None, "note": "Skipped pseudo parameter"}
+    if not isinstance(top_key, (str, int)):
+        if default_value is not None:
+            return {"result": default_value, "source": "default"}
+        return {"error": "Top level key must be string or number"}
+    top_key = str(top_key) if isinstance(top_key, int) else top_key
+    if top_key not in selected_map:
+        if default_value is not None:
+            return {"result": default_value, "source": "default"}
+        return {"error": f"Top level key '{top_key}' not found in map '{map_name}'"}
+    # Get second level map
+    second_level_map = selected_map[top_key]
+    if not isinstance(second_level_map, dict):
+        if default_value is not None:
+            return {"result": default_value, "source": "default"}
+        return {"error": f"Value for key '{top_key}' is not a map"}
+    # Handle second level key
+    if is_pseudo_ref(second_key):
+        return {"result": None, "note": "Skipped pseudo parameter"}
+    if not isinstance(second_key, (str, int)):
+        if default_value is not None:
+            return {"result": default_value, "source": "default"}
+        return {"error": "Second level key must be string or number"}
+    second_key = str(second_key) if isinstance(second_key, int) else second_key
+    if second_key not in second_level_map:
+        if default_value is not None:
+            return {"result": default_value, "source": "default"}
+        return {"error": f"Second level key '{second_key}' not found in map '{map_name}.{top_key}'"}
+    # Return found value
+    return {"result": second_level_map[second_key], "source": "mapping"}
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = input().strip()
+    
+    try:
+        # Parse the input JSON (using ast.literal_eval for safety)
+        test_input = ast.literal_eval(input_data)
+        
+        # Process the FindInMap operation
+        result = find_in_map_processor(test_input)
+        
+        # Print the result
+        print(result)
+    except Exception as e:
+        print({"error": f"Invalid input or processing error: {str(e)}"})
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): (src/cfnlint/jsonschema/_resolvers_cfn.py
+偏移 0x0000ad (     173): signature
+偏移 0x0000b9 (     185): None
+偏移 0x0000c0 (     192): description
+偏移 0x0000d1 (     209): Requirements Document:
+偏移 0x0000e9 (     233): Background
+偏移 0x0000f4 (     244): This change comes from PR #3920: Allow Fn::Transform alongside keys in mappings.
+偏移 0x000146 (     326): The goal is to allow Fn::Transform to exist as a co-located key in CloudFormation Mappings without affecting Fn::FindInMap's validation of other normal mapping keys.
+偏移 0x0001ed (     493): Problem Description
+偏移 0x000201 (     513): In the old logic, when Fn::Transform exists in addition to normal mapping keys in Mappings, Fn::FindInMap might misjudge this scenario as invalid when validating the first parameter (map name).
+偏移 0x0002c4 (     708): The actual requirements are:
+偏移 0x0002e2 (     738): Fn::Transform can coexist with normal mapping keys;
+偏移 0x000317 (     791): If Fn::Transform exists in Mappings, an error should not be immediately raised when the map name does not match;
+偏移 0x000389 (     905): Requirement Goal
+偏移 0x00039a (     922): Implement a standalone function that does not depend on other classes, utility functions, or context objects within the project, directly receiving test input and performing core validation and parsing logic similar to Fn::FindInMap.
+偏移 0x000485 (    1157): Input Format
+偏移 0x000492 (    1170): The input is a dictionary containing:
+偏移 0x0004b9 (    1209): instance: An array of Fn::FindInMap parameters to be parsed
+偏移 0x0004f6 (    1270): mappings: Mappings definitions
+偏移 0x000516 (    1302): Example:
+偏移 0x000522 (    1314): "instance": ["A", "B", "C"],
+偏移 0x000540 (    1344): "mappings": {
+偏移 0x00054f (    1359): "foo": {"first": {"second": "bar"}},
+偏移 0x000575 (    1397): "Fn::Transform": "foobar",
+偏移 0x000591 (    1425): "A": {"B": {"C": "VALUE"}}
+偏移 0x0005b0 (    1456): Processing Rules
+偏移 0x0005c2 (    1474): instance must be an array of length 3 or 4; otherwise, no result is returned.
+偏移 0x000611 (    1553): A fourth parameter {"DefaultValue": ...} is supported.
+偏移 0x000649 (    1609): When there is no normal mapping in Mappings but Fn::Transform exists, no error is reported; it is skipped.
+偏移 0x0006b5 (    1717): When the first parameter, map name, is not in a normal mapping key:
+偏移 0x0006fa (    1786): If DefaultValue is provided, the default value is returned.
+偏移 0x000737 (    1847): If Mappings contains... If `Fn::Transform` is selected, skip the error; otherwise, return an error. When a mapping is matched: If the mapping itself is a transform node, skip it; validate the second and third level keys; if a value is found, return it; if not, determine whether to return a default value or an error based on the existence of `DefaultValue`.
+偏移 0x00089f (    2207): Test code organization
+偏移 0x0008b6 (    2230): The original test intent is as follows:
+偏移 0x0008df (    2271): @pytest.mark.parametrize( 
+偏移 0x0008fa (    2298): "name,instance,response", 
+偏移 0x00091b (    2331): "Valid FindInMap using transform key (maybe) with fn", 
+偏移 0x000953 (    2387): {"Fn::FindInMap": [{"Ref": "AWS::Region"}, "B", "C"]}, 
+偏移 0x00098b (    2443): [], 
+偏移 0x000997 (    2455): "Valid FindInMap using transform key (maybe)", 
+偏移 0x0009c7 (    2503): {"Fn::FindInMap": ["A", "B", "C"]}, 
+偏移 0x0009ec (    2540): [], 
+偏移 0x0009fa (    2554): def test_find_in_map_with_transform(name, instance, response): 
+偏移 0x000a3a (    2618): context = Context( 
+偏移 0x000a4e (    2638): mappings=Mappings.create_from_dict( 
+偏移 0x000a76 (    2678): "foo": {"first": {"second": "bar"}}, 
+偏移 0x000a9c (    2716): "Fn::Transform": "foobar", 
+偏移 0x000abf (    2751): resources={}, 
+偏移 0x000ace (    2766): ) `_resolve(name, instance, response, context=context)`
+偏移 0x000b06 (    2822): This standalone implementation is described below.
+偏移 0x000b39 (    2873): For easier manual debugging, the correct code is provided below:
+偏移 0x000b7b (    2939): It does not depend on pytest;
+偏移 0x000b99 (    2969): It does not depend on project-specific Validator, Context, Mappings, is_function, etc.;
+偏移 0x000bf1 (    3057): It runs directly from a dictionary input;
+偏移 0x000c1b (    3099): It will output the parsing result or error message;
+偏移 0x000c4f (    3151): It retains the key logic:
+偏移 0x000c6a (    3178): if mappings_has_transform:
+偏移 0x000c86 (    3206): continue
+偏移 0x000c91 (    3217): canonical_solution
+偏移 0x000ca9 (    3241): import ast
+偏移 0x000cb5 (    3253): def correct_function(test_input):
+偏移 0x000cd7 (    3287):     """
+偏移 0x000cdf (    3295):     独立运行版 FindInMap 解析函数
+偏移 0x000cf2 (    3314):  FindInMap 
+偏移 0x000d0a (    3338):     输入格式:
+偏移 0x000d1c (    3356):     {
+偏移 0x000d22 (    3362):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x000d63 (    3427):         或
+偏移 0x000d6f (    3439):         "instance": [{"Ref": "AWS::Region"}, "B", "C"]
+偏移 0x000da6 (    3494):         或
+偏移 0x000db2 (    3506):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x000e0c (    3596):         "mappings": {
+偏移 0x000e22 (    3618):             "foo": {"first": {"second": "bar"}},
+偏移 0x000e53 (    3667):             "Fn::Transform": "foobar",
+偏移 0x000e7a (    3706):             "A": {"B": {"C": "VALUE"}}
+偏移 0x000ea1 (    3745):         }
+偏移 0x000eab (    3755):     }
+偏移 0x000eb1 (    3761):     """
+偏移 0x000eba (    3770):     def is_ref_pseudo(x):
+偏移 0x000ed4 (    3796):         return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+偏移 0x000f18 (    3864):             "AWS::AccountId",
+偏移 0x000f36 (    3894):             "AWS::Region",
+偏移 0x000f51 (    3921):             "AWS::Partition",
+偏移 0x000f6f (    3951):             "AWS::StackId",
+偏移 0x000f8b (    3979):             "AWS::StackName",
+偏移 0x000fa9 (    4009):             "AWS::URLSuffix",
+偏移 0x000fc7 (    4039):             "AWS::NoValue",
+偏移 0x000fe3 (    4067):             "AWS::NotificationARNs",
+偏移 0x001008 (    4104):         }
+偏移 0x001013 (    4115):     def is_transform_mapping_value(v):
+偏移 0x00103a (    4154):         # 粗略判断：非 dict 或 dict 结构不符合两层 mapping，则认为不是普通 mapping
+偏移 0x001056 (    4182):  dict 
+偏移 0x00105f (    4191):  dict 
+偏移 0x00107a (    4218):  mapping
+偏移 0x00109a (    4250):  mapping
+偏移 0x0010a3 (    4259):         if not isinstance(v, dict):
+偏移 0x0010c7 (    4295):             return True
+偏移 0x0010df (    4319):         return False
+偏移 0x0010f5 (    4341):     def get_normal_maps(mappings):
+偏移 0x001118 (    4376):         result = {}
+偏移 0x00112c (    4396):         for k, v in mappings.items():
+偏移 0x001152 (    4434):             if k == "Fn::Transform":
+偏移 0x001177 (    4471):                 continue
+偏移 0x001190 (    4496):             if isinstance(v, dict):
+偏移 0x0011b4 (    4532):                 result[k] = v
+偏移 0x0011d2 (    4562):         return result
+偏移 0x0011e9 (    4585):     instance = test_input.get("instance")
+偏移 0x001213 (    4627):     mappings = test_input.get("mappings", {})
+偏移 0x001242 (    4674):     if not isinstance(instance, list):
+偏移 0x001269 (    4713):         return {
+偏移 0x00127a (    4730):             "ok": False,
+偏移 0x001293 (    4755):             "error": "instance must be an array",
+偏移 0x0012c5 (    4805):             "results": []
+偏移 0x0012df (    4831):         }
+偏移 0x0012ea (    4842):     if len(instance) not in [3, 4]:
+偏移 0x00130e (    4878):         return {
+偏移 0x00131f (    4895):             "ok": False,
+偏移 0x001338 (    4920):             "error": "instance length must be 3 or 4",
+偏移 0x00136f (    4975):             "results": []
+偏移 0x001389 (    5001):         }
+偏移 0x001394 (    5012):     mappings_has_transform = "Fn::Transform" in mappings
+偏移 0x0013cd (    5069):     normal_maps = get_normal_maps(mappings)
+偏移 0x0013fa (    5114):     default_value_found = False
+偏移 0x00141a (    5146):     default_value = None
+偏移 0x001434 (    5172):     if len(instance) == 4:
+偏移 0x00144f (    5199):         options = instance[3]
+偏移 0x00146d (    5229):         if isinstance(options, dict) and "DefaultValue" in options:
+偏移 0x0014b1 (    5297):             default_value_found = True
+偏移 0x0014d8 (    5336):             default_value = options["DefaultValue"]
+偏移 0x00150d (    5389):     # 对应原逻辑：
+偏移 0x001526 (    5414):     # if not default_value_found and not validator.context.mappings.maps:
+偏移 0x001570 (    5488):     #     if validator.context.mappings.is_transform:
+偏移 0x0015a6 (    5542):     #         return
+偏移 0x0015bb (    5563):     if not default_value_found and not normal_maps:
+偏移 0x0015ef (    5615):         if mappings_has_transform:
+偏移 0x001612 (    5650):             return {
+偏移 0x001627 (    5671):                 "ok": True,
+偏移 0x001643 (    5699):                 "error": None,
+偏移 0x001662 (    5730):                 "results": [],
+偏移 0x001681 (    5761):                 "note": "Only Fn::Transform exists in mappings, skip validation"
+偏移 0x0016d2 (    5842):             }
+偏移 0x0016e0 (    5856):         return {
+偏移 0x0016f1 (    5873):             "ok": False,
+偏移 0x00170a (    5898):             "error": f"{instance[0]!r} is not one of {list(normal_maps.keys())!r}",
+偏移 0x00175e (    5982):             "results": []
+偏移 0x001778 (    6008):         }
+偏移 0x001783 (    6019):     map_name_expr = instance[0]
+偏移 0x0017a3 (    6051):     top_key_expr = instance[1]
+偏移 0x0017c2 (    6082):     second_key_expr = instance[2]
+偏移 0x0017e5 (    6117):     results = []
+偏移 0x0017f6 (    6134):     found_valid_combination = False
+偏移 0x00181b (    6171):     # 简化处理伪参数 Ref
+偏移 0x001836 (    6198):  Ref
+偏移 0x00183b (    6203):     if is_ref_pseudo(map_name_expr):
+偏移 0x001860 (    6240):         return {
+偏移 0x001871 (    6257):             "ok": True,
+偏移 0x001889 (    6281):             "error": None,
+偏移 0x0018a4 (    6308):             "results": [],
+偏移 0x0018bf (    6335):             "note": "Map name is pseudo Ref, skipped like original logic"
+偏移 0x001909 (    6409):         }
+偏移 0x001914 (    6420):     # 简化：这里只支持 map_name 为字符串
+偏移 0x001932 (    6450):  map_name 
+偏移 0x001949 (    6473):     candidate_map_names = [map_name_expr]
+偏移 0x001974 (    6516):     for map_name in candidate_map_names:
+偏移 0x00199d (    6557):         if not isinstance(map_name, str):
+偏移 0x0019c7 (    6599):             continue
+偏移 0x0019dd (    6621):         if map_name not in normal_maps:
+偏移 0x001a05 (    6661):             if not default_value_found:
+偏移 0x001a2d (    6701):                 # 下面这段逻辑不能丢
+偏移 0x001a5b (    6747):                 # Validated again as Fn::Transform can be used along side
+偏移 0x001aa5 (    6821):                 # other key/values
+偏移 0x001ac8 (    6856):                 if mappings_has_transform:
+偏移 0x001af3 (    6899):                     continue
+偏移 0x001b10 (    6928):                 results.append({
+偏移 0x001b31 (    6961):                     "ok": False,
+偏移 0x001b52 (    6994):                     "error": f"{map_name!r} is not one of {list(normal_maps.keys())!r}",
+偏移 0x001bab (    7083):                     "path": [0]
+偏移 0x001bcb (    7115):                 })
+偏移 0x001bde (    7134):             continue
+偏移 0x001bf4 (    7156):         selected_map = normal_maps[map_name]
+偏移 0x001c22 (    7202):         if is_transform_mapping_value(selected_map):
+偏移 0x001c57 (    7255):             continue
+偏移 0x001c6d (    7277):         if is_ref_pseudo(second_key_expr):
+偏移 0x001c98 (    7320):             continue
+偏移 0x001cae (    7342):         # 简化：若 top_key 是伪参数 Ref，独立版不做全量枚举，只跳过
+偏移 0x001cc4 (    7364):  top_key 
+偏移 0x001cd9 (    7385):  Ref
+偏移 0x001d08 (    7432):         if is_ref_pseudo(top_key_expr):
+偏移 0x001d30 (    7472):             continue
+偏移 0x001d46 (    7494):         candidate_top_keys = [top_key_expr]
+偏移 0x001d72 (    7538):         for top_key in candidate_top_keys:
+偏移 0x001d9d (    7581):             if isinstance(top_key, int):
+偏移 0x001dc6 (    7622):                 top_key = str(top_key)
+偏移 0x001ded (    7661):             if not isinstance(top_key, str):
+偏移 0x001e1a (    7706):                 continue
+偏移 0x001e34 (    7732):             top_level_keys = list(selected_map.keys())
+偏移 0x001e6b (    7787):             if top_key not in top_level_keys:
+偏移 0x001e99 (    7833):                 if not default_value_found:
+偏移 0x001ec5 (    7877):                     results.append({
+偏移 0x001eea (    7914):                         "ok": False,
+偏移 0x001f0f (    7951):                         "error": f"{top_key!r} is not one of {top_level_keys!r} for mapping {map_name!r}",
+偏移 0x001f7a (    8058):                         "path": [1]
+偏移 0x001f9e (    8094):                     })
+偏移 0x001fb5 (    8117):                 continue
+偏移 0x001fcf (    8143):             top_value = selected_map[top_key]
+偏移 0x001ffd (    8189):             if not top_key or not isinstance(top_value, dict):
+偏移 0x00203c (    8252):                 continue
+偏移 0x002056 (    8278):             candidate_second_keys = [second_key_expr]
+偏移 0x00208c (    8332):             for second_key in candidate_second_keys:
+偏移 0x0020c1 (    8385):                 if isinstance(second_key, int):
+偏移 0x0020f1 (    8433):                     second_key = str(second_key)
+偏移 0x002122 (    8482):                 if not isinstance(second_key, str):
+偏移 0x002156 (    8534):                     continue
+偏移 0x002174 (    8564):                 second_level_keys = list(top_value.keys())
+偏移 0x0021af (    8623):                 if second_key not in second_level_keys:
+偏移 0x0021e7 (    8679):                     if not default_value_found:
+偏移 0x002217 (    8727):                         results.append({
+偏移 0x002240 (    8768):                             "ok": False,
+偏移 0x002269 (    8809):                             "error": f"{second_key!r} is not one of {second_level_keys!r} for mapping {map_name!r} and key {top_key!r}",
+偏移 0x0022f2 (    8946):                             "path": [2]
+偏移 0x00231a (    8986):                         })
+偏移 0x002335 (    9013):                     continue
+偏移 0x002353 (    9043):                 found_valid_combination = True
+偏移 0x002382 (    9090):                 results.append({
+偏移 0x0023a3 (    9123):                     "ok": True,
+偏移 0x0023c3 (    9155):                     "value": top_value[second_key],
+偏移 0x0023f7 (    9207):                     "path": ["Mappings", map_name, top_key, second_key]
+偏移 0x00243f (    9279):                 })
+偏移 0x002453 (    9299):     if not found_valid_combination:
+偏移 0x002477 (    9335):         if default_value_found:
+偏移 0x002497 (    9367):             return {
+偏移 0x0024ac (    9388):                 "ok": True,
+偏移 0x0024c8 (    9416):                 "error": None,
+偏移 0x0024e7 (    9447):                 "results": [{
+偏移 0x002505 (    9477):                     "ok": True,
+偏移 0x002525 (    9509):                     "value": default_value,
+偏移 0x002551 (    9553):                     "path": [4, "DefaultValue"]
+偏移 0x002581 (    9601):                 }]
+偏移 0x002594 (    9620):             }
+偏移 0x0025a2 (    9634):         return {
+偏移 0x0025b3 (    9651):             "ok": False,
+偏移 0x0025cc (    9676):             "error": "No valid mapping combination found",
+偏移 0x002607 (    9735):             "results": results
+偏移 0x002626 (    9766):         }
+偏移 0x002631 (    9777):     return {
+偏移 0x00263e (    9790):         "ok": True,
+偏移 0x002652 (    9810):         "error": None,
+偏移 0x002669 (    9833):         "results": results
+偏移 0x002684 (    9860):     }
+偏移 0x00268c (    9868): if __name__ == "__main__":
+偏移 0x0026a7 (    9895):     # 这里给出几个测试输入，方便手工调试：
+偏移 0x0026e4 (    9956):     # 1.
+偏移 0x0026ed (    9965):     # {"instance": ["A", "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar"}}
+偏移 0x00275f (   10079):     #
+偏移 0x002765 (   10085):     # 2.
+偏移 0x00276e (   10094):     # {"instance": ["A", "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar", "A": {"B": {"C": "VALUE"}}}}
+偏移 0x0027fc (   10236):     #
+偏移 0x002802 (   10242):     # 3.
+偏移 0x00280b (   10251):     # {"instance": ["A", "B", "X"], "mappings": {"A": {"B": {"C": "VALUE"}}}}
+偏移 0x002859 (   10329):     #
+偏移 0x00285f (   10335):     # 4.
+偏移 0x002868 (   10344):     # {"instance": ["A", "B", "X", {"DefaultValue": "DEFAULT"}], "mappings": {"A": {"B": {"C": "VALUE"}}}}
+偏移 0x0028d3 (   10451):     #
+偏移 0x0028d9 (   10457):     # 5.
+偏移 0x0028e2 (   10466):     # {"instance": [{"Ref": "AWS::Region"}, "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar"}}
+偏移 0x002968 (   10600):     test_input = input()
+偏移 0x002981 (   10625):     test_input = ast.literal_eval(test_input)
+偏移 0x0029af (   10671):     print(correct_function(test_input))
+偏移 0x0029d9 (   10713): task_id
+偏移 0x0029e3 (   10723): Task_047
+偏移 0x0029ee (   10734): test_cases
+偏移 0x0029ff (   10751): k{"instance": ["A", "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar"}}
+偏移 0x002a71 (   10865): {"instance": ["A", "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar", "A": {"B": {"C": "VALUE"}}}}
+偏移 0x002afd (   11005): G{"instance": ["A", "B", "X"], "mappings": {"A": {"B": {"C": "VALUE"}}}}
+偏移 0x002b4a (   11082): d{"instance": ["A", "B", "X", {"DefaultValue": "DEFAULT"}], "mappings": {"A": {"B": {"C": "VALUE"}}}}
+偏移 0x002bb4 (   11188): ~{"instance": [{"Ref": "AWS::Region"}, "B", "C"], "mappings": {"foo": {"first": {"second": "bar"}}, "Fn::Transform": "foobar"}}
+偏移 0x002c38 (   11320): imports
+偏移 0x002c43 (   11331): constraints
+偏移 0x002c52 (   11346): additional_information
+偏移 0x002c6e (   11374): code
+偏移 0x002c78 (   11384): import ast
+偏移 0x002c84 (   11396): def find_in_map(test_input):
+偏移 0x002ca1 (   11425):     """
+偏移 0x002ca9 (   11433):     Standalone implementation of Fn::FindInMap validation logic
+偏移 0x002ce9 (   11497):     Input format:
+偏移 0x002cfb (   11515):     {
+偏移 0x002d01 (   11521):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x002d42 (   11586):         or
+偏移 0x002d4d (   11597):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x002da6 (   11686):         "mappings": {
+偏移 0x002dbc (   11708):             "foo": {"first": {"second": "bar"}},
+偏移 0x002ded (   11757):             "Fn::Transform": "foobar",
+偏移 0x002e14 (   11796):             "A": {"B": {"C": "VALUE"}}
+偏移 0x002e3b (   11835):         }
+偏移 0x002e45 (   11845):     }
+偏移 0x002e4b (   11851):     """
+偏移 0x002e53 (   11859):     def is_ref_pseudo(x):
+偏移 0x002e6d (   11885):         return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+偏移 0x002eb1 (   11953):             "AWS::AccountId",
+偏移 0x002ecf (   11983):             "AWS::Region",
+偏移 0x002eea (   12010):             "AWS::Partition",
+偏移 0x002f08 (   12040):             "AWS::StackId",
+偏移 0x002f24 (   12068):             "AWS::StackName",
+偏移 0x002f42 (   12098):             "AWS::URLSuffix",
+偏移 0x002f60 (   12128):             "AWS::NoValue",
+偏移 0x002f7c (   12156):             "AWS::NotificationARNs",
+偏移 0x002fa1 (   12193):         }
+偏移 0x002fac (   12204):     def is_transform_mapping_value(v):
+偏移 0x002fd3 (   12243):         if not isinstance(v, dict):
+偏移 0x002ff7 (   12279):             return True
+偏移 0x00300f (   12303):         return False
+偏移 0x003025 (   12325):     def get_normal_maps(mappings):
+偏移 0x003048 (   12360):         result = {}
+偏移 0x00305c (   12380):         for k, v in mappings.items():
+偏移 0x003082 (   12418):             if k == "Fn::Transform":
+偏移 0x0030a7 (   12455):                 continue
+偏移 0x0030c0 (   12480):             if isinstance(v, dict):
+偏移 0x0030e4 (   12516):                 result[k] = v
+偏移 0x003102 (   12546):         return result
+偏移 0x003119 (   12569):     instance = test_input.get("instance")
+偏移 0x003143 (   12611):     mappings = test_input.get("mappings", {})
+偏移 0x003172 (   12658):     if not isinstance(instance, list):
+偏移 0x003199 (   12697):         return {"error": "instance must be an array"}
+偏移 0x0031d0 (   12752):     if len(instance) not in [3, 4]:
+偏移 0x0031f4 (   12788):         return {"error": "instance length must be 3 or 4"}
+偏移 0x003230 (   12848):     mappings_has_transform = "Fn::Transform" in mappings
+偏移 0x003269 (   12905):     normal_maps = get_normal_maps(mappings)
+偏移 0x003296 (   12950):     default_value = None
+偏移 0x0032af (   12975):     if len(instance) == 4:
+偏移 0x0032ca (   13002):         options = instance[3]
+偏移 0x0032e8 (   13032):         if isinstance(options, dict) and "DefaultValue" in options:
+偏移 0x00332c (   13100):             default_value = options["DefaultValue"]
+偏移 0x003361 (   13153):     if not default_value and not normal_maps:
+偏移 0x00338f (   13199):         if mappings_has_transform:
+偏移 0x0033b2 (   13234):             return {"result": None, "note": "Only Fn::Transform exists in mappings"}
+偏移 0x003407 (   13319):         return {"error": f"No valid mappings found"}
+偏移 0x00343d (   13373):     map_name = instance[0]
+偏移 0x003458 (   13400):     top_key = instance[1]
+偏移 0x003472 (   13426):     second_key = instance[2]
+偏移 0x003490 (   13456):     if is_ref_pseudo(map_name):
+偏移 0x0034b0 (   13488):         return {"result": None, "note": "Map name is pseudo Ref, skipped"}
+偏移 0x0034fc (   13564):     if not isinstance(map_name, str):
+偏移 0x003522 (   13602):         return {"error": "Map name must be a string"}
+偏移 0x003559 (   13657):     if map_name not in normal_maps:
+偏移 0x00357d (   13693):         if default_value is not None:
+偏移 0x0035a3 (   13731):             return {"result": default_value, "source": "default"}
+偏移 0x0035e5 (   13797):         if mappings_has_transform:
+偏移 0x003608 (   13832):             return {"error": f"Map name '{map_name}' not found (Fn::Transform present)"}
+偏移 0x003661 (   13921):         return {"error": f"Map name '{map_name}' not found"}
+偏移 0x00369f (   13983):     selected_map = normal_maps[map_name]
+偏移 0x0036c8 (   14024):     if is_transform_mapping_value(selected_map):
+偏移 0x0036f9 (   14073):         return {"result": None, "note": "Selected map is a transform value"}
+偏移 0x003747 (   14151):     if is_ref_pseudo(top_key):
+偏移 0x003766 (   14182):         return {"result": None, "note": "Top key is pseudo Ref, skipped"}
+偏移 0x0037b1 (   14257):     if not isinstance(top_key, (str, int)):
+偏移 0x0037dd (   14301):         return {"error": "Top key must be string or number"}
+偏移 0x00381b (   14363):     top_key = str(top_key) if isinstance(top_key, int) else top_key
+偏移 0x00385f (   14431):     if top_key not in selected_map:
+偏移 0x003883 (   14467):         if default_value is not None:
+偏移 0x0038a9 (   14505):             return {"result": default_value, "source": "default"}
+偏移 0x0038eb (   14571):         return {"error": f"Top key '{top_key}' not found in map '{map_name}'"}
+偏移 0x00393b (   14651):     top_value = selected_map[top_key]
+偏移 0x003961 (   14689):     if not isinstance(top_value, dict):
+偏移 0x003989 (   14729):         return {"error": f"Top value for key '{top_key}' is not a mapping"}
+偏移 0x0039d6 (   14806):     if is_ref_pseudo(second_key):
+偏移 0x0039f8 (   14840):         return {"result": None, "note": "Second key is pseudo Ref, skipped"}
+偏移 0x003a46 (   14918):     if not isinstance(second_key, (str, int)):
+偏移 0x003a75 (   14965):         return {"error": "Second key must be string or number"}
+偏移 0x003ab6 (   15030):     second_key = str(second_key) if isinstance(second_key, int) else second_key
+偏移 0x003b06 (   15110):     if second_key not in top_value:
+偏移 0x003b2a (   15146):         if default_value is not None:
+偏移 0x003b50 (   15184):             return {"result": default_value, "source": "default"}
+偏移 0x003b92 (   15250):         return {"error": f"Second key '{second_key}' not found in map '{map_name}' at key '{top_key}'"}
+偏移 0x003bfb (   15355):     return {"result": top_value[second_key], "source": "mapping"}
+偏移 0x003c3e (   15422): if __name__ == "__main__":
+偏移 0x003c59 (   15449):     # Read input from stdin
+偏移 0x003c75 (   15477):     input_data = input()
+偏移 0x003c8e (   15502):     
+偏移 0x003c93 (   15507):     try:
+偏移 0x003c9c (   15516):         # Safely evaluate the input string to a Python object
+偏移 0x003cda (   15578):         test_input = ast.literal_eval(input_data)
+偏移 0x003d0c (   15628):         
+偏移 0x003d15 (   15637):         # Process the input
+偏移 0x003d31 (   15665):         result = find_in_map(test_input)
+偏移 0x003d5a (   15706):         
+偏移 0x003d63 (   15715):         # Print the result
+偏移 0x003d7e (   15742):         print(result)
+偏移 0x003d94 (   15764):     except (SyntaxError, ValueError) as e:
+偏移 0x003dbf (   15807):         print({"error": f"Invalid input format: {str(e)}"})
+偏移 0x003dfb (   15867):     except Exception as e:
+偏移 0x003e16 (   15894):         print({"error": f"Unexpected error: {str(e)}"})
+偏移 0x003e60 (   15968): h%XO
+偏移 0x003e67 (   15975): import ast
+偏移 0x003e73 (   15987): def find_in_map(test_input):
+偏移 0x003e90 (   16016):     """
+偏移 0x003e98 (   16024):     Standalone implementation of Fn::FindInMap validation and parsing logic.
+偏移 0x003ee5 (   16101):     Input format:
+偏移 0x003ef7 (   16119):     {
+偏移 0x003efd (   16125):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x003f3e (   16190):         or
+偏移 0x003f49 (   16201):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x003fa2 (   16290):         "mappings": {
+偏移 0x003fb8 (   16312):             "normal_map": {"key1": {"subkey1": "value"}},
+偏移 0x003ff2 (   16370):             "Fn::Transform": "transform_value",
+偏移 0x004022 (   16418):             ...
+偏移 0x004032 (   16434):         }
+偏移 0x00403c (   16444):     }
+偏移 0x004042 (   16450):     """
+偏移 0x00404a (   16458):     def is_ref_pseudo(x):
+偏移 0x004064 (   16484):         return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+偏移 0x0040a8 (   16552):             "AWS::AccountId", "AWS::Region", "AWS::Partition",
+偏移 0x0040e7 (   16615):             "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+偏移 0x004127 (   16679):             "AWS::NoValue", "AWS::NotificationARNs"
+偏移 0x00415b (   16731):         }
+偏移 0x004166 (   16742):     instance = test_input.get("instance", [])
+偏移 0x004194 (   16788):     mappings = test_input.get("mappings", {})
+偏移 0x0041c3 (   16835):     # Validate instance format
+偏移 0x0041e2 (   16866):     if not isinstance(instance, list) or len(instance) not in (3, 4):
+偏移 0x004228 (   16936):         return {"ok": False, "error": "instance must be an array of length 3 or 4"}
+偏移 0x00427d (   17021):     # Check for default value
+偏移 0x00429b (   17051):     default_value = None
+偏移 0x0042b4 (   17076):     has_default = len(instance) == 4 and isinstance(instance[3], dict) and "DefaultValue" in instance[3]
+偏移 0x00431d (   17181):     if has_default:
+偏移 0x004331 (   17201):         default_value = instance[3]["DefaultValue"]
+偏移 0x004366 (   17254):     map_name, top_key, second_key = instance[:3]
+偏移 0x004397 (   17303):     normal_maps = {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+偏移 0x0043fd (   17405):     has_transform = "Fn::Transform" in mappings
+偏移 0x00442e (   17454):     # Handle pseudo parameters
+偏移 0x00444d (   17485):     if is_ref_pseudo(map_name):
+偏移 0x00446d (   17517):         return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+偏移 0x0044bd (   17597):     # Check if map_name exists in normal maps
+偏移 0x0044eb (   17643):     if isinstance(map_name, str) and map_name in normal_maps:
+偏移 0x004529 (   17705):         mapping = normal_maps[map_name]
+偏移 0x004551 (   17745):         
+偏移 0x00455a (   17754):         # Handle top level key
+偏移 0x004579 (   17785):         if is_ref_pseudo(top_key):
+偏移 0x00459c (   17820):             return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+偏移 0x0045ef (   17903):             
+偏移 0x0045fc (   17916):         if isinstance(top_key, (str, int)):
+偏移 0x004628 (   17960):             top_key = str(top_key)
+偏移 0x00464b (   17995):             if top_key in mapping:
+偏移 0x00466e (   18030):                 top_value = mapping[top_key]
+偏移 0x00469b (   18075):                 
+偏移 0x0046ac (   18092):                 # Handle second level key
+偏移 0x0046d6 (   18134):                 if is_ref_pseudo(second_key):
+偏移 0x004704 (   18180):                     return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+偏移 0x00475f (   18271):                     
+偏移 0x004774 (   18292):                 if isinstance(second_key, (str, int)):
+偏移 0x0047ab (   18347):                     second_key = str(second_key)
+偏移 0x0047dc (   18396):                     if isinstance(top_value, dict) and second_key in top_value:
+偏移 0x00482c (   18476):                         return {"ok": True, "value": top_value[second_key]}
+偏移 0x004878 (   18552):                     elif has_default:
+偏移 0x00489e (   18590):                         return {"ok": True, "value": default_value}
+偏移 0x0048e2 (   18658):                     else:
+偏移 0x0048fc (   18684):                         return {"ok": False, "error": f"Second level key '{second_key}' not found in mapping"}
+偏移 0x00496b (   18795):                 else:
+偏移 0x004981 (   18817):                     return {"ok": False, "error": "Second level key must be string or number"}
+偏移 0x0049e0 (   18912):             elif has_default:
+偏移 0x0049fe (   18942):                 return {"ok": True, "value": default_value}
+偏移 0x004a3a (   19002):             else:
+偏移 0x004a4c (   19020):                 return {"ok": False, "error": f"Top level key '{top_key}' not found in mapping"}
+偏移 0x004aad (   19117):         else:
+偏移 0x004abb (   19131):             return {"ok": False, "error": "Top level key must be string or number"}
+偏移 0x004b0f (   19215):     elif has_transform:
+偏移 0x004b27 (   19239):         return {"ok": True, "value": None, "note": "Skipped due to Fn::Transform presence"}
+偏移 0x004b83 (   19331):     elif has_default:
+偏移 0x004b99 (   19353):         return {"ok": True, "value": default_value}
+偏移 0x004bcd (   19405):     else:
+偏移 0x004bd7 (   19415):         return {"ok": False, "error": f"Map name '{map_name}' not found in mappings"}
+偏移 0x004c2e (   19502): if __name__ == "__main__":
+偏移 0x004c49 (   19529):     # Read input from stdin
+偏移 0x004c65 (   19557):     input_str = input()
+偏移 0x004c7d (   19581):     
+偏移 0x004c82 (   19586):     # Parse the input safely
+偏移 0x004c9f (   19615):     try:
+偏移 0x004ca8 (   19624):         test_input = ast.literal_eval(input_str)
+偏移 0x004cd9 (   19673):     except (ValueError, SyntaxError) as e:
+偏移 0x004d04 (   19716):         print({"ok": False, "error": f"Invalid input format: {str(e)}"})
+偏移 0x004d4d (   19789):         exit()
+偏移 0x004d5c (   19804):     
+偏移 0x004d61 (   19809):     # Process and print result
+偏移 0x004d80 (   19840):     result = find_in_map(test_input)
+偏移 0x004da5 (   19877):     print(result)
+偏移 0x004dc9 (   19913): h%XR
+偏移 0x004dd0 (   19920): import ast
+偏移 0x004ddc (   19932): def resolve_find_in_map(test_input):
+偏移 0x004e01 (   19969):     """
+偏移 0x004e09 (   19977):     Standalone implementation of Fn::FindInMap resolver that handles the case
+偏移 0x004e57 (   20055):     where Fn::Transform can coexist with normal mapping keys in CloudFormation Mappings.
+偏移 0x004eb0 (   20144):     
+偏移 0x004eb5 (   20149):     Input format:
+偏移 0x004ec7 (   20167):     {
+偏移 0x004ecd (   20173):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x004f0e (   20238):         or
+偏移 0x004f19 (   20249):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x004f72 (   20338):         "mappings": {
+偏移 0x004f88 (   20360):             "normal_map": {"key1": {"subkey1": "value"}},
+偏移 0x004fc2 (   20418):             "Fn::Transform": "transform_value",
+偏移 0x004ff2 (   20466):             ...
+偏移 0x005002 (   20482):         }
+偏移 0x00500c (   20492):     }
+偏移 0x005012 (   20498):     """
+偏移 0x00501a (   20506):     
+偏移 0x00501f (   20511):     def is_ref_pseudo(x):
+偏移 0x005039 (   20537):         """Check if the value is a CloudFormation pseudo parameter reference"""
+偏移 0x005089 (   20617):         return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+偏移 0x0050cd (   20685):             "AWS::AccountId", "AWS::Region", "AWS::Partition",
+偏移 0x00510c (   20748):             "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+偏移 0x00514c (   20812):             "AWS::NoValue", "AWS::NotificationARNs"
+偏移 0x005180 (   20864):         }
+偏移 0x00518b (   20875):     def get_normal_maps(mappings):
+偏移 0x0051ae (   20910):         """Extract normal (non-Fn::Transform) mappings from the input"""
+偏移 0x0051f7 (   20983):         return {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+偏移 0x00525b (   21083):     # Validate input structure
+偏移 0x00527a (   21114):     instance = test_input.get("instance", [])
+偏移 0x0052a8 (   21160):     mappings = test_input.get("mappings", {})
+偏移 0x0052d6 (   21206):     
+偏移 0x0052db (   21211):     if not isinstance(instance, list):
+偏移 0x005302 (   21250):         return {"ok": False, "error": "instance must be an array"}
+偏移 0x005345 (   21317):     
+偏移 0x00534a (   21322):     if len(instance) not in (3, 4):
+偏移 0x00536e (   21358):         return {"ok": False, "error": "instance length must be 3 or 4"}
+偏移 0x0053b6 (   21430):     
+偏移 0x0053bb (   21435):     # Extract default value if present
+偏移 0x0053e2 (   21474):     default_value = None
+偏移 0x0053fb (   21499):     has_default = len(instance) == 4 and isinstance(instance[3], dict) and "DefaultValue" in instance[3]
+偏移 0x005464 (   21604):     if has_default:
+偏移 0x005478 (   21624):         default_value = instance[3]["DefaultValue"]
+偏移 0x0054ac (   21676):     
+偏移 0x0054b1 (   21681):     # Get normal mappings (excluding Fn::Transform)
+偏移 0x0054e5 (   21733):     normal_maps = get_normal_maps(mappings)
+偏移 0x005511 (   21777):     mappings_has_transform = "Fn::Transform" in mappings
+偏移 0x00554a (   21834):     
+偏移 0x00554f (   21839):     # Handle pseudo parameters in map name
+偏移 0x00557a (   21882):     map_name = instance[0]
+偏移 0x005595 (   21909):     if is_ref_pseudo(map_name):
+偏移 0x0055b5 (   21941):         return {"ok": True, "value": None, "note": "Skipped pseudo parameter reference"}
+偏移 0x00560e (   22030):     
+偏移 0x005613 (   22035):     # Check if map name exists in normal mappings
+偏移 0x005645 (   22085):     if isinstance(map_name, str) and map_name in normal_maps:
+偏移 0x005683 (   22147):         mapping = normal_maps[map_name]
+偏移 0x0056ab (   22187):         top_key = instance[1]
+偏移 0x0056c9 (   22217):         second_key = instance[2]
+偏移 0x0056ea (   22250):         
+偏移 0x0056f3 (   22259):         # Handle pseudo parameters in keys
+偏移 0x00571e (   22302):         if is_ref_pseudo(top_key) or is_ref_pseudo(second_key):
+偏移 0x00575e (   22366):             return {"ok": True, "value": None, "note": "Skipped pseudo parameter reference"}
+偏移 0x0057bb (   22459):         
+偏移 0x0057c4 (   22468):         # Convert numeric keys to strings
+偏移 0x0057ee (   22510):         if isinstance(top_key, int):
+偏移 0x005813 (   22547):             top_key = str(top_key)
+偏移 0x005836 (   22582):         if isinstance(second_key, int):
+偏移 0x00585e (   22622):             second_key = str(second_key)
+偏移 0x005887 (   22663):         
+偏移 0x005890 (   22672):         # Check top level key
+偏移 0x0058ae (   22702):         if isinstance(top_key, str) and top_key in mapping:
+偏移 0x0058ea (   22762):             top_value = mapping[top_key]
+偏移 0x005913 (   22803):             if isinstance(top_value, dict):
+偏移 0x00593f (   22847):                 # Check second level key
+偏移 0x005968 (   22888):                 if isinstance(second_key, str) and second_key in top_value:
+偏移 0x0059b4 (   22964):                     return {
+偏移 0x0059d1 (   22993):                         "ok": True,
+偏移 0x0059f5 (   23029):                         "value": top_value[second_key],
+偏移 0x005a2d (   23085):                         "path": [map_name, top_key, second_key]
+偏移 0x005a6d (   23149):                     }
+偏移 0x005a83 (   23171):                 elif not has_default:
+偏移 0x005aa9 (   23209):                     return {
+偏移 0x005ac6 (   23238):                         "ok": False,
+偏移 0x005aeb (   23275):                         "error": f"'{second_key}' is not found in mapping '{map_name}' under key '{top_key}'"
+偏移 0x005b59 (   23385):                     }
+偏移 0x005b6f (   23407):             elif not has_default:
+偏移 0x005b91 (   23441):                 return {
+偏移 0x005baa (   23466):                     "ok": False,
+偏移 0x005bcb (   23499):                     "error": f"Top-level key '{top_key}' in mapping '{map_name}' does not contain sub-mappings"
+偏移 0x005c3b (   23611):                 }
+偏移 0x005c4d (   23629):         elif not has_default:
+偏移 0x005c6b (   23659):             return {
+偏移 0x005c80 (   23680):                 "ok": False,
+偏移 0x005c9d (   23709):                 "error": f"'{top_key}' is not found in mapping '{map_name}'"
+偏移 0x005cea (   23786):             }
+偏移 0x005cf8 (   23800):     
+偏移 0x005cfd (   23805):     # If we get here, no valid mapping was found
+偏移 0x005d2e (   23854):     if has_default:
+偏移 0x005d42 (   23874):         return {"ok": True, "value": default_value, "note": "Used default value"}
+偏移 0x005d94 (   23956):     elif mappings_has_transform:
+偏移 0x005db5 (   23989):         return {"ok": True, "value": None, "note": "Skipped due to Fn::Transform presence"}
+偏移 0x005e11 (   24081):     else:
+偏移 0x005e1b (   24091):         return {
+偏移 0x005e2c (   24108):             "ok": False,
+偏移 0x005e45 (   24133):             "error": f"'{map_name}' is not found in Mappings" if isinstance(map_name, str) else "Invalid map name"
+偏移 0x005eb8 (   24248):         }
+偏移 0x005ec3 (   24259): if __name__ == "__main__":
+偏移 0x005ede (   24286):     # Read input from stdin and parse as Python literal
+偏移 0x005f16 (   24342):     input_str = input()
+偏移 0x005f2e (   24366):     try:
+偏移 0x005f37 (   24375):         test_input = ast.literal_eval(input_str)
+偏移 0x005f68 (   24424):         result = resolve_find_in_map(test_input)
+偏移 0x005f99 (   24473):         print(result)
+偏移 0x005faf (   24495):     except (SyntaxError, ValueError) as e:
+偏移 0x005fda (   24538):         print({"ok": False, "error": f"Invalid input format: {str(e)}"})
+偏移 0x006035 (   24629): h%X/
+偏移 0x00603c (   24636): import json
+偏移 0x006049 (   24649): def resolve_find_in_map(test_input):
+偏移 0x00606e (   24686):     """
+偏移 0x006076 (   24694):     Standalone implementation of Fn::FindInMap resolver that handles the case
+偏移 0x0060c4 (   24772):     where Fn::Transform can coexist with normal mapping keys.
+偏移 0x006102 (   24834):     
+偏移 0x006107 (   24839):     Input format:
+偏移 0x006119 (   24857):     {
+偏移 0x00611f (   24863):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x006160 (   24928):         or
+偏移 0x00616b (   24939):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x0061c4 (   25028):         
+偏移 0x0061cd (   25037):         "mappings": {
+偏移 0x0061e3 (   25059):             "normal_map": {"key1": {"subkey1": "value1"}},
+偏移 0x00621e (   25118):             "Fn::Transform": "transform_value",
+偏移 0x00624e (   25166):             "other_map": {"key2": {"subkey2": "value2"}}
+偏移 0x006287 (   25223):         }
+偏移 0x006291 (   25233):     }
+偏移 0x006297 (   25239):     """
+偏移 0x00629f (   25247):     
+偏移 0x0062a4 (   25252):     def is_pseudo_parameter(ref_dict):
+偏移 0x0062cb (   25291):         """Check if a dict is a CloudFormation pseudo parameter reference"""
+偏移 0x006318 (   25368):         if not isinstance(ref_dict, dict):
+偏移 0x006343 (   25411):             return False
+偏移 0x00635c (   25436):         if "Ref" not in ref_dict:
+偏移 0x00637e (   25470):             return False
+偏移 0x006397 (   25495):         pseudo_params = {
+偏移 0x0063b1 (   25521):             "AWS::AccountId", "AWS::Region", "AWS::Partition",
+偏移 0x0063f0 (   25584):             "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+偏移 0x006430 (   25648):             "AWS::NoValue", "AWS::NotificationARNs"
+偏移 0x006464 (   25700):         }
+偏移 0x00646e (   25710):         return ref_dict["Ref"] in pseudo_params
+偏移 0x00649e (   25758):     
+偏移 0x0064a3 (   25763):     def get_normal_mappings(mappings):
+偏移 0x0064ca (   25802):         """Extract normal mappings (excluding Fn::Transform)"""
+偏移 0x00650a (   25866):         return {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+偏移 0x00656d (   25965):     
+偏移 0x006572 (   25970):     # Parse input
+偏移 0x006584 (   25988):     instance = test_input.get("instance", [])
+偏移 0x0065b2 (   26034):     mappings = test_input.get("mappings", {})
+偏移 0x0065e0 (   26080):     
+偏移 0x0065e5 (   26085):     # Validate instance format
+偏移 0x006604 (   26116):     if not isinstance(instance, list) or len(instance) not in (3, 4):
+偏移 0x00664a (   26186):         return {
+偏移 0x00665b (   26203):             "ok": False,
+偏移 0x006674 (   26228):             "error": "Fn::FindInMap requires an array of 3 or 4 parameters",
+偏移 0x0066c1 (   26305):             "results": []
+偏移 0x0066db (   26331):         }
+偏移 0x0066e5 (   26341):     
+偏移 0x0066ea (   26346):     # Check for default value
+偏移 0x006708 (   26376):     default_value = None
+偏移 0x006721 (   26401):     has_default = len(instance) == 4 and isinstance(instance[3], dict) and "DefaultValue" in instance[3]
+偏移 0x00678a (   26506):     if has_default:
+偏移 0x00679e (   26526):         default_value = instance[3]["DefaultValue"]
+偏移 0x0067d2 (   26578):     
+偏移 0x0067d7 (   26583):     # Get normal mappings (excluding Fn::Transform)
+偏移 0x00680b (   26635):     normal_mappings = get_normal_mappings(mappings)
+偏移 0x00683f (   26687):     has_transform = "Fn::Transform" in mappings
+偏移 0x00686f (   26735):     
+偏移 0x006874 (   26740):     # Handle pseudo parameters in map name (skip validation)
+偏移 0x0068b1 (   26801):     map_name = instance[0]
+偏移 0x0068cc (   26828):     if isinstance(map_name, dict) and is_pseudo_parameter(map_name):
+偏移 0x006911 (   26897):         return {
+偏移 0x006922 (   26914):             "ok": True,
+偏移 0x00693a (   26938):             "error": None,
+偏移 0x006955 (   26965):             "results": [],
+偏移 0x006970 (   26992):             "note": "Skipped validation for pseudo parameter map name"
+偏移 0x0069b7 (   27063):         }
+偏移 0x0069c1 (   27073):     
+偏移 0x0069c6 (   27078):     # If no normal mappings and no default value, return error unless there's a transform
+偏移 0x006a20 (   27168):     if not normal_mappings and not has_default:
+偏移 0x006a50 (   27216):         if has_transform:
+偏移 0x006a6a (   27242):             return {
+偏移 0x006a7f (   27263):                 "ok": True,
+偏移 0x006a9b (   27291):                 "error": None,
+偏移 0x006aba (   27322):                 "results": [],
+偏移 0x006ad9 (   27353):                 "note": "No normal mappings found but Fn::Transform exists"
+偏移 0x006b25 (   27429):             }
+偏移 0x006b33 (   27443):         return {
+偏移 0x006b44 (   27460):             "ok": False,
+偏移 0x006b5d (   27485):             "error": f"No valid mappings found (tried to access {map_name!r})",
+偏移 0x006bad (   27565):             "results": []
+偏移 0x006bc7 (   27591):         }
+偏移 0x006bd1 (   27601):     
+偏移 0x006bd6 (   27606):     # If map name isn't in normal mappings
+偏移 0x006c01 (   27649):     if isinstance(map_name, str) and map_name not in normal_mappings:
+偏移 0x006c47 (   27719):         if has_default:
+偏移 0x006c5f (   27743):             return {
+偏移 0x006c74 (   27764):                 "ok": True,
+偏移 0x006c90 (   27792):                 "error": None,
+偏移 0x006caf (   27823):                 "results": [{
+偏移 0x006ccd (   27853):                     "ok": True,
+偏移 0x006ced (   27885):                     "value": default_value,
+偏移 0x006d19 (   27929):                     "path": ["DefaultValue"]
+偏移 0x006d46 (   27974):                 }]
+偏移 0x006d59 (   27993):             }
+偏移 0x006d67 (   28007):         if has_transform:
+偏移 0x006d81 (   28033):             return {
+偏移 0x006d96 (   28054):                 "ok": True,
+偏移 0x006db2 (   28082):                 "error": None,
+偏移 0x006dd1 (   28113):                 "results": [],
+偏移 0x006df0 (   28144):                 "note": "Map name not found but Fn::Transform exists"
+偏移 0x006e36 (   28214):             }
+偏移 0x006e44 (   28228):         return {
+偏移 0x006e55 (   28245):             "ok": False,
+偏移 0x006e6e (   28270):             "error": f"Mapping {map_name!r} not found in {list(normal_mappings.keys())!r}",
+偏移 0x006eca (   28362):             "results": []
+偏移 0x006ee4 (   28388):         }
+偏移 0x006eee (   28398):     
+偏移 0x006ef3 (   28403):     # Proceed with normal mapping lookup
+偏移 0x006f1c (   28444):     if not isinstance(map_name, str):
+偏移 0x006f42 (   28482):         return {
+偏移 0x006f53 (   28499):             "ok": False,
+偏移 0x006f6c (   28524):             "error": f"Map name must be a string, got {map_name!r}",
+偏移 0x006fb1 (   28593):             "results": []
+偏移 0x006fcb (   28619):         }
+偏移 0x006fd5 (   28629):     
+偏移 0x006fda (   28634):     top_map = normal_mappings.get(map_name, {})
+偏移 0x00700a (   28682):     top_key = instance[1]
+偏移 0x007024 (   28708):     second_key = instance[2]
+偏移 0x007041 (   28737):     
+偏移 0x007046 (   28742):     # Handle pseudo parameters in keys (skip validation)
+偏移 0x00707f (   28799):     if isinstance(top_key, dict) and is_pseudo_parameter(top_key):
+偏移 0x0070c2 (   28866):         return {
+偏移 0x0070d3 (   28883):             "ok": True,
+偏移 0x0070eb (   28907):             "error": None,
+偏移 0x007106 (   28934):             "results": [],
+偏移 0x007121 (   28961):             "note": "Skipped validation for pseudo parameter top key"
+偏移 0x007167 (   29031):         }
+偏移 0x007171 (   29041):     if isinstance(second_key, dict) and is_pseudo_parameter(second_key):
+偏移 0x0071ba (   29114):         return {
+偏移 0x0071cb (   29131):             "ok": True,
+偏移 0x0071e3 (   29155):             "error": None,
+偏移 0x0071fe (   29182):             "results": [],
+偏移 0x007219 (   29209):             "note": "Skipped validation for pseudo parameter second key"
+偏移 0x007262 (   29282):         }
+偏移 0x00726c (   29292):     
+偏移 0x007271 (   29297):     # Validate top key
+偏移 0x007288 (   29320):     if not isinstance(top_key, (str, int)):
+偏移 0x0072b4 (   29364):         return {
+偏移 0x0072c5 (   29381):             "ok": False,
+偏移 0x0072de (   29406):             "error": f"Top level key must be string or number, got {top_key!r}",
+偏移 0x00732f (   29487):             "results": []
+偏移 0x007349 (   29513):         }
+偏移 0x007353 (   29523):     
+偏移 0x007358 (   29528):     top_key = str(top_key)
+偏移 0x007373 (   29555):     if top_key not in top_map:
+偏移 0x007392 (   29586):         if has_default:
+偏移 0x0073aa (   29610):             return {
+偏移 0x0073bf (   29631):                 "ok": True,
+偏移 0x0073db (   29659):                 "error": None,
+偏移 0x0073fa (   29690):                 "results": [{
+偏移 0x007418 (   29720):                     "ok": True,
+偏移 0x007438 (   29752):                     "value": default_value,
+偏移 0x007464 (   29796):                     "path": ["DefaultValue"]
+偏移 0x007491 (   29841):                 }]
+偏移 0x0074a4 (   29860):             }
+偏移 0x0074b2 (   29874):         return {
+偏移 0x0074c3 (   29891):             "ok": False,
+偏移 0x0074dc (   29916):             "error": f"Top level key {top_key!r} not found in mapping {map_name!r}",
+偏移 0x007531 (   30001):             "results": []
+偏移 0x00754b (   30027):         }
+偏移 0x007555 (   30037):     
+偏移 0x00755a (   30042):     second_map = top_map.get(top_key, {})
+偏移 0x007584 (   30084):     
+偏移 0x007589 (   30089):     # Validate second key
+偏移 0x0075a3 (   30115):     if not isinstance(second_key, (str, int)):
+偏移 0x0075d2 (   30162):         return {
+偏移 0x0075e3 (   30179):             "ok": False,
+偏移 0x0075fc (   30204):             "error": f"Second level key must be string or number, got {second_key!r}",
+偏移 0x007653 (   30291):             "results": []
+偏移 0x00766d (   30317):         }
+偏移 0x007677 (   30327):     
+偏移 0x00767c (   30332):     second_key = str(second_key)
+偏移 0x00769d (   30365):     if second_key not in second_map:
+偏移 0x0076c2 (   30402):         if has_default:
+偏移 0x0076da (   30426):             return {
+偏移 0x0076ef (   30447):                 "ok": True,
+偏移 0x00770b (   30475):                 "error": None,
+偏移 0x00772a (   30506):                 "results": [{
+偏移 0x007748 (   30536):                     "ok": True,
+偏移 0x007768 (   30568):                     "value": default_value,
+偏移 0x007794 (   30612):                     "path": ["DefaultValue"]
+偏移 0x0077c1 (   30657):                 }]
+偏移 0x0077d4 (   30676):             }
+偏移 0x0077e2 (   30690):         return {
+偏移 0x0077f3 (   30707):             "ok": False,
+偏移 0x00780c (   30732):             "error": f"Second level key {second_key!r} not found in mapping {map_name!r} and top key {top_key!r}",
+偏移 0x00787f (   30847):             "results": []
+偏移 0x007899 (   30873):         }
+偏移 0x0078a3 (   30883):     
+偏移 0x0078a8 (   30888):     # Success case - return the found value
+偏移 0x0078d4 (   30932):     return {
+偏移 0x0078e1 (   30945):         "ok": True,
+偏移 0x0078f5 (   30965):         "error": None,
+偏移 0x00790c (   30988):         "results": [{
+偏移 0x007922 (   31010):             "ok": True,
+偏移 0x00793a (   31034):             "value": second_map[second_key],
+偏移 0x007967 (   31079):             "path": [map_name, top_key, second_key]
+偏移 0x00799b (   31131):         }]
+偏移 0x0079a6 (   31142):     }
+偏移 0x0079ad (   31149): if __name__ == "__main__":
+偏移 0x0079c8 (   31176):     # Read input from stdin
+偏移 0x0079e4 (   31204):     input_data = input().strip()
+偏移 0x007a05 (   31237):     
+偏移 0x007a0a (   31242):     try:
+偏移 0x007a13 (   31251):         # Parse JSON input
+偏移 0x007a2e (   31278):         test_input = json.loads(input_data)
+偏移 0x007a5a (   31322):         
+偏移 0x007a63 (   31331):         # Process the input
+偏移 0x007a7f (   31359):         result = resolve_find_in_map(test_input)
+偏移 0x007ab0 (   31408):         
+偏移 0x007ab9 (   31417):         # Output the result as JSON
+偏移 0x007add (   31453):         print(json.dumps(result, indent=2))
+偏移 0x007b09 (   31497):     except json.JSONDecodeError:
+偏移 0x007b2a (   31530):         print(json.dumps({
+偏移 0x007b45 (   31557):             "ok": False,
+偏移 0x007b5e (   31582):             "error": "Invalid JSON input",
+偏移 0x007b89 (   31625):             "results": []
+偏移 0x007ba3 (   31651):         }, indent=2))
+偏移 0x007bb9 (   31673):     except Exception as e:
+偏移 0x007bd4 (   31700):         print(json.dumps({
+偏移 0x007bef (   31727):             "ok": False,
+偏移 0x007c08 (   31752):             "error": f"Unexpected error: {str(e)}",
+偏移 0x007c3c (   31804):             "results": []
+偏移 0x007c56 (   31830):         }, indent=2))
+偏移 0x007c85 (   31877): import ast
+偏移 0x007c91 (   31889): def find_in_map(test_input):
+偏移 0x007cae (   31918):     """
+偏移 0x007cb6 (   31926):     Standalone implementation of Fn::FindInMap validation logic.
+偏移 0x007cf7 (   31991):     Input format:
+偏移 0x007d09 (   32009):     {
+偏移 0x007d0f (   32015):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x007d50 (   32080):         or
+偏移 0x007d5b (   32091):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x007db4 (   32180):         "mappings": {
+偏移 0x007dca (   32202):             "normal_mapping": {"key1": {"subkey1": "value"}},
+偏移 0x007e08 (   32264):             "Fn::Transform": "transform_value",
+偏移 0x007e38 (   32312):             ...
+偏移 0x007e48 (   32328):         }
+偏移 0x007e52 (   32338):     }
+偏移 0x007e58 (   32344):     """
+偏移 0x007e60 (   32352):     def is_ref_pseudo(x):
+偏移 0x007e7a (   32378):         return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+偏移 0x007ebe (   32446):             "AWS::AccountId", "AWS::Region", "AWS::Partition",
+偏移 0x007efd (   32509):             "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+偏移 0x007f3d (   32573):             "AWS::NoValue", "AWS::NotificationARNs"
+偏移 0x007f71 (   32625):         }
+偏移 0x007f7c (   32636):     instance = test_input.get("instance", [])
+偏移 0x007faa (   32682):     mappings = test_input.get("mappings", {})
+偏移 0x007fd9 (   32729):     # Validate instance format
+偏移 0x007ff8 (   32760):     if not isinstance(instance, list) or len(instance) not in (3, 4):
+偏移 0x00803e (   32830):         return {"ok": False, "error": "instance must be an array of length 3 or 4"}
+偏移 0x008093 (   32915):     # Check for default value
+偏移 0x0080b1 (   32945):     default_value = None
+偏移 0x0080ca (   32970):     if len(instance) == 4:
+偏移 0x0080e5 (   32997):         options = instance[3]
+偏移 0x008103 (   33027):         if isinstance(options, dict) and "DefaultValue" in options:
+偏移 0x008147 (   33095):             default_value = options["DefaultValue"]
+偏移 0x00817c (   33148):     map_name, top_key, second_key = instance[0], instance[1], instance[2]
+偏移 0x0081c6 (   33222):     mappings_has_transform = "Fn::Transform" in mappings
+偏移 0x008200 (   33280):     # Skip if map_name is a pseudo parameter Ref
+偏移 0x008231 (   33329):     if is_ref_pseudo(map_name):
+偏移 0x008251 (   33361):         return {"ok": True, "value": None, "note": "Skipped pseudo parameter Ref"}
+偏移 0x0082a5 (   33445):     # Get normal mappings (excluding Fn::Transform)
+偏移 0x0082d9 (   33497):     normal_maps = {k: v for k, v in mappings.items() 
+偏移 0x00830f (   33551):                   if k != "Fn::Transform" and isinstance(v, dict)}
+偏移 0x008353 (   33619):     # If no normal maps and no default value, but has transform, skip error
+偏移 0x00839f (   33695):     if not normal_maps and mappings_has_transform and default_value is None:
+偏移 0x0083ec (   33772):         return {"ok": True, "value": None, "note": "Only Fn::Transform exists"}
+偏移 0x00843d (   33853):     # If map_name not found in normal maps
+偏移 0x008468 (   33896):     if not isinstance(map_name, str) or map_name not in normal_maps:
+偏移 0x0084ad (   33965):         if default_value is not None:
+偏移 0x0084d3 (   34003):             return {"ok": True, "value": default_value}
+偏移 0x00850b (   34059):         if mappings_has_transform:
+偏移 0x00852e (   34094):             return {"ok": True, "value": None, "note": "Map not found but Fn::Transform exists"}
+偏移 0x00858f (   34191):         return {"ok": False, "error": f"Map name '{map_name}' not found in mappings"}
+偏移 0x0085e6 (   34278):     # Process top level key
+偏移 0x008602 (   34306):     top_level_map = normal_maps[map_name]
+偏移 0x00862c (   34348):     if not isinstance(top_key, (str, int)):
+偏移 0x008658 (   34392):         if default_value is not None:
+偏移 0x00867e (   34430):             return {"ok": True, "value": default_value}
+偏移 0x0086b6 (   34486):         return {"ok": False, "error": f"Top key '{top_key}' must be string or number"}
+偏移 0x00870e (   34574):     top_key = str(top_key) if isinstance(top_key, int) else top_key
+偏移 0x008752 (   34642):     if top_key not in top_level_map:
+偏移 0x008777 (   34679):         if default_value is not None:
+偏移 0x00879d (   34717):             return {"ok": True, "value": default_value}
+偏移 0x0087d5 (   34773):         return {"ok": False, "error": f"Top key '{top_key}' not found in map '{map_name}'"}
+偏移 0x008832 (   34866):     # Process second level key
+偏移 0x008851 (   34897):     second_level_map = top_level_map[top_key]
+偏移 0x00887f (   34943):     if not isinstance(second_level_map, dict):
+偏移 0x0088ae (   34990):         if default_value is not None:
+偏移 0x0088d4 (   35028):             return {"ok": True, "value": default_value}
+偏移 0x00890c (   35084):         return {"ok": False, "error": f"No sub-mapping found for key '{top_key}' in map '{map_name}'"}
+偏移 0x008974 (   35188):     if not isinstance(second_key, (str, int)):
+偏移 0x0089a3 (   35235):         if default_value is not None:
+偏移 0x0089c9 (   35273):             return {"ok": True, "value": default_value}
+偏移 0x008a01 (   35329):         return {"ok": False, "error": f"Second key '{second_key}' must be string or number"}
+偏移 0x008a5f (   35423):     second_key = str(second_key) if isinstance(second_key, int) else second_key
+偏移 0x008aaf (   35503):     if second_key not in second_level_map:
+偏移 0x008ada (   35546):         if default_value is not None:
+偏移 0x008b00 (   35584):             return {"ok": True, "value": default_value}
+偏移 0x008b38 (   35640):         return {"ok": False, "error": f"Second key '{second_key}' not found in map '{map_name}.{top_key}'"}
+偏移 0x008ba5 (   35749):     return {"ok": True, "value": second_level_map[second_key]}
+偏移 0x008be5 (   35813): if __name__ == "__main__":
+偏移 0x008c00 (   35840):     # Read input from stdin and parse as JSON
+偏移 0x008c2e (   35886):     input_str = input()
+偏移 0x008c46 (   35910):     try:
+偏移 0x008c4f (   35919):         test_input = ast.literal_eval(input_str)
+偏移 0x008c80 (   35968):     except (ValueError, SyntaxError) as e:
+偏移 0x008cab (   36011):         print({"ok": False, "error": f"Invalid input format: {str(e)}"})
+偏移 0x008cf4 (   36084):         exit()
+偏移 0x008d04 (   36100):     # Process the input and print the result
+偏移 0x008d31 (   36145):     result = find_in_map(test_input)
+偏移 0x008d56 (   36182):     print(result)
+偏移 0x008d7a (   36218): h%XS
+偏移 0x008d81 (   36225): import ast
+偏移 0x008d8d (   36237): def resolve_find_in_map(test_input):
+偏移 0x008db2 (   36274):     """
+偏移 0x008dba (   36282):     Standalone implementation of Fn::FindInMap resolver that handles the case
+偏移 0x008e08 (   36360):     where Fn::Transform can coexist with normal mapping keys.
+偏移 0x008e46 (   36422):     
+偏移 0x008e4b (   36427):     Input format:
+偏移 0x008e5d (   36445):     {
+偏移 0x008e63 (   36451):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x008ea4 (   36516):         or
+偏移 0x008eaf (   36527):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x008f08 (   36616):         "mappings": {
+偏移 0x008f1e (   36638):             "normal_map": {"key1": {"subkey1": "value"}},
+偏移 0x008f58 (   36696):             "Fn::Transform": "transform_value",
+偏移 0x008f88 (   36744):             ...
+偏移 0x008f98 (   36760):         }
+偏移 0x008fa2 (   36770):     }
+偏移 0x008fa8 (   36776):     """
+偏移 0x008fb0 (   36784):     
+偏移 0x008fb5 (   36789):     def is_ref_pseudo(x):
+偏移 0x008fcf (   36815):         """Check if value is a CloudFormation pseudo parameter reference"""
+偏移 0x00901b (   36891):         return isinstance(x, dict) and "Ref" in x and x["Ref"] in {
+偏移 0x00905f (   36959):             "AWS::AccountId", "AWS::Region", "AWS::Partition",
+偏移 0x00909e (   37022):             "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+偏移 0x0090de (   37086):             "AWS::NoValue", "AWS::NotificationARNs"
+偏移 0x009112 (   37138):         }
+偏移 0x00911d (   37149):     def get_normal_maps(mappings):
+偏移 0x009140 (   37184):         """Get only normal mappings (excluding Fn::Transform)"""
+偏移 0x009181 (   37249):         return {k: v for k, v in mappings.items() 
+偏移 0x0091b4 (   37300):                 if k != "Fn::Transform" and isinstance(v, dict)}
+偏移 0x0091f6 (   37366):     # Parse input
+偏移 0x009208 (   37384):     instance = test_input.get("instance", [])
+偏移 0x009236 (   37430):     mappings = test_input.get("mappings", {})
+偏移 0x009264 (   37476):     
+偏移 0x009269 (   37481):     # Validate basic input structure
+偏移 0x00928e (   37518):     if not isinstance(instance, list):
+偏移 0x0092b5 (   37557):         return {"ok": False, "error": "instance must be an array"}
+偏移 0x0092f8 (   37624):     
+偏移 0x0092fd (   37629):     if len(instance) not in (3, 4):
+偏移 0x009321 (   37665):         return {"ok": False, "error": "instance must have 3 or 4 elements"}
+偏移 0x00936d (   37741):     
+偏移 0x009372 (   37746):     # Check for default value
+偏移 0x009390 (   37776):     default_value = None
+偏移 0x0093a9 (   37801):     has_default = len(instance) == 4 and isinstance(instance[3], dict) and "DefaultValue" in instance[3]
+偏移 0x009412 (   37906):     if has_default:
+偏移 0x009426 (   37926):         default_value = instance[3]["DefaultValue"]
+偏移 0x00945a (   37978):     
+偏移 0x00945f (   37983):     # Get normal maps (excluding Fn::Transform)
+偏移 0x00948f (   38031):     normal_maps = get_normal_maps(mappings)
+偏移 0x0094bb (   38075):     has_transform = "Fn::Transform" in mappings
+偏移 0x0094eb (   38123):     
+偏移 0x0094f0 (   38128):     # Handle pseudo parameters in map name
+偏移 0x00951b (   38171):     map_name = instance[0]
+偏移 0x009536 (   38198):     if is_ref_pseudo(map_name):
+偏移 0x009556 (   38230):         return {"ok": True, "value": None, "note": "Skipped pseudo parameter map name"}
+偏移 0x0095ae (   38318):     
+偏移 0x0095b3 (   38323):     # Check if map exists
+偏移 0x0095cd (   38349):     if isinstance(map_name, str) and map_name not in normal_maps:
+偏移 0x00960f (   38415):         if has_default:
+偏移 0x009627 (   38439):             return {"ok": True, "value": default_value}
+偏移 0x00965f (   38495):         if has_transform:
+偏移 0x009679 (   38521):             return {"ok": True, "value": None, "note": "Skipped due to Fn::Transform presence"}
+偏移 0x0096d9 (   38617):         return {"ok": False, "error": f"Map '{map_name}' not found in Mappings"}
+偏移 0x00972a (   38698):     
+偏移 0x00972f (   38703):     # Proceed with normal lookup
+偏移 0x009750 (   38736):     if not isinstance(map_name, str) or map_name not in normal_maps:
+偏移 0x009795 (   38805):         return {"ok": False, "error": "Invalid map name"}
+偏移 0x0097cf (   38863):     
+偏移 0x0097d4 (   38868):     mapping = normal_maps[map_name]
+偏移 0x0097f8 (   38904):     top_key = instance[1]
+偏移 0x009812 (   38930):     second_key = instance[2]
+偏移 0x00982f (   38959):     
+偏移 0x009834 (   38964):     # Handle pseudo parameters in keys
+偏移 0x00985b (   39003):     if is_ref_pseudo(top_key) or is_ref_pseudo(second_key):
+偏移 0x009897 (   39063):         return {"ok": True, "value": None, "note": "Skipped pseudo parameter key"}
+偏移 0x0098ea (   39146):     
+偏移 0x0098ef (   39151):     # Convert numeric keys to strings
+偏移 0x009915 (   39189):     if isinstance(top_key, int):
+偏移 0x009936 (   39222):         top_key = str(top_key)
+偏移 0x009955 (   39253):     if isinstance(second_key, int):
+偏移 0x009979 (   39289):         second_key = str(second_key)
+偏移 0x00999e (   39326):     
+偏移 0x0099a3 (   39331):     # Validate top level key
+偏移 0x0099c0 (   39360):     if not isinstance(top_key, str) or top_key not in mapping:
+偏移 0x0099ff (   39423):         if has_default:
+偏移 0x009a17 (   39447):             return {"ok": True, "value": default_value}
+偏移 0x009a4f (   39503):         return {"ok": False, "error": f"Top key '{top_key}' not found in map '{map_name}'"}
+偏移 0x009aab (   39595):     
+偏移 0x009ab0 (   39600):     top_level = mapping[top_key]
+偏移 0x009ad1 (   39633):     if not isinstance(top_level, dict):
+偏移 0x009af9 (   39673):         if has_default:
+偏移 0x009b11 (   39697):             return {"ok": True, "value": default_value}
+偏移 0x009b49 (   39753):         return {"ok": False, "error": f"Top level value for key '{top_key}' is not a mapping"}
+偏移 0x009ba8 (   39848):     
+偏移 0x009bad (   39853):     # Validate second level key
+偏移 0x009bcd (   39885):     if not isinstance(second_key, str) or second_key not in top_level:
+偏移 0x009c14 (   39956):         if has_default:
+偏移 0x009c2c (   39980):             return {"ok": True, "value": default_value}
+偏移 0x009c64 (   40036):         return {"ok": False, "error": f"Second key '{second_key}' not found in map '{map_name}.{top_key}'"}
+偏移 0x009cd0 (   40144):     
+偏移 0x009cd5 (   40149):     # Return found value
+偏移 0x009cee (   40174):     return {"ok": True, "value": top_level[second_key]}
+偏移 0x009d27 (   40231): if __name__ == "__main__":
+偏移 0x009d42 (   40258):     # Read input from stdin
+偏移 0x009d5e (   40286):     input_str = input()
+偏移 0x009d76 (   40310):     
+偏移 0x009d7b (   40315):     # Parse the input (using ast.literal_eval for safety)
+偏移 0x009db5 (   40373):     try:
+偏移 0x009dbe (   40382):         test_input = ast.literal_eval(input_str)
+偏移 0x009def (   40431):     except (SyntaxError, ValueError) as e:
+偏移 0x009e1a (   40474):         print({"ok": False, "error": f"Invalid input format: {str(e)}"})
+偏移 0x009e63 (   40547):         exit()
+偏移 0x009e72 (   40562):     
+偏移 0x009e77 (   40567):     # Process and print result
+偏移 0x009e96 (   40598):     result = resolve_find_in_map(test_input)
+偏移 0x009ec3 (   40643):     print(result)
+偏移 0x009eee (   40686): import ast
+偏移 0x009efa (   40698): def find_in_map(test_input):
+偏移 0x009f17 (   40727):     """
+偏移 0x009f1f (   40735):     Standalone implementation of Fn::FindInMap validation logic.
+偏移 0x009f60 (   40800):     Input format:
+偏移 0x009f72 (   40818):     {
+偏移 0x009f78 (   40824):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x009fb9 (   40889):         or
+偏移 0x009fc4 (   40900):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x00a01d (   40989):         "mappings": {
+偏移 0x00a033 (   41011):             "normal": {"key": {"subkey": "value"}},
+偏移 0x00a067 (   41063):             "Fn::Transform": "transform_value"
+偏移 0x00a096 (   41110):         }
+偏移 0x00a0a0 (   41120):     }
+偏移 0x00a0a6 (   41126):     """
+偏移 0x00a0ae (   41134):     instance = test_input.get("instance", [])
+偏移 0x00a0dc (   41180):     mappings = test_input.get("mappings", {})
+偏移 0x00a10b (   41227):     # Validate instance format
+偏移 0x00a12a (   41258):     if not isinstance(instance, list) or len(instance) not in (3, 4):
+偏移 0x00a170 (   41328):         return {"error": "Fn::FindInMap requires an array of 3 or 4 elements"}
+偏移 0x00a1c0 (   41408):     # Extract parameters
+偏移 0x00a1d9 (   41433):     map_name = instance[0]
+偏移 0x00a1f4 (   41460):     top_key = instance[1]
+偏移 0x00a20e (   41486):     second_key = instance[2]
+偏移 0x00a22b (   41515):     default_value = None
+偏移 0x00a244 (   41540):     
+偏移 0x00a249 (   41545):     if len(instance) == 4:
+偏移 0x00a264 (   41572):         default_options = instance[3]
+偏移 0x00a28a (   41610):         if isinstance(default_options, dict) and "DefaultValue" in default_options:
+偏移 0x00a2de (   41694):             default_value = default_options["DefaultValue"]
+偏移 0x00a31b (   41755):     # Check if mappings has transform
+偏移 0x00a341 (   41793):     has_transform = "Fn::Transform" in mappings
+偏移 0x00a371 (   41841):     
+偏移 0x00a376 (   41846):     # Get normal mappings (excluding Fn::Transform)
+偏移 0x00a3aa (   41898):     normal_maps = {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+偏移 0x00a411 (   42001):     # Handle case where map_name is not found
+偏移 0x00a43f (   42047):     if isinstance(map_name, str) and map_name not in normal_maps:
+偏移 0x00a481 (   42113):         if has_transform:
+偏移 0x00a49b (   42139):             # Skip error if transform exists
+偏移 0x00a4c8 (   42184):             if default_value is not None:
+偏移 0x00a4f2 (   42226):                 return {"value": default_value}
+偏移 0x00a522 (   42274):             return {"error": None}  # Skip validation
+偏移 0x00a558 (   42328):         elif default_value is not None:
+偏移 0x00a580 (   42368):             return {"value": default_value}
+偏移 0x00a5ac (   42412):         else:
+偏移 0x00a5ba (   42426):             return {"error": f"'{map_name}' is not found in Mappings"}
+偏移 0x00a602 (   42498):     # If map_name is found, proceed with validation
+偏移 0x00a636 (   42550):     if isinstance(map_name, str) and map_name in normal_maps:
+偏移 0x00a674 (   42612):         mapping = normal_maps[map_name]
+偏移 0x00a69c (   42652):         
+偏移 0x00a6a5 (   42661):         # Check top level key
+偏移 0x00a6c3 (   42691):         if not isinstance(top_key, (str, int)):
+偏移 0x00a6f3 (   42739):             if default_value is not None:
+偏移 0x00a71d (   42781):                 return {"value": default_value}
+偏移 0x00a74d (   42829):             return {"error": f"Top level key '{top_key}' must be string or number"}
+偏移 0x00a7a1 (   42913):             
+偏移 0x00a7ae (   42926):         top_key_str = str(top_key)
+偏移 0x00a7d1 (   42961):         if top_key_str not in mapping:
+偏移 0x00a7f8 (   43000):             if default_value is not None:
+偏移 0x00a822 (   43042):                 return {"value": default_value}
+偏移 0x00a852 (   43090):             return {"error": f"Top level key '{top_key_str}' not found in mapping '{map_name}'"}
+偏移 0x00a8b3 (   43187):         
+偏移 0x00a8bc (   43196):         top_level = mapping[top_key_str]
+偏移 0x00a8e5 (   43237):         
+偏移 0x00a8ee (   43246):         # Check second level key
+偏移 0x00a90f (   43279):         if not isinstance(second_key, (str, int)):
+偏移 0x00a942 (   43330):             if default_value is not None:
+偏移 0x00a96c (   43372):                 return {"value": default_value}
+偏移 0x00a99c (   43420):             return {"error": f"Second level key '{second_key}' must be string or number"}
+偏移 0x00a9f6 (   43510):             
+偏移 0x00aa03 (   43523):         second_key_str = str(second_key)
+偏移 0x00aa2c (   43564):         if not isinstance(top_level, dict) or second_key_str not in top_level:
+偏移 0x00aa7b (   43643):             if default_value is not None:
+偏移 0x00aaa5 (   43685):                 return {"value": default_value}
+偏移 0x00aad5 (   43733):             return {"error": f"Second level key '{second_key_str}' not found in mapping '{map_name}.{top_key_str}'"}
+偏移 0x00ab4a (   43850):         
+偏移 0x00ab53 (   43859):         return {"value": top_level[second_key_str]}
+偏移 0x00ab87 (   43911):     
+偏移 0x00ab8c (   43916):     # Handle pseudo parameters (like AWS::Region)
+偏移 0x00abbe (   43966):     if isinstance(map_name, dict) and "Ref" in map_name:
+偏移 0x00abf7 (   44023):         return {"error": None}  # Skip validation for pseudo parameters
+偏移 0x00ac3f (   44095):     
+偏移 0x00ac44 (   44100):     # Default case (shouldn't normally reach here)
+偏移 0x00ac77 (   44151):     if default_value is not None:
+偏移 0x00ac99 (   44185):         return {"value": default_value}
+偏移 0x00acc1 (   44225):     return {"error": "Invalid mapping configuration"}
+偏移 0x00acf8 (   44280): if __name__ == "__main__":
+偏移 0x00ad13 (   44307):     # Read input from stdin
+偏移 0x00ad2f (   44335):     input_data = input()
+偏移 0x00ad48 (   44360):     
+偏移 0x00ad4d (   44365):     # Parse input (expecting JSON-like format)
+偏移 0x00ad7c (   44412):     try:
+偏移 0x00ad85 (   44421):         test_input = ast.literal_eval(input_data)
+偏移 0x00adb7 (   44471):     except (SyntaxError, ValueError) as e:
+偏移 0x00ade2 (   44514):         print({"error": f"Invalid input format: {str(e)}"})
+偏移 0x00ae1e (   44574):         exit(1)
+偏移 0x00ae2e (   44590):     
+偏移 0x00ae33 (   44595):     # Process and print result
+偏移 0x00ae52 (   44626):     result = find_in_map(test_input)
+偏移 0x00ae77 (   44663):     print(result)
+偏移 0x00aea2 (   44706): import ast
+偏移 0x00aeae (   44718): def find_in_map(test_input):
+偏移 0x00aecb (   44747):     """
+偏移 0x00aed3 (   44755):     Standalone implementation of Fn::FindInMap validation logic
+偏移 0x00af13 (   44819):     Input format:
+偏移 0x00af25 (   44837):     {
+偏移 0x00af2b (   44843):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x00af6c (   44908):         or
+偏移 0x00af77 (   44919):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x00afd0 (   45008):         "mappings": {
+偏移 0x00afe6 (   45030):             "normal_map": {"key1": {"subkey": "value"}},
+偏移 0x00b01f (   45087):             "Fn::Transform": "transform_value"
+偏移 0x00b04e (   45134):         }
+偏移 0x00b058 (   45144):     }
+偏移 0x00b05e (   45150):     """
+偏移 0x00b066 (   45158):     def is_pseudo_ref(value):
+偏移 0x00b084 (   45188):         return isinstance(value, dict) and "Ref" in value and value["Ref"] in {
+偏移 0x00b0d4 (   45268):             "AWS::AccountId", "AWS::Region", "AWS::Partition", 
+偏移 0x00b114 (   45332):             "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+偏移 0x00b154 (   45396):             "AWS::NoValue", "AWS::NotificationARNs"
+偏移 0x00b188 (   45448):         }
+偏移 0x00b193 (   45459):     instance = test_input.get("instance", [])
+偏移 0x00b1c1 (   45505):     mappings = test_input.get("mappings", {})
+偏移 0x00b1f0 (   45552):     # Validate instance format
+偏移 0x00b20f (   45583):     if not isinstance(instance, list) or len(instance) not in (3, 4):
+偏移 0x00b255 (   45653):         return {"ok": False, "error": "instance must be an array of length 3 or 4"}
+偏移 0x00b2aa (   45738):     # Extract parameters
+偏移 0x00b2c3 (   45763):     map_name = instance[0]
+偏移 0x00b2de (   45790):     top_key = instance[1]
+偏移 0x00b2f8 (   45816):     second_key = instance[2]
+偏移 0x00b315 (   45845):     default_value = None
+偏移 0x00b32e (   45870):     has_default = False
+偏移 0x00b347 (   45895):     if len(instance) == 4:
+偏移 0x00b362 (   45922):         options = instance[3]
+偏移 0x00b380 (   45952):         if isinstance(options, dict) and "DefaultValue" in options:
+偏移 0x00b3c4 (   46020):             has_default = True
+偏移 0x00b3e3 (   46051):             default_value = options["DefaultValue"]
+偏移 0x00b418 (   46104):     # Check for transform in mappings
+偏移 0x00b43e (   46142):     mappings_has_transform = "Fn::Transform" in mappings
+偏移 0x00b477 (   46199):     normal_maps = {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+偏移 0x00b4de (   46302):     # Handle pseudo parameters
+偏移 0x00b4fd (   46333):     if is_pseudo_ref(map_name):
+偏移 0x00b51d (   46365):         return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+偏移 0x00b56d (   46445):     # Check if map_name exists in normal maps
+偏移 0x00b59b (   46491):     if isinstance(map_name, str) and map_name in normal_maps:
+偏移 0x00b5d9 (   46553):         mapping = normal_maps[map_name]
+偏移 0x00b601 (   46593):         
+偏移 0x00b60a (   46602):         # Handle top level key
+偏移 0x00b629 (   46633):         if is_pseudo_ref(top_key):
+偏移 0x00b64c (   46668):             return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+偏移 0x00b69f (   46751):             
+偏移 0x00b6ac (   46764):         if isinstance(top_key, (str, int)):
+偏移 0x00b6d8 (   46808):             top_key = str(top_key)
+偏移 0x00b6fb (   46843):             if top_key in mapping:
+偏移 0x00b71e (   46878):                 top_level = mapping[top_key]
+偏移 0x00b74b (   46923):                 
+偏移 0x00b75c (   46940):                 # Handle second level key
+偏移 0x00b786 (   46982):                 if is_pseudo_ref(second_key):
+偏移 0x00b7b4 (   47028):                     return {"ok": True, "value": None, "note": "Skipped pseudo parameter"}
+偏移 0x00b80f (   47119):                     
+偏移 0x00b824 (   47140):                 if isinstance(second_key, (str, int)):
+偏移 0x00b85b (   47195):                     second_key = str(second_key)
+偏移 0x00b88c (   47244):                     if isinstance(top_level, dict) and second_key in top_level:
+偏移 0x00b8dc (   47324):                         return {"ok": True, "value": top_level[second_key]}
+偏移 0x00b928 (   47400):                     elif has_default:
+偏移 0x00b94e (   47438):                         return {"ok": True, "value": default_value}
+偏移 0x00b992 (   47506):                     else:
+偏移 0x00b9ac (   47532):                         return {"ok": False, "error": f"Second level key '{second_key}' not found"}
+偏移 0x00ba10 (   47632):                 else:
+偏移 0x00ba26 (   47654):                     return {"ok": False, "error": "Second key must be string or number"}
+偏移 0x00ba7f (   47743):             elif has_default:
+偏移 0x00ba9d (   47773):                 return {"ok": True, "value": default_value}
+偏移 0x00bad9 (   47833):             else:
+偏移 0x00baeb (   47851):                 return {"ok": False, "error": f"Top level key '{top_key}' not found"}
+偏移 0x00bb41 (   47937):         else:
+偏移 0x00bb4f (   47951):             return {"ok": False, "error": "Top key must be string or number"}
+偏移 0x00bb9d (   48029):     elif mappings_has_transform:
+偏移 0x00bbbe (   48062):         if has_default:
+偏移 0x00bbd6 (   48086):             return {"ok": True, "value": default_value}
+偏移 0x00bc0e (   48142):         else:
+偏移 0x00bc1c (   48156):             return {"ok": True, "value": None, "note": "Skipped due to Fn::Transform presence"}
+偏移 0x00bc7c (   48252):     elif has_default:
+偏移 0x00bc92 (   48274):         return {"ok": True, "value": default_value}
+偏移 0x00bcc6 (   48326):     else:
+偏移 0x00bcd0 (   48336):         return {"ok": False, "error": f"Map name '{map_name}' not found"}
+偏移 0x00bd1b (   48411): if __name__ == "__main__":
+偏移 0x00bd36 (   48438):     # Read input from stdin
+偏移 0x00bd52 (   48466):     input_str = input()
+偏移 0x00bd6a (   48490):     
+偏移 0x00bd6f (   48495):     try:
+偏移 0x00bd78 (   48504):         # Safely evaluate the input string to a dictionary
+偏移 0x00bdb3 (   48563):         test_input = ast.literal_eval(input_str)
+偏移 0x00bde4 (   48612):         
+偏移 0x00bded (   48621):         # Validate input structure
+偏移 0x00be10 (   48656):         if not isinstance(test_input, dict) or "instance" not in test_input:
+偏移 0x00be5d (   48733):             print({"ok": False, "error": "Invalid input format"})
+偏移 0x00be9f (   48799):         else:
+偏移 0x00bead (   48813):             # Process the input and print the result
+偏移 0x00bee2 (   48866):             result = find_in_map(test_input)
+偏移 0x00bf0f (   48911):             print(result)
+偏移 0x00bf29 (   48937):     except (ValueError, SyntaxError) as e:
+偏移 0x00bf54 (   48980):         print({"ok": False, "error": f"Invalid input: {str(e)}"})
+偏移 0x00bfaf (   49071): import ast
+偏移 0x00bfbb (   49083): def find_in_map(test_input):
+偏移 0x00bfd8 (   49112):     """
+偏移 0x00bfe0 (   49120):     Standalone implementation of Fn::FindInMap validation logic
+偏移 0x00c020 (   49184):     Input format:
+偏移 0x00c032 (   49202):     {
+偏移 0x00c038 (   49208):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x00c079 (   49273):         or
+偏移 0x00c084 (   49284):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x00c0dd (   49373):         "mappings": {
+偏移 0x00c0f3 (   49395):             "normal": {"key": {"subkey": "value"}},
+偏移 0x00c127 (   49447):             "Fn::Transform": "transform_value"
+偏移 0x00c156 (   49494):         }
+偏移 0x00c160 (   49504):     }
+偏移 0x00c166 (   49510):     """
+偏移 0x00c16e (   49518):     instance = test_input.get("instance", [])
+偏移 0x00c19c (   49564):     mappings = test_input.get("mappings", {})
+偏移 0x00c1cb (   49611):     # Validate instance format
+偏移 0x00c1ea (   49642):     if not isinstance(instance, list) or len(instance) not in (3, 4):
+偏移 0x00c230 (   49712):         return {"ok": False, "error": "instance must be an array of length 3 or 4"}
+偏移 0x00c285 (   49797):     # Extract parameters
+偏移 0x00c29e (   49822):     map_name = instance[0]
+偏移 0x00c2b9 (   49849):     top_key = instance[1]
+偏移 0x00c2d3 (   49875):     second_key = instance[2]
+偏移 0x00c2f0 (   49904):     default_value = None
+偏移 0x00c309 (   49929):     has_default = False
+偏移 0x00c322 (   49954):     if len(instance) == 4:
+偏移 0x00c33d (   49981):         options = instance[3]
+偏移 0x00c35b (   50011):         if isinstance(options, dict) and "DefaultValue" in options:
+偏移 0x00c39f (   50079):             has_default = True
+偏移 0x00c3be (   50110):             default_value = options["DefaultValue"]
+偏移 0x00c3f3 (   50163):     # Check if mappings has transform
+偏移 0x00c419 (   50201):     has_transform = "Fn::Transform" in mappings
+偏移 0x00c44a (   50250):     # Get normal mappings (excluding Fn::Transform)
+偏移 0x00c47e (   50302):     normal_maps = {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+偏移 0x00c4e5 (   50405):     # Handle case where map_name is not found
+偏移 0x00c513 (   50451):     if isinstance(map_name, str) and map_name not in normal_maps:
+偏移 0x00c555 (   50517):         if has_default:
+偏移 0x00c56d (   50541):             return {"ok": True, "value": default_value, "source": "default"}
+偏移 0x00c5ba (   50618):         if has_transform:
+偏移 0x00c5d4 (   50644):             return {"ok": True, "value": None, "note": "Skipped due to Fn::Transform presence"}
+偏移 0x00c634 (   50740):         return {"ok": False, "error": f"Map name '{map_name}' not found in mappings"}
+偏移 0x00c68b (   50827):     # If map_name is not a string (like a Ref), we can't process it in this simplified version
+偏移 0x00c6ea (   50922):     if not isinstance(map_name, str):
+偏移 0x00c710 (   50960):         return {"ok": True, "value": None, "note": "Non-string map name skipped"}
+偏移 0x00c763 (   51043):     # Get the specific map
+偏移 0x00c77e (   51070):     current_map = normal_maps.get(map_name, {})
+偏移 0x00c7af (   51119):     # Check top level key
+偏移 0x00c7c9 (   51145):     if not isinstance(current_map, dict):
+偏移 0x00c7f3 (   51187):         if has_default:
+偏移 0x00c80b (   51211):             return {"ok": True, "value": default_value, "source": "default"}
+偏移 0x00c858 (   51288):         return {"ok": False, "error": f"Top level key '{top_key}' not found in map '{map_name}'"}
+偏移 0x00c8bb (   51387):     # Handle non-string top keys
+偏移 0x00c8dc (   51420):     if not isinstance(top_key, str):
+偏移 0x00c901 (   51457):         if has_default:
+偏移 0x00c919 (   51481):             return {"ok": True, "value": default_value, "source": "default"}
+偏移 0x00c966 (   51558):         return {"ok": False, "error": "Top key must be a string"}
+偏移 0x00c9a9 (   51625):     # Check if top key exists
+偏移 0x00c9c7 (   51655):     if top_key not in current_map:
+偏移 0x00c9ea (   51690):         if has_default:
+偏移 0x00ca02 (   51714):             return {"ok": True, "value": default_value, "source": "default"}
+偏移 0x00ca4f (   51791):         return {"ok": False, "error": f"Top level key '{top_key}' not found in map '{map_name}'"}
+偏移 0x00cab2 (   51890):     top_value = current_map[top_key]
+偏移 0x00cad8 (   51928):     # Check second level
+偏移 0x00caf1 (   51953):     if not isinstance(top_value, dict):
+偏移 0x00cb19 (   51993):         if has_default:
+偏移 0x00cb31 (   52017):             return {"ok": True, "value": default_value, "source": "default"}
+偏移 0x00cb7e (   52094):         return {"ok": False, "error": f"Second level structure not found for key '{top_key}'"}
+偏移 0x00cbde (   52190):     # Handle non-string second keys
+偏移 0x00cc02 (   52226):     if not isinstance(second_key, str):
+偏移 0x00cc2a (   52266):         if has_default:
+偏移 0x00cc42 (   52290):             return {"ok": True, "value": default_value, "source": "default"}
+偏移 0x00cc8f (   52367):         return {"ok": False, "error": "Second key must be a string"}
+偏移 0x00ccd5 (   52437):     # Check if second key exists
+偏移 0x00ccf6 (   52470):     if second_key not in top_value:
+偏移 0x00cd1a (   52506):         if has_default:
+偏移 0x00cd32 (   52530):             return {"ok": True, "value": default_value, "source": "default"}
+偏移 0x00cd7f (   52607):         return {"ok": False, "error": f"Second level key '{second_key}' not found under '{top_key}'"}
+偏移 0x00cde6 (   52710):     # Success case
+偏移 0x00cdf9 (   52729):     return {"ok": True, "value": top_value[second_key], "source": "mapping"}
+偏移 0x00ce47 (   52807): if __name__ == "__main__":
+偏移 0x00ce62 (   52834):     # Read input from stdin
+偏移 0x00ce7e (   52862):     input_str = input()
+偏移 0x00ce96 (   52886):     
+偏移 0x00ce9b (   52891):     try:
+偏移 0x00cea4 (   52900):         # Safely evaluate the input string to a dictionary
+偏移 0x00cedf (   52959):         test_input = ast.literal_eval(input_str)
+偏移 0x00cf10 (   53008):         
+偏移 0x00cf19 (   53017):         # Validate input structure
+偏移 0x00cf3c (   53052):         if not isinstance(test_input, dict) or "instance" not in test_input:
+偏移 0x00cf89 (   53129):             print({"ok": False, "error": "Input must be a dictionary with 'instance' key"})
+偏移 0x00cfe5 (   53221):         else:
+偏移 0x00cff3 (   53235):             # Process the input
+偏移 0x00d013 (   53267):             result = find_in_map(test_input)
+偏移 0x00d040 (   53312):             print(result)
+偏移 0x00d05a (   53338):     except (SyntaxError, ValueError) as e:
+偏移 0x00d085 (   53381):         print({"ok": False, "error": f"Invalid input format: {str(e)}"})
+偏移 0x00d0e7 (   53479): import ast
+偏移 0x00d0f3 (   53491): def find_in_map_processor(test_input):
+偏移 0x00d11a (   53530):     """
+偏移 0x00d122 (   53538):     Processes Fn::FindInMap operations according to CloudFormation rules.
+偏移 0x00d16c (   53612):     Input format:
+偏移 0x00d17e (   53630):     {
+偏移 0x00d184 (   53636):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey"]
+偏移 0x00d1c5 (   53701):         or
+偏移 0x00d1d0 (   53712):         "instance": ["MapName", "TopLevelKey", "SecondLevelKey", {"DefaultValue": "X"}],
+偏移 0x00d229 (   53801):         "mappings": {
+偏移 0x00d23f (   53823):             "normal_map": {"key1": {"subkey1": "value"}},
+偏移 0x00d279 (   53881):             "Fn::Transform": "transform_value",
+偏移 0x00d2a9 (   53929):             ...
+偏移 0x00d2b9 (   53945):         }
+偏移 0x00d2c3 (   53955):     }
+偏移 0x00d2c9 (   53961):     """
+偏移 0x00d2d1 (   53969):     def is_pseudo_ref(value):
+偏移 0x00d2ef (   53999):         return isinstance(value, dict) and "Ref" in value and value["Ref"] in {
+偏移 0x00d33f (   54079):             "AWS::AccountId", "AWS::Region", "AWS::Partition",
+偏移 0x00d37e (   54142):             "AWS::StackId", "AWS::StackName", "AWS::URLSuffix",
+偏移 0x00d3be (   54206):             "AWS::NoValue", "AWS::NotificationARNs"
+偏移 0x00d3f2 (   54258):         }
+偏移 0x00d3fd (   54269):     instance = test_input.get("instance", [])
+偏移 0x00d42b (   54315):     mappings = test_input.get("mappings", {})
+偏移 0x00d45a (   54362):     # Validate instance format
+偏移 0x00d479 (   54393):     if not isinstance(instance, list) or len(instance) not in (3, 4):
+偏移 0x00d4bf (   54463):         return {"error": "Fn::FindInMap requires an array of 3 or 4 elements"}
+偏移 0x00d50f (   54543):     # Extract parameters
+偏移 0x00d528 (   54568):     map_name = instance[0]
+偏移 0x00d543 (   54595):     top_key = instance[1]
+偏移 0x00d55d (   54621):     second_key = instance[2]
+偏移 0x00d57a (   54650):     default_value = instance[3]["DefaultValue"] if len(instance) == 4 and isinstance(instance[3], dict) and "DefaultValue" in instance[3] else None
+偏移 0x00d60f (   54799):     # Handle pseudo parameters
+偏移 0x00d62e (   54830):     if is_pseudo_ref(map_name):
+偏移 0x00d64e (   54862):         return {"result": None, "note": "Skipped pseudo parameter"}
+偏移 0x00d693 (   54931):     # Get normal mappings (excluding Fn::Transform)
+偏移 0x00d6c7 (   54983):     normal_maps = {k: v for k, v in mappings.items() if k != "Fn::Transform" and isinstance(v, dict)}
+偏移 0x00d72d (   55085):     has_transform = "Fn::Transform" in mappings
+偏移 0x00d75e (   55134):     # Check if map exists
+偏移 0x00d778 (   55160):     if isinstance(map_name, str) and map_name not in normal_maps:
+偏移 0x00d7ba (   55226):         if default_value is not None:
+偏移 0x00d7e0 (   55264):             return {"result": default_value, "source": "default"}
+偏移 0x00d822 (   55330):         if has_transform:
+偏移 0x00d83c (   55356):             return {"error": None, "note": "Skipped due to Fn::Transform presence"}
+偏移 0x00d890 (   55440):         return {"error": f"Map '{map_name}' not found in Mappings"}
+偏移 0x00d8d5 (   55509):     # If map_name is not a string or not found (with default value)
+偏移 0x00d919 (   55577):     if not isinstance(map_name, str) or map_name not in normal_maps:
+偏移 0x00d95e (   55646):         if default_value is not None:
+偏移 0x00d984 (   55684):             return {"result": default_value, "source": "default"}
+偏移 0x00d9c6 (   55750):         return {"error": "Invalid map name"}
+偏移 0x00d9f4 (   55796):     # Get the map
+偏移 0x00da06 (   55814):     selected_map = normal_maps[map_name]
+偏移 0x00da30 (   55856):     # Handle top level key
+偏移 0x00da4b (   55883):     if is_pseudo_ref(top_key):
+偏移 0x00da6a (   55914):         return {"result": None, "note": "Skipped pseudo parameter"}
+偏移 0x00daaf (   55983):     if not isinstance(top_key, (str, int)):
+偏移 0x00dadb (   56027):         if default_value is not None:
+偏移 0x00db01 (   56065):             return {"result": default_value, "source": "default"}
+偏移 0x00db43 (   56131):         return {"error": "Top level key must be string or number"}
+偏移 0x00db87 (   56199):     top_key = str(top_key) if isinstance(top_key, int) else top_key
+偏移 0x00dbcb (   56267):     if top_key not in selected_map:
+偏移 0x00dbef (   56303):         if default_value is not None:
+偏移 0x00dc15 (   56341):             return {"result": default_value, "source": "default"}
+偏移 0x00dc57 (   56407):         return {"error": f"Top level key '{top_key}' not found in map '{map_name}'"}
+偏移 0x00dcad (   56493):     # Get second level map
+偏移 0x00dcc8 (   56520):     second_level_map = selected_map[top_key]
+偏移 0x00dcf5 (   56565):     if not isinstance(second_level_map, dict):
+偏移 0x00dd24 (   56612):         if default_value is not None:
+偏移 0x00dd4a (   56650):             return {"result": default_value, "source": "default"}
+偏移 0x00dd8c (   56716):         return {"error": f"Value for key '{top_key}' is not a map"}
+偏移 0x00ddd1 (   56785):     # Handle second level key
+偏移 0x00ddef (   56815):     if is_pseudo_ref(second_key):
+偏移 0x00de11 (   56849):         return {"result": None, "note": "Skipped pseudo parameter"}
+偏移 0x00de56 (   56918):     if not isinstance(second_key, (str, int)):
+偏移 0x00de85 (   56965):         if default_value is not None:
+偏移 0x00deab (   57003):             return {"result": default_value, "source": "default"}
+偏移 0x00deed (   57069):         return {"error": "Second level key must be string or number"}
+偏移 0x00df34 (   57140):     second_key = str(second_key) if isinstance(second_key, int) else second_key
+偏移 0x00df84 (   57220):     if second_key not in second_level_map:
+偏移 0x00dfaf (   57263):         if default_value is not None:
+偏移 0x00dfd5 (   57301):             return {"result": default_value, "source": "default"}
+偏移 0x00e017 (   57367):         return {"error": f"Second level key '{second_key}' not found in map '{map_name}.{top_key}'"}
+偏移 0x00e07d (   57469):     # Return found value
+偏移 0x00e096 (   57494):     return {"result": second_level_map[second_key], "source": "mapping"}
+偏移 0x00e0e0 (   57568): if __name__ == "__main__":
+偏移 0x00e0fb (   57595):     # Read input from stdin
+偏移 0x00e117 (   57623):     input_data = input().strip()
+偏移 0x00e138 (   57656):     
+偏移 0x00e13d (   57661):     try:
+偏移 0x00e146 (   57670):         # Parse the input JSON (using ast.literal_eval for safety)
+偏移 0x00e189 (   57737):         test_input = ast.literal_eval(input_data)
+偏移 0x00e1bb (   57787):         
+偏移 0x00e1c4 (   57796):         # Process the FindInMap operation
+偏移 0x00e1ee (   57838):         result = find_in_map_processor(test_input)
+偏移 0x00e221 (   57889):         
+偏移 0x00e22a (   57898):         # Print the result
+偏移 0x00e245 (   57925):         print(result)
+偏移 0x00e25b (   57947):     except Exception as e:
+偏移 0x00e276 (   57974):         print({"error": f"Invalid input or processing error: {str(e)}"})
+偏移 0x00e2c3 (   58051): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 72 个字符串
+  长度   5: 28 个字符串
+  长度   6: 2 个字符串
+  长度   7: 24 个字符串
+  长度   8: 39 个字符串
+  长度   9: 45 个字符串
+  长度  10: 24 个字符串
+  长度  11: 4 个字符串
+  长度  12: 8 个字符串
+  长度  13: 16 个字符串
+  长度  14: 4 个字符串
+  长度  15: 6 个字符串
+  长度  16: 22 个字符串
+  长度  17: 21 个字符串
+  长度  18: 8 个字符串
+  长度  19: 11 个字符串
+  长度  20: 18 个字符串
+  长度  21: 25 个字符串
+  长度  22: 7 个字符串
+  长度  23: 32 个字符串
+  长度  24: 45 个字符串
+  长度  25: 42 个字符串
+  长度  26: 54 个字符串
+  长度  27: 24 个字符串
+  长度  28: 25 个字符串
+  长度  29: 34 个字符串
+  长度  30: 36 个字符串
+  长度  31: 18 个字符串
+  长度  32: 17 个字符串
+  长度  33: 7 个字符串
+  长度  34: 20 个字符串
+  长度  35: 21 个字符串
+  长度  36: 24 个字符串
+  长度  37: 32 个字符串
+  长度  38: 18 个字符串
+  长度  39: 17 个字符串
+  长度  40: 13 个字符串
+  长度  41: 18 个字符串
+  长度  42: 20 个字符串
+  长度  43: 21 个字符串
+  长度  44: 15 个字符串
+  长度  45: 33 个字符串
+  长度  46: 11 个字符串
+  长度  47: 27 个字符串
+  长度  48: 17 个字符串
+  长度  49: 6 个字符串
+  长度  50: 5 个字符串
+  长度  51: 36 个字符串
+  长度  52: 4 个字符串
+  长度  53: 7 个字符串
+  长度  54: 6 个字符串
+  长度  55: 19 个字符串
+  长度  56: 9 个字符串
+  长度  57: 6 个字符串
+  长度  58: 6 个字符串
+  长度  59: 9 个字符串
+  长度  60: 4 个字符串
+  长度  61: 8 个字符串
+  长度  62: 9 个字符串
+  长度  63: 16 个字符串
+  长度  64: 16 个字符串
+  长度  65: 18 个字符串
+  长度  66: 6 个字符串
+  长度  67: 23 个字符串
+  长度  68: 6 个字符串
+  长度  69: 11 个字符串
+  长度  70: 3 个字符串
+  长度  71: 3 个字符串
+  长度  72: 11 个字符串
+  长度  73: 7 个字符串
+  长度  74: 1 个字符串
+  长度  75: 8 个字符串
+  长度  76: 17 个字符串
+  长度  77: 6 个字符串
+  长度  78: 6 个字符串
+  长度  79: 10 个字符串
+  长度  80: 4 个字符串
+  长度  81: 2 个字符串
+  长度  82: 4 个字符串
+  长度  83: 9 个字符串
+  长度  84: 3 个字符串
+  长度  85: 4 个字符串
+  长度  86: 2 个字符串
+  长度  87: 2 个字符串
+  长度  88: 16 个字符串
+  长度  89: 2 个字符串
+  长度  90: 2 个字符串
+  长度  91: 6 个字符串
+  长度  92: 2 个字符串
+  长度  94: 4 个字符串
+  长度  95: 3 个字符串
+  长度  96: 3 个字符串
+  长度  97: 2 个字符串
+  长度  98: 2 个字符串
+  长度  99: 1 个字符串
+  长度 100: 1 个字符串
+  长度 101: 7 个字符串
+  长度 102: 1 个字符串
+  长度 103: 1 个字符串
+  长度 104: 4 个字符串
+  长度 106: 3 个字符串
+  长度 107: 2 个字符串
+  长度 108: 1 个字符串
+  长度 109: 1 个字符串
+  长度 110: 1 个字符串
+  长度 111: 1 个字符串
+  长度 112: 1 个字符串
+  长度 113: 1 个字符串
+  长度 114: 2 个字符串
+  长度 116: 1 个字符串
+  长度 127: 1 个字符串
+  长度 132: 1 个字符串
+  长度 135: 1 个字符串
+  长度 136: 1 个字符串
+  长度 141: 1 个字符串
+  长度 147: 1 个字符串
+  长度 165: 1 个字符串
+  长度 193: 1 个字符串
+  长度 233: 1 个字符串
+  长度 358: 1 个字符串
+
+最长字符串 (长度 358):
+  偏移: 0x000737
+  内容: If Mappings contains... If `Fn::Transform` is selected, skip the error; otherwise, return an error. When a mapping is matched: If the mapping itself is a transform node, skip it; validate the second a...
+
+包含关键词的字符串:
+
+  关键词 'main' (11 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 1 个
+
+  关键词 'func' (6 个):
+    difftrust.core.function
+    Function
+    Implement a standalone function that does not depend on other classes, utility functions, or context objects within the project, directly receiving test input and performing core validation and parsing logic similar to Fn::FindInMap.
+    It does not depend on project-specific Validator, Context, Mappings, is_function, etc.;
+    def correct_function(test_input):
+        print(correct_function(test_input))
+
+  关键词 'error' (127 个):
+    If Fn::Transform exists in Mappings, an error should not be immediately raised when the map name does not match;
+    When there is no normal mapping in Mappings but Fn::Transform exists, no error is reported; it is skipped.
+    If Mappings contains... If `Fn::Transform` is selected, skip the error; otherwise, return an error. When a mapping is matched: If the mapping itself is a transform node, skip it; validate the second and third level keys; if a value is found, return it; if not, determine whether to return a default value or an error based on the existence of `DefaultValue`.
+    It will output the parsing result or error message;
+                "error": "instance must be an array",
+                "error": "instance length must be 3 or 4",
+                    "error": None,
+                "error": f"{instance[0]!r} is not one of {list(normal_maps.keys())!r}",
+                "error": None,
+                        "error": f"{map_name!r} is not one of {list(normal_maps.keys())!r}",
+    ... 还有 117 个
+
+  关键词 'string' (28 个):
+            return {"error": "Map name must be a string"}
+            return {"error": "Top key must be string or number"}
+            return {"error": "Second key must be string or number"}
+            # Safely evaluate the input string to a Python object
+                        return {"ok": False, "error": "Second level key must be string or number"}
+                return {"ok": False, "error": "Top level key must be string or number"}
+            # Convert numeric keys to strings
+                "error": f"Map name must be a string, got {map_name!r}",
+                "error": f"Top level key must be string or number, got {top_key!r}",
+                "error": f"Second level key must be string or number, got {second_key!r}",
+    ... 还有 18 个
+
+  关键词 'data' (8 个):
+        input_data = input()
+            test_input = ast.literal_eval(input_data)
+        input_data = input().strip()
+            test_input = json.loads(input_data)
+        input_data = input()
+            test_input = ast.literal_eval(input_data)
+        input_data = input().strip()
+            test_input = ast.literal_eval(input_data)
+
+  关键词 'code' (4 个):
+    Test code organization
+    For easier manual debugging, the correct code is provided below:
+    code
+        except json.JSONDecodeError:
+
+  关键词 'task' (2 个):
+    task_id
+    Task_047

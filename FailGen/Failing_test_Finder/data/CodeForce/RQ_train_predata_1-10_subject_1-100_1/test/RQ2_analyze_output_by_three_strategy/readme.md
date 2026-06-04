@@ -1,0 +1,1 @@
+计算consistent output时，忽略None

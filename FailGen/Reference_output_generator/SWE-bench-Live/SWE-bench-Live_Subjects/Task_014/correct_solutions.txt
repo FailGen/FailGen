@@ -1,0 +1,92 @@
+import ast
+import json
+import numpy as np
+import pandas as pd
+
+
+def correct_function(test_input):
+    """
+    独立版 _possibly_convert_objects
+    输入:
+        test_input: dict
+            例如:
+            {"data": ["a", "bc", "def"], "dtype": "object"}
+
+    输出:
+        dict, 包含:
+        - result: 转换后的列表形式结果
+        - dtype: 结果 dtype
+        - writeable: 是否可写
+        - shape: 结果形状
+    """
+
+    def _possibly_convert_objects(values):
+        """Convert arrays of datetime.datetime and datetime.timedelta objects into
+        datetime64 and timedelta64, according to the pandas convention. For the time
+        being, convert any non-nanosecond precision DatetimeIndex or TimedeltaIndex
+        objects to nanosecond precision.
+        """
+        as_series = pd.Series(values.ravel(), copy=False)
+
+        if as_series.dtype.kind in "mM":
+            dtype_str = str(as_series.dtype)
+            if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+                as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+            elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+                as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+
+        result = np.asarray(as_series).reshape(values.shape)
+        if not result.flags.writeable:
+            # GH8843, pandas copy-on-write mode creates read-only arrays by default
+            try:
+                result.flags.writeable = True
+            except ValueError:
+                result = result.copy()
+        return result
+
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+
+    old_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", old_cow)
+
+    return {
+        "result": result.astype(str).tolist() if result.dtype.kind in "mM" else result.tolist(),
+        "dtype": str(result.dtype),
+        "writeable": bool(result.flags.writeable),
+        "shape": tuple(result.shape),
+    }
+
+
+if __name__ == "__main__":
+    print("请输入测试输入，支持 JSON 或 Python dict 格式：")
+    print('示例1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+    print('示例2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+    print('示例3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+    print('示例4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+    print('示例5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+
+    try:
+        try:
+            parsed_input = json.loads(test_input)
+        except json.JSONDecodeError:
+            parsed_input = ast.literal_eval(test_input)
+
+        print(correct_function(parsed_input))
+    except Exception as e:
+        print(f"输入解析失败: {e}")

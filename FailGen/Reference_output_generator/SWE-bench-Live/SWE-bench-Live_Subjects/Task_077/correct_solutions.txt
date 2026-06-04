@@ -1,0 +1,102 @@
+import json
+
+class MockTool:
+    def __init__(self, name):
+        self.name = name
+        self.description = "Mock tool description"
+        self.inputs = {}
+        self.output_type = "string"
+
+    def forward(self):
+        return "Mock tool output"
+
+
+class MockAgent:
+    def __init__(self, name, tools, description="Mock agent description"):
+        self.name = name
+        self.tools = {t.name: t for t in tools}
+        self.description = description
+
+
+class Validator:
+    def __init__(self, name=None):
+        self.name = name
+
+    def _validate_tools_and_managed_agents(self, tools, managed_agents):
+        tool_and_managed_agent_names = [tool.name for tool in tools]
+
+        # 这段逻辑必须保留，不能丢
+        if managed_agents is not None:
+            tool_and_managed_agent_names += [agent.name for agent in managed_agents]
+        if self.name:
+            tool_and_managed_agent_names.append(self.name)
+
+        if len(tool_and_managed_agent_names) != len(set(tool_and_managed_agent_names)):
+            raise ValueError(
+                "Each tool or managed_agent should have a unique name! You passed these duplicate names: "
+                f"{[name for name in tool_and_managed_agent_names if tool_and_managed_agent_names.count(name) > 1]}"
+            )
+
+        return "VALID"
+
+
+def correct_function(test_input):
+    """
+    输入 JSON 字符串，例如：
+    {
+        "tools": ["tool1", "tool2"],
+        "managed_agents": [
+            {"name": "agent1", "tools": ["tool3"]}
+        ],
+        "name": "test_agent"
+    }
+    """
+    data = json.loads(test_input)
+
+    tools = [MockTool(name) for name in data.get("tools", [])]
+
+    raw_managed_agents = data.get("managed_agents", None)
+    managed_agents = None
+    if raw_managed_agents is not None:
+        managed_agents = [
+            MockAgent(
+                agent["name"],
+                [MockTool(tool_name) for tool_name in agent.get("tools", [])]
+            )
+            for agent in raw_managed_agents
+        ]
+
+    validator = Validator(name=data.get("name"))
+    return validator._validate_tools_and_managed_agents(tools, managed_agents)
+
+
+if __name__ == "__main__":
+    test_cases = [
+        # 1. 合法：无重复
+        '{"tools": ["tool1", "tool2"], "managed_agents": [{"name": "agent1", "tools": ["tool3"]}], "name": "test_agent"}',
+
+        # 2. 非法：tools 重名
+        '{"tools": ["tool1", "tool1"], "managed_agents": [], "name": "test_agent"}',
+
+        # 3. 非法：tool 名与 managed agent 名重复
+        '{"tools": ["tool1"], "managed_agents": [{"name": "tool1", "tools": ["final_answer"]}], "name": "test_agent"}',
+
+        # 4. 合法：tool 名与 managed agent 内部 tool 名重复
+        '{"tools": ["tool1"], "managed_agents": [{"name": "agent1", "tools": ["tool1"]}], "name": "test_agent"}',
+
+        # 5. 非法：当前 agent 名与 tool 名重复
+        '{"tools": ["tool1"], "managed_agents": [], "name": "tool1"}',
+
+        # 6. 合法：不同 managed agents 内部 tools 重名
+        '{"tools": ["tool1"], "managed_agents": [{"name": "agent1", "tools": ["tool2", "final_answer"]}, {"name": "agent2", "tools": ["tool2", "final_answer"]}], "name": "test_agent"}'
+    ]
+
+    print("可直接复制的测试输入示例：")
+    for i, case in enumerate(test_cases, 1):
+        print(f"{i}. {case}")
+
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    try:
+        print(correct_function(test_input))
+    except Exception as e:
+        print(f"ERROR: {e}")

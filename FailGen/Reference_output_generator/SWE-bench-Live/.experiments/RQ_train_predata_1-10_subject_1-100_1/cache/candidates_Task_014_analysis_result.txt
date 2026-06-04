@@ -1,0 +1,2310 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_014
+文件大小: 38881 字节
+提取的字符串数量: 1053
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+xarray/core/variable.py
+signature
+None
+description
+Requirements Document:
+This requirement stems from a compatibility fix in xarray for pandas' copy-on-write behavior. The relevant PR and historical background are as follows:
+Support pandas copy-on-write behavior #8846
+Goal: Adapt to pandas' copy-on-write mode
+Phenomenon: Under `pd.set_option("mode.copy_on_write", True)`, the underlying array returned by pandas may be read-only.
+Risk: Subsequent logic in xarray relies on writable arrays; returning a read-only array may cause failure.
+Emit a warning when converting datetime or timedelta values ​​to nanosecond precision #7201
+to nanosecond precision #7201
+Goal: Ensure datetime/timedelta data is consistently converted to nanosecond precision.
+Reason: Pandas 2.x has become more lenient in handling time precision, but xarray still requires conversion to nanosecond precision to maintain compatibility and stable behavior.
+I. Requirement Goal: Implement an independent function to simulate `_possibly_convert_objects(values)`. Core Behavior:
+Functional Requirements
+Input: An array of data
+If the data is:
+datetime64
+timedelta64
+Then convert it to nanosecond precision as much as possible, i.e.:
+datetime64[ns]
+timedelta64[ns]
+The returned result must be a writable array
+If pandas copy-on-write mode causes the returned array to be read-only:
+Try setting result.flags.writeable = True first.
+If this fails, execute copy() to generate a writable array.
+II. Core Logic
+The core of the original repair code is as follows:
+def _possibly_convert_objects(values):
+as_series = pd.Series(values.ravel(), copy=False)
+if as_series.dtype.kind in "mM":
+as_series = _as_nanosecond_precision(as_series)
+result = np.asarray(as_series).reshape(values.shape)
+if not result.flags.writeable:
+# GH8843, Pandas copy-on-write mode creates read-only arrays by default.
+try:
+result.flags.writeable = True
+except ValueError:
+result = result.copy()
+return result
+III. Test Requirements
+1. Pandas copy-on-write writability test
+Test data:
+np.array(["a", "bc", "def"], dtype=object)
+np.array(["2019-01-01", "2019-01-02", "2019-01-03"], dtype="datetime64[ns]")
+Requirement:
+Under pd.set_option("mode.copy_on_write", True)
+The result after function processing must:
+flags.writeable == True
+2. Datetime conversion related test
+The following input should be covered:
+np.datetime64("2000-01-01", "ns")
+np.datetime64("2000-01-01", "s")
+np.array([np.datetime64("2000-01-01", "ns")])
+np.array([np.datetime64("2000-01-01", "s")])
+Requirement:
+The final dtype should be datetime64[ns]
+3. Timedelta Conversion Related Tests
+The following input should be covered:
+np.timedelta64(10, "ns")
+np.timedelta64(10, "s")
+np.array([np.timedelta64(10, "ns")])
+np.array([np.timedelta64(10, "s")])
+Requirement:
+The final dtype should be datetime64[ns] timedelta64[ns]
+IV. Independent Implementation Requirements
+To facilitate manual debugging, the output must meet the following requirements:
+Do not depend on xarray project internal functions
+Do not depend on _as_nanosecond_precision
+Write directly as an executable Python single file
+Input is read through input()
+The output function's processing result must include at least:
+The converted array content
+writable dtype
+V. Suggested Test Input
+You can manually input the following test data:
+1. object array
+{"data": ["a", "bc", "def"], "dtype": "object"}
+2. datetime64[ns]
+{"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}
+3. datetime64[s]
+{"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}
+4. timedelta64[s]
+{"data": [10, 20, 30], "dtype": "timedelta64[s]"}
+5. timedelta64[ns]
+{"data": [10, 20, 30], "dtype": "timedelta64[ns]"}
+canonical_solution
+import ast
+import json
+import numpy as np
+import pandas as pd
+def correct_function(test_input):
+    """
+    独立版 _possibly_convert_objects
+ _possibly_convert_objects
+    输入:
+        test_input: dict
+            例如:
+            {"data": ["a", "bc", "def"], "dtype": "object"}
+    输出:
+        dict, 包含:
+        - result: 转换后的列表形式结果
+        - dtype: 结果 dtype
+ dtype
+        - writeable: 是否可写
+        - shape: 结果形状
+    """
+    def _possibly_convert_objects(values):
+        """Convert arrays of datetime.datetime and datetime.timedelta objects into
+        datetime64 and timedelta64, according to the pandas convention. For the time
+        being, convert any non-nanosecond precision DatetimeIndex or TimedeltaIndex
+        objects to nanosecond precision.
+        """
+        as_series = pd.Series(values.ravel(), copy=False)
+        if as_series.dtype.kind in "mM":
+            dtype_str = str(as_series.dtype)
+            if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+                as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+            elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+                as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+        result = np.asarray(as_series).reshape(values.shape)
+        if not result.flags.writeable:
+            # GH8843, pandas copy-on-write mode creates read-only arrays by default
+            try:
+                result.flags.writeable = True
+            except ValueError:
+                result = result.copy()
+        return result
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+    old_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", old_cow)
+    return {
+        "result": result.astype(str).tolist() if result.dtype.kind in "mM" else result.tolist(),
+        "dtype": str(result.dtype),
+        "writeable": bool(result.flags.writeable),
+        "shape": tuple(result.shape),
+    }
+if __name__ == "__main__":
+    print("请输入测试输入，支持 JSON 或 Python dict 格式：")
+ JSON 
+ Python dict 
+    print('示例1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+    print('示例2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+    print('示例3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+    print('示例4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+    print('示例5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    try:
+        try:
+            parsed_input = json.loads(test_input)
+        except json.JSONDecodeError:
+            parsed_input = ast.literal_eval(test_input)
+        print(correct_function(parsed_input))
+    except Exception as e:
+        print(f"输入解析失败: {e}")
+: {e}")
+task_id
+Task_014
+test_cases
+/{"data": ["a", "bc", "def"], "dtype": "object"}
+O{"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}
+@{"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}
+1{"data": [10, 20, 30], "dtype": "timedelta64[s]"}
+2{"data": [10, 20, 30], "dtype": "timedelta64[ns]"}
+imports
+constraints
+additional_information
+code
+import ast
+import json
+import numpy as np
+import pandas as pd
+def _possibly_convert_objects(values):
+    """Convert arrays to proper datetime/timedelta formats and ensure writability."""
+    as_series = pd.Series(values.ravel(), copy=False)
+    
+    if as_series.dtype.kind in "mM":
+        dtype_str = str(as_series.dtype)
+        if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+            as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+        elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+            as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+    
+    result = np.asarray(as_series).reshape(values.shape)
+    
+    if not result.flags.writeable:
+        try:
+            result.flags.writeable = True
+        except ValueError:
+            result = result.copy()
+    
+    return result
+def process_input(test_input):
+    """Process input according to specifications."""
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+    
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+    
+    old_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", old_cow)
+    
+    return {
+        "result": result.tolist(),
+        "dtype": str(result.dtype),
+        "writeable": bool(result.flags.writeable),
+        "shape": list(result.shape)
+    }
+def main():
+    print("Enter test input (JSON or Python dict format):")
+    print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+    print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+    print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+    print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+    print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+    
+    user_input = input().strip()
+    
+    try:
+        try:
+            parsed_input = json.loads(user_input)
+        except json.JSONDecodeError:
+            parsed_input = ast.literal_eval(user_input)
+        
+        output = process_input(parsed_input)
+        print(json.dumps(output, indent=2))
+    except Exception as e:
+        print(f"Error processing input: {e}")
+if __name__ == "__main__":
+    main()
+h%X3
+import ast
+import json
+import numpy as np
+import pandas as pd
+import warnings
+def _possibly_convert_objects(values):
+    """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+    as_series = pd.Series(values.ravel(), copy=False)
+    
+    # Convert to nanosecond precision if datetime or timedelta
+    if as_series.dtype.kind in "mM":
+        if as_series.dtype.kind == "M" and str(as_series.dtype) != "datetime64[ns]":
+            as_series = pd.to_datetime(as_series).astype("datetime64[ns]")
+        elif as_series.dtype.kind == "m" and str(as_series.dtype) != "timedelta64[ns]":
+            as_series = pd.to_timedelta(as_series).astype("timedelta64[ns]")
+    
+    result = np.asarray(as_series).reshape(values.shape)
+    
+    # Ensure array is writable
+    if not result.flags.writeable:
+        try:
+            result.flags.writeable = True
+        except ValueError:
+            result = result.copy()
+    
+    return result
+def process_input(test_input):
+    """Process input data according to the requirements."""
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+    
+    # Create numpy array from input
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+    
+    # Process with pandas copy-on-write enabled
+    old_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", old_cow)
+    
+    # Prepare output
+    output = {
+        "converted_array": result.tolist(),
+        "dtype": str(result.dtype),
+        "is_writable": bool(result.flags.writeable),
+        "shape": list(result.shape)
+    }
+    
+    # Special handling for datetime/timedelta string representation
+    if result.dtype.kind in "mM":
+        output["converted_array"] = [str(x) for x in result.ravel()].reshape(result.shape).tolist()
+    
+    return output
+if __name__ == "__main__":
+    print("Enter test input in JSON format:")
+    print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+    print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+    print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+    print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+    print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+    
+    user_input = input().strip()
+    
+    try:
+        # Try parsing as JSON first, fall back to ast.literal_eval
+        try:
+            parsed_input = json.loads(user_input)
+        except json.JSONDecodeError:
+            parsed_input = ast.literal_eval(user_input)
+        
+        result = process_input(parsed_input)
+        print(json.dumps(result, indent=2))
+    except Exception as e:
+        print(f"Error processing input: {str(e)}")
+h%XK
+import ast
+import json
+import numpy as np
+import pandas as pd
+import warnings
+def _possibly_convert_objects(values):
+    """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+    # Convert to pandas Series for easy handling of datetime/timedelta
+    as_series = pd.Series(values.ravel(), copy=False)
+    
+    # Handle datetime64 and timedelta64 conversion to nanosecond precision
+    if as_series.dtype.kind == 'M':  # datetime
+        if str(as_series.dtype) != 'datetime64[ns]':
+            as_series = pd.to_datetime(as_series).astype('datetime64[ns]')
+    elif as_series.dtype.kind == 'm':  # timedelta
+        if str(as_series.dtype) != 'timedelta64[ns]':
+            as_series = pd.to_timedelta(as_series).astype('timedelta64[ns]')
+    
+    # Convert back to numpy array with original shape
+    result = np.asarray(as_series).reshape(values.shape)
+    
+    # Ensure the array is writable
+    if not result.flags.writeable:
+        try:
+            result.flags.writeable = True
+        except ValueError:
+            result = result.copy()
+    
+    return result
+def process_input(test_input):
+    """Process the input data according to the requirements."""
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+    
+    # Create numpy array from input
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+    
+    # Process with pandas copy-on-write mode enabled
+    original_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", original_cow)
+    
+    # Prepare output
+    output = {
+        "result": result.tolist(),
+        "dtype": str(result.dtype),
+        "writeable": bool(result.flags.writeable),
+        "shape": list(result.shape)
+    }
+    
+    # Special handling for datetime/timedelta string representation
+    if result.dtype.kind in ['m', 'M']:
+        output["result"] = [str(x) for x in result.tolist()]
+    
+    return output
+def main():
+    """Main function to handle input/output."""
+    print("Enter test input in JSON format:")
+    print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+    print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+    print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+    print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+    print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+    
+    user_input = input().strip()
+    
+    try:
+        # Try to parse as JSON first, then fall back to ast.literal_eval
+        try:
+            test_input = json.loads(user_input)
+        except json.JSONDecodeError:
+            test_input = ast.literal_eval(user_input)
+        
+        result = process_input(test_input)
+        print(json.dumps(result, indent=2))
+    except Exception as e:
+        print(f"Error processing input: {str(e)}")
+if __name__ == "__main__":
+    # Suppress warnings that might come from pandas/numpy
+    warnings.filterwarnings("ignore")
+    main()
+import ast
+import json
+import numpy as np
+import pandas as pd
+def _possibly_convert_objects(values):
+    """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+    as_series = pd.Series(values.ravel(), copy=False)
+    
+    # Convert to nanosecond precision if datetime or timedelta
+    if as_series.dtype.kind == 'M':  # datetime
+        if str(as_series.dtype) != 'datetime64[ns]':
+            as_series = pd.to_datetime(as_series).astype('datetime64[ns]')
+    elif as_series.dtype.kind == 'm':  # timedelta
+        if str(as_series.dtype) != 'timedelta64[ns]':
+            as_series = pd.to_timedelta(as_series).astype('timedelta64[ns]')
+    
+    result = np.asarray(as_series).reshape(values.shape)
+    
+    # Ensure array is writable
+    if not result.flags.writeable:
+        try:
+            result.flags.writeable = True
+        except ValueError:
+            result = result.copy()
+    
+    return result
+def process_input(test_input):
+    """Process input data according to requirements."""
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+    
+    # Create numpy array from input
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+    
+    # Process with pandas copy-on-write enabled
+    old_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", old_cow)
+    
+    # Prepare output
+    output = {
+        "result": result.tolist(),
+        "dtype": str(result.dtype),
+        "writeable": bool(result.flags.writeable),
+        "shape": list(result.shape)
+    }
+    
+    # Special handling for datetime/timedelta string representation
+    if result.dtype.kind in ['m', 'M']:
+        output["result"] = [str(x) for x in result]
+    
+    return output
+if __name__ == "__main__":
+    print("Enter test input in JSON format:")
+    print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+    print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+    print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+    print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+    print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+    
+    user_input = input().strip()
+    
+    try:
+        # Try to parse as JSON first, fall back to ast.literal_eval
+        try:
+            parsed_input = json.loads(user_input)
+        except json.JSONDecodeError:
+            parsed_input = ast.literal_eval(user_input)
+        
+        result = process_input(parsed_input)
+        print(json.dumps(result, indent=2))
+    except Exception as e:
+        print(f"Error processing input: {str(e)}")
+h%XK
+import ast
+import json
+import numpy as np
+import pandas as pd
+import warnings
+def _possibly_convert_objects(values):
+    """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+    # Convert to pandas Series for easy handling of datetime/timedelta
+    as_series = pd.Series(values.ravel(), copy=False)
+    
+    # Handle datetime64 and timedelta64 conversion to nanosecond precision
+    if as_series.dtype.kind in "mM":
+        if as_series.dtype.kind == "M":  # datetime
+            as_series = pd.to_datetime(as_series).astype("datetime64[ns]")
+        else:  # timedelta
+            as_series = pd.to_timedelta(as_series).astype("timedelta64[ns]")
+    
+    # Convert back to numpy array with original shape
+    result = np.asarray(as_series).reshape(values.shape)
+    
+    # Ensure array is writable (handle pandas copy-on-write)
+    if not result.flags.writeable:
+        try:
+            result.flags.writeable = True
+        except ValueError:
+            result = result.copy()
+    
+    return result
+def process_input(test_input):
+    """Process input data according to requirements."""
+    try:
+        data = test_input["data"]
+        dtype = test_input["dtype"]
+        
+        # Create numpy array from input
+        if dtype == "object":
+            values = np.array(data, dtype=object)
+        elif dtype.startswith("datetime64"):
+            values = np.array(data, dtype=dtype)
+        elif dtype.startswith("timedelta64"):
+            values = np.array(data, dtype=dtype)
+        else:
+            values = np.array(data)
+        
+        # Process with pandas copy-on-write enabled
+        old_cow = pd.get_option("mode.copy_on_write")
+        try:
+            pd.set_option("mode.copy_on_write", True)
+            result = _possibly_convert_objects(values)
+        finally:
+            pd.set_option("mode.copy_on_write", old_cow)
+        
+        # Prepare output
+        output = {
+            "result": result.tolist(),
+            "dtype": str(result.dtype),
+            "writeable": bool(result.flags.writeable),
+            "shape": list(result.shape)
+        }
+        
+        # Special handling for datetime/timedelta string representation
+        if result.dtype.kind in "mM":
+            output["result"] = [str(x) for x in result.ravel()].reshape(result.shape).tolist()
+        
+        return output
+        
+    except Exception as e:
+        return {"error": str(e)}
+if __name__ == "__main__":
+    print("Enter test input (JSON or Python dict format):")
+    print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+    print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+    print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+    print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+    print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+    
+    user_input = input().strip()
+    
+    try:
+        # Try JSON first, then fall back to ast.literal_eval
+        try:
+            parsed_input = json.loads(user_input)
+        except json.JSONDecodeError:
+            parsed_input = ast.literal_eval(user_input)
+        
+        result = process_input(parsed_input)
+        print(json.dumps(result, indent=2))
+        
+    except Exception as e:
+        print(f"Error processing input: {str(e)}")
+h%X(
+import ast
+import json
+import numpy as np
+import pandas as pd
+def _possibly_convert_objects(values):
+    """Convert arrays to proper datetime/timedelta formats and ensure writability."""
+    as_series = pd.Series(values.ravel(), copy=False)
+    
+    if as_series.dtype.kind in "mM":
+        dtype_str = str(as_series.dtype)
+        if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+            as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+        elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+            as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+    
+    result = np.asarray(as_series).reshape(values.shape)
+    
+    # Handle copy-on-write read-only arrays
+    if not result.flags.writeable:
+        try:
+            result.flags.writeable = True
+        except ValueError:
+            result = result.copy()
+    
+    return result
+def process_input(test_input):
+    """Process input data according to specifications."""
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+    
+    # Create numpy array from input
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+    
+    # Process with copy-on-write enabled
+    old_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", old_cow)
+    
+    return {
+        "result": result.tolist(),
+        "dtype": str(result.dtype),
+        "writeable": bool(result.flags.writeable),
+        "shape": result.shape
+    }
+def main():
+    print("Please enter test input (JSON or Python dict format):")
+    print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+    print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+    print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+    print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+    print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+    
+    user_input = input().strip()
+    
+    try:
+        # Try JSON first, then fall back to literal_eval
+        try:
+            parsed_input = json.loads(user_input)
+        except json.JSONDecodeError:
+            parsed_input = ast.literal_eval(user_input)
+        
+        output = process_input(parsed_input)
+        print(json.dumps(output, indent=2))
+    except Exception as e:
+        print(f"Error processing input: {e}")
+if __name__ == "__main__":
+    main()
+h%XJ
+import ast
+import json
+import numpy as np
+import pandas as pd
+def _possibly_convert_objects(values):
+    """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+    as_series = pd.Series(values.ravel(), copy=False)
+    
+    # Convert to nanosecond precision if datetime or timedelta
+    if as_series.dtype.kind in "mM":
+        dtype_str = str(as_series.dtype)
+        if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+            as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+        elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+            as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+    
+    result = np.asarray(as_series).reshape(values.shape)
+    
+    # Ensure array is writable
+    if not result.flags.writeable:
+        try:
+            result.flags.writeable = True
+        except ValueError:
+            result = result.copy()
+    
+    return result
+def process_input(test_input):
+    """Process input data according to the specification."""
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+    
+    # Create numpy array from input
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+    
+    # Process with pandas copy-on-write enabled
+    old_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", old_cow)
+    
+    # Prepare output
+    output = {
+        "result": result.tolist(),
+        "dtype": str(result.dtype),
+        "writeable": bool(result.flags.writeable),
+        "shape": list(result.shape)
+    }
+    
+    # Special handling for datetime/timedelta string representation
+    if result.dtype.kind in "mM":
+        output["result"] = [str(x) for x in result.ravel()].reshape(result.shape).tolist()
+    
+    return output
+if __name__ == "__main__":
+    print("Enter test input in JSON format:")
+    print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+    print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+    print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+    print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+    print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+    
+    user_input = input().strip()
+    
+    try:
+        # Try parsing as JSON first, fall back to ast.literal_eval
+        try:
+            parsed_input = json.loads(user_input)
+        except json.JSONDecodeError:
+            parsed_input = ast.literal_eval(user_input)
+        
+        # Validate input structure
+        if not isinstance(parsed_input, dict) or "data" not in parsed_input or "dtype" not in parsed_input:
+            raise ValueError("Input must be a dictionary with 'data' and 'dtype' keys")
+        
+        output = process_input(parsed_input)
+        print(json.dumps(output, indent=2))
+        
+    except Exception as e:
+        print(f"Error processing input: {str(e)}")
+import ast
+import json
+import numpy as np
+import pandas as pd
+def _possibly_convert_objects(values):
+    """Convert arrays of datetime and timedelta objects into nanosecond precision.
+    
+    Args:
+        values: Input array to be converted
+        
+    Returns:
+        numpy.ndarray: Converted array with proper precision and writable flag
+    """
+    as_series = pd.Series(values.ravel(), copy=False)
+    
+    if as_series.dtype.kind in "mM":
+        dtype_str = str(as_series.dtype)
+        if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+            as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+        elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+            as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+    
+    result = np.asarray(as_series).reshape(values.shape)
+    
+    if not result.flags.writeable:
+        try:
+            result.flags.writeable = True
+        except ValueError:
+            result = result.copy()
+    
+    return result
+def process_input(test_input):
+    """Process input data according to the specification.
+    
+    Args:
+        test_input: Dictionary containing 'data' and 'dtype' keys
+        
+    Returns:
+        dict: Dictionary with converted result and metadata
+    """
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+    
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+    
+    # Temporarily enable copy-on-write mode
+    old_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", old_cow)
+    
+    return {
+        "result": result.tolist(),
+        "dtype": str(result.dtype),
+        "writeable": bool(result.flags.writeable),
+        "shape": list(result.shape)
+    }
+def main():
+    print("Enter test input as JSON (or Python dict):")
+    print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+    print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+    print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+    print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+    print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+    
+    user_input = input().strip()
+    
+    try:
+        try:
+            parsed_input = json.loads(user_input)
+        except json.JSONDecodeError:
+            parsed_input = ast.literal_eval(user_input)
+        
+        output = process_input(parsed_input)
+        print(json.dumps(output, indent=2))
+    except Exception as e:
+        print(f"Error processing input: {e}")
+if __name__ == "__main__":
+    main()
+import ast
+import json
+import numpy as np
+import pandas as pd
+import warnings
+def _possibly_convert_objects(values):
+    """
+    Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability.
+    
+    Args:
+        values: Input numpy array
+        
+    Returns:
+        numpy array with proper precision and writable flag
+    """
+    as_series = pd.Series(values.ravel(), copy=False)
+    
+    # Convert datetime/timedelta to nanosecond precision
+    if as_series.dtype.kind in "mM":
+        if as_series.dtype.kind == "M":  # datetime
+            as_series = pd.to_datetime(as_series).astype("datetime64[ns]")
+        else:  # timedelta
+            as_series = pd.to_timedelta(as_series).astype("timedelta64[ns]")
+    
+    result = np.asarray(as_series).reshape(values.shape)
+    
+    # Ensure array is writable
+    if not result.flags.writeable:
+        try:
+            result.flags.writeable = True
+        except ValueError:
+            result = result.copy()
+    
+    return result
+def process_input(test_input):
+    """
+    Process input data according to requirements.
+    
+    Args:
+        test_input: dict with 'data' and 'dtype' keys
+        
+    Returns:
+        dict with processing results
+    """
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+    
+    # Create numpy array from input
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+    
+    # Process with pandas copy-on-write enabled
+    old_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", old_cow)
+    
+    # Prepare output
+    output = {
+        "result": result.tolist(),
+        "dtype": str(result.dtype),
+        "writeable": bool(result.flags.writeable),
+        "shape": list(result.shape)
+    }
+    
+    return output
+def main():
+    print("Enter test input in JSON format:")
+    print('Example: {"data": ["2019-01-01", "2019-01-02"], "dtype": "datetime64[ns]"}')
+    
+    user_input = input().strip()
+    
+    try:
+        # Try JSON parsing first, fall back to ast.literal_eval
+        try:
+            parsed_input = json.loads(user_input)
+        except json.JSONDecodeError:
+            parsed_input = ast.literal_eval(user_input)
+        
+        # Validate input structure
+        if not isinstance(parsed_input, dict) or "data" not in parsed_input or "dtype" not in parsed_input:
+            raise ValueError("Input must be a dict with 'data' and 'dtype' keys")
+            
+        result = process_input(parsed_input)
+        print(json.dumps(result, indent=2))
+        
+    except Exception as e:
+        print(f"Error processing input: {str(e)}")
+if __name__ == "__main__":
+    main()
+import ast
+import json
+import numpy as np
+import pandas as pd
+def _possibly_convert_objects(values):
+    """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+    as_series = pd.Series(values.ravel(), copy=False)
+    
+    # Convert to nanosecond precision if datetime or timedelta
+    if as_series.dtype.kind in "mM":
+        if str(as_series.dtype) != "datetime64[ns]" and str(as_series.dtype).startswith("datetime64"):
+            as_series = pd.to_datetime(as_series).astype("datetime64[ns]")
+        elif str(as_series.dtype) != "timedelta64[ns]" and str(as_series.dtype).startswith("timedelta64"):
+            as_series = pd.to_timedelta(as_series).astype("timedelta64[ns]")
+    
+    result = np.asarray(as_series).reshape(values.shape)
+    
+    # Ensure array is writable
+    if not result.flags.writeable:
+        try:
+            result.flags.writeable = True
+        except ValueError:
+            result = result.copy()
+    
+    return result
+def process_input(test_input):
+    """Process input data and return converted array with metadata."""
+    data = test_input["data"]
+    dtype = test_input["dtype"]
+    
+    # Create numpy array from input
+    if dtype == "object":
+        values = np.array(data, dtype=object)
+    elif dtype.startswith("datetime64"):
+        values = np.array(data, dtype=dtype)
+    elif dtype.startswith("timedelta64"):
+        values = np.array(data, dtype=dtype)
+    else:
+        values = np.array(data)
+    
+    # Process with pandas copy-on-write enabled
+    old_cow = pd.get_option("mode.copy_on_write")
+    try:
+        pd.set_option("mode.copy_on_write", True)
+        result = _possibly_convert_objects(values)
+    finally:
+        pd.set_option("mode.copy_on_write", old_cow)
+    
+    # Prepare output
+    output = {
+        "converted_array": result.tolist(),
+        "dtype": str(result.dtype),
+        "is_writable": bool(result.flags.writeable),
+        "shape": list(result.shape)
+    }
+    
+    # Special handling for datetime/timedelta string representation
+    if result.dtype.kind in "mM":
+        output["converted_array"] = [str(x) for x in result]
+    
+    return output
+if __name__ == "__main__":
+    print("Enter test input (JSON format):")
+    print('Example: {"data": ["2019-01-01", "2019-01-02"], "dtype": "datetime64[ns]"}')
+    
+    user_input = input().strip()
+    
+    try:
+        # Try JSON parsing first, fall back to ast.literal_eval
+        try:
+            test_data = json.loads(user_input)
+        except json.JSONDecodeError:
+            test_data = ast.literal_eval(user_input)
+        
+        # Validate input structure
+        if not isinstance(test_data, dict) or "data" not in test_data or "dtype" not in test_data:
+            raise ValueError("Input must be a dictionary with 'data' and 'dtype' keys")
+        
+        result = process_input(test_data)
+        print(json.dumps(result, indent=2))
+        
+    except Exception as e:
+        print(f"Error processing input: {str(e)}")
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): xarray/core/variable.py
+偏移 0x00009c (     156): signature
+偏移 0x0000a8 (     168): None
+偏移 0x0000af (     175): description
+偏移 0x0000c0 (     192): Requirements Document:
+偏移 0x0000d8 (     216): This requirement stems from a compatibility fix in xarray for pandas' copy-on-write behavior. The relevant PR and historical background are as follows:
+偏移 0x000171 (     369): Support pandas copy-on-write behavior #8846
+偏移 0x00019e (     414): Goal: Adapt to pandas' copy-on-write mode
+偏移 0x0001c9 (     457): Phenomenon: Under `pd.set_option("mode.copy_on_write", True)`, the underlying array returned by pandas may be read-only.
+偏移 0x000243 (     579): Risk: Subsequent logic in xarray relies on writable arrays; returning a read-only array may cause failure.
+偏移 0x0002af (     687): Emit a warning when converting datetime or timedelta values ​​to nanosecond precision #7201
+偏移 0x0002f1 (     753): to nanosecond precision #7201
+偏移 0x000310 (     784): Goal: Ensure datetime/timedelta data is consistently converted to nanosecond precision.
+偏移 0x000369 (     873): Reason: Pandas 2.x has become more lenient in handling time precision, but xarray still requires conversion to nanosecond precision to maintain compatibility and stable behavior.
+偏移 0x00041d (    1053): I. Requirement Goal: Implement an independent function to simulate `_possibly_convert_objects(values)`. Core Behavior:
+偏移 0x000495 (    1173): Functional Requirements
+偏移 0x0004ad (    1197): Input: An array of data
+偏移 0x0004c5 (    1221): If the data is:
+偏移 0x0004d5 (    1237): datetime64
+偏移 0x0004e0 (    1248): timedelta64
+偏移 0x0004ec (    1260): Then convert it to nanosecond precision as much as possible, i.e.:
+偏移 0x00052f (    1327): datetime64[ns]
+偏移 0x00053e (    1342): timedelta64[ns]
+偏移 0x00054e (    1358): The returned result must be a writable array
+偏移 0x00057b (    1403): If pandas copy-on-write mode causes the returned array to be read-only:
+偏移 0x0005c3 (    1475): Try setting result.flags.writeable = True first.
+偏移 0x0005f4 (    1524): If this fails, execute copy() to generate a writable array.
+偏移 0x000630 (    1584): II. Core Logic
+偏移 0x00063f (    1599): The core of the original repair code is as follows:
+偏移 0x000674 (    1652): def _possibly_convert_objects(values):
+偏移 0x00069b (    1691): as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x0006cd (    1741): if as_series.dtype.kind in "mM":
+偏移 0x0006ee (    1774): as_series = _as_nanosecond_precision(as_series)
+偏移 0x00071e (    1822): result = np.asarray(as_series).reshape(values.shape)
+偏移 0x000753 (    1875): if not result.flags.writeable:
+偏移 0x000772 (    1906): # GH8843, Pandas copy-on-write mode creates read-only arrays by default.
+偏移 0x0007bc (    1980): try:
+偏移 0x0007c1 (    1985): result.flags.writeable = True
+偏移 0x0007e0 (    2016): except ValueError:
+偏移 0x0007f4 (    2036): result = result.copy()
+偏移 0x00080c (    2060): return result
+偏移 0x00081b (    2075): III. Test Requirements
+偏移 0x000833 (    2099): 1. Pandas copy-on-write writability test
+偏移 0x00085d (    2141): Test data:
+偏移 0x000869 (    2153): np.array(["a", "bc", "def"], dtype=object)
+偏移 0x000895 (    2197): np.array(["2019-01-01", "2019-01-02", "2019-01-03"], dtype="datetime64[ns]")
+偏移 0x0008e3 (    2275): Requirement:
+偏移 0x0008f1 (    2289): Under pd.set_option("mode.copy_on_write", True)
+偏移 0x000922 (    2338): The result after function processing must:
+偏移 0x00094e (    2382): flags.writeable == True
+偏移 0x000967 (    2407): 2. Datetime conversion related test
+偏移 0x00098c (    2444): The following input should be covered:
+偏移 0x0009b4 (    2484): np.datetime64("2000-01-01", "ns")
+偏移 0x0009d6 (    2518): np.datetime64("2000-01-01", "s")
+偏移 0x0009f7 (    2551): np.array([np.datetime64("2000-01-01", "ns")])
+偏移 0x000a25 (    2597): np.array([np.datetime64("2000-01-01", "s")])
+偏移 0x000a52 (    2642): Requirement:
+偏移 0x000a60 (    2656): The final dtype should be datetime64[ns]
+偏移 0x000a8a (    2698): 3. Timedelta Conversion Related Tests
+偏移 0x000ab1 (    2737): The following input should be covered:
+偏移 0x000ad9 (    2777): np.timedelta64(10, "ns")
+偏移 0x000af2 (    2802): np.timedelta64(10, "s")
+偏移 0x000b0a (    2826): np.array([np.timedelta64(10, "ns")])
+偏移 0x000b2f (    2863): np.array([np.timedelta64(10, "s")])
+偏移 0x000b53 (    2899): Requirement:
+偏移 0x000b61 (    2913): The final dtype should be datetime64[ns] timedelta64[ns]
+偏移 0x000b9b (    2971): IV. Independent Implementation Requirements
+偏移 0x000bc8 (    3016): To facilitate manual debugging, the output must meet the following requirements:
+偏移 0x000c1a (    3098): Do not depend on xarray project internal functions
+偏移 0x000c4e (    3150): Do not depend on _as_nanosecond_precision
+偏移 0x000c79 (    3193): Write directly as an executable Python single file
+偏移 0x000cad (    3245): Input is read through input()
+偏移 0x000ccc (    3276): The output function's processing result must include at least:
+偏移 0x000d0c (    3340): The converted array content
+偏移 0x000d29 (    3369): writable dtype
+偏移 0x000d39 (    3385): V. Suggested Test Input
+偏移 0x000d52 (    3410): You can manually input the following test data:
+偏移 0x000d83 (    3459): 1. object array
+偏移 0x000d94 (    3476): {"data": ["a", "bc", "def"], "dtype": "object"}
+偏移 0x000dc5 (    3525): 2. datetime64[ns]
+偏移 0x000dd8 (    3544): {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}
+偏移 0x000e29 (    3625): 3. datetime64[s]
+偏移 0x000e3b (    3643): {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}
+偏移 0x000e7c (    3708): 4. timedelta64[s]
+偏移 0x000e8e (    3726): {"data": [10, 20, 30], "dtype": "timedelta64[s]"}
+偏移 0x000ec0 (    3776): 5. timedelta64[ns]
+偏移 0x000ed3 (    3795): {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}
+偏移 0x000f08 (    3848): canonical_solution
+偏移 0x000f20 (    3872): import ast
+偏移 0x000f2b (    3883): import json
+偏移 0x000f37 (    3895): import numpy as np
+偏移 0x000f4a (    3914): import pandas as pd
+偏移 0x000f60 (    3936): def correct_function(test_input):
+偏移 0x000f82 (    3970):     """
+偏移 0x000f8a (    3978):     独立版 _possibly_convert_objects
+偏移 0x000f97 (    3991):  _possibly_convert_objects
+偏移 0x000fb2 (    4018):     输入:
+偏移 0x000fbe (    4030):         test_input: dict
+偏移 0x000fd7 (    4055):             例如:
+偏移 0x000feb (    4075):             {"data": ["a", "bc", "def"], "dtype": "object"}
+偏移 0x001028 (    4136):     输出:
+偏移 0x001034 (    4148):         dict, 包含:
+偏移 0x00104a (    4170):         - result: 转换后的列表形式结果
+偏移 0x00107b (    4219):         - dtype: 结果 dtype
+偏移 0x001092 (    4242):  dtype
+偏移 0x001099 (    4249):         - writeable: 是否可写
+偏移 0x0010bb (    4283):         - shape: 结果形状
+偏移 0x0010d9 (    4313):     """
+偏移 0x0010e2 (    4322):     def _possibly_convert_objects(values):
+偏移 0x00110d (    4365):         """Convert arrays of datetime.datetime and datetime.timedelta objects into
+偏移 0x001160 (    4448):         datetime64 and timedelta64, according to the pandas convention. For the time
+偏移 0x0011b5 (    4533):         being, convert any non-nanosecond precision DatetimeIndex or TimedeltaIndex
+偏移 0x001209 (    4617):         objects to nanosecond precision.
+偏移 0x001232 (    4658):         """
+偏移 0x00123e (    4670):         as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x001279 (    4729):         if as_series.dtype.kind in "mM":
+偏移 0x0012a2 (    4770):             dtype_str = str(as_series.dtype)
+偏移 0x0012cf (    4815):             if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+偏移 0x001325 (    4901):                 as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+偏移 0x001383 (    4995):             elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+偏移 0x0013dd (    5085):                 as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+偏移 0x00143d (    5181):         result = np.asarray(as_series).reshape(values.shape)
+偏移 0x00147a (    5242):         if not result.flags.writeable:
+偏移 0x0014a1 (    5281):             # GH8843, pandas copy-on-write mode creates read-only arrays by default
+偏移 0x0014f5 (    5365):             try:
+偏移 0x001506 (    5382):                 result.flags.writeable = True
+偏移 0x001534 (    5428):             except ValueError:
+偏移 0x001553 (    5459):                 result = result.copy()
+偏移 0x00157a (    5498):         return result
+偏移 0x001591 (    5521):     data = test_input["data"]
+偏移 0x0015af (    5551):     dtype = test_input["dtype"]
+偏移 0x0015d0 (    5584):     if dtype == "object":
+偏移 0x0015ea (    5610):         values = np.array(data, dtype=object)
+偏移 0x001618 (    5656):     elif dtype.startswith("datetime64"):
+偏移 0x001641 (    5697):         values = np.array(data, dtype=dtype)
+偏移 0x00166e (    5742):     elif dtype.startswith("timedelta64"):
+偏移 0x001698 (    5784):         values = np.array(data, dtype=dtype)
+偏移 0x0016c5 (    5829):     else:
+偏移 0x0016cf (    5839):         values = np.array(data)
+偏移 0x0016f0 (    5872):     old_cow = pd.get_option("mode.copy_on_write")
+偏移 0x001722 (    5922):     try:
+偏移 0x00172b (    5931):         pd.set_option("mode.copy_on_write", True)
+偏移 0x00175d (    5981):         result = _possibly_convert_objects(values)
+偏移 0x001790 (    6032):     finally:
+偏移 0x00179d (    6045):         pd.set_option("mode.copy_on_write", old_cow)
+偏移 0x0017d3 (    6099):     return {
+偏移 0x0017e0 (    6112):         "result": result.astype(str).tolist() if result.dtype.kind in "mM" else result.tolist(),
+偏移 0x001841 (    6209):         "dtype": str(result.dtype),
+偏移 0x001865 (    6245):         "writeable": bool(result.flags.writeable),
+偏移 0x001898 (    6296):         "shape": tuple(result.shape),
+偏移 0x0018be (    6334):     }
+偏移 0x0018c6 (    6342): if __name__ == "__main__":
+偏移 0x0018e1 (    6369):     print("请输入测试输入，支持 JSON 或 Python dict 格式：")
+偏移 0x00190a (    6410):  JSON 
+偏移 0x001913 (    6419):  Python dict 
+偏移 0x00192c (    6444):     print('示例1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+偏移 0x00193d (    6461): 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+偏移 0x001972 (    6514):     print('示例2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+偏移 0x001983 (    6531): 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+偏移 0x0019d8 (    6616):     print('示例3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+偏移 0x0019e9 (    6633): 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+偏移 0x001a2f (    6703):     print('示例4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+偏移 0x001a40 (    6720): 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+偏移 0x001a77 (    6775):     print('示例5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+偏移 0x001a88 (    6792): 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+偏移 0x001ac1 (    6849):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x001b18 (    6936):     try:
+偏移 0x001b21 (    6945):         try:
+偏移 0x001b2e (    6958):             parsed_input = json.loads(test_input)
+偏移 0x001b60 (    7008):         except json.JSONDecodeError:
+偏移 0x001b85 (    7045):             parsed_input = ast.literal_eval(test_input)
+偏移 0x001bbe (    7102):         print(correct_function(parsed_input))
+偏移 0x001bec (    7148):     except Exception as e:
+偏移 0x001c07 (    7175):         print(f"输入解析失败: {e}")
+偏移 0x001c29 (    7209): : {e}")
+偏移 0x001c33 (    7219): task_id
+偏移 0x001c3d (    7229): Task_014
+偏移 0x001c48 (    7240): test_cases
+偏移 0x001c59 (    7257): /{"data": ["a", "bc", "def"], "dtype": "object"}
+偏移 0x001c8e (    7310): O{"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}
+偏移 0x001ce3 (    7395): @{"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}
+偏移 0x001d29 (    7465): 1{"data": [10, 20, 30], "dtype": "timedelta64[s]"}
+偏移 0x001d60 (    7520): 2{"data": [10, 20, 30], "dtype": "timedelta64[ns]"}
+偏移 0x001d98 (    7576): imports
+偏移 0x001da3 (    7587): constraints
+偏移 0x001db2 (    7602): additional_information
+偏移 0x001dce (    7630): code
+偏移 0x001dd8 (    7640): import ast
+偏移 0x001de3 (    7651): import json
+偏移 0x001def (    7663): import numpy as np
+偏移 0x001e02 (    7682): import pandas as pd
+偏移 0x001e17 (    7703): def _possibly_convert_objects(values):
+偏移 0x001e3e (    7742):     """Convert arrays to proper datetime/timedelta formats and ensure writability."""
+偏移 0x001e94 (    7828):     as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x001eca (    7882):     
+偏移 0x001ecf (    7887):     if as_series.dtype.kind in "mM":
+偏移 0x001ef4 (    7924):         dtype_str = str(as_series.dtype)
+偏移 0x001f1d (    7965):         if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+偏移 0x001f6f (    8047):             as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+偏移 0x001fc9 (    8137):         elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+偏移 0x00201f (    8223):             as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+偏移 0x00207a (    8314):     
+偏移 0x00207f (    8319):     result = np.asarray(as_series).reshape(values.shape)
+偏移 0x0020b8 (    8376):     
+偏移 0x0020bd (    8381):     if not result.flags.writeable:
+偏移 0x0020e0 (    8416):         try:
+偏移 0x0020ed (    8429):             result.flags.writeable = True
+偏移 0x002117 (    8471):         except ValueError:
+偏移 0x002132 (    8498):             result = result.copy()
+偏移 0x002155 (    8533):     
+偏移 0x00215a (    8538):     return result
+偏移 0x00216d (    8557): def process_input(test_input):
+偏移 0x00218c (    8588):     """Process input according to specifications."""
+偏移 0x0021c1 (    8641):     data = test_input["data"]
+偏移 0x0021df (    8671):     dtype = test_input["dtype"]
+偏移 0x0021ff (    8703):     
+偏移 0x002204 (    8708):     if dtype == "object":
+偏移 0x00221e (    8734):         values = np.array(data, dtype=object)
+偏移 0x00224c (    8780):     elif dtype.startswith("datetime64"):
+偏移 0x002275 (    8821):         values = np.array(data, dtype=dtype)
+偏移 0x0022a2 (    8866):     elif dtype.startswith("timedelta64"):
+偏移 0x0022cc (    8908):         values = np.array(data, dtype=dtype)
+偏移 0x0022f9 (    8953):     else:
+偏移 0x002303 (    8963):         values = np.array(data)
+偏移 0x002323 (    8995):     
+偏移 0x002328 (    9000):     old_cow = pd.get_option("mode.copy_on_write")
+偏移 0x00235a (    9050):     try:
+偏移 0x002363 (    9059):         pd.set_option("mode.copy_on_write", True)
+偏移 0x002395 (    9109):         result = _possibly_convert_objects(values)
+偏移 0x0023c8 (    9160):     finally:
+偏移 0x0023d5 (    9173):         pd.set_option("mode.copy_on_write", old_cow)
+偏移 0x00240a (    9226):     
+偏移 0x00240f (    9231):     return {
+偏移 0x00241c (    9244):         "result": result.tolist(),
+偏移 0x00243f (    9279):         "dtype": str(result.dtype),
+偏移 0x002463 (    9315):         "writeable": bool(result.flags.writeable),
+偏移 0x002496 (    9366):         "shape": list(result.shape)
+偏移 0x0024ba (    9402):     }
+偏移 0x0024c1 (    9409): def main():
+偏移 0x0024cd (    9421):     print("Enter test input (JSON or Python dict format):")
+偏移 0x002509 (    9481):     print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+偏移 0x002551 (    9553):     print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+偏移 0x0025b9 (    9657):     print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+偏移 0x002612 (    9746):     print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+偏移 0x00265c (    9820):     print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+偏移 0x0026a7 (    9895):     
+偏移 0x0026ac (    9900):     user_input = input().strip()
+偏移 0x0026cd (    9933):     
+偏移 0x0026d2 (    9938):     try:
+偏移 0x0026db (    9947):         try:
+偏移 0x0026e8 (    9960):             parsed_input = json.loads(user_input)
+偏移 0x00271a (   10010):         except json.JSONDecodeError:
+偏移 0x00273f (   10047):             parsed_input = ast.literal_eval(user_input)
+偏移 0x002777 (   10103):         
+偏移 0x002780 (   10112):         output = process_input(parsed_input)
+偏移 0x0027ad (   10157):         print(json.dumps(output, indent=2))
+偏移 0x0027d9 (   10201):     except Exception as e:
+偏移 0x0027f4 (   10228):         print(f"Error processing input: {e}")
+偏移 0x002823 (   10275): if __name__ == "__main__":
+偏移 0x00283e (   10302):     main()
+偏移 0x00285b (   10331): h%X3
+偏移 0x002862 (   10338): import ast
+偏移 0x00286d (   10349): import json
+偏移 0x002879 (   10361): import numpy as np
+偏移 0x00288c (   10380): import pandas as pd
+偏移 0x0028a0 (   10400): import warnings
+偏移 0x0028b1 (   10417): def _possibly_convert_objects(values):
+偏移 0x0028d8 (   10456):     """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+偏移 0x00293f (   10559):     as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x002975 (   10613):     
+偏移 0x00297a (   10618):     # Convert to nanosecond precision if datetime or timedelta
+偏移 0x0029b9 (   10681):     if as_series.dtype.kind in "mM":
+偏移 0x0029de (   10718):         if as_series.dtype.kind == "M" and str(as_series.dtype) != "datetime64[ns]":
+偏移 0x002a33 (   10803):             as_series = pd.to_datetime(as_series).astype("datetime64[ns]")
+偏移 0x002a7e (   10878):         elif as_series.dtype.kind == "m" and str(as_series.dtype) != "timedelta64[ns]":
+偏移 0x002ad6 (   10966):             as_series = pd.to_timedelta(as_series).astype("timedelta64[ns]")
+偏移 0x002b23 (   11043):     
+偏移 0x002b28 (   11048):     result = np.asarray(as_series).reshape(values.shape)
+偏移 0x002b61 (   11105):     
+偏移 0x002b66 (   11110):     # Ensure array is writable
+偏移 0x002b85 (   11141):     if not result.flags.writeable:
+偏移 0x002ba8 (   11176):         try:
+偏移 0x002bb5 (   11189):             result.flags.writeable = True
+偏移 0x002bdf (   11231):         except ValueError:
+偏移 0x002bfa (   11258):             result = result.copy()
+偏移 0x002c1d (   11293):     
+偏移 0x002c22 (   11298):     return result
+偏移 0x002c35 (   11317): def process_input(test_input):
+偏移 0x002c54 (   11348):     """Process input data according to the requirements."""
+偏移 0x002c90 (   11408):     data = test_input["data"]
+偏移 0x002cae (   11438):     dtype = test_input["dtype"]
+偏移 0x002cce (   11470):     
+偏移 0x002cd3 (   11475):     # Create numpy array from input
+偏移 0x002cf7 (   11511):     if dtype == "object":
+偏移 0x002d11 (   11537):         values = np.array(data, dtype=object)
+偏移 0x002d3f (   11583):     elif dtype.startswith("datetime64"):
+偏移 0x002d68 (   11624):         values = np.array(data, dtype=dtype)
+偏移 0x002d95 (   11669):     elif dtype.startswith("timedelta64"):
+偏移 0x002dbf (   11711):         values = np.array(data, dtype=dtype)
+偏移 0x002dec (   11756):     else:
+偏移 0x002df6 (   11766):         values = np.array(data)
+偏移 0x002e16 (   11798):     
+偏移 0x002e1b (   11803):     # Process with pandas copy-on-write enabled
+偏移 0x002e4b (   11851):     old_cow = pd.get_option("mode.copy_on_write")
+偏移 0x002e7d (   11901):     try:
+偏移 0x002e86 (   11910):         pd.set_option("mode.copy_on_write", True)
+偏移 0x002eb8 (   11960):         result = _possibly_convert_objects(values)
+偏移 0x002eeb (   12011):     finally:
+偏移 0x002ef8 (   12024):         pd.set_option("mode.copy_on_write", old_cow)
+偏移 0x002f2d (   12077):     
+偏移 0x002f32 (   12082):     # Prepare output
+偏移 0x002f47 (   12103):     output = {
+偏移 0x002f56 (   12118):         "converted_array": result.tolist(),
+偏移 0x002f82 (   12162):         "dtype": str(result.dtype),
+偏移 0x002fa6 (   12198):         "is_writable": bool(result.flags.writeable),
+偏移 0x002fdb (   12251):         "shape": list(result.shape)
+偏移 0x002fff (   12287):     }
+偏移 0x003005 (   12293):     
+偏移 0x00300a (   12298):     # Special handling for datetime/timedelta string representation
+偏移 0x00304e (   12366):     if result.dtype.kind in "mM":
+偏移 0x003070 (   12400):         output["converted_array"] = [str(x) for x in result.ravel()].reshape(result.shape).tolist()
+偏移 0x0030d4 (   12500):     
+偏移 0x0030d9 (   12505):     return output
+偏移 0x0030ec (   12524): if __name__ == "__main__":
+偏移 0x003107 (   12551):     print("Enter test input in JSON format:")
+偏移 0x003135 (   12597):     print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+偏移 0x00317d (   12669):     print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+偏移 0x0031e5 (   12773):     print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+偏移 0x00323e (   12862):     print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+偏移 0x003288 (   12936):     print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+偏移 0x0032d3 (   13011):     
+偏移 0x0032d8 (   13016):     user_input = input().strip()
+偏移 0x0032f9 (   13049):     
+偏移 0x0032fe (   13054):     try:
+偏移 0x003307 (   13063):         # Try parsing as JSON first, fall back to ast.literal_eval
+偏移 0x00334a (   13130):         try:
+偏移 0x003357 (   13143):             parsed_input = json.loads(user_input)
+偏移 0x003389 (   13193):         except json.JSONDecodeError:
+偏移 0x0033ae (   13230):             parsed_input = ast.literal_eval(user_input)
+偏移 0x0033e6 (   13286):         
+偏移 0x0033ef (   13295):         result = process_input(parsed_input)
+偏移 0x00341c (   13340):         print(json.dumps(result, indent=2))
+偏移 0x003448 (   13384):     except Exception as e:
+偏移 0x003463 (   13411):         print(f"Error processing input: {str(e)}")
+偏移 0x0034a8 (   13480): h%XK
+偏移 0x0034af (   13487): import ast
+偏移 0x0034ba (   13498): import json
+偏移 0x0034c6 (   13510): import numpy as np
+偏移 0x0034d9 (   13529): import pandas as pd
+偏移 0x0034ed (   13549): import warnings
+偏移 0x0034fe (   13566): def _possibly_convert_objects(values):
+偏移 0x003525 (   13605):     """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+偏移 0x00358c (   13708):     # Convert to pandas Series for easy handling of datetime/timedelta
+偏移 0x0035d3 (   13779):     as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x003609 (   13833):     
+偏移 0x00360e (   13838):     # Handle datetime64 and timedelta64 conversion to nanosecond precision
+偏移 0x003659 (   13913):     if as_series.dtype.kind == 'M':  # datetime
+偏移 0x003689 (   13961):         if str(as_series.dtype) != 'datetime64[ns]':
+偏移 0x0036be (   14014):             as_series = pd.to_datetime(as_series).astype('datetime64[ns]')
+偏移 0x003709 (   14089):     elif as_series.dtype.kind == 'm':  # timedelta
+偏移 0x00373c (   14140):         if str(as_series.dtype) != 'timedelta64[ns]':
+偏移 0x003772 (   14194):             as_series = pd.to_timedelta(as_series).astype('timedelta64[ns]')
+偏移 0x0037bf (   14271):     
+偏移 0x0037c4 (   14276):     # Convert back to numpy array with original shape
+偏移 0x0037fa (   14330):     result = np.asarray(as_series).reshape(values.shape)
+偏移 0x003833 (   14387):     
+偏移 0x003838 (   14392):     # Ensure the array is writable
+偏移 0x00385b (   14427):     if not result.flags.writeable:
+偏移 0x00387e (   14462):         try:
+偏移 0x00388b (   14475):             result.flags.writeable = True
+偏移 0x0038b5 (   14517):         except ValueError:
+偏移 0x0038d0 (   14544):             result = result.copy()
+偏移 0x0038f3 (   14579):     
+偏移 0x0038f8 (   14584):     return result
+偏移 0x00390b (   14603): def process_input(test_input):
+偏移 0x00392a (   14634):     """Process the input data according to the requirements."""
+偏移 0x00396a (   14698):     data = test_input["data"]
+偏移 0x003988 (   14728):     dtype = test_input["dtype"]
+偏移 0x0039a8 (   14760):     
+偏移 0x0039ad (   14765):     # Create numpy array from input
+偏移 0x0039d1 (   14801):     if dtype == "object":
+偏移 0x0039eb (   14827):         values = np.array(data, dtype=object)
+偏移 0x003a19 (   14873):     elif dtype.startswith("datetime64"):
+偏移 0x003a42 (   14914):         values = np.array(data, dtype=dtype)
+偏移 0x003a6f (   14959):     elif dtype.startswith("timedelta64"):
+偏移 0x003a99 (   15001):         values = np.array(data, dtype=dtype)
+偏移 0x003ac6 (   15046):     else:
+偏移 0x003ad0 (   15056):         values = np.array(data)
+偏移 0x003af0 (   15088):     
+偏移 0x003af5 (   15093):     # Process with pandas copy-on-write mode enabled
+偏移 0x003b2a (   15146):     original_cow = pd.get_option("mode.copy_on_write")
+偏移 0x003b61 (   15201):     try:
+偏移 0x003b6a (   15210):         pd.set_option("mode.copy_on_write", True)
+偏移 0x003b9c (   15260):         result = _possibly_convert_objects(values)
+偏移 0x003bcf (   15311):     finally:
+偏移 0x003bdc (   15324):         pd.set_option("mode.copy_on_write", original_cow)
+偏移 0x003c16 (   15382):     
+偏移 0x003c1b (   15387):     # Prepare output
+偏移 0x003c30 (   15408):     output = {
+偏移 0x003c3f (   15423):         "result": result.tolist(),
+偏移 0x003c62 (   15458):         "dtype": str(result.dtype),
+偏移 0x003c86 (   15494):         "writeable": bool(result.flags.writeable),
+偏移 0x003cb9 (   15545):         "shape": list(result.shape)
+偏移 0x003cdd (   15581):     }
+偏移 0x003ce3 (   15587):     
+偏移 0x003ce8 (   15592):     # Special handling for datetime/timedelta string representation
+偏移 0x003d2c (   15660):     if result.dtype.kind in ['m', 'M']:
+偏移 0x003d54 (   15700):         output["result"] = [str(x) for x in result.tolist()]
+偏移 0x003d91 (   15761):     
+偏移 0x003d96 (   15766):     return output
+偏移 0x003da9 (   15785): def main():
+偏移 0x003db5 (   15797):     """Main function to handle input/output."""
+偏移 0x003de5 (   15845):     print("Enter test input in JSON format:")
+偏移 0x003e13 (   15891):     print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+偏移 0x003e5b (   15963):     print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+偏移 0x003ec3 (   16067):     print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+偏移 0x003f1c (   16156):     print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+偏移 0x003f66 (   16230):     print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+偏移 0x003fb1 (   16305):     
+偏移 0x003fb6 (   16310):     user_input = input().strip()
+偏移 0x003fd7 (   16343):     
+偏移 0x003fdc (   16348):     try:
+偏移 0x003fe5 (   16357):         # Try to parse as JSON first, then fall back to ast.literal_eval
+偏移 0x00402e (   16430):         try:
+偏移 0x00403b (   16443):             test_input = json.loads(user_input)
+偏移 0x00406b (   16491):         except json.JSONDecodeError:
+偏移 0x004090 (   16528):             test_input = ast.literal_eval(user_input)
+偏移 0x0040c6 (   16582):         
+偏移 0x0040cf (   16591):         result = process_input(test_input)
+偏移 0x0040fa (   16634):         print(json.dumps(result, indent=2))
+偏移 0x004126 (   16678):     except Exception as e:
+偏移 0x004141 (   16705):         print(f"Error processing input: {str(e)}")
+偏移 0x004175 (   16757): if __name__ == "__main__":
+偏移 0x004190 (   16784):     # Suppress warnings that might come from pandas/numpy
+偏移 0x0041ca (   16842):     warnings.filterwarnings("ignore")
+偏移 0x0041f0 (   16880):     main()
+偏移 0x004214 (   16916): import ast
+偏移 0x00421f (   16927): import json
+偏移 0x00422b (   16939): import numpy as np
+偏移 0x00423e (   16958): import pandas as pd
+偏移 0x004253 (   16979): def _possibly_convert_objects(values):
+偏移 0x00427a (   17018):     """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+偏移 0x0042e1 (   17121):     as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x004317 (   17175):     
+偏移 0x00431c (   17180):     # Convert to nanosecond precision if datetime or timedelta
+偏移 0x00435b (   17243):     if as_series.dtype.kind == 'M':  # datetime
+偏移 0x00438b (   17291):         if str(as_series.dtype) != 'datetime64[ns]':
+偏移 0x0043c0 (   17344):             as_series = pd.to_datetime(as_series).astype('datetime64[ns]')
+偏移 0x00440b (   17419):     elif as_series.dtype.kind == 'm':  # timedelta
+偏移 0x00443e (   17470):         if str(as_series.dtype) != 'timedelta64[ns]':
+偏移 0x004474 (   17524):             as_series = pd.to_timedelta(as_series).astype('timedelta64[ns]')
+偏移 0x0044c1 (   17601):     
+偏移 0x0044c6 (   17606):     result = np.asarray(as_series).reshape(values.shape)
+偏移 0x0044ff (   17663):     
+偏移 0x004504 (   17668):     # Ensure array is writable
+偏移 0x004523 (   17699):     if not result.flags.writeable:
+偏移 0x004546 (   17734):         try:
+偏移 0x004553 (   17747):             result.flags.writeable = True
+偏移 0x00457d (   17789):         except ValueError:
+偏移 0x004598 (   17816):             result = result.copy()
+偏移 0x0045bb (   17851):     
+偏移 0x0045c0 (   17856):     return result
+偏移 0x0045d3 (   17875): def process_input(test_input):
+偏移 0x0045f2 (   17906):     """Process input data according to requirements."""
+偏移 0x00462a (   17962):     data = test_input["data"]
+偏移 0x004648 (   17992):     dtype = test_input["dtype"]
+偏移 0x004668 (   18024):     
+偏移 0x00466d (   18029):     # Create numpy array from input
+偏移 0x004691 (   18065):     if dtype == "object":
+偏移 0x0046ab (   18091):         values = np.array(data, dtype=object)
+偏移 0x0046d9 (   18137):     elif dtype.startswith("datetime64"):
+偏移 0x004702 (   18178):         values = np.array(data, dtype=dtype)
+偏移 0x00472f (   18223):     elif dtype.startswith("timedelta64"):
+偏移 0x004759 (   18265):         values = np.array(data, dtype=dtype)
+偏移 0x004786 (   18310):     else:
+偏移 0x004790 (   18320):         values = np.array(data)
+偏移 0x0047b0 (   18352):     
+偏移 0x0047b5 (   18357):     # Process with pandas copy-on-write enabled
+偏移 0x0047e5 (   18405):     old_cow = pd.get_option("mode.copy_on_write")
+偏移 0x004817 (   18455):     try:
+偏移 0x004820 (   18464):         pd.set_option("mode.copy_on_write", True)
+偏移 0x004852 (   18514):         result = _possibly_convert_objects(values)
+偏移 0x004885 (   18565):     finally:
+偏移 0x004892 (   18578):         pd.set_option("mode.copy_on_write", old_cow)
+偏移 0x0048c7 (   18631):     
+偏移 0x0048cc (   18636):     # Prepare output
+偏移 0x0048e1 (   18657):     output = {
+偏移 0x0048f0 (   18672):         "result": result.tolist(),
+偏移 0x004913 (   18707):         "dtype": str(result.dtype),
+偏移 0x004937 (   18743):         "writeable": bool(result.flags.writeable),
+偏移 0x00496a (   18794):         "shape": list(result.shape)
+偏移 0x00498e (   18830):     }
+偏移 0x004994 (   18836):     
+偏移 0x004999 (   18841):     # Special handling for datetime/timedelta string representation
+偏移 0x0049dd (   18909):     if result.dtype.kind in ['m', 'M']:
+偏移 0x004a05 (   18949):         output["result"] = [str(x) for x in result]
+偏移 0x004a39 (   19001):     
+偏移 0x004a3e (   19006):     return output
+偏移 0x004a51 (   19025): if __name__ == "__main__":
+偏移 0x004a6c (   19052):     print("Enter test input in JSON format:")
+偏移 0x004a9a (   19098):     print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+偏移 0x004ae2 (   19170):     print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+偏移 0x004b4a (   19274):     print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+偏移 0x004ba3 (   19363):     print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+偏移 0x004bed (   19437):     print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+偏移 0x004c38 (   19512):     
+偏移 0x004c3d (   19517):     user_input = input().strip()
+偏移 0x004c5e (   19550):     
+偏移 0x004c63 (   19555):     try:
+偏移 0x004c6c (   19564):         # Try to parse as JSON first, fall back to ast.literal_eval
+偏移 0x004cb0 (   19632):         try:
+偏移 0x004cbd (   19645):             parsed_input = json.loads(user_input)
+偏移 0x004cef (   19695):         except json.JSONDecodeError:
+偏移 0x004d14 (   19732):             parsed_input = ast.literal_eval(user_input)
+偏移 0x004d4c (   19788):         
+偏移 0x004d55 (   19797):         result = process_input(parsed_input)
+偏移 0x004d82 (   19842):         print(json.dumps(result, indent=2))
+偏移 0x004dae (   19886):     except Exception as e:
+偏移 0x004dc9 (   19913):         print(f"Error processing input: {str(e)}")
+偏移 0x004e0e (   19982): h%XK
+偏移 0x004e15 (   19989): import ast
+偏移 0x004e20 (   20000): import json
+偏移 0x004e2c (   20012): import numpy as np
+偏移 0x004e3f (   20031): import pandas as pd
+偏移 0x004e53 (   20051): import warnings
+偏移 0x004e64 (   20068): def _possibly_convert_objects(values):
+偏移 0x004e8b (   20107):     """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+偏移 0x004ef2 (   20210):     # Convert to pandas Series for easy handling of datetime/timedelta
+偏移 0x004f39 (   20281):     as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x004f6f (   20335):     
+偏移 0x004f74 (   20340):     # Handle datetime64 and timedelta64 conversion to nanosecond precision
+偏移 0x004fbf (   20415):     if as_series.dtype.kind in "mM":
+偏移 0x004fe4 (   20452):         if as_series.dtype.kind == "M":  # datetime
+偏移 0x005018 (   20504):             as_series = pd.to_datetime(as_series).astype("datetime64[ns]")
+偏移 0x005063 (   20579):         else:  # timedelta
+偏移 0x00507e (   20606):             as_series = pd.to_timedelta(as_series).astype("timedelta64[ns]")
+偏移 0x0050cb (   20683):     
+偏移 0x0050d0 (   20688):     # Convert back to numpy array with original shape
+偏移 0x005106 (   20742):     result = np.asarray(as_series).reshape(values.shape)
+偏移 0x00513f (   20799):     
+偏移 0x005144 (   20804):     # Ensure array is writable (handle pandas copy-on-write)
+偏移 0x005181 (   20865):     if not result.flags.writeable:
+偏移 0x0051a4 (   20900):         try:
+偏移 0x0051b1 (   20913):             result.flags.writeable = True
+偏移 0x0051db (   20955):         except ValueError:
+偏移 0x0051f6 (   20982):             result = result.copy()
+偏移 0x005219 (   21017):     
+偏移 0x00521e (   21022):     return result
+偏移 0x005231 (   21041): def process_input(test_input):
+偏移 0x005250 (   21072):     """Process input data according to requirements."""
+偏移 0x005288 (   21128):     try:
+偏移 0x005291 (   21137):         data = test_input["data"]
+偏移 0x0052b3 (   21171):         dtype = test_input["dtype"]
+偏移 0x0052d7 (   21207):         
+偏移 0x0052e0 (   21216):         # Create numpy array from input
+偏移 0x005308 (   21256):         if dtype == "object":
+偏移 0x005326 (   21286):             values = np.array(data, dtype=object)
+偏移 0x005358 (   21336):         elif dtype.startswith("datetime64"):
+偏移 0x005385 (   21381):             values = np.array(data, dtype=dtype)
+偏移 0x0053b6 (   21430):         elif dtype.startswith("timedelta64"):
+偏移 0x0053e4 (   21476):             values = np.array(data, dtype=dtype)
+偏移 0x005415 (   21525):         else:
+偏移 0x005423 (   21539):             values = np.array(data)
+偏移 0x005447 (   21575):         
+偏移 0x005450 (   21584):         # Process with pandas copy-on-write enabled
+偏移 0x005484 (   21636):         old_cow = pd.get_option("mode.copy_on_write")
+偏移 0x0054ba (   21690):         try:
+偏移 0x0054c7 (   21703):             pd.set_option("mode.copy_on_write", True)
+偏移 0x0054fd (   21757):             result = _possibly_convert_objects(values)
+偏移 0x005534 (   21812):         finally:
+偏移 0x005545 (   21829):             pd.set_option("mode.copy_on_write", old_cow)
+偏移 0x00557e (   21886):         
+偏移 0x005587 (   21895):         # Prepare output
+偏移 0x0055a0 (   21920):         output = {
+偏移 0x0055b3 (   21939):             "result": result.tolist(),
+偏移 0x0055da (   21978):             "dtype": str(result.dtype),
+偏移 0x005602 (   22018):             "writeable": bool(result.flags.writeable),
+偏移 0x005639 (   22073):             "shape": list(result.shape)
+偏移 0x005661 (   22113):         }
+偏移 0x00566b (   22123):         
+偏移 0x005674 (   22132):         # Special handling for datetime/timedelta string representation
+偏移 0x0056bc (   22204):         if result.dtype.kind in "mM":
+偏移 0x0056e2 (   22242):             output["result"] = [str(x) for x in result.ravel()].reshape(result.shape).tolist()
+偏移 0x005741 (   22337):         
+偏移 0x00574a (   22346):         return output
+偏移 0x005760 (   22368):         
+偏移 0x005769 (   22377):     except Exception as e:
+偏移 0x005784 (   22404):         return {"error": str(e)}
+偏移 0x0057a6 (   22438): if __name__ == "__main__":
+偏移 0x0057c1 (   22465):     print("Enter test input (JSON or Python dict format):")
+偏移 0x0057fd (   22525):     print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+偏移 0x005845 (   22597):     print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+偏移 0x0058ad (   22701):     print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+偏移 0x005906 (   22790):     print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+偏移 0x005950 (   22864):     print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+偏移 0x00599b (   22939):     
+偏移 0x0059a0 (   22944):     user_input = input().strip()
+偏移 0x0059c1 (   22977):     
+偏移 0x0059c6 (   22982):     try:
+偏移 0x0059cf (   22991):         # Try JSON first, then fall back to ast.literal_eval
+偏移 0x005a0c (   23052):         try:
+偏移 0x005a19 (   23065):             parsed_input = json.loads(user_input)
+偏移 0x005a4b (   23115):         except json.JSONDecodeError:
+偏移 0x005a70 (   23152):             parsed_input = ast.literal_eval(user_input)
+偏移 0x005aa8 (   23208):         
+偏移 0x005ab1 (   23217):         result = process_input(parsed_input)
+偏移 0x005ade (   23262):         print(json.dumps(result, indent=2))
+偏移 0x005b0a (   23306):         
+偏移 0x005b13 (   23315):     except Exception as e:
+偏移 0x005b2e (   23342):         print(f"Error processing input: {str(e)}")
+偏移 0x005b73 (   23411): h%X(
+偏移 0x005b7a (   23418): import ast
+偏移 0x005b85 (   23429): import json
+偏移 0x005b91 (   23441): import numpy as np
+偏移 0x005ba4 (   23460): import pandas as pd
+偏移 0x005bb9 (   23481): def _possibly_convert_objects(values):
+偏移 0x005be0 (   23520):     """Convert arrays to proper datetime/timedelta formats and ensure writability."""
+偏移 0x005c36 (   23606):     as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x005c6c (   23660):     
+偏移 0x005c71 (   23665):     if as_series.dtype.kind in "mM":
+偏移 0x005c96 (   23702):         dtype_str = str(as_series.dtype)
+偏移 0x005cbf (   23743):         if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+偏移 0x005d11 (   23825):             as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+偏移 0x005d6b (   23915):         elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+偏移 0x005dc1 (   24001):             as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+偏移 0x005e1c (   24092):     
+偏移 0x005e21 (   24097):     result = np.asarray(as_series).reshape(values.shape)
+偏移 0x005e5a (   24154):     
+偏移 0x005e5f (   24159):     # Handle copy-on-write read-only arrays
+偏移 0x005e8b (   24203):     if not result.flags.writeable:
+偏移 0x005eae (   24238):         try:
+偏移 0x005ebb (   24251):             result.flags.writeable = True
+偏移 0x005ee5 (   24293):         except ValueError:
+偏移 0x005f00 (   24320):             result = result.copy()
+偏移 0x005f23 (   24355):     
+偏移 0x005f28 (   24360):     return result
+偏移 0x005f3b (   24379): def process_input(test_input):
+偏移 0x005f5a (   24410):     """Process input data according to specifications."""
+偏移 0x005f94 (   24468):     data = test_input["data"]
+偏移 0x005fb2 (   24498):     dtype = test_input["dtype"]
+偏移 0x005fd2 (   24530):     
+偏移 0x005fd7 (   24535):     # Create numpy array from input
+偏移 0x005ffb (   24571):     if dtype == "object":
+偏移 0x006015 (   24597):         values = np.array(data, dtype=object)
+偏移 0x006043 (   24643):     elif dtype.startswith("datetime64"):
+偏移 0x00606c (   24684):         values = np.array(data, dtype=dtype)
+偏移 0x006099 (   24729):     elif dtype.startswith("timedelta64"):
+偏移 0x0060c3 (   24771):         values = np.array(data, dtype=dtype)
+偏移 0x0060f0 (   24816):     else:
+偏移 0x0060fa (   24826):         values = np.array(data)
+偏移 0x00611a (   24858):     
+偏移 0x00611f (   24863):     # Process with copy-on-write enabled
+偏移 0x006148 (   24904):     old_cow = pd.get_option("mode.copy_on_write")
+偏移 0x00617a (   24954):     try:
+偏移 0x006183 (   24963):         pd.set_option("mode.copy_on_write", True)
+偏移 0x0061b5 (   25013):         result = _possibly_convert_objects(values)
+偏移 0x0061e8 (   25064):     finally:
+偏移 0x0061f5 (   25077):         pd.set_option("mode.copy_on_write", old_cow)
+偏移 0x00622a (   25130):     
+偏移 0x00622f (   25135):     return {
+偏移 0x00623c (   25148):         "result": result.tolist(),
+偏移 0x00625f (   25183):         "dtype": str(result.dtype),
+偏移 0x006283 (   25219):         "writeable": bool(result.flags.writeable),
+偏移 0x0062b6 (   25270):         "shape": result.shape
+偏移 0x0062d4 (   25300):     }
+偏移 0x0062db (   25307): def main():
+偏移 0x0062e7 (   25319):     print("Please enter test input (JSON or Python dict format):")
+偏移 0x00632a (   25386):     print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+偏移 0x006372 (   25458):     print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+偏移 0x0063da (   25562):     print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+偏移 0x006433 (   25651):     print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+偏移 0x00647d (   25725):     print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+偏移 0x0064c8 (   25800):     
+偏移 0x0064cd (   25805):     user_input = input().strip()
+偏移 0x0064ee (   25838):     
+偏移 0x0064f3 (   25843):     try:
+偏移 0x0064fc (   25852):         # Try JSON first, then fall back to literal_eval
+偏移 0x006535 (   25909):         try:
+偏移 0x006542 (   25922):             parsed_input = json.loads(user_input)
+偏移 0x006574 (   25972):         except json.JSONDecodeError:
+偏移 0x006599 (   26009):             parsed_input = ast.literal_eval(user_input)
+偏移 0x0065d1 (   26065):         
+偏移 0x0065da (   26074):         output = process_input(parsed_input)
+偏移 0x006607 (   26119):         print(json.dumps(output, indent=2))
+偏移 0x006633 (   26163):     except Exception as e:
+偏移 0x00664e (   26190):         print(f"Error processing input: {e}")
+偏移 0x00667d (   26237): if __name__ == "__main__":
+偏移 0x006698 (   26264):     main()
+偏移 0x0066b5 (   26293): h%XJ
+偏移 0x0066bc (   26300): import ast
+偏移 0x0066c7 (   26311): import json
+偏移 0x0066d3 (   26323): import numpy as np
+偏移 0x0066e6 (   26342): import pandas as pd
+偏移 0x0066fb (   26363): def _possibly_convert_objects(values):
+偏移 0x006722 (   26402):     """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+偏移 0x006789 (   26505):     as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x0067bf (   26559):     
+偏移 0x0067c4 (   26564):     # Convert to nanosecond precision if datetime or timedelta
+偏移 0x006803 (   26627):     if as_series.dtype.kind in "mM":
+偏移 0x006828 (   26664):         dtype_str = str(as_series.dtype)
+偏移 0x006851 (   26705):         if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+偏移 0x0068a3 (   26787):             as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+偏移 0x0068fd (   26877):         elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+偏移 0x006953 (   26963):             as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+偏移 0x0069ae (   27054):     
+偏移 0x0069b3 (   27059):     result = np.asarray(as_series).reshape(values.shape)
+偏移 0x0069ec (   27116):     
+偏移 0x0069f1 (   27121):     # Ensure array is writable
+偏移 0x006a10 (   27152):     if not result.flags.writeable:
+偏移 0x006a33 (   27187):         try:
+偏移 0x006a40 (   27200):             result.flags.writeable = True
+偏移 0x006a6a (   27242):         except ValueError:
+偏移 0x006a85 (   27269):             result = result.copy()
+偏移 0x006aa8 (   27304):     
+偏移 0x006aad (   27309):     return result
+偏移 0x006ac0 (   27328): def process_input(test_input):
+偏移 0x006adf (   27359):     """Process input data according to the specification."""
+偏移 0x006b1c (   27420):     data = test_input["data"]
+偏移 0x006b3a (   27450):     dtype = test_input["dtype"]
+偏移 0x006b5a (   27482):     
+偏移 0x006b5f (   27487):     # Create numpy array from input
+偏移 0x006b83 (   27523):     if dtype == "object":
+偏移 0x006b9d (   27549):         values = np.array(data, dtype=object)
+偏移 0x006bcb (   27595):     elif dtype.startswith("datetime64"):
+偏移 0x006bf4 (   27636):         values = np.array(data, dtype=dtype)
+偏移 0x006c21 (   27681):     elif dtype.startswith("timedelta64"):
+偏移 0x006c4b (   27723):         values = np.array(data, dtype=dtype)
+偏移 0x006c78 (   27768):     else:
+偏移 0x006c82 (   27778):         values = np.array(data)
+偏移 0x006ca2 (   27810):     
+偏移 0x006ca7 (   27815):     # Process with pandas copy-on-write enabled
+偏移 0x006cd7 (   27863):     old_cow = pd.get_option("mode.copy_on_write")
+偏移 0x006d09 (   27913):     try:
+偏移 0x006d12 (   27922):         pd.set_option("mode.copy_on_write", True)
+偏移 0x006d44 (   27972):         result = _possibly_convert_objects(values)
+偏移 0x006d77 (   28023):     finally:
+偏移 0x006d84 (   28036):         pd.set_option("mode.copy_on_write", old_cow)
+偏移 0x006db9 (   28089):     
+偏移 0x006dbe (   28094):     # Prepare output
+偏移 0x006dd3 (   28115):     output = {
+偏移 0x006de2 (   28130):         "result": result.tolist(),
+偏移 0x006e05 (   28165):         "dtype": str(result.dtype),
+偏移 0x006e29 (   28201):         "writeable": bool(result.flags.writeable),
+偏移 0x006e5c (   28252):         "shape": list(result.shape)
+偏移 0x006e80 (   28288):     }
+偏移 0x006e86 (   28294):     
+偏移 0x006e8b (   28299):     # Special handling for datetime/timedelta string representation
+偏移 0x006ecf (   28367):     if result.dtype.kind in "mM":
+偏移 0x006ef1 (   28401):         output["result"] = [str(x) for x in result.ravel()].reshape(result.shape).tolist()
+偏移 0x006f4c (   28492):     
+偏移 0x006f51 (   28497):     return output
+偏移 0x006f64 (   28516): if __name__ == "__main__":
+偏移 0x006f7f (   28543):     print("Enter test input in JSON format:")
+偏移 0x006fad (   28589):     print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+偏移 0x006ff5 (   28661):     print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+偏移 0x00705d (   28765):     print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+偏移 0x0070b6 (   28854):     print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+偏移 0x007100 (   28928):     print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+偏移 0x00714b (   29003):     
+偏移 0x007150 (   29008):     user_input = input().strip()
+偏移 0x007171 (   29041):     
+偏移 0x007176 (   29046):     try:
+偏移 0x00717f (   29055):         # Try parsing as JSON first, fall back to ast.literal_eval
+偏移 0x0071c2 (   29122):         try:
+偏移 0x0071cf (   29135):             parsed_input = json.loads(user_input)
+偏移 0x007201 (   29185):         except json.JSONDecodeError:
+偏移 0x007226 (   29222):             parsed_input = ast.literal_eval(user_input)
+偏移 0x00725e (   29278):         
+偏移 0x007267 (   29287):         # Validate input structure
+偏移 0x00728a (   29322):         if not isinstance(parsed_input, dict) or "data" not in parsed_input or "dtype" not in parsed_input:
+偏移 0x0072f6 (   29430):             raise ValueError("Input must be a dictionary with 'data' and 'dtype' keys")
+偏移 0x00734e (   29518):         
+偏移 0x007357 (   29527):         output = process_input(parsed_input)
+偏移 0x007384 (   29572):         print(json.dumps(output, indent=2))
+偏移 0x0073b0 (   29616):         
+偏移 0x0073b9 (   29625):     except Exception as e:
+偏移 0x0073d4 (   29652):         print(f"Error processing input: {str(e)}")
+偏移 0x007420 (   29728): import ast
+偏移 0x00742b (   29739): import json
+偏移 0x007437 (   29751): import numpy as np
+偏移 0x00744a (   29770): import pandas as pd
+偏移 0x00745f (   29791): def _possibly_convert_objects(values):
+偏移 0x007486 (   29830):     """Convert arrays of datetime and timedelta objects into nanosecond precision.
+偏移 0x0074d9 (   29913):     
+偏移 0x0074de (   29918):     Args:
+偏移 0x0074e8 (   29928):         values: Input array to be converted
+偏移 0x007514 (   29972):         
+偏移 0x00751d (   29981):     Returns:
+偏移 0x00752a (   29994):         numpy.ndarray: Converted array with proper precision and writable flag
+偏移 0x007579 (   30073):     """
+偏移 0x007581 (   30081):     as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x0075b7 (   30135):     
+偏移 0x0075bc (   30140):     if as_series.dtype.kind in "mM":
+偏移 0x0075e1 (   30177):         dtype_str = str(as_series.dtype)
+偏移 0x00760a (   30218):         if dtype_str.startswith("datetime64[") and dtype_str != "datetime64[ns]":
+偏移 0x00765c (   30300):             as_series = pd.Series(as_series.to_numpy(dtype="datetime64[ns]"), copy=False)
+偏移 0x0076b6 (   30390):         elif dtype_str.startswith("timedelta64[") and dtype_str != "timedelta64[ns]":
+偏移 0x00770c (   30476):             as_series = pd.Series(as_series.to_numpy(dtype="timedelta64[ns]"), copy=False)
+偏移 0x007767 (   30567):     
+偏移 0x00776c (   30572):     result = np.asarray(as_series).reshape(values.shape)
+偏移 0x0077a5 (   30629):     
+偏移 0x0077aa (   30634):     if not result.flags.writeable:
+偏移 0x0077cd (   30669):         try:
+偏移 0x0077da (   30682):             result.flags.writeable = True
+偏移 0x007804 (   30724):         except ValueError:
+偏移 0x00781f (   30751):             result = result.copy()
+偏移 0x007842 (   30786):     
+偏移 0x007847 (   30791):     return result
+偏移 0x00785a (   30810): def process_input(test_input):
+偏移 0x007879 (   30841):     """Process input data according to the specification.
+偏移 0x0078b3 (   30899):     
+偏移 0x0078b8 (   30904):     Args:
+偏移 0x0078c2 (   30914):         test_input: Dictionary containing 'data' and 'dtype' keys
+偏移 0x007904 (   30980):         
+偏移 0x00790d (   30989):     Returns:
+偏移 0x00791a (   31002):         dict: Dictionary with converted result and metadata
+偏移 0x007956 (   31062):     """
+偏移 0x00795e (   31070):     data = test_input["data"]
+偏移 0x00797c (   31100):     dtype = test_input["dtype"]
+偏移 0x00799c (   31132):     
+偏移 0x0079a1 (   31137):     if dtype == "object":
+偏移 0x0079bb (   31163):         values = np.array(data, dtype=object)
+偏移 0x0079e9 (   31209):     elif dtype.startswith("datetime64"):
+偏移 0x007a12 (   31250):         values = np.array(data, dtype=dtype)
+偏移 0x007a3f (   31295):     elif dtype.startswith("timedelta64"):
+偏移 0x007a69 (   31337):         values = np.array(data, dtype=dtype)
+偏移 0x007a96 (   31382):     else:
+偏移 0x007aa0 (   31392):         values = np.array(data)
+偏移 0x007ac0 (   31424):     
+偏移 0x007ac5 (   31429):     # Temporarily enable copy-on-write mode
+偏移 0x007af1 (   31473):     old_cow = pd.get_option("mode.copy_on_write")
+偏移 0x007b23 (   31523):     try:
+偏移 0x007b2c (   31532):         pd.set_option("mode.copy_on_write", True)
+偏移 0x007b5e (   31582):         result = _possibly_convert_objects(values)
+偏移 0x007b91 (   31633):     finally:
+偏移 0x007b9e (   31646):         pd.set_option("mode.copy_on_write", old_cow)
+偏移 0x007bd3 (   31699):     
+偏移 0x007bd8 (   31704):     return {
+偏移 0x007be5 (   31717):         "result": result.tolist(),
+偏移 0x007c08 (   31752):         "dtype": str(result.dtype),
+偏移 0x007c2c (   31788):         "writeable": bool(result.flags.writeable),
+偏移 0x007c5f (   31839):         "shape": list(result.shape)
+偏移 0x007c83 (   31875):     }
+偏移 0x007c8a (   31882): def main():
+偏移 0x007c96 (   31894):     print("Enter test input as JSON (or Python dict):")
+偏移 0x007cce (   31950):     print('Example 1: {"data": ["a", "bc", "def"], "dtype": "object"}')
+偏移 0x007d16 (   32022):     print('Example 2: {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}')
+偏移 0x007d7e (   32126):     print('Example 3: {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}')
+偏移 0x007dd7 (   32215):     print('Example 4: {"data": [10, 20, 30], "dtype": "timedelta64[s]"}')
+偏移 0x007e21 (   32289):     print('Example 5: {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}')
+偏移 0x007e6c (   32364):     
+偏移 0x007e71 (   32369):     user_input = input().strip()
+偏移 0x007e92 (   32402):     
+偏移 0x007e97 (   32407):     try:
+偏移 0x007ea0 (   32416):         try:
+偏移 0x007ead (   32429):             parsed_input = json.loads(user_input)
+偏移 0x007edf (   32479):         except json.JSONDecodeError:
+偏移 0x007f04 (   32516):             parsed_input = ast.literal_eval(user_input)
+偏移 0x007f3c (   32572):         
+偏移 0x007f45 (   32581):         output = process_input(parsed_input)
+偏移 0x007f72 (   32626):         print(json.dumps(output, indent=2))
+偏移 0x007f9e (   32670):     except Exception as e:
+偏移 0x007fb9 (   32697):         print(f"Error processing input: {e}")
+偏移 0x007fe8 (   32744): if __name__ == "__main__":
+偏移 0x008003 (   32771):     main()
+偏移 0x008027 (   32807): import ast
+偏移 0x008032 (   32818): import json
+偏移 0x00803e (   32830): import numpy as np
+偏移 0x008051 (   32849): import pandas as pd
+偏移 0x008065 (   32869): import warnings
+偏移 0x008076 (   32886): def _possibly_convert_objects(values):
+偏移 0x00809d (   32925):     """
+偏移 0x0080a5 (   32933):     Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability.
+偏移 0x008106 (   33030):     
+偏移 0x00810b (   33035):     Args:
+偏移 0x008115 (   33045):         values: Input numpy array
+偏移 0x008137 (   33079):         
+偏移 0x008140 (   33088):     Returns:
+偏移 0x00814d (   33101):         numpy array with proper precision and writable flag
+偏移 0x008189 (   33161):     """
+偏移 0x008191 (   33169):     as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x0081c7 (   33223):     
+偏移 0x0081cc (   33228):     # Convert datetime/timedelta to nanosecond precision
+偏移 0x008205 (   33285):     if as_series.dtype.kind in "mM":
+偏移 0x00822a (   33322):         if as_series.dtype.kind == "M":  # datetime
+偏移 0x00825e (   33374):             as_series = pd.to_datetime(as_series).astype("datetime64[ns]")
+偏移 0x0082a9 (   33449):         else:  # timedelta
+偏移 0x0082c4 (   33476):             as_series = pd.to_timedelta(as_series).astype("timedelta64[ns]")
+偏移 0x008311 (   33553):     
+偏移 0x008316 (   33558):     result = np.asarray(as_series).reshape(values.shape)
+偏移 0x00834f (   33615):     
+偏移 0x008354 (   33620):     # Ensure array is writable
+偏移 0x008373 (   33651):     if not result.flags.writeable:
+偏移 0x008396 (   33686):         try:
+偏移 0x0083a3 (   33699):             result.flags.writeable = True
+偏移 0x0083cd (   33741):         except ValueError:
+偏移 0x0083e8 (   33768):             result = result.copy()
+偏移 0x00840b (   33803):     
+偏移 0x008410 (   33808):     return result
+偏移 0x008423 (   33827): def process_input(test_input):
+偏移 0x008442 (   33858):     """
+偏移 0x00844a (   33866):     Process input data according to requirements.
+偏移 0x00847c (   33916):     
+偏移 0x008481 (   33921):     Args:
+偏移 0x00848b (   33931):         test_input: dict with 'data' and 'dtype' keys
+偏移 0x0084c1 (   33985):         
+偏移 0x0084ca (   33994):     Returns:
+偏移 0x0084d7 (   34007):         dict with processing results
+偏移 0x0084fc (   34044):     """
+偏移 0x008504 (   34052):     data = test_input["data"]
+偏移 0x008522 (   34082):     dtype = test_input["dtype"]
+偏移 0x008542 (   34114):     
+偏移 0x008547 (   34119):     # Create numpy array from input
+偏移 0x00856b (   34155):     if dtype == "object":
+偏移 0x008585 (   34181):         values = np.array(data, dtype=object)
+偏移 0x0085b3 (   34227):     elif dtype.startswith("datetime64"):
+偏移 0x0085dc (   34268):         values = np.array(data, dtype=dtype)
+偏移 0x008609 (   34313):     elif dtype.startswith("timedelta64"):
+偏移 0x008633 (   34355):         values = np.array(data, dtype=dtype)
+偏移 0x008660 (   34400):     else:
+偏移 0x00866a (   34410):         values = np.array(data)
+偏移 0x00868a (   34442):     
+偏移 0x00868f (   34447):     # Process with pandas copy-on-write enabled
+偏移 0x0086bf (   34495):     old_cow = pd.get_option("mode.copy_on_write")
+偏移 0x0086f1 (   34545):     try:
+偏移 0x0086fa (   34554):         pd.set_option("mode.copy_on_write", True)
+偏移 0x00872c (   34604):         result = _possibly_convert_objects(values)
+偏移 0x00875f (   34655):     finally:
+偏移 0x00876c (   34668):         pd.set_option("mode.copy_on_write", old_cow)
+偏移 0x0087a1 (   34721):     
+偏移 0x0087a6 (   34726):     # Prepare output
+偏移 0x0087bb (   34747):     output = {
+偏移 0x0087ca (   34762):         "result": result.tolist(),
+偏移 0x0087ed (   34797):         "dtype": str(result.dtype),
+偏移 0x008811 (   34833):         "writeable": bool(result.flags.writeable),
+偏移 0x008844 (   34884):         "shape": list(result.shape)
+偏移 0x008868 (   34920):     }
+偏移 0x00886e (   34926):     
+偏移 0x008873 (   34931):     return output
+偏移 0x008886 (   34950): def main():
+偏移 0x008892 (   34962):     print("Enter test input in JSON format:")
+偏移 0x0088c0 (   35008):     print('Example: {"data": ["2019-01-01", "2019-01-02"], "dtype": "datetime64[ns]"}')
+偏移 0x008918 (   35096):     
+偏移 0x00891d (   35101):     user_input = input().strip()
+偏移 0x00893e (   35134):     
+偏移 0x008943 (   35139):     try:
+偏移 0x00894c (   35148):         # Try JSON parsing first, fall back to ast.literal_eval
+偏移 0x00898c (   35212):         try:
+偏移 0x008999 (   35225):             parsed_input = json.loads(user_input)
+偏移 0x0089cb (   35275):         except json.JSONDecodeError:
+偏移 0x0089f0 (   35312):             parsed_input = ast.literal_eval(user_input)
+偏移 0x008a28 (   35368):         
+偏移 0x008a31 (   35377):         # Validate input structure
+偏移 0x008a54 (   35412):         if not isinstance(parsed_input, dict) or "data" not in parsed_input or "dtype" not in parsed_input:
+偏移 0x008ac0 (   35520):             raise ValueError("Input must be a dict with 'data' and 'dtype' keys")
+偏移 0x008b12 (   35602):             
+偏移 0x008b1f (   35615):         result = process_input(parsed_input)
+偏移 0x008b4c (   35660):         print(json.dumps(result, indent=2))
+偏移 0x008b78 (   35704):         
+偏移 0x008b81 (   35713):     except Exception as e:
+偏移 0x008b9c (   35740):         print(f"Error processing input: {str(e)}")
+偏移 0x008bd0 (   35792): if __name__ == "__main__":
+偏移 0x008beb (   35819):     main()
+偏移 0x008c0f (   35855): import ast
+偏移 0x008c1a (   35866): import json
+偏移 0x008c26 (   35878): import numpy as np
+偏移 0x008c39 (   35897): import pandas as pd
+偏移 0x008c4e (   35918): def _possibly_convert_objects(values):
+偏移 0x008c75 (   35957):     """Convert arrays of datetime/timedelta objects to nanosecond precision and ensure writability."""
+偏移 0x008cdc (   36060):     as_series = pd.Series(values.ravel(), copy=False)
+偏移 0x008d12 (   36114):     
+偏移 0x008d17 (   36119):     # Convert to nanosecond precision if datetime or timedelta
+偏移 0x008d56 (   36182):     if as_series.dtype.kind in "mM":
+偏移 0x008d7b (   36219):         if str(as_series.dtype) != "datetime64[ns]" and str(as_series.dtype).startswith("datetime64"):
+偏移 0x008de2 (   36322):             as_series = pd.to_datetime(as_series).astype("datetime64[ns]")
+偏移 0x008e2d (   36397):         elif str(as_series.dtype) != "timedelta64[ns]" and str(as_series.dtype).startswith("timedelta64"):
+偏移 0x008e98 (   36504):             as_series = pd.to_timedelta(as_series).astype("timedelta64[ns]")
+偏移 0x008ee5 (   36581):     
+偏移 0x008eea (   36586):     result = np.asarray(as_series).reshape(values.shape)
+偏移 0x008f23 (   36643):     
+偏移 0x008f28 (   36648):     # Ensure array is writable
+偏移 0x008f47 (   36679):     if not result.flags.writeable:
+偏移 0x008f6a (   36714):         try:
+偏移 0x008f77 (   36727):             result.flags.writeable = True
+偏移 0x008fa1 (   36769):         except ValueError:
+偏移 0x008fbc (   36796):             result = result.copy()
+偏移 0x008fdf (   36831):     
+偏移 0x008fe4 (   36836):     return result
+偏移 0x008ff7 (   36855): def process_input(test_input):
+偏移 0x009016 (   36886):     """Process input data and return converted array with metadata."""
+偏移 0x00905d (   36957):     data = test_input["data"]
+偏移 0x00907b (   36987):     dtype = test_input["dtype"]
+偏移 0x00909b (   37019):     
+偏移 0x0090a0 (   37024):     # Create numpy array from input
+偏移 0x0090c4 (   37060):     if dtype == "object":
+偏移 0x0090de (   37086):         values = np.array(data, dtype=object)
+偏移 0x00910c (   37132):     elif dtype.startswith("datetime64"):
+偏移 0x009135 (   37173):         values = np.array(data, dtype=dtype)
+偏移 0x009162 (   37218):     elif dtype.startswith("timedelta64"):
+偏移 0x00918c (   37260):         values = np.array(data, dtype=dtype)
+偏移 0x0091b9 (   37305):     else:
+偏移 0x0091c3 (   37315):         values = np.array(data)
+偏移 0x0091e3 (   37347):     
+偏移 0x0091e8 (   37352):     # Process with pandas copy-on-write enabled
+偏移 0x009218 (   37400):     old_cow = pd.get_option("mode.copy_on_write")
+偏移 0x00924a (   37450):     try:
+偏移 0x009253 (   37459):         pd.set_option("mode.copy_on_write", True)
+偏移 0x009285 (   37509):         result = _possibly_convert_objects(values)
+偏移 0x0092b8 (   37560):     finally:
+偏移 0x0092c5 (   37573):         pd.set_option("mode.copy_on_write", old_cow)
+偏移 0x0092fa (   37626):     
+偏移 0x0092ff (   37631):     # Prepare output
+偏移 0x009314 (   37652):     output = {
+偏移 0x009323 (   37667):         "converted_array": result.tolist(),
+偏移 0x00934f (   37711):         "dtype": str(result.dtype),
+偏移 0x009373 (   37747):         "is_writable": bool(result.flags.writeable),
+偏移 0x0093a8 (   37800):         "shape": list(result.shape)
+偏移 0x0093cc (   37836):     }
+偏移 0x0093d2 (   37842):     
+偏移 0x0093d7 (   37847):     # Special handling for datetime/timedelta string representation
+偏移 0x00941b (   37915):     if result.dtype.kind in "mM":
+偏移 0x00943d (   37949):         output["converted_array"] = [str(x) for x in result]
+偏移 0x00947a (   38010):     
+偏移 0x00947f (   38015):     return output
+偏移 0x009492 (   38034): if __name__ == "__main__":
+偏移 0x0094ad (   38061):     print("Enter test input (JSON format):")
+偏移 0x0094da (   38106):     print('Example: {"data": ["2019-01-01", "2019-01-02"], "dtype": "datetime64[ns]"}')
+偏移 0x009532 (   38194):     
+偏移 0x009537 (   38199):     user_input = input().strip()
+偏移 0x009558 (   38232):     
+偏移 0x00955d (   38237):     try:
+偏移 0x009566 (   38246):         # Try JSON parsing first, fall back to ast.literal_eval
+偏移 0x0095a6 (   38310):         try:
+偏移 0x0095b3 (   38323):             test_data = json.loads(user_input)
+偏移 0x0095e2 (   38370):         except json.JSONDecodeError:
+偏移 0x009607 (   38407):             test_data = ast.literal_eval(user_input)
+偏移 0x00963c (   38460):         
+偏移 0x009645 (   38469):         # Validate input structure
+偏移 0x009668 (   38504):         if not isinstance(test_data, dict) or "data" not in test_data or "dtype" not in test_data:
+偏移 0x0096cb (   38603):             raise ValueError("Input must be a dictionary with 'data' and 'dtype' keys")
+偏移 0x009723 (   38691):         
+偏移 0x00972c (   38700):         result = process_input(test_data)
+偏移 0x009756 (   38742):         print(json.dumps(result, indent=2))
+偏移 0x009782 (   38786):         
+偏移 0x00978b (   38795):     except Exception as e:
+偏移 0x0097a6 (   38822):         print(f"Error processing input: {str(e)}")
+偏移 0x0097dd (   38877): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 113 个字符串
+  长度   5: 10 个字符串
+  长度   6: 2 个字符串
+  长度   7: 13 个字符串
+  长度   8: 50 个字符串
+  长度   9: 16 个字符串
+  长度  10: 19 个字符串
+  长度  11: 20 个字符串
+  长度  12: 44 个字符串
+  长度  13: 4 个字符串
+  长度  14: 9 个字符串
+  长度  15: 8 个字符串
+  长度  16: 3 个字符串
+  长度  17: 19 个字符串
+  长度  18: 15 个字符串
+  长度  19: 11 个字符串
+  长度  20: 6 个字符串
+  长度  21: 3 个字符串
+  长度  22: 4 个字符串
+  长度  23: 7 个字符串
+  长度  24: 3 个字符串
+  长度  25: 12 个字符串
+  长度  26: 36 个字符串
+  长度  27: 1 个字符串
+  长度  28: 2 个字符串
+  长度  29: 16 个字符串
+  长度  30: 17 个字符串
+  长度  31: 20 个字符串
+  长度  32: 13 个字符串
+  长度  33: 8 个字符串
+  长度  34: 31 个字符串
+  长度  35: 29 个字符串
+  长度  36: 21 个字符串
+  长度  37: 4 个字符串
+  长度  38: 16 个字符串
+  长度  39: 5 个字符串
+  长度  40: 19 个字符串
+  长度  41: 23 个字符串
+  长度  42: 4 个字符串
+  长度  43: 17 个字符串
+  长度  44: 33 个字符串
+  长度  45: 22 个字符串
+  长度  46: 2 个字符串
+  长度  47: 14 个字符串
+  长度  48: 4 个字符串
+  长度  49: 32 个字符串
+  长度  50: 31 个字符串
+  长度  51: 6 个字符串
+  长度  52: 18 个字符串
+  长度  53: 18 个字符串
+  长度  54: 4 个字符串
+  长度  55: 13 个字符串
+  长度  56: 14 个字符串
+  长度  57: 5 个字符串
+  长度  59: 7 个字符串
+  长度  60: 6 个字符串
+  长度  62: 5 个字符串
+  长度  63: 3 个字符串
+  长度  64: 1 个字符串
+  长度  65: 3 个字符串
+  长度  66: 4 个字符串
+  长度  67: 7 个字符串
+  长度  68: 1 个字符串
+  长度  69: 1 个字符串
+  长度  70: 3 个字符串
+  长度  71: 10 个字符串
+  长度  72: 2 个字符串
+  长度  73: 8 个字符串
+  长度  74: 16 个字符串
+  长度  76: 7 个字符串
+  长度  78: 1 个字符串
+  长度  79: 1 个字符串
+  长度  80: 2 个字符串
+  长度  81: 5 个字符串
+  长度  82: 3 个字符串
+  长度  83: 2 个字符串
+  长度  84: 3 个字符串
+  长度  85: 7 个字符串
+  长度  87: 6 个字符串
+  长度  88: 8 个字符串
+  长度  89: 5 个字符串
+  长度  90: 5 个字符串
+  长度  91: 1 个字符串
+  长度  93: 1 个字符串
+  长度  94: 2 个字符串
+  长度  96: 2 个字符串
+  长度  97: 1 个字符串
+  长度  98: 1 个字符串
+  长度  99: 1 个字符串
+  长度 102: 7 个字符串
+  长度 103: 8 个字符串
+  长度 106: 2 个字符串
+  长度 107: 2 个字符串
+  长度 118: 1 个字符串
+  长度 120: 1 个字符串
+  长度 151: 1 个字符串
+  长度 178: 1 个字符串
+
+最长字符串 (长度 178):
+  偏移: 0x000369
+  内容: Reason: Pandas 2.x has become more lenient in handling time precision, but xarray still requires conversion to nanosecond precision to maintain compatibility and stable behavior.
+
+包含关键词的字符串:
+
+  关键词 'main' (23 个):
+    Reason: Pandas 2.x has become more lenient in handling time precision, but xarray still requires conversion to nanosecond precision to maintain compatibility and stable behavior.
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    def main():
+        """Main function to handle input/output."""
+    if __name__ == "__main__":
+        main()
+    ... 还有 13 个
+
+  关键词 'func' (10 个):
+    difftrust.core.function
+    Function
+    I. Requirement Goal: Implement an independent function to simulate `_possibly_convert_objects(values)`. Core Behavior:
+    Functional Requirements
+    The result after function processing must:
+    Do not depend on xarray project internal functions
+    The output function's processing result must include at least:
+    def correct_function(test_input):
+            print(correct_function(parsed_input))
+        """Main function to handle input/output."""
+
+  关键词 'error' (37 个):
+    except ValueError:
+                except ValueError:
+            except json.JSONDecodeError:
+            except ValueError:
+            except json.JSONDecodeError:
+            print(f"Error processing input: {e}")
+            except ValueError:
+            except json.JSONDecodeError:
+            print(f"Error processing input: {str(e)}")
+            except ValueError:
+    ... 还有 27 个
+
+  关键词 'string' (6 个):
+        # Special handling for datetime/timedelta string representation
+        # Special handling for datetime/timedelta string representation
+        # Special handling for datetime/timedelta string representation
+            # Special handling for datetime/timedelta string representation
+        # Special handling for datetime/timedelta string representation
+        # Special handling for datetime/timedelta string representation
+
+  关键词 'data' (144 个):
+    Goal: Ensure datetime/timedelta data is consistently converted to nanosecond precision.
+    Input: An array of data
+    If the data is:
+    Test data:
+    You can manually input the following test data:
+    {"data": ["a", "bc", "def"], "dtype": "object"}
+    {"data": ["2019-01-01", "2019-01-02", "2019-01-03"], "dtype": "datetime64[ns]"}
+    {"data": ["2000-01-01", "2000-01-02"], "dtype": "datetime64[s]"}
+    {"data": [10, 20, 30], "dtype": "timedelta64[s]"}
+    {"data": [10, 20, 30], "dtype": "timedelta64[ns]"}
+    ... 还有 134 个
+
+  关键词 'code' (13 个):
+    The core of the original repair code is as follows:
+            except json.JSONDecodeError:
+    code
+            except json.JSONDecodeError:
+            except json.JSONDecodeError:
+            except json.JSONDecodeError:
+            except json.JSONDecodeError:
+            except json.JSONDecodeError:
+            except json.JSONDecodeError:
+            except json.JSONDecodeError:
+    ... 还有 3 个
+
+  关键词 'file' (1 个):
+    Write directly as an executable Python single file
+
+  关键词 'task' (2 个):
+    task_id
+    Task_014

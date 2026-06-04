@@ -1,0 +1,206 @@
+from typing import Any
+import ast
+
+
+class Var:
+    def __init__(self, var_name, var_type, is_string=False, origin=None):
+        self._var_name = var_name
+        self._var_type = var_type
+        self._var_is_string = is_string
+        self._origin = origin
+
+    def _replace(self, _var_name=None, _var_type=None, _var_is_string=None):
+        return Var(
+            var_name=self._var_name if _var_name is None else _var_name,
+            var_type=self._var_type if _var_type is None else _var_type,
+            is_string=self._var_is_string if _var_is_string is None else _var_is_string,
+            origin=self._origin,
+        )
+
+    def __str__(self):
+        return f"{{{self._var_name}}}"
+
+    def __getitem__(self, i: Any):
+        return correct_function_core(self, i)
+
+
+def split_args(s):
+    parts = []
+    depth = 0
+    current = []
+    for ch in s:
+        if ch == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return parts
+
+
+def parse_type(type_str):
+    type_str = type_str.strip()
+
+    if type_str == "Any":
+        return {"kind": "any"}
+    if type_str == "str":
+        return {"kind": "str"}
+    if type_str == "int":
+        return {"kind": "int"}
+    if type_str == "float":
+        return {"kind": "float"}
+
+    if type_str.startswith("List[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        return {"kind": "list", "args": [parse_type(inner)]}
+
+    if type_str.startswith("Tuple[") and type_str.endswith("]"):
+        inner = type_str[6:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "tuple", "args": [parse_type(p) for p in parts]}
+
+    if type_str.startswith("Dict[") and type_str.endswith("]"):
+        inner = type_str[5:-1].strip()
+        parts = split_args(inner)
+        return {"kind": "dict", "args": [parse_type(parts[0]), parse_type(parts[1])]}
+
+    return {"kind": type_str}
+
+
+def type_to_str(type_obj):
+    kind = type_obj["kind"]
+    if kind == "any":
+        return "Any"
+    if kind in {"str", "int", "float"}:
+        return kind
+    if kind == "list":
+        return f"List[{type_to_str(type_obj['args'][0])}]"
+    if kind == "tuple":
+        return f"Tuple[{', '.join(type_to_str(x) for x in type_obj['args'])}]"
+    if kind == "dict":
+        return f"Dict[{type_to_str(type_obj['args'][0])}, {type_to_str(type_obj['args'][1])}]"
+    return kind
+
+
+def is_indexable(type_obj):
+    return type_obj["kind"] in {"list", "tuple", "str", "dict"}
+
+
+def parse_index(index):
+    if isinstance(index, dict) and index.get("kind") == "var":
+        return Var(
+            var_name=index.get("name", "idx"),
+            var_type=parse_type(index.get("type", "int")),
+        )
+
+    if isinstance(index, str) and index.startswith("slice(") and index.endswith(")"):
+        content = index[6:-1]
+        parts = [x.strip() for x in content.split(",")]
+        start = None if len(parts) < 1 or parts[0] in {"", "None"} else int(parts[0])
+        stop = None if len(parts) < 2 or parts[1] in {"", "None"} else int(parts[1])
+        return slice(start, stop)
+
+    return index
+
+
+def correct_function_core(var, i):
+    if not is_indexable(var._var_type):
+        if var._var_type["kind"] == "any":
+            raise TypeError(
+                "Could not index into var of type Any. "
+                "(If you are trying to index into a state var, add the correct type annotation to the var.)"
+            )
+        raise TypeError(
+            f"Var {var._var_name} of type {type_to_str(var._var_type)} does not support indexing."
+        )
+
+    type_ = {"kind": "any"}
+    kind = var._var_type["kind"]
+
+    if kind in {"list", "tuple", "str"}:
+        if not isinstance(i, (int, slice, Var)):
+            raise TypeError("Index must be an integer or an integer var.")
+
+        if isinstance(i, Var) and i._var_type["kind"] != "int":
+            raise TypeError("Index must be an integer or an integer var.")
+
+        if isinstance(i, slice):
+            start = 0 if i.start is None else i.start
+            stop = "undefined" if i.stop is None else i.stop
+            return var._replace(
+                _var_name=f"{var._var_name}.slice({start}, {stop})",
+                _var_is_string=False,
+            )
+
+        if kind in {"list", "tuple"}:
+            # 适配 type_ = types.get_args(self._var_type)[0]
+            type_ = var._var_type["args"][0]
+        elif kind == "str":
+            type_ = {"kind": "str"}
+
+        index_expr = i._var_name if isinstance(i, Var) else i
+        return var._replace(
+            _var_name=f"{var._var_name}.at({index_expr})",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+
+    if kind == "dict":
+        if not isinstance(i, (int, str, float, Var)):
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+
+        if isinstance(i, Var) and i._var_type["kind"] not in {"int", "str", "float"}:
+            raise TypeError(
+                "Index must be one of the following types: int, str, int or str Var"
+            )
+
+        if isinstance(i, str):
+            i = f'"{i}"'
+        elif isinstance(i, Var):
+            i = i._var_name
+
+        type_ = var._var_type["args"][1]
+        return var._replace(
+            _var_name=f"{var._var_name}[{i}]",
+            _var_type=type_,
+            _var_is_string=False,
+        )
+
+
+def correct_function(test_input):
+    """
+    输入示例：
+    {"var_name":"list","var_type":"List[int]","index":2}
+    {"var_name":"tuple","var_type":"Tuple[int, str]","index":2}
+    {"var_name":"tuple","var_type":"Tuple[int, str]","index":3}
+    {"var_name":"tuple","var_type":"Tuple[int, str]","index":{"kind":"var","name":"idx","type":"int"}}
+    {"var_name":"str","var_type":"str","index":0}
+    {"var_name":"str","var_type":"str","index":-1}
+    {"var_name":"str","var_type":"str","index":"slice(1,4)"}
+    {"var_name":"dict","var_type":"Dict[str, int]","index":"age"}
+    """
+    data = ast.literal_eval(test_input)
+
+    var_name = data["var_name"]
+    var_type = parse_type(data["var_type"])
+    index = parse_index(data["index"])
+
+    var = Var(var_name=var_name, var_type=var_type)
+    result = var[index]
+
+    return {
+        "result_expr": str(result),
+        "result_type": type_to_str(result._var_type),
+    }
+
+
+if __name__ == "__main__":
+    test_input = input()# 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))

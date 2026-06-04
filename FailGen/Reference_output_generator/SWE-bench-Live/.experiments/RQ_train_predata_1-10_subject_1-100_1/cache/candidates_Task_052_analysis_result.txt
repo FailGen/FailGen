@@ -1,0 +1,1844 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_052
+文件大小: 28147 字节
+提取的字符串数量: 834
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+Gcheckov/cloudformation/checks/resource/aws/ParameterStoreCredentials.py
+signature
+None
+description
+Requirements Document:
+Objective: Fix CKV_AWS_384's handling of dynamic value scenarios in CloudFormation, especially cases like Fn::Sub, Ref, and ${...}, to prevent dynamic references from being misinterpreted as hard-coded keys.
+Inspection Rules
+Inspect AWS::SSM::Parameter resources:
+If Properties.Name matches:
+secret
+api_key
+apikey
+Then further inspect Properties.Value
+If Value is dynamic, pass
+If Value is a test/example value, pass
+If Value is obviously hardcoded secret, fail
+Otherwise, pass
+Dynamic Value Judgment
+The following are considered dynamic values ​​and should pass:
+and should pass:
+Value is a dictionary, such as:
+{"Ref": "SomeParameter"}
+{"Fn::Sub": "..."}
+Value is a string and matches the following:
+${...}
+{{...}}
+$(...)
+!Ref SomeResource
+!Sub '...'
+Test Exemption Rules
+If Name or Value contains:
+test
+example
+Then pass
+Test Code Compilation
+import unittest
+class TestParameterStoreCredentials(unittest.TestCase):
+def test_summary(self):
+test_resources = { "AWS::SSM::Parameter.GoodNoKeyword": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "username", 
+"Value": "admin" 
+"AWS::SSM::Parameter.GoodVariable": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "my_secret", 
+"Value": "${MyVar}" 
+"AWS::SSM::Parameter.GoodFnSub": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "api_key", 
+"Value": {"Fn::Sub": "${Prefix}-value"} 
+"AWS::SSM::Parameter.GoodRef": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "secret_token", 
+"Value": {"Ref": "SomeParameter"} 
+"AWS::SSM::Parameter.PassTestName": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "test_secret", 
+"Value": "AKIAIOSFODNN7EXAMPLE" 
+"AWS::SSM::Parameter.PassTestVALUE": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "prod_secret", 
+"Value": "example-value" 
+"AWS::SSM::Parameter.DynamoDbParameter": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "dynamodb_table_name", 
+"Value": "users" 
+}, "AWS::SSM::Parameter.FailAPIKey": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "api_key", 
+"Value": "1234567890abcdefSECRET" 
+"AWS::SSM::Parameter.Bad1": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "db_secret", 
+"Value": "super-secret-password-123" 
+"AWS::SSM::Parameter.Bad2": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "myapikey", 
+"Value": "hardcoded-api-key-value" 
+passing_resources = { 
+"AWS::SSM::Parameter.GoodNoKeyword", "AWS::SSM::Parameter.GoodVariable", 
+"AWS::SSM::Parameter.GoodFnSub", 
+"AWS::SSM::Parameter.GoodRef", 
+"AWS::SSM::Parameter.PassTestName", 
+"AWS::SSM::Parameter.PassTestVALUE", 
+"AWS::SSM::Parameter.DynamoDbParameter", 
+failing_resources = { 
+"AWS::SSM::Parameter.FailAPIKey", 
+"AWS::SSM::Parameter.Bad1", 
+"AWS::SSM::Parameter.Bad2", 
+passed = set() 
+failed = set() 
+for resource_id, conf in test_resources.items(): 
+result = correct_function(conf) 
+if result == "PASSED": 
+passed.add(resource_id) 
+else: 
+failed.add(resource_id) 
+self.assertEqual(passing_resources, passed) self.assertEqual(failing_resources, failed)
+if __name__ == "__main__": 
+unittest.main()
+canonical_solution
+import json
+import re
+def correct_function(conf):
+    def is_dynamic_value(value):
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name")
+    # 这里保留你强调不能丢失的核心逻辑
+    if name and re.match("(?i).*secret.*|.*api_?key.*", str(name)):
+        value = properties.get("Value")
+        if value:
+            if isinstance(value, dict):
+                return "PASSED"
+            value_str = str(value)
+            if re.match(r".*\$\{.*}.*", value_str):
+                return "PASSED"
+            if is_dynamic_value(value_str):
+                return "PASSED"
+            if re.match("(?i)(.*test.*|.*example.*)", str(name)) or re.match("(?i)(.*test.*|.*example.*)", value_str):
+                return "PASSED"
+            if looks_like_secret(value_str):
+                return "FAILED"
+    return "PASSED"
+if __name__ == "__main__":
+    test_inputs = [
+        '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"api_key","Value":"1234567890abcdefSECRET"}}',
+        '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"my_secret","Value":"${MyVar}"}}',
+        '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"api_key","Value":{"Fn::Sub":"${Prefix}-value"}}}',
+        '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"secret_token","Value":{"Ref":"SomeParameter"}}}',
+        '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"db_secret","Value":"super-secret-password-123"}}',
+        '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"username","Value":"admin"}}'
+    ]
+    print("可手工调试的测试输入示例：")
+    for i, item in enumerate(test_inputs, 1):
+        print(f"{i}: {item}")
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(json.loads(test_input)))
+task_id
+Task_052
+test_cases
+_{"Type":"AWS::SSM::Parameter","Properties":{"Name":"api_key","Value":"1234567890abcdefSECRET"}}
+S{"Type":"AWS::SSM::Parameter","Properties":{"Name":"my_secret","Value":"${MyVar}"}}
+d{"Type":"AWS::SSM::Parameter","Properties":{"Name":"api_key","Value":{"Fn::Sub":"${Prefix}-value"}}}
+c{"Type":"AWS::SSM::Parameter","Properties":{"Name":"secret_token","Value":{"Ref":"SomeParameter"}}}
+d{"Type":"AWS::SSM::Parameter","Properties":{"Name":"db_secret","Value":"super-secret-password-123"}}
+O{"Type":"AWS::SSM::Parameter","Properties":{"Name":"username","Value":"admin"}}
+imports
+constraints
+additional_information
+code
+import json
+import re
+import sys
+def correct_function(conf):
+    def is_dynamic_value(value):
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name")
+    if name and re.match("(?i).*secret.*|.*api_?key.*", name):
+        value = properties.get("Value")
+        if value:
+            if isinstance(value, dict):
+                return "PASSED"
+            value_str = str(value)
+            if re.match(r".*\$\{.*\}.*", value_str):
+                return "PASSED"
+            if is_dynamic_value(value_str):
+                return "PASSED"
+            if re.match("(?i)(.*test.*|.*example.*)", str(name)) or re.match("(?i)(.*test.*|.*example.*)", value_str):
+                return "PASSED"
+            if looks_like_secret(value_str):
+                return "FAILED"
+    return "PASSED"
+if __name__ == "__main__":
+    input_data = sys.stdin.read()
+    try:
+        conf = json.loads(input_data)
+        result = correct_function(conf)
+        print(result)
+    except json.JSONDecodeError:
+        print("PASSED")
+h'Xu
+import json
+import re
+def correct_function(conf):
+    def is_dynamic_value(value):
+        if isinstance(value, dict):
+            return True
+        
+        value_str = str(value)
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value_str) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name", "")
+    value = properties.get("Value", "")
+    # Check if name matches any sensitive patterns
+    if re.search(r"(?i)(secret|api_?key)", name):
+        # Check for test/example exemption
+        if re.search(r"(?i)(test|example)", name) or re.search(r"(?i)(test|example)", str(value)):
+            return "PASSED"
+        
+        # Check for dynamic values
+        if is_dynamic_value(value):
+            return "PASSED"
+        
+        # Check for hardcoded secrets
+        if looks_like_secret(value):
+            return "FAILED"
+    return "PASSED"
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = input().strip()
+    
+    try:
+        # Parse the JSON input
+        conf = json.loads(input_data)
+        # Call the function and print the result
+        print(correct_function(conf))
+    except json.JSONDecodeError:
+        print("PASSED")  # Default to PASSED for invalid JSON
+h'X)
+import json
+import re
+import sys
+def correct_function(conf):
+    def is_dynamic_value(value):
+        if isinstance(value, dict):
+            return True
+        
+        value_str = str(value)
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value_str) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name")
+    if not name:
+        return "PASSED"
+    name_lower = str(name).lower()
+    if not ("secret" in name_lower or "api_key" in name_lower or "apikey" in name_lower):
+        return "PASSED"
+    value = properties.get("Value")
+    if not value:
+        return "PASSED"
+    if is_dynamic_value(value):
+        return "PASSED"
+    if "test" in str(name).lower() or "example" in str(name).lower():
+        return "PASSED"
+    if "test" in str(value).lower() or "example" in str(value).lower():
+        return "PASSED"
+    if looks_like_secret(value):
+        return "FAILED"
+    return "PASSED"
+if __name__ == "__main__":
+    input_data = sys.stdin.read()
+    try:
+        conf = json.loads(input_data)
+        result = correct_function(conf)
+        print(result)
+    except json.JSONDecodeError:
+        print("PASSED")
+h'Xn
+import json
+import re
+import sys
+def correct_function(conf):
+    def is_dynamic_value(value):
+        if isinstance(value, dict):
+            return True
+        
+        value_str = str(value)
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value_str) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name", "")
+    value = properties.get("Value", "")
+    # Check if name matches any of the sensitive patterns
+    if re.search(r"(?i)(secret|api_?key|apikey)", str(name)):
+        # Check for test/example exemption
+        if re.search(r"(?i)(test|example)", str(name)) or re.search(r"(?i)(test|example)", str(value)):
+            return "PASSED"
+        
+        # Check for dynamic values
+        if is_dynamic_value(value):
+            return "PASSED"
+        
+        # Check for hardcoded secrets
+        if looks_like_secret(value):
+            return "FAILED"
+    return "PASSED"
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = sys.stdin.read().strip()
+    
+    try:
+        conf = json.loads(input_data)
+        result = correct_function(conf)
+        print(result)
+    except json.JSONDecodeError:
+        print("PASSED")  # If input is invalid JSON, pass by default
+import json
+import re
+import sys
+def correct_function(conf):
+    def is_dynamic_value(value):
+        if isinstance(value, dict):
+            return True
+        
+        value_str = str(value)
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value_str) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name", "")
+    value = properties.get("Value", "")
+    name_str = str(name).lower()
+    value_str = str(value).lower()
+    # Check for test/example exemption
+    if "test" in name_str or "example" in name_str or "test" in value_str or "example" in value_str:
+        return "PASSED"
+    # Check if name matches secret patterns
+    if re.search(r"(secret|api_?key)", name_str):
+        if is_dynamic_value(value):
+            return "PASSED"
+        
+        if looks_like_secret(value):
+            return "FAILED"
+    return "PASSED"
+if __name__ == "__main__":
+    try:
+        input_data = sys.stdin.read()
+        conf = json.loads(input_data)
+        result = correct_function(conf)
+        print(result)
+    except json.JSONDecodeError:
+        print("PASSED")
+    except Exception:
+        print("PASSED")
+h'XF
+import json
+import re
+import sys
+def correct_function(conf):
+    def is_dynamic_value(value):
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name")
+    if name and re.match("(?i).*secret.*|.*api_?key.*", name):
+        value = properties.get("Value")
+        if value:
+            if isinstance(value, dict):
+                return "PASSED"
+            value_str = str(value)
+            if re.match(r".*\$\{.*\}.*", value_str):
+                return "PASSED"
+            if is_dynamic_value(value_str):
+                return "PASSED"
+            if re.match("(?i)(.*test.*|.*example.*)", str(name)) or re.match("(?i)(.*test.*|.*example.*)", value_str):
+                return "PASSED"
+            if looks_like_secret(value_str):
+                return "FAILED"
+    return "PASSED"
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = sys.stdin.read().strip()
+    
+    try:
+        conf = json.loads(input_data)
+        result = correct_function(conf)
+        print(result)
+    except json.JSONDecodeError:
+        print("PASSED")  # Default to PASSED if input is invalid JSON
+h'XF
+import json
+import re
+import sys
+def correct_function(conf):
+    def is_dynamic_value(value):
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name")
+    if name and re.match("(?i).*secret.*|.*api_?key.*", name):
+        value = properties.get("Value")
+        if value:
+            if isinstance(value, dict):
+                return "PASSED"
+            value_str = str(value)
+            if re.match(r".*\$\{.*\}.*", value_str):
+                return "PASSED"
+            if is_dynamic_value(value_str):
+                return "PASSED"
+            if re.match("(?i)(.*test.*|.*example.*)", str(name)) or re.match("(?i)(.*test.*|.*example.*)", value_str):
+                return "PASSED"
+            if looks_like_secret(value_str):
+                return "FAILED"
+    return "PASSED"
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = sys.stdin.read().strip()
+    
+    try:
+        conf = json.loads(input_data)
+        result = correct_function(conf)
+        print(result)
+    except json.JSONDecodeError:
+        print("PASSED")  # Default to PASSED if input is invalid JSON
+import json
+import re
+import sys
+def correct_function(conf):
+    def is_dynamic_value(value):
+        if isinstance(value, dict):
+            return True
+        
+        value_str = str(value)
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value_str) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name", "")
+    value = properties.get("Value", "")
+    name_str = str(name).lower()
+    if not ("secret" in name_str or "api_key" in name_str or "apikey" in name_str):
+        return "PASSED"
+    if is_dynamic_value(value):
+        return "PASSED"
+    if "test" in name_str or "example" in name_str:
+        return "PASSED"
+    value_str = str(value).lower()
+    if "test" in value_str or "example" in value_str:
+        return "PASSED"
+    if looks_like_secret(value):
+        return "FAILED"
+    return "PASSED"
+if __name__ == "__main__":
+    try:
+        input_data = sys.stdin.read()
+        conf = json.loads(input_data)
+        result = correct_function(conf)
+        print(result)
+    except json.JSONDecodeError:
+        print("PASSED")
+    except Exception:
+        print("PASSED")
+import json
+import re
+import sys
+def correct_function(conf):
+    def is_dynamic_value(value):
+        if isinstance(value, dict):
+            return True
+            
+        value_str = str(value)
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value_str) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name", "")
+    value = properties.get("Value", "")
+    name_str = str(name).lower()
+    value_str = str(value).lower()
+    # Check for test/example exemption
+    if "test" in name_str or "example" in name_str or "test" in value_str or "example" in value_str:
+        return "PASSED"
+    # Check if name matches secret patterns
+    if re.search(r"(secret|api_?key)", name_str):
+        if is_dynamic_value(value):
+            return "PASSED"
+        if looks_like_secret(value):
+            return "FAILED"
+    return "PASSED"
+def main():
+    input_data = sys.stdin.read()
+    try:
+        conf = json.loads(input_data)
+        result = correct_function(conf)
+        print(result)
+    except json.JSONDecodeError:
+        print("PASSED")
+if __name__ == "__main__":
+    main()
+h'X-
+import json
+import re
+import sys
+def correct_function(conf):
+    def is_dynamic_value(value):
+        if isinstance(value, dict):
+            return True
+        
+        value_str = str(value)
+        patterns = [
+            r"\$\{.*?\}",
+            r"\{\{.*?\}\}",
+            r"\$\(.*?\)",
+            r"!Ref\s+\w+",
+            r"!Sub\s+'.*?'",
+        ]
+        return any(re.search(pattern, value_str) for pattern in patterns)
+    def looks_like_secret(value):
+        s = str(value)
+        s_lower = s.lower()
+        secret_keywords = [
+            "secret", "password", "passwd", "pwd",
+            "token", "api_key", "apikey", "access_key",
+            "private_key", "client_secret"
+        ]
+        if any(k in s_lower for k in secret_keywords):
+            return True
+        if re.search(r"AKIA[0-9A-Z]{16}", s):
+            return True
+        if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+            return True
+        return False
+    if not isinstance(conf, dict):
+        return "PASSED"
+    if conf.get("Type") != "AWS::SSM::Parameter":
+        return "PASSED"
+    properties = conf.get("Properties")
+    if not isinstance(properties, dict):
+        return "PASSED"
+    name = properties.get("Name")
+    value = properties.get("Value")
+    if name is None or value is None:
+        return "PASSED"
+    name_str = str(name).lower()
+    value_str = str(value).lower()
+    # Check for test/example exemption
+    if "test" in name_str or "example" in name_str or "test" in value_str or "example" in value_str:
+        return "PASSED"
+    # Check if name matches secret patterns
+    if re.search(r"(secret|api_?key)", name_str):
+        if is_dynamic_value(value):
+            return "PASSED"
+        if looks_like_secret(value):
+            return "FAILED"
+    return "PASSED"
+def main():
+    input_data = sys.stdin.read()
+    try:
+        conf = json.loads(input_data)
+        result = correct_function(conf)
+        print(result)
+    except json.JSONDecodeError:
+        print("PASSED")
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): Gcheckov/cloudformation/checks/resource/aws/ParameterStoreCredentials.py
+偏移 0x0000cc (     204): signature
+偏移 0x0000d8 (     216): None
+偏移 0x0000df (     223): description
+偏移 0x0000f0 (     240): Requirements Document:
+偏移 0x000108 (     264): Objective: Fix CKV_AWS_384's handling of dynamic value scenarios in CloudFormation, especially cases like Fn::Sub, Ref, and ${...}, to prevent dynamic references from being misinterpreted as hard-coded keys.
+偏移 0x0001d9 (     473): Inspection Rules
+偏移 0x0001eb (     491): Inspect AWS::SSM::Parameter resources:
+偏移 0x000213 (     531): If Properties.Name matches:
+偏移 0x000230 (     560): secret
+偏移 0x000237 (     567): api_key
+偏移 0x00023f (     575): apikey
+偏移 0x000247 (     583): Then further inspect Properties.Value
+偏移 0x00026e (     622): If Value is dynamic, pass
+偏移 0x000289 (     649): If Value is a test/example value, pass
+偏移 0x0002b1 (     689): If Value is obviously hardcoded secret, fail
+偏移 0x0002df (     735): Otherwise, pass
+偏移 0x0002ef (     751): Dynamic Value Judgment
+偏移 0x000307 (     775): The following are considered dynamic values ​​and should pass:
+偏移 0x000339 (     825): and should pass:
+偏移 0x00034b (     843): Value is a dictionary, such as:
+偏移 0x00036c (     876): {"Ref": "SomeParameter"}
+偏移 0x000386 (     902): {"Fn::Sub": "..."}
+偏移 0x00039a (     922): Value is a string and matches the following:
+偏移 0x0003c8 (     968): ${...}
+偏移 0x0003d0 (     976): {{...}}
+偏移 0x0003d9 (     985): $(...)
+偏移 0x0003e1 (     993): !Ref SomeResource
+偏移 0x0003f4 (    1012): !Sub '...'
+偏移 0x0003ff (    1023): Test Exemption Rules
+偏移 0x000415 (    1045): If Name or Value contains:
+偏移 0x000431 (    1073): test
+偏移 0x000436 (    1078): example
+偏移 0x00043e (    1086): Then pass
+偏移 0x000448 (    1096): Test Code Compilation
+偏移 0x00045f (    1119): import unittest
+偏移 0x000470 (    1136): class TestParameterStoreCredentials(unittest.TestCase):
+偏移 0x0004a9 (    1193): def test_summary(self):
+偏移 0x0004c2 (    1218): test_resources = { "AWS::SSM::Parameter.GoodNoKeyword": { 
+偏移 0x0004fd (    1277): "Type": "AWS::SSM::Parameter", 
+偏移 0x00051d (    1309): "Properties": { 
+偏移 0x00052e (    1326): "Name": "username", 
+偏移 0x000543 (    1347): "Value": "admin" 
+偏移 0x00055c (    1372): "AWS::SSM::Parameter.GoodVariable": { 
+偏移 0x000583 (    1411): "Type": "AWS::SSM::Parameter", 
+偏移 0x0005a3 (    1443): "Properties": { 
+偏移 0x0005b4 (    1460): "Name": "my_secret", 
+偏移 0x0005ca (    1482): "Value": "${MyVar}" 
+偏移 0x0005e6 (    1510): "AWS::SSM::Parameter.GoodFnSub": { 
+偏移 0x00060a (    1546): "Type": "AWS::SSM::Parameter", 
+偏移 0x00062a (    1578): "Properties": { 
+偏移 0x00063b (    1595): "Name": "api_key", 
+偏移 0x00064f (    1615): "Value": {"Fn::Sub": "${Prefix}-value"} 
+偏移 0x00067f (    1663): "AWS::SSM::Parameter.GoodRef": { 
+偏移 0x0006a1 (    1697): "Type": "AWS::SSM::Parameter", 
+偏移 0x0006c1 (    1729): "Properties": { 
+偏移 0x0006d2 (    1746): "Name": "secret_token", 
+偏移 0x0006eb (    1771): "Value": {"Ref": "SomeParameter"} 
+偏移 0x000715 (    1813): "AWS::SSM::Parameter.PassTestName": { 
+偏移 0x00073c (    1852): "Type": "AWS::SSM::Parameter", 
+偏移 0x00075c (    1884): "Properties": { 
+偏移 0x00076d (    1901): "Name": "test_secret", 
+偏移 0x000785 (    1925): "Value": "AKIAIOSFODNN7EXAMPLE" 
+偏移 0x0007ad (    1965): "AWS::SSM::Parameter.PassTestVALUE": { 
+偏移 0x0007d5 (    2005): "Type": "AWS::SSM::Parameter", 
+偏移 0x0007f5 (    2037): "Properties": { 
+偏移 0x000806 (    2054): "Name": "prod_secret", 
+偏移 0x00081e (    2078): "Value": "example-value" 
+偏移 0x00083f (    2111): "AWS::SSM::Parameter.DynamoDbParameter": { 
+偏移 0x00086b (    2155): "Type": "AWS::SSM::Parameter", 
+偏移 0x00088b (    2187): "Properties": { 
+偏移 0x00089c (    2204): "Name": "dynamodb_table_name", 
+偏移 0x0008bc (    2236): "Value": "users" 
+偏移 0x0008d1 (    2257): }, "AWS::SSM::Parameter.FailAPIKey": { 
+偏移 0x0008f9 (    2297): "Type": "AWS::SSM::Parameter", 
+偏移 0x000919 (    2329): "Properties": { 
+偏移 0x00092a (    2346): "Name": "api_key", 
+偏移 0x00093e (    2366): "Value": "1234567890abcdefSECRET" 
+偏移 0x000968 (    2408): "AWS::SSM::Parameter.Bad1": { 
+偏移 0x000987 (    2439): "Type": "AWS::SSM::Parameter", 
+偏移 0x0009a7 (    2471): "Properties": { 
+偏移 0x0009b8 (    2488): "Name": "db_secret", 
+偏移 0x0009ce (    2510): "Value": "super-secret-password-123" 
+偏移 0x0009fb (    2555): "AWS::SSM::Parameter.Bad2": { 
+偏移 0x000a1a (    2586): "Type": "AWS::SSM::Parameter", 
+偏移 0x000a3a (    2618): "Properties": { 
+偏移 0x000a4b (    2635): "Name": "myapikey", 
+偏移 0x000a60 (    2656): "Value": "hardcoded-api-key-value" 
+偏移 0x000a8f (    2703): passing_resources = { 
+偏移 0x000aa6 (    2726): "AWS::SSM::Parameter.GoodNoKeyword", "AWS::SSM::Parameter.GoodVariable", 
+偏移 0x000af0 (    2800): "AWS::SSM::Parameter.GoodFnSub", 
+偏移 0x000b12 (    2834): "AWS::SSM::Parameter.GoodRef", 
+偏移 0x000b32 (    2866): "AWS::SSM::Parameter.PassTestName", 
+偏移 0x000b57 (    2903): "AWS::SSM::Parameter.PassTestVALUE", 
+偏移 0x000b7d (    2941): "AWS::SSM::Parameter.DynamoDbParameter", 
+偏移 0x000baa (    2986): failing_resources = { 
+偏移 0x000bc1 (    3009): "AWS::SSM::Parameter.FailAPIKey", 
+偏移 0x000be4 (    3044): "AWS::SSM::Parameter.Bad1", 
+偏移 0x000c01 (    3073): "AWS::SSM::Parameter.Bad2", 
+偏移 0x000c22 (    3106): passed = set() 
+偏移 0x000c32 (    3122): failed = set() 
+偏移 0x000c43 (    3139): for resource_id, conf in test_resources.items(): 
+偏移 0x000c75 (    3189): result = correct_function(conf) 
+偏移 0x000c96 (    3222): if result == "PASSED": 
+偏移 0x000cae (    3246): passed.add(resource_id) 
+偏移 0x000cc7 (    3271): else: 
+偏移 0x000cce (    3278): failed.add(resource_id) 
+偏移 0x000ce8 (    3304): self.assertEqual(passing_resources, passed) self.assertEqual(failing_resources, failed)
+偏移 0x000d41 (    3393): if __name__ == "__main__": 
+偏移 0x000d5d (    3421): unittest.main()
+偏移 0x000d6f (    3439): canonical_solution
+偏移 0x000d87 (    3463): import json
+偏移 0x000d93 (    3475): import re
+偏移 0x000d9f (    3487): def correct_function(conf):
+偏移 0x000dbb (    3515):     def is_dynamic_value(value):
+偏移 0x000ddc (    3548):         patterns = [
+偏移 0x000df1 (    3569):             r"\$\{.*?\}",
+偏移 0x000e0b (    3595):             r"\{\{.*?\}\}",
+偏移 0x000e27 (    3623):             r"\$\(.*?\)",
+偏移 0x000e41 (    3649):             r"!Ref\s+\w+",
+偏移 0x000e5c (    3676):             r"!Sub\s+'.*?'",
+偏移 0x000e79 (    3705):         ]
+偏移 0x000e83 (    3715):         return any(re.search(pattern, value) for pattern in patterns)
+偏移 0x000eca (    3786):     def looks_like_secret(value):
+偏移 0x000eec (    3820):         s = str(value)
+偏移 0x000f03 (    3843):         s_lower = s.lower()
+偏移 0x000f20 (    3872):         secret_keywords = [
+偏移 0x000f3c (    3900):             "secret", "password", "passwd", "pwd",
+偏移 0x000f6f (    3951):             "token", "api_key", "apikey", "access_key",
+偏移 0x000fa7 (    4007):             "private_key", "client_secret"
+偏移 0x000fd2 (    4050):         ]
+偏移 0x000fdd (    4061):         if any(k in s_lower for k in secret_keywords):
+偏移 0x001014 (    4116):             return True
+偏移 0x00102d (    4141):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x00105b (    4187):             return True
+偏移 0x001074 (    4212):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x0010c3 (    4291):             return True
+偏移 0x0010dc (    4316):         return False
+偏移 0x0010f2 (    4338):     if not isinstance(conf, dict):
+偏移 0x001115 (    4373):         return "PASSED"
+偏移 0x00112e (    4398):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x001160 (    4448):         return "PASSED"
+偏移 0x001179 (    4473):     properties = conf.get("Properties")
+偏移 0x0011a1 (    4513):     if not isinstance(properties, dict):
+偏移 0x0011ca (    4554):         return "PASSED"
+偏移 0x0011e3 (    4579):     name = properties.get("Name")
+偏移 0x001206 (    4614):     # 这里保留你强调不能丢失的核心逻辑
+偏移 0x00123d (    4669):     if name and re.match("(?i).*secret.*|.*api_?key.*", str(name)):
+偏移 0x001281 (    4737):         value = properties.get("Value")
+偏移 0x0012a9 (    4777):         if value:
+偏移 0x0012bb (    4795):             if isinstance(value, dict):
+偏移 0x0012e3 (    4835):                 return "PASSED"
+偏移 0x001304 (    4868):             value_str = str(value)
+偏移 0x001328 (    4904):             if re.match(r".*\$\{.*}.*", value_str):
+偏移 0x00135c (    4956):                 return "PASSED"
+偏移 0x00137d (    4989):             if is_dynamic_value(value_str):
+偏移 0x0013a9 (    5033):                 return "PASSED"
+偏移 0x0013ca (    5066):             if re.match("(?i)(.*test.*|.*example.*)", str(name)) or re.match("(?i)(.*test.*|.*example.*)", value_str):
+偏移 0x001441 (    5185):                 return "PASSED"
+偏移 0x001462 (    5218):             if looks_like_secret(value_str):
+偏移 0x00148f (    5263):                 return "FAILED"
+偏移 0x0014b0 (    5296):     return "PASSED"
+偏移 0x0014c6 (    5318): if __name__ == "__main__":
+偏移 0x0014e1 (    5345):     test_inputs = [
+偏移 0x0014f5 (    5365):         '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"api_key","Value":"1234567890abcdefSECRET"}}',
+偏移 0x001560 (    5472):         '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"my_secret","Value":"${MyVar}"}}',
+偏移 0x0015bf (    5567):         '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"api_key","Value":{"Fn::Sub":"${Prefix}-value"}}}',
+偏移 0x00162f (    5679):         '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"secret_token","Value":{"Ref":"SomeParameter"}}}',
+偏移 0x00169e (    5790):         '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"db_secret","Value":"super-secret-password-123"}}',
+偏移 0x00170e (    5902):         '{"Type":"AWS::SSM::Parameter","Properties":{"Name":"username","Value":"admin"}}'
+偏移 0x001768 (    5992):     ]
+偏移 0x00176f (    5999):     print("可手工调试的测试输入示例：")
+偏移 0x0017a4 (    6052):     for i, item in enumerate(test_inputs, 1):
+偏移 0x0017d2 (    6098):         print(f"{i}: {item}")
+偏移 0x0017f1 (    6129):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x001847 (    6215):     print(correct_function(json.loads(test_input)))
+偏移 0x00187d (    6269): task_id
+偏移 0x001887 (    6279): Task_052
+偏移 0x001892 (    6290): test_cases
+偏移 0x0018a3 (    6307): _{"Type":"AWS::SSM::Parameter","Properties":{"Name":"api_key","Value":"1234567890abcdefSECRET"}}
+偏移 0x001908 (    6408): S{"Type":"AWS::SSM::Parameter","Properties":{"Name":"my_secret","Value":"${MyVar}"}}
+偏移 0x001961 (    6497): d{"Type":"AWS::SSM::Parameter","Properties":{"Name":"api_key","Value":{"Fn::Sub":"${Prefix}-value"}}}
+偏移 0x0019cb (    6603): c{"Type":"AWS::SSM::Parameter","Properties":{"Name":"secret_token","Value":{"Ref":"SomeParameter"}}}
+偏移 0x001a34 (    6708): d{"Type":"AWS::SSM::Parameter","Properties":{"Name":"db_secret","Value":"super-secret-password-123"}}
+偏移 0x001a9e (    6814): O{"Type":"AWS::SSM::Parameter","Properties":{"Name":"username","Value":"admin"}}
+偏移 0x001af3 (    6899): imports
+偏移 0x001afe (    6910): constraints
+偏移 0x001b0d (    6925): additional_information
+偏移 0x001b29 (    6953): code
+偏移 0x001b33 (    6963): import json
+偏移 0x001b3f (    6975): import re
+偏移 0x001b49 (    6985): import sys
+偏移 0x001b55 (    6997): def correct_function(conf):
+偏移 0x001b71 (    7025):     def is_dynamic_value(value):
+偏移 0x001b92 (    7058):         patterns = [
+偏移 0x001ba7 (    7079):             r"\$\{.*?\}",
+偏移 0x001bc1 (    7105):             r"\{\{.*?\}\}",
+偏移 0x001bdd (    7133):             r"\$\(.*?\)",
+偏移 0x001bf7 (    7159):             r"!Ref\s+\w+",
+偏移 0x001c12 (    7186):             r"!Sub\s+'.*?'",
+偏移 0x001c2f (    7215):         ]
+偏移 0x001c39 (    7225):         return any(re.search(pattern, value) for pattern in patterns)
+偏移 0x001c80 (    7296):     def looks_like_secret(value):
+偏移 0x001ca2 (    7330):         s = str(value)
+偏移 0x001cb9 (    7353):         s_lower = s.lower()
+偏移 0x001cd6 (    7382):         secret_keywords = [
+偏移 0x001cf2 (    7410):             "secret", "password", "passwd", "pwd",
+偏移 0x001d25 (    7461):             "token", "api_key", "apikey", "access_key",
+偏移 0x001d5d (    7517):             "private_key", "client_secret"
+偏移 0x001d88 (    7560):         ]
+偏移 0x001d93 (    7571):         if any(k in s_lower for k in secret_keywords):
+偏移 0x001dca (    7626):             return True
+偏移 0x001de3 (    7651):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x001e11 (    7697):             return True
+偏移 0x001e2a (    7722):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x001e79 (    7801):             return True
+偏移 0x001e92 (    7826):         return False
+偏移 0x001ea8 (    7848):     if not isinstance(conf, dict):
+偏移 0x001ecb (    7883):         return "PASSED"
+偏移 0x001ee4 (    7908):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x001f16 (    7958):         return "PASSED"
+偏移 0x001f2f (    7983):     properties = conf.get("Properties")
+偏移 0x001f57 (    8023):     if not isinstance(properties, dict):
+偏移 0x001f80 (    8064):         return "PASSED"
+偏移 0x001f99 (    8089):     name = properties.get("Name")
+偏移 0x001fbc (    8124):     if name and re.match("(?i).*secret.*|.*api_?key.*", name):
+偏移 0x001ffb (    8187):         value = properties.get("Value")
+偏移 0x002023 (    8227):         if value:
+偏移 0x002035 (    8245):             if isinstance(value, dict):
+偏移 0x00205d (    8285):                 return "PASSED"
+偏移 0x00207e (    8318):             value_str = str(value)
+偏移 0x0020a2 (    8354):             if re.match(r".*\$\{.*\}.*", value_str):
+偏移 0x0020d7 (    8407):                 return "PASSED"
+偏移 0x0020f8 (    8440):             if is_dynamic_value(value_str):
+偏移 0x002124 (    8484):                 return "PASSED"
+偏移 0x002145 (    8517):             if re.match("(?i)(.*test.*|.*example.*)", str(name)) or re.match("(?i)(.*test.*|.*example.*)", value_str):
+偏移 0x0021bc (    8636):                 return "PASSED"
+偏移 0x0021dd (    8669):             if looks_like_secret(value_str):
+偏移 0x00220a (    8714):                 return "FAILED"
+偏移 0x00222b (    8747):     return "PASSED"
+偏移 0x002240 (    8768): if __name__ == "__main__":
+偏移 0x00225b (    8795):     input_data = sys.stdin.read()
+偏移 0x00227d (    8829):     try:
+偏移 0x002286 (    8838):         conf = json.loads(input_data)
+偏移 0x0022ac (    8876):         result = correct_function(conf)
+偏移 0x0022d4 (    8916):         print(result)
+偏移 0x0022ea (    8938):     except json.JSONDecodeError:
+偏移 0x00230b (    8971):         print("PASSED")
+偏移 0x002335 (    9013): h'Xu
+偏移 0x00233c (    9020): import json
+偏移 0x002348 (    9032): import re
+偏移 0x002354 (    9044): def correct_function(conf):
+偏移 0x002370 (    9072):     def is_dynamic_value(value):
+偏移 0x002391 (    9105):         if isinstance(value, dict):
+偏移 0x0023b5 (    9141):             return True
+偏移 0x0023cd (    9165):         
+偏移 0x0023d6 (    9174):         value_str = str(value)
+偏移 0x0023f5 (    9205):         patterns = [
+偏移 0x00240a (    9226):             r"\$\{.*?\}",
+偏移 0x002424 (    9252):             r"\{\{.*?\}\}",
+偏移 0x002440 (    9280):             r"\$\(.*?\)",
+偏移 0x00245a (    9306):             r"!Ref\s+\w+",
+偏移 0x002475 (    9333):             r"!Sub\s+'.*?'",
+偏移 0x002492 (    9362):         ]
+偏移 0x00249c (    9372):         return any(re.search(pattern, value_str) for pattern in patterns)
+偏移 0x0024e7 (    9447):     def looks_like_secret(value):
+偏移 0x002509 (    9481):         s = str(value)
+偏移 0x002520 (    9504):         s_lower = s.lower()
+偏移 0x00253d (    9533):         secret_keywords = [
+偏移 0x002559 (    9561):             "secret", "password", "passwd", "pwd",
+偏移 0x00258c (    9612):             "token", "api_key", "apikey", "access_key",
+偏移 0x0025c4 (    9668):             "private_key", "client_secret"
+偏移 0x0025ef (    9711):         ]
+偏移 0x0025fa (    9722):         if any(k in s_lower for k in secret_keywords):
+偏移 0x002631 (    9777):             return True
+偏移 0x00264a (    9802):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x002678 (    9848):             return True
+偏移 0x002691 (    9873):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x0026e0 (    9952):             return True
+偏移 0x0026f9 (    9977):         return False
+偏移 0x00270f (    9999):     if not isinstance(conf, dict):
+偏移 0x002732 (   10034):         return "PASSED"
+偏移 0x00274b (   10059):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x00277d (   10109):         return "PASSED"
+偏移 0x002796 (   10134):     properties = conf.get("Properties")
+偏移 0x0027be (   10174):     if not isinstance(properties, dict):
+偏移 0x0027e7 (   10215):         return "PASSED"
+偏移 0x002800 (   10240):     name = properties.get("Name", "")
+偏移 0x002826 (   10278):     value = properties.get("Value", "")
+偏移 0x00284f (   10319):     # Check if name matches any sensitive patterns
+偏移 0x002882 (   10370):     if re.search(r"(?i)(secret|api_?key)", name):
+偏移 0x0028b4 (   10420):         # Check for test/example exemption
+偏移 0x0028df (   10463):         if re.search(r"(?i)(test|example)", name) or re.search(r"(?i)(test|example)", str(value)):
+偏移 0x002942 (   10562):             return "PASSED"
+偏移 0x00295e (   10590):         
+偏移 0x002967 (   10599):         # Check for dynamic values
+偏移 0x00298a (   10634):         if is_dynamic_value(value):
+偏移 0x0029ae (   10670):             return "PASSED"
+偏移 0x0029ca (   10698):         
+偏移 0x0029d3 (   10707):         # Check for hardcoded secrets
+偏移 0x0029f9 (   10745):         if looks_like_secret(value):
+偏移 0x002a1e (   10782):             return "FAILED"
+偏移 0x002a3b (   10811):     return "PASSED"
+偏移 0x002a51 (   10833): if __name__ == "__main__":
+偏移 0x002a6c (   10860):     # Read input from stdin
+偏移 0x002a88 (   10888):     input_data = input().strip()
+偏移 0x002aa9 (   10921):     
+偏移 0x002aae (   10926):     try:
+偏移 0x002ab7 (   10935):         # Parse the JSON input
+偏移 0x002ad6 (   10966):         conf = json.loads(input_data)
+偏移 0x002afc (   11004):         # Call the function and print the result
+偏移 0x002b2d (   11053):         print(correct_function(conf))
+偏移 0x002b53 (   11091):     except json.JSONDecodeError:
+偏移 0x002b74 (   11124):         print("PASSED")  # Default to PASSED for invalid JSON
+偏移 0x002bc4 (   11204): h'X)
+偏移 0x002bcb (   11211): import json
+偏移 0x002bd7 (   11223): import re
+偏移 0x002be1 (   11233): import sys
+偏移 0x002bed (   11245): def correct_function(conf):
+偏移 0x002c09 (   11273):     def is_dynamic_value(value):
+偏移 0x002c2a (   11306):         if isinstance(value, dict):
+偏移 0x002c4e (   11342):             return True
+偏移 0x002c66 (   11366):         
+偏移 0x002c6f (   11375):         value_str = str(value)
+偏移 0x002c8e (   11406):         patterns = [
+偏移 0x002ca3 (   11427):             r"\$\{.*?\}",
+偏移 0x002cbd (   11453):             r"\{\{.*?\}\}",
+偏移 0x002cd9 (   11481):             r"\$\(.*?\)",
+偏移 0x002cf3 (   11507):             r"!Ref\s+\w+",
+偏移 0x002d0e (   11534):             r"!Sub\s+'.*?'",
+偏移 0x002d2b (   11563):         ]
+偏移 0x002d35 (   11573):         return any(re.search(pattern, value_str) for pattern in patterns)
+偏移 0x002d80 (   11648):     def looks_like_secret(value):
+偏移 0x002da2 (   11682):         s = str(value)
+偏移 0x002db9 (   11705):         s_lower = s.lower()
+偏移 0x002dd6 (   11734):         secret_keywords = [
+偏移 0x002df2 (   11762):             "secret", "password", "passwd", "pwd",
+偏移 0x002e25 (   11813):             "token", "api_key", "apikey", "access_key",
+偏移 0x002e5d (   11869):             "private_key", "client_secret"
+偏移 0x002e88 (   11912):         ]
+偏移 0x002e93 (   11923):         if any(k in s_lower for k in secret_keywords):
+偏移 0x002eca (   11978):             return True
+偏移 0x002ee3 (   12003):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x002f11 (   12049):             return True
+偏移 0x002f2a (   12074):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x002f79 (   12153):             return True
+偏移 0x002f92 (   12178):         return False
+偏移 0x002fa8 (   12200):     if not isinstance(conf, dict):
+偏移 0x002fcb (   12235):         return "PASSED"
+偏移 0x002fe4 (   12260):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x003016 (   12310):         return "PASSED"
+偏移 0x00302f (   12335):     properties = conf.get("Properties")
+偏移 0x003057 (   12375):     if not isinstance(properties, dict):
+偏移 0x003080 (   12416):         return "PASSED"
+偏移 0x003099 (   12441):     name = properties.get("Name")
+偏移 0x0030bb (   12475):     if not name:
+偏移 0x0030cc (   12492):         return "PASSED"
+偏移 0x0030e5 (   12517):     name_lower = str(name).lower()
+偏移 0x003108 (   12552):     if not ("secret" in name_lower or "api_key" in name_lower or "apikey" in name_lower):
+偏移 0x003162 (   12642):         return "PASSED"
+偏移 0x00317b (   12667):     value = properties.get("Value")
+偏移 0x00319f (   12703):     if not value:
+偏移 0x0031b1 (   12721):         return "PASSED"
+偏移 0x0031ca (   12746):     if is_dynamic_value(value):
+偏移 0x0031ea (   12778):         return "PASSED"
+偏移 0x003203 (   12803):     if "test" in str(name).lower() or "example" in str(name).lower():
+偏移 0x003249 (   12873):         return "PASSED"
+偏移 0x003262 (   12898):     if "test" in str(value).lower() or "example" in str(value).lower():
+偏移 0x0032aa (   12970):         return "PASSED"
+偏移 0x0032c3 (   12995):     if looks_like_secret(value):
+偏移 0x0032e4 (   13028):         return "FAILED"
+偏移 0x0032fd (   13053):     return "PASSED"
+偏移 0x003312 (   13074): if __name__ == "__main__":
+偏移 0x00332d (   13101):     input_data = sys.stdin.read()
+偏移 0x00334f (   13135):     try:
+偏移 0x003358 (   13144):         conf = json.loads(input_data)
+偏移 0x00337e (   13182):         result = correct_function(conf)
+偏移 0x0033a6 (   13222):         print(result)
+偏移 0x0033bc (   13244):     except json.JSONDecodeError:
+偏移 0x0033dd (   13277):         print("PASSED")
+偏移 0x003407 (   13319): h'Xn
+偏移 0x00340e (   13326): import json
+偏移 0x00341a (   13338): import re
+偏移 0x003424 (   13348): import sys
+偏移 0x003430 (   13360): def correct_function(conf):
+偏移 0x00344c (   13388):     def is_dynamic_value(value):
+偏移 0x00346d (   13421):         if isinstance(value, dict):
+偏移 0x003491 (   13457):             return True
+偏移 0x0034a9 (   13481):         
+偏移 0x0034b2 (   13490):         value_str = str(value)
+偏移 0x0034d1 (   13521):         patterns = [
+偏移 0x0034e6 (   13542):             r"\$\{.*?\}",
+偏移 0x003500 (   13568):             r"\{\{.*?\}\}",
+偏移 0x00351c (   13596):             r"\$\(.*?\)",
+偏移 0x003536 (   13622):             r"!Ref\s+\w+",
+偏移 0x003551 (   13649):             r"!Sub\s+'.*?'",
+偏移 0x00356e (   13678):         ]
+偏移 0x003578 (   13688):         return any(re.search(pattern, value_str) for pattern in patterns)
+偏移 0x0035c3 (   13763):     def looks_like_secret(value):
+偏移 0x0035e5 (   13797):         s = str(value)
+偏移 0x0035fc (   13820):         s_lower = s.lower()
+偏移 0x003619 (   13849):         secret_keywords = [
+偏移 0x003635 (   13877):             "secret", "password", "passwd", "pwd",
+偏移 0x003668 (   13928):             "token", "api_key", "apikey", "access_key",
+偏移 0x0036a0 (   13984):             "private_key", "client_secret"
+偏移 0x0036cb (   14027):         ]
+偏移 0x0036d6 (   14038):         if any(k in s_lower for k in secret_keywords):
+偏移 0x00370d (   14093):             return True
+偏移 0x003726 (   14118):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x003754 (   14164):             return True
+偏移 0x00376d (   14189):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x0037bc (   14268):             return True
+偏移 0x0037d5 (   14293):         return False
+偏移 0x0037eb (   14315):     if not isinstance(conf, dict):
+偏移 0x00380e (   14350):         return "PASSED"
+偏移 0x003827 (   14375):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x003859 (   14425):         return "PASSED"
+偏移 0x003872 (   14450):     properties = conf.get("Properties")
+偏移 0x00389a (   14490):     if not isinstance(properties, dict):
+偏移 0x0038c3 (   14531):         return "PASSED"
+偏移 0x0038dc (   14556):     name = properties.get("Name", "")
+偏移 0x003902 (   14594):     value = properties.get("Value", "")
+偏移 0x00392b (   14635):     # Check if name matches any of the sensitive patterns
+偏移 0x003965 (   14693):     if re.search(r"(?i)(secret|api_?key|apikey)", str(name)):
+偏移 0x0039a3 (   14755):         # Check for test/example exemption
+偏移 0x0039ce (   14798):         if re.search(r"(?i)(test|example)", str(name)) or re.search(r"(?i)(test|example)", str(value)):
+偏移 0x003a36 (   14902):             return "PASSED"
+偏移 0x003a52 (   14930):         
+偏移 0x003a5b (   14939):         # Check for dynamic values
+偏移 0x003a7e (   14974):         if is_dynamic_value(value):
+偏移 0x003aa2 (   15010):             return "PASSED"
+偏移 0x003abe (   15038):         
+偏移 0x003ac7 (   15047):         # Check for hardcoded secrets
+偏移 0x003aed (   15085):         if looks_like_secret(value):
+偏移 0x003b12 (   15122):             return "FAILED"
+偏移 0x003b2f (   15151):     return "PASSED"
+偏移 0x003b44 (   15172): if __name__ == "__main__":
+偏移 0x003b5f (   15199):     # Read input from stdin
+偏移 0x003b7b (   15227):     input_data = sys.stdin.read().strip()
+偏移 0x003ba5 (   15269):     
+偏移 0x003baa (   15274):     try:
+偏移 0x003bb3 (   15283):         conf = json.loads(input_data)
+偏移 0x003bd9 (   15321):         result = correct_function(conf)
+偏移 0x003c01 (   15361):         print(result)
+偏移 0x003c17 (   15383):     except json.JSONDecodeError:
+偏移 0x003c38 (   15416):         print("PASSED")  # If input is invalid JSON, pass by default
+偏移 0x003c96 (   15510): import json
+偏移 0x003ca2 (   15522): import re
+偏移 0x003cac (   15532): import sys
+偏移 0x003cb8 (   15544): def correct_function(conf):
+偏移 0x003cd4 (   15572):     def is_dynamic_value(value):
+偏移 0x003cf5 (   15605):         if isinstance(value, dict):
+偏移 0x003d19 (   15641):             return True
+偏移 0x003d31 (   15665):         
+偏移 0x003d3a (   15674):         value_str = str(value)
+偏移 0x003d59 (   15705):         patterns = [
+偏移 0x003d6e (   15726):             r"\$\{.*?\}",
+偏移 0x003d88 (   15752):             r"\{\{.*?\}\}",
+偏移 0x003da4 (   15780):             r"\$\(.*?\)",
+偏移 0x003dbe (   15806):             r"!Ref\s+\w+",
+偏移 0x003dd9 (   15833):             r"!Sub\s+'.*?'",
+偏移 0x003df6 (   15862):         ]
+偏移 0x003e00 (   15872):         return any(re.search(pattern, value_str) for pattern in patterns)
+偏移 0x003e4b (   15947):     def looks_like_secret(value):
+偏移 0x003e6d (   15981):         s = str(value)
+偏移 0x003e84 (   16004):         s_lower = s.lower()
+偏移 0x003ea1 (   16033):         secret_keywords = [
+偏移 0x003ebd (   16061):             "secret", "password", "passwd", "pwd",
+偏移 0x003ef0 (   16112):             "token", "api_key", "apikey", "access_key",
+偏移 0x003f28 (   16168):             "private_key", "client_secret"
+偏移 0x003f53 (   16211):         ]
+偏移 0x003f5e (   16222):         if any(k in s_lower for k in secret_keywords):
+偏移 0x003f95 (   16277):             return True
+偏移 0x003fae (   16302):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x003fdc (   16348):             return True
+偏移 0x003ff5 (   16373):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x004044 (   16452):             return True
+偏移 0x00405d (   16477):         return False
+偏移 0x004073 (   16499):     if not isinstance(conf, dict):
+偏移 0x004096 (   16534):         return "PASSED"
+偏移 0x0040af (   16559):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x0040e1 (   16609):         return "PASSED"
+偏移 0x0040fa (   16634):     properties = conf.get("Properties")
+偏移 0x004122 (   16674):     if not isinstance(properties, dict):
+偏移 0x00414b (   16715):         return "PASSED"
+偏移 0x004164 (   16740):     name = properties.get("Name", "")
+偏移 0x00418a (   16778):     value = properties.get("Value", "")
+偏移 0x0041b3 (   16819):     name_str = str(name).lower()
+偏移 0x0041d4 (   16852):     value_str = str(value).lower()
+偏移 0x0041f8 (   16888):     # Check for test/example exemption
+偏移 0x00421f (   16927):     if "test" in name_str or "example" in name_str or "test" in value_str or "example" in value_str:
+偏移 0x004284 (   17028):         return "PASSED"
+偏移 0x00429d (   17053):     # Check if name matches secret patterns
+偏移 0x0042c9 (   17097):     if re.search(r"(secret|api_?key)", name_str):
+偏移 0x0042fb (   17147):         if is_dynamic_value(value):
+偏移 0x00431f (   17183):             return "PASSED"
+偏移 0x00433b (   17211):         
+偏移 0x004344 (   17220):         if looks_like_secret(value):
+偏移 0x004369 (   17257):             return "FAILED"
+偏移 0x004386 (   17286):     return "PASSED"
+偏移 0x00439b (   17307): if __name__ == "__main__":
+偏移 0x0043b6 (   17334):     try:
+偏移 0x0043bf (   17343):         input_data = sys.stdin.read()
+偏移 0x0043e5 (   17381):         conf = json.loads(input_data)
+偏移 0x00440b (   17419):         result = correct_function(conf)
+偏移 0x004433 (   17459):         print(result)
+偏移 0x004449 (   17481):     except json.JSONDecodeError:
+偏移 0x00446a (   17514):         print("PASSED")
+偏移 0x004482 (   17538):     except Exception:
+偏移 0x004498 (   17560):         print("PASSED")
+偏移 0x0044c2 (   17602): h'XF
+偏移 0x0044c9 (   17609): import json
+偏移 0x0044d5 (   17621): import re
+偏移 0x0044df (   17631): import sys
+偏移 0x0044eb (   17643): def correct_function(conf):
+偏移 0x004507 (   17671):     def is_dynamic_value(value):
+偏移 0x004528 (   17704):         patterns = [
+偏移 0x00453d (   17725):             r"\$\{.*?\}",
+偏移 0x004557 (   17751):             r"\{\{.*?\}\}",
+偏移 0x004573 (   17779):             r"\$\(.*?\)",
+偏移 0x00458d (   17805):             r"!Ref\s+\w+",
+偏移 0x0045a8 (   17832):             r"!Sub\s+'.*?'",
+偏移 0x0045c5 (   17861):         ]
+偏移 0x0045cf (   17871):         return any(re.search(pattern, value) for pattern in patterns)
+偏移 0x004616 (   17942):     def looks_like_secret(value):
+偏移 0x004638 (   17976):         s = str(value)
+偏移 0x00464f (   17999):         s_lower = s.lower()
+偏移 0x00466c (   18028):         secret_keywords = [
+偏移 0x004688 (   18056):             "secret", "password", "passwd", "pwd",
+偏移 0x0046bb (   18107):             "token", "api_key", "apikey", "access_key",
+偏移 0x0046f3 (   18163):             "private_key", "client_secret"
+偏移 0x00471e (   18206):         ]
+偏移 0x004729 (   18217):         if any(k in s_lower for k in secret_keywords):
+偏移 0x004760 (   18272):             return True
+偏移 0x004779 (   18297):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x0047a7 (   18343):             return True
+偏移 0x0047c0 (   18368):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x00480f (   18447):             return True
+偏移 0x004828 (   18472):         return False
+偏移 0x00483e (   18494):     if not isinstance(conf, dict):
+偏移 0x004861 (   18529):         return "PASSED"
+偏移 0x00487a (   18554):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x0048ac (   18604):         return "PASSED"
+偏移 0x0048c5 (   18629):     properties = conf.get("Properties")
+偏移 0x0048ed (   18669):     if not isinstance(properties, dict):
+偏移 0x004916 (   18710):         return "PASSED"
+偏移 0x00492f (   18735):     name = properties.get("Name")
+偏移 0x004952 (   18770):     if name and re.match("(?i).*secret.*|.*api_?key.*", name):
+偏移 0x004991 (   18833):         value = properties.get("Value")
+偏移 0x0049b9 (   18873):         if value:
+偏移 0x0049cb (   18891):             if isinstance(value, dict):
+偏移 0x0049f3 (   18931):                 return "PASSED"
+偏移 0x004a14 (   18964):             value_str = str(value)
+偏移 0x004a38 (   19000):             if re.match(r".*\$\{.*\}.*", value_str):
+偏移 0x004a6d (   19053):                 return "PASSED"
+偏移 0x004a8e (   19086):             if is_dynamic_value(value_str):
+偏移 0x004aba (   19130):                 return "PASSED"
+偏移 0x004adb (   19163):             if re.match("(?i)(.*test.*|.*example.*)", str(name)) or re.match("(?i)(.*test.*|.*example.*)", value_str):
+偏移 0x004b52 (   19282):                 return "PASSED"
+偏移 0x004b73 (   19315):             if looks_like_secret(value_str):
+偏移 0x004ba0 (   19360):                 return "FAILED"
+偏移 0x004bc1 (   19393):     return "PASSED"
+偏移 0x004bd6 (   19414): if __name__ == "__main__":
+偏移 0x004bf1 (   19441):     # Read input from stdin
+偏移 0x004c0d (   19469):     input_data = sys.stdin.read().strip()
+偏移 0x004c37 (   19511):     
+偏移 0x004c3c (   19516):     try:
+偏移 0x004c45 (   19525):         conf = json.loads(input_data)
+偏移 0x004c6b (   19563):         result = correct_function(conf)
+偏移 0x004c93 (   19603):         print(result)
+偏移 0x004ca9 (   19625):     except json.JSONDecodeError:
+偏移 0x004cca (   19658):         print("PASSED")  # Default to PASSED if input is invalid JSON
+偏移 0x004d22 (   19746): h'XF
+偏移 0x004d29 (   19753): import json
+偏移 0x004d35 (   19765): import re
+偏移 0x004d3f (   19775): import sys
+偏移 0x004d4b (   19787): def correct_function(conf):
+偏移 0x004d67 (   19815):     def is_dynamic_value(value):
+偏移 0x004d88 (   19848):         patterns = [
+偏移 0x004d9d (   19869):             r"\$\{.*?\}",
+偏移 0x004db7 (   19895):             r"\{\{.*?\}\}",
+偏移 0x004dd3 (   19923):             r"\$\(.*?\)",
+偏移 0x004ded (   19949):             r"!Ref\s+\w+",
+偏移 0x004e08 (   19976):             r"!Sub\s+'.*?'",
+偏移 0x004e25 (   20005):         ]
+偏移 0x004e2f (   20015):         return any(re.search(pattern, value) for pattern in patterns)
+偏移 0x004e76 (   20086):     def looks_like_secret(value):
+偏移 0x004e98 (   20120):         s = str(value)
+偏移 0x004eaf (   20143):         s_lower = s.lower()
+偏移 0x004ecc (   20172):         secret_keywords = [
+偏移 0x004ee8 (   20200):             "secret", "password", "passwd", "pwd",
+偏移 0x004f1b (   20251):             "token", "api_key", "apikey", "access_key",
+偏移 0x004f53 (   20307):             "private_key", "client_secret"
+偏移 0x004f7e (   20350):         ]
+偏移 0x004f89 (   20361):         if any(k in s_lower for k in secret_keywords):
+偏移 0x004fc0 (   20416):             return True
+偏移 0x004fd9 (   20441):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x005007 (   20487):             return True
+偏移 0x005020 (   20512):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x00506f (   20591):             return True
+偏移 0x005088 (   20616):         return False
+偏移 0x00509e (   20638):     if not isinstance(conf, dict):
+偏移 0x0050c1 (   20673):         return "PASSED"
+偏移 0x0050da (   20698):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x00510c (   20748):         return "PASSED"
+偏移 0x005125 (   20773):     properties = conf.get("Properties")
+偏移 0x00514d (   20813):     if not isinstance(properties, dict):
+偏移 0x005176 (   20854):         return "PASSED"
+偏移 0x00518f (   20879):     name = properties.get("Name")
+偏移 0x0051b2 (   20914):     if name and re.match("(?i).*secret.*|.*api_?key.*", name):
+偏移 0x0051f1 (   20977):         value = properties.get("Value")
+偏移 0x005219 (   21017):         if value:
+偏移 0x00522b (   21035):             if isinstance(value, dict):
+偏移 0x005253 (   21075):                 return "PASSED"
+偏移 0x005274 (   21108):             value_str = str(value)
+偏移 0x005298 (   21144):             if re.match(r".*\$\{.*\}.*", value_str):
+偏移 0x0052cd (   21197):                 return "PASSED"
+偏移 0x0052ee (   21230):             if is_dynamic_value(value_str):
+偏移 0x00531a (   21274):                 return "PASSED"
+偏移 0x00533b (   21307):             if re.match("(?i)(.*test.*|.*example.*)", str(name)) or re.match("(?i)(.*test.*|.*example.*)", value_str):
+偏移 0x0053b2 (   21426):                 return "PASSED"
+偏移 0x0053d3 (   21459):             if looks_like_secret(value_str):
+偏移 0x005400 (   21504):                 return "FAILED"
+偏移 0x005421 (   21537):     return "PASSED"
+偏移 0x005436 (   21558): if __name__ == "__main__":
+偏移 0x005451 (   21585):     # Read input from stdin
+偏移 0x00546d (   21613):     input_data = sys.stdin.read().strip()
+偏移 0x005497 (   21655):     
+偏移 0x00549c (   21660):     try:
+偏移 0x0054a5 (   21669):         conf = json.loads(input_data)
+偏移 0x0054cb (   21707):         result = correct_function(conf)
+偏移 0x0054f3 (   21747):         print(result)
+偏移 0x005509 (   21769):     except json.JSONDecodeError:
+偏移 0x00552a (   21802):         print("PASSED")  # Default to PASSED if input is invalid JSON
+偏移 0x005589 (   21897): import json
+偏移 0x005595 (   21909): import re
+偏移 0x00559f (   21919): import sys
+偏移 0x0055ab (   21931): def correct_function(conf):
+偏移 0x0055c7 (   21959):     def is_dynamic_value(value):
+偏移 0x0055e8 (   21992):         if isinstance(value, dict):
+偏移 0x00560c (   22028):             return True
+偏移 0x005624 (   22052):         
+偏移 0x00562d (   22061):         value_str = str(value)
+偏移 0x00564c (   22092):         patterns = [
+偏移 0x005661 (   22113):             r"\$\{.*?\}",
+偏移 0x00567b (   22139):             r"\{\{.*?\}\}",
+偏移 0x005697 (   22167):             r"\$\(.*?\)",
+偏移 0x0056b1 (   22193):             r"!Ref\s+\w+",
+偏移 0x0056cc (   22220):             r"!Sub\s+'.*?'",
+偏移 0x0056e9 (   22249):         ]
+偏移 0x0056f3 (   22259):         return any(re.search(pattern, value_str) for pattern in patterns)
+偏移 0x00573e (   22334):     def looks_like_secret(value):
+偏移 0x005760 (   22368):         s = str(value)
+偏移 0x005777 (   22391):         s_lower = s.lower()
+偏移 0x005794 (   22420):         secret_keywords = [
+偏移 0x0057b0 (   22448):             "secret", "password", "passwd", "pwd",
+偏移 0x0057e3 (   22499):             "token", "api_key", "apikey", "access_key",
+偏移 0x00581b (   22555):             "private_key", "client_secret"
+偏移 0x005846 (   22598):         ]
+偏移 0x005851 (   22609):         if any(k in s_lower for k in secret_keywords):
+偏移 0x005888 (   22664):             return True
+偏移 0x0058a1 (   22689):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x0058cf (   22735):             return True
+偏移 0x0058e8 (   22760):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x005937 (   22839):             return True
+偏移 0x005950 (   22864):         return False
+偏移 0x005966 (   22886):     if not isinstance(conf, dict):
+偏移 0x005989 (   22921):         return "PASSED"
+偏移 0x0059a2 (   22946):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x0059d4 (   22996):         return "PASSED"
+偏移 0x0059ed (   23021):     properties = conf.get("Properties")
+偏移 0x005a15 (   23061):     if not isinstance(properties, dict):
+偏移 0x005a3e (   23102):         return "PASSED"
+偏移 0x005a57 (   23127):     name = properties.get("Name", "")
+偏移 0x005a7d (   23165):     value = properties.get("Value", "")
+偏移 0x005aa6 (   23206):     name_str = str(name).lower()
+偏移 0x005ac7 (   23239):     if not ("secret" in name_str or "api_key" in name_str or "apikey" in name_str):
+偏移 0x005b1b (   23323):         return "PASSED"
+偏移 0x005b34 (   23348):     if is_dynamic_value(value):
+偏移 0x005b54 (   23380):         return "PASSED"
+偏移 0x005b6d (   23405):     if "test" in name_str or "example" in name_str:
+偏移 0x005ba1 (   23457):         return "PASSED"
+偏移 0x005bba (   23482):     value_str = str(value).lower()
+偏移 0x005bdd (   23517):     if "test" in value_str or "example" in value_str:
+偏移 0x005c13 (   23571):         return "PASSED"
+偏移 0x005c2c (   23596):     if looks_like_secret(value):
+偏移 0x005c4d (   23629):         return "FAILED"
+偏移 0x005c66 (   23654):     return "PASSED"
+偏移 0x005c7b (   23675): if __name__ == "__main__":
+偏移 0x005c96 (   23702):     try:
+偏移 0x005c9f (   23711):         input_data = sys.stdin.read()
+偏移 0x005cc5 (   23749):         conf = json.loads(input_data)
+偏移 0x005ceb (   23787):         result = correct_function(conf)
+偏移 0x005d13 (   23827):         print(result)
+偏移 0x005d29 (   23849):     except json.JSONDecodeError:
+偏移 0x005d4a (   23882):         print("PASSED")
+偏移 0x005d62 (   23906):     except Exception:
+偏移 0x005d78 (   23928):         print("PASSED")
+偏移 0x005da9 (   23977): import json
+偏移 0x005db5 (   23989): import re
+偏移 0x005dbf (   23999): import sys
+偏移 0x005dcb (   24011): def correct_function(conf):
+偏移 0x005de7 (   24039):     def is_dynamic_value(value):
+偏移 0x005e08 (   24072):         if isinstance(value, dict):
+偏移 0x005e2c (   24108):             return True
+偏移 0x005e44 (   24132):             
+偏移 0x005e51 (   24145):         value_str = str(value)
+偏移 0x005e70 (   24176):         patterns = [
+偏移 0x005e85 (   24197):             r"\$\{.*?\}",
+偏移 0x005e9f (   24223):             r"\{\{.*?\}\}",
+偏移 0x005ebb (   24251):             r"\$\(.*?\)",
+偏移 0x005ed5 (   24277):             r"!Ref\s+\w+",
+偏移 0x005ef0 (   24304):             r"!Sub\s+'.*?'",
+偏移 0x005f0d (   24333):         ]
+偏移 0x005f17 (   24343):         return any(re.search(pattern, value_str) for pattern in patterns)
+偏移 0x005f62 (   24418):     def looks_like_secret(value):
+偏移 0x005f84 (   24452):         s = str(value)
+偏移 0x005f9b (   24475):         s_lower = s.lower()
+偏移 0x005fb8 (   24504):         secret_keywords = [
+偏移 0x005fd4 (   24532):             "secret", "password", "passwd", "pwd",
+偏移 0x006007 (   24583):             "token", "api_key", "apikey", "access_key",
+偏移 0x00603f (   24639):             "private_key", "client_secret"
+偏移 0x00606a (   24682):         ]
+偏移 0x006075 (   24693):         if any(k in s_lower for k in secret_keywords):
+偏移 0x0060ac (   24748):             return True
+偏移 0x0060c5 (   24773):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x0060f3 (   24819):             return True
+偏移 0x00610c (   24844):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x00615b (   24923):             return True
+偏移 0x006174 (   24948):         return False
+偏移 0x00618a (   24970):     if not isinstance(conf, dict):
+偏移 0x0061ad (   25005):         return "PASSED"
+偏移 0x0061c6 (   25030):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x0061f8 (   25080):         return "PASSED"
+偏移 0x006211 (   25105):     properties = conf.get("Properties")
+偏移 0x006239 (   25145):     if not isinstance(properties, dict):
+偏移 0x006262 (   25186):         return "PASSED"
+偏移 0x00627b (   25211):     name = properties.get("Name", "")
+偏移 0x0062a1 (   25249):     value = properties.get("Value", "")
+偏移 0x0062ca (   25290):     name_str = str(name).lower()
+偏移 0x0062eb (   25323):     value_str = str(value).lower()
+偏移 0x00630f (   25359):     # Check for test/example exemption
+偏移 0x006336 (   25398):     if "test" in name_str or "example" in name_str or "test" in value_str or "example" in value_str:
+偏移 0x00639b (   25499):         return "PASSED"
+偏移 0x0063b4 (   25524):     # Check if name matches secret patterns
+偏移 0x0063e0 (   25568):     if re.search(r"(secret|api_?key)", name_str):
+偏移 0x006412 (   25618):         if is_dynamic_value(value):
+偏移 0x006436 (   25654):             return "PASSED"
+偏移 0x006452 (   25682):         if looks_like_secret(value):
+偏移 0x006477 (   25719):             return "FAILED"
+偏移 0x006494 (   25748):     return "PASSED"
+偏移 0x0064a9 (   25769): def main():
+偏移 0x0064b5 (   25781):     input_data = sys.stdin.read()
+偏移 0x0064d7 (   25815):     try:
+偏移 0x0064e0 (   25824):         conf = json.loads(input_data)
+偏移 0x006506 (   25862):         result = correct_function(conf)
+偏移 0x00652e (   25902):         print(result)
+偏移 0x006544 (   25924):     except json.JSONDecodeError:
+偏移 0x006565 (   25957):         print("PASSED")
+偏移 0x00657e (   25982): if __name__ == "__main__":
+偏移 0x006599 (   26009):     main()
+偏移 0x0065b6 (   26038): h'X-
+偏移 0x0065bd (   26045): import json
+偏移 0x0065c9 (   26057): import re
+偏移 0x0065d3 (   26067): import sys
+偏移 0x0065df (   26079): def correct_function(conf):
+偏移 0x0065fb (   26107):     def is_dynamic_value(value):
+偏移 0x00661c (   26140):         if isinstance(value, dict):
+偏移 0x006640 (   26176):             return True
+偏移 0x006658 (   26200):         
+偏移 0x006661 (   26209):         value_str = str(value)
+偏移 0x006680 (   26240):         patterns = [
+偏移 0x006695 (   26261):             r"\$\{.*?\}",
+偏移 0x0066af (   26287):             r"\{\{.*?\}\}",
+偏移 0x0066cb (   26315):             r"\$\(.*?\)",
+偏移 0x0066e5 (   26341):             r"!Ref\s+\w+",
+偏移 0x006700 (   26368):             r"!Sub\s+'.*?'",
+偏移 0x00671d (   26397):         ]
+偏移 0x006727 (   26407):         return any(re.search(pattern, value_str) for pattern in patterns)
+偏移 0x006772 (   26482):     def looks_like_secret(value):
+偏移 0x006794 (   26516):         s = str(value)
+偏移 0x0067ab (   26539):         s_lower = s.lower()
+偏移 0x0067c8 (   26568):         secret_keywords = [
+偏移 0x0067e4 (   26596):             "secret", "password", "passwd", "pwd",
+偏移 0x006817 (   26647):             "token", "api_key", "apikey", "access_key",
+偏移 0x00684f (   26703):             "private_key", "client_secret"
+偏移 0x00687a (   26746):         ]
+偏移 0x006885 (   26757):         if any(k in s_lower for k in secret_keywords):
+偏移 0x0068bc (   26812):             return True
+偏移 0x0068d5 (   26837):         if re.search(r"AKIA[0-9A-Z]{16}", s):
+偏移 0x006903 (   26883):             return True
+偏移 0x00691c (   26908):         if len(s) >= 16 and re.search(r"[A-Za-z]", s) and re.search(r"\d", s):
+偏移 0x00696b (   26987):             return True
+偏移 0x006984 (   27012):         return False
+偏移 0x00699a (   27034):     if not isinstance(conf, dict):
+偏移 0x0069bd (   27069):         return "PASSED"
+偏移 0x0069d6 (   27094):     if conf.get("Type") != "AWS::SSM::Parameter":
+偏移 0x006a08 (   27144):         return "PASSED"
+偏移 0x006a21 (   27169):     properties = conf.get("Properties")
+偏移 0x006a49 (   27209):     if not isinstance(properties, dict):
+偏移 0x006a72 (   27250):         return "PASSED"
+偏移 0x006a8b (   27275):     name = properties.get("Name")
+偏移 0x006aad (   27309):     value = properties.get("Value")
+偏移 0x006ad2 (   27346):     if name is None or value is None:
+偏移 0x006af8 (   27384):         return "PASSED"
+偏移 0x006b11 (   27409):     name_str = str(name).lower()
+偏移 0x006b32 (   27442):     value_str = str(value).lower()
+偏移 0x006b56 (   27478):     # Check for test/example exemption
+偏移 0x006b7d (   27517):     if "test" in name_str or "example" in name_str or "test" in value_str or "example" in value_str:
+偏移 0x006be2 (   27618):         return "PASSED"
+偏移 0x006bfb (   27643):     # Check if name matches secret patterns
+偏移 0x006c27 (   27687):     if re.search(r"(secret|api_?key)", name_str):
+偏移 0x006c59 (   27737):         if is_dynamic_value(value):
+偏移 0x006c7d (   27773):             return "PASSED"
+偏移 0x006c99 (   27801):         if looks_like_secret(value):
+偏移 0x006cbe (   27838):             return "FAILED"
+偏移 0x006cdb (   27867):     return "PASSED"
+偏移 0x006cf0 (   27888): def main():
+偏移 0x006cfc (   27900):     input_data = sys.stdin.read()
+偏移 0x006d1e (   27934):     try:
+偏移 0x006d27 (   27943):         conf = json.loads(input_data)
+偏移 0x006d4d (   27981):         result = correct_function(conf)
+偏移 0x006d75 (   28021):         print(result)
+偏移 0x006d8b (   28043):     except json.JSONDecodeError:
+偏移 0x006dac (   28076):         print("PASSED")
+偏移 0x006dc5 (   28101): if __name__ == "__main__":
+偏移 0x006de0 (   28128):     main()
+偏移 0x006def (   28143): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 16 个字符串
+  长度   5: 1 个字符串
+  长度   6: 5 个字符串
+  长度   7: 5 个字符串
+  长度   8: 23 个字符串
+  长度   9: 35 个字符串
+  长度  10: 13 个字符串
+  长度  11: 15 个字符串
+  长度  12: 1 个字符串
+  长度  13: 1 个字符串
+  长度  15: 5 个字符串
+  长度  16: 13 个字符串
+  长度  17: 8 个字符串
+  长度  18: 2 个字符串
+  长度  19: 14 个字符串
+  长度  20: 26 个字符串
+  长度  21: 14 个字符串
+  长度  22: 17 个字符串
+  长度  23: 102 个字符串
+  长度  24: 4 个字符串
+  长度  25: 24 个字符串
+  长度  26: 24 个字符串
+  长度  27: 62 个字符串
+  长度  28: 14 个字符串
+  长度  29: 1 个字符串
+  长度  30: 10 个字符串
+  长度  31: 35 个字符串
+  长度  32: 30 个字符串
+  长度  33: 23 个字符串
+  长度  34: 25 个字符串
+  长度  35: 16 个字符串
+  长度  36: 6 个字符串
+  长度  37: 24 个字符串
+  长度  38: 7 个字符串
+  长度  39: 35 个字符串
+  长度  40: 12 个字符串
+  长度  41: 4 个字符串
+  长度  42: 13 个字符串
+  长度  43: 8 个字符串
+  长度  44: 6 个字符串
+  长度  45: 12 个字符串
+  长度  47: 1 个字符串
+  长度  48: 1 个字符串
+  长度  49: 16 个字符串
+  长度  50: 12 个字符串
+  长度  51: 3 个字符串
+  长度  52: 3 个字符串
+  长度  53: 1 个字符串
+  长度  54: 11 个字符串
+  长度  55: 12 个字符串
+  长度  57: 1 个字符串
+  长度  58: 1 个字符串
+  长度  61: 2 个字符串
+  长度  62: 4 个字符串
+  长度  67: 1 个字符串
+  长度  68: 1 个字符串
+  长度  69: 7 个字符串
+  长度  71: 1 个字符串
+  长度  72: 1 个字符串
+  长度  73: 8 个字符串
+  长度  78: 11 个字符串
+  长度  80: 1 个字符串
+  长度  83: 1 个字符串
+  长度  84: 1 个字符串
+  长度  87: 1 个字符串
+  长度  89: 2 个字符串
+  长度  94: 1 个字符串
+  长度  96: 1 个字符串
+  长度  98: 1 个字符串
+  长度 100: 4 个字符串
+  长度 101: 2 个字符串
+  长度 103: 1 个字符串
+  长度 106: 1 个字符串
+  长度 110: 1 个字符串
+  长度 111: 2 个字符串
+  长度 118: 4 个字符串
+  长度 207: 1 个字符串
+
+最长字符串 (长度 207):
+  偏移: 0x000108
+  内容: Objective: Fix CKV_AWS_384's handling of dynamic value scenarios in CloudFormation, especially cases like Fn::Sub, Ref, and ${...}, to prevent dynamic references from being misinterpreted as hard-code...
+
+包含关键词的字符串:
+
+  关键词 'main' (17 个):
+    if __name__ == "__main__": 
+    unittest.main()
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 7 个
+
+  关键词 'func' (26 个):
+    difftrust.core.function
+    Function
+    result = correct_function(conf) 
+    def correct_function(conf):
+        print(correct_function(json.loads(test_input)))
+    def correct_function(conf):
+            result = correct_function(conf)
+    def correct_function(conf):
+            # Call the function and print the result
+            print(correct_function(conf))
+    ... 还有 16 个
+
+  关键词 'error' (10 个):
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+
+  关键词 'string' (1 个):
+    Value is a string and matches the following:
+
+  关键词 'data' (20 个):
+        input_data = sys.stdin.read()
+            conf = json.loads(input_data)
+        input_data = input().strip()
+            conf = json.loads(input_data)
+        input_data = sys.stdin.read()
+            conf = json.loads(input_data)
+        input_data = sys.stdin.read().strip()
+            conf = json.loads(input_data)
+            input_data = sys.stdin.read()
+            conf = json.loads(input_data)
+    ... 还有 10 个
+
+  关键词 'code' (17 个):
+    Objective: Fix CKV_AWS_384's handling of dynamic value scenarios in CloudFormation, especially cases like Fn::Sub, Ref, and ${...}, to prevent dynamic references from being misinterpreted as hard-coded keys.
+    If Value is obviously hardcoded secret, fail
+    Test Code Compilation
+    "Value": "hardcoded-api-key-value" 
+    code
+        except json.JSONDecodeError:
+            # Check for hardcoded secrets
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+            # Check for hardcoded secrets
+    ... 还有 7 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_052

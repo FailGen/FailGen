@@ -1,0 +1,207 @@
+from typing import List, Tuple, Optional
+
+def Curse(test_cases: List[Tuple[List[int], List[int]]]) -> List[Tuple[int, List[Tuple[List[int], int]]]]:
+    """
+    Refactored solution for the problem.
+    
+    Args:
+        test_cases: List of test cases, each containing (array_a, array_b)
+    
+    Returns:
+        List of results for each test case: (status, operations)
+        where status is the number of operations (-1 if impossible)
+        and operations is a list of (indices, value) tuples
+    """
+    
+    def split_mss(arr: List[int], l: int, r: int, v_list: List[List[int]]) -> None:
+        """Recursively split array to find maximum sum subarrays"""
+        if l > r:
+            return
+        
+        mn_sum, mn_idx = 0, l - 1
+        best = [-float('inf'), 0, 0]
+        current_sum = 0
+        
+        for i in range(l, r + 1):
+            current_sum += arr[i]
+            res = current_sum - mn_sum
+            if best[0] <= res:
+                best = [res, mn_idx + 1, i]
+            if current_sum < mn_sum:
+                mn_sum, mn_idx = current_sum, i
+        
+        L, R = best[1], best[2]
+        split_mss(arr, l, L - 1, v_list)
+        v_list.append(best)
+        split_mss(arr, R + 1, r, v_list)
+    
+    def compute_dp(k: int, m: int, v_list: List[List[int]], b: List[int], 
+                   a: List[int], mss: List[List[int]], x: int) -> int:
+        """Compute DP to check if reconstruction is possible with threshold x"""
+        dp = [[[0, 0] for _ in range(m + 1)] for _ in range(k + 1)]
+        path = [[[[0, 0, 0], [0, 0, 0]] for _ in range(m + 1)] for _ in range(k + 1)]
+        
+        dp[0][0][0] = 1
+        
+        for i in range(1, k + 1):
+            t = i
+            mx0, mx1 = 0, 0
+            
+            for j in range(i, m + 1):
+                if v_list[i][0] < x:
+                    flg = False
+                    seg_len = v_list[i][2] - v_list[i][1] + 1
+                    
+                    if j < seg_len:
+                        flg = True
+                    else:
+                        for o in range(j - seg_len + 1, j + 1):
+                            if b[o] != a[v_list[i][2] - j + o]:
+                                flg = True
+                                break
+                    
+                    if not flg:
+                        if dp[i-1][j-seg_len][0]:
+                            dp[i][j][0] = 1
+                            path[i][j][0] = [i-1, j-seg_len, 0]
+                        if dp[i-1][j-seg_len][1]:
+                            dp[i][j][1] = 1
+                            path[i][j][1] = [i-1, j-seg_len, 1]
+                    continue
+                
+                while t <= j and mss[t][j] > x:
+                    t += 1
+                
+                for o in range(max(mx0, t), j + 1):
+                    if dp[i-1][o-1][0]:
+                        dp[i][j][0] = 1
+                        path[i][j][0] = [i-1, o-1, 0]
+                        mx0 = o - 1
+                        break
+                
+                for o in range(max(mx1, t), j + 1):
+                    if dp[i-1][o-1][1]:
+                        dp[i][j][1] = 1
+                        path[i][j][1] = [i-1, o-1, 1]
+                        mx1 = o - 1
+                        break
+                
+                for o in range(i, j + 1):
+                    if dp[i-1][o-1][0]:
+                        dp[i][j][1] = 1
+                        path[i][j][1] = [i-1, o-1, 0]
+                        break
+        
+        if dp[k][m][0]:
+            return 1, path
+        if dp[k][m][1]:
+            return 2, path
+        return 0, path
+    
+    def reconstruct_operations(k: int, m: int, path: List, v_list: List[List[int]], 
+                              b: List[int], x: int, option: int) -> List[Tuple[List[int], int]]:
+        """Reconstruct the sequence of operations from DP path"""
+        operations = []
+        temp_ops = []
+        now = [k, m, option - 1]
+        
+        while now != [0, 0, 0]:
+            cur_path = path[now[0]][now[1]][now[2]]
+            
+            if now[2] - cur_path[2] == 1:
+                temp_ops.append([now[0], -1, -1, 0])
+            
+            if v_list[now[0]][0] >= x:
+                temp_ops.append([now[0], cur_path[1] + 1, now[1], now[2] - cur_path[2]])
+            
+            now = cur_path
+        
+        # Sort operations
+        temp_ops.sort(key=lambda y: (y[3], -v_list[y[0]][0] if y[0] < len(v_list) else 0))
+        
+        # Fenwick tree for position tracking
+        T = [0] * (k + 1)
+        
+        def add(pos: int, val: int):
+            i = pos
+            while i <= k:
+                T[i] += val
+                i += i & (-i)
+        
+        def query(pos: int) -> int:
+            res, i = 0, pos
+            while i > 0:
+                res += T[i]
+                i -= i & (-i)
+            return res
+        
+        for op in temp_ops:
+            if op[2] != -1:
+                L = v_list[op[0]][1] + query(op[0] - 1)
+                R = v_list[op[0]][2] + query(op[0] - 1)
+                
+                if op[3]:
+                    R = L
+                
+                add(op[0], op[2] - op[1] - v_list[op[0]][2] + v_list[op[0]][1])
+                
+                indices = [L, R, op[2] - op[1] + 1]
+                values = b[op[1]:op[2] + 1]
+                operations.append((indices, values))
+            else:
+                L = v_list[op[0]][1] + query(op[0] - 1)
+                R = v_list[op[0]][2] + query(op[0] - 1)
+                add(op[0], -v_list[op[0]][2] + v_list[op[0]][1])
+                
+                indices = [L, R, 1]
+                operations.append((indices, [x]))
+        
+        return operations
+    
+    # Main logic
+    results = []
+    
+    for a_arr, b_arr in test_cases:
+        n, m = len(a_arr), len(b_arr)
+        
+        # Add 0-index padding
+        a = [0] + a_arr
+        b = [0] + b_arr
+        
+        # Compute prefix sums for b
+        s = [0]
+        for val in b[1:]:
+            s.append(s[-1] + val)
+        
+        # Find all maximum sum subarrays
+        v_list = [[0, 0, 0]]
+        split_mss(a, 1, n, v_list)
+        k = len(v_list) - 1
+        
+        # Compute MSS matrix for b
+        mss = [[0] * (m + 1) for _ in range(m + 1)]
+        for i in range(1, m + 1):
+            mss[i][i] = b[i]
+        
+        for length in range(2, m + 1):
+            for i in range(1, m - length + 2):
+                j = i + length - 1
+                mss[i][j] = max(max(mss[i+1][j], mss[i][j-1]), s[j] - s[i-1])
+        
+        # Try all possible thresholds
+        thresholds = sorted(set(v[0] for v in v_list[1:]))
+        
+        found = False
+        for threshold in thresholds:
+            g, path = compute_dp(k, m, v_list, b, a, mss, threshold)
+            
+            if g:
+                ops = reconstruct_operations(k, m, path, v_list, b, threshold, g)
+                results.append((len(ops), ops))
+                found = True
+                break
+        
+        if not found:
+            results.append((-1, []))
+    
+    return results

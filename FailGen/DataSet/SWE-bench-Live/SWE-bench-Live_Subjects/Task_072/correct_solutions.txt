@@ -1,0 +1,174 @@
+import json
+
+
+def correct_function(test_input):
+    data = json.loads(test_input)
+
+    names = data.get("name_records", [])
+    options = data.get("options", {})
+    references = data.get("references", {})
+
+    def collect_seen_name_ids(refs):
+        seen = set()
+        for _, value in refs.items():
+            if isinstance(value, int):
+                seen.add(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, int):
+                        seen.add(item)
+        return seen
+
+    def is_unicode(rec):
+        return bool(rec.get("isUnicode", True))
+
+    seen = collect_seen_name_ids(references)
+
+    explicit_name_ids = set()
+    for x in options.get("name_IDs", []):
+        if x != "*":
+            explicit_name_ids.add(int(x))
+
+    nameIDs = set(explicit_name_ids) | seen
+
+    # 这段逻辑不能丢：
+    # if "*" in options.name_IDs:
+    #     nameIDs |= {n.nameID for n in self.names if n.nameID < 256}
+    if "*" in options.get("name_IDs", []):
+        nameIDs |= {int(n["nameID"]) for n in names if int(n["nameID"]) < 256}
+
+    # 这段逻辑也不能丢：
+    # self.names = [n for n in self.names if n.nameID in nameIDs]
+    filtered = [n.copy() for n in names if int(n["nameID"]) in nameIDs]
+
+    if not options.get("name_legacy", True):
+        filtered = [n for n in filtered if is_unicode(n)]
+
+    if "*" not in options.get("name_languages", ["*"]):
+        allowed_langs = {int(x) for x in options.get("name_languages", []) if x != "*"}
+        filtered = [n for n in filtered if int(n.get("langID", 0)) in allowed_langs]
+
+    if options.get("obfuscate_names", False):
+        namerecs = []
+        for n in filtered:
+            nid = int(n["nameID"])
+            m = n.copy()
+            if nid in [1, 4]:
+                m["string"] = ".\\x7f(utf_16_be)" if is_unicode(m) else ".\\x7f"
+            elif nid in [2, 6]:
+                m["string"] = "\\x7f(utf_16_be)" if is_unicode(m) else "\\x7f"
+            elif nid == 3:
+                m["string"] = ""
+            elif nid in [16, 17, 18]:
+                continue
+            namerecs.append(m)
+        filtered = namerecs
+
+    result = {
+        "remaining_name_records": filtered,
+        "remaining_nameIDs": sorted({int(n["nameID"]) for n in filtered}),
+    }
+    return json.dumps(result, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    test_inputs = [
+        # 测试1：name_IDs=["*"]，未使用的用户自定义 nameID 会被裁剪，只保留 <256
+        json.dumps({
+            "name_records": [
+                {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+                {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+                {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": True},
+                {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+                {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": True}
+            ],
+            "options": {
+                "name_IDs": ["*"],
+                "name_legacy": True,
+                "name_languages": ["*"],
+                "obfuscate_names": False
+            },
+            "references": {}
+        }, ensure_ascii=False),
+
+        # 测试2：name_IDs=["*"]，但 300 被 STAT 引用，因此 300 会保留
+        json.dumps({
+            "name_records": [
+                {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+                {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+                {"nameID": 4, "string": "Family Regular", "langID": 1033, "isUnicode": True},
+                {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+                {"nameID": 257, "string": "User B", "langID": 1033, "isUnicode": True},
+                {"nameID": 300, "string": "Test STAT", "langID": 1033, "isUnicode": True}
+            ],
+            "options": {
+                "name_IDs": ["*"],
+                "name_legacy": True,
+                "name_languages": ["*"],
+                "obfuscate_names": False
+            },
+            "references": {
+                "STAT.ElidedFallbackNameID": 300
+            }
+        }, ensure_ascii=False),
+
+        # 测试3：显式指定数字 nameID，不使用 *，则只保留显式指定和被引用的
+        json.dumps({
+            "name_records": [
+                {"nameID": 1, "string": "Family", "langID": 1033, "isUnicode": True},
+                {"nameID": 2, "string": "Regular", "langID": 1033, "isUnicode": True},
+                {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True},
+                {"nameID": 300, "string": "Used by STAT", "langID": 1033, "isUnicode": True}
+            ],
+            "options": {
+                "name_IDs": [1, 2],
+                "name_legacy": True,
+                "name_languages": ["*"],
+                "obfuscate_names": False
+            },
+            "references": {
+                "STAT.ElidedFallbackNameID": 300
+            }
+        }, ensure_ascii=False),
+
+        # 测试4：测试 name_legacy=False，会过滤掉非 Unicode 记录
+        json.dumps({
+            "name_records": [
+                {"nameID": 1, "string": "Family Unicode", "langID": 1033, "isUnicode": True},
+                {"nameID": 1, "string": "Family NonUnicode", "langID": 1033, "isUnicode": False},
+                {"nameID": 256, "string": "User A", "langID": 1033, "isUnicode": True}
+            ],
+            "options": {
+                "name_IDs": ["*"],
+                "name_legacy": False,
+                "name_languages": ["*"],
+                "obfuscate_names": False
+            },
+            "references": {}
+        }, ensure_ascii=False),
+
+        # 测试5：测试语言过滤
+        json.dumps({
+            "name_records": [
+                {"nameID": 1, "string": "Family EN", "langID": 1033, "isUnicode": True},
+                {"nameID": 1, "string": "Family ZH", "langID": 2052, "isUnicode": True},
+                {"nameID": 2, "string": "Regular EN", "langID": 1033, "isUnicode": True}
+            ],
+            "options": {
+                "name_IDs": ["*"],
+                "name_legacy": True,
+                "name_languages": [1033],
+                "obfuscate_names": False
+            },
+            "references": {}
+        }, ensure_ascii=False)
+    ]
+
+    print("请选择一个测试输入，复制后粘贴运行：\n")
+    for i, t in enumerate(test_inputs, 1):
+        print(f"--- test_input_{i} ---")
+        print(t)
+        print()
+
+    test_input = input()
+    print(correct_function(test_input))

@@ -1,0 +1,270 @@
+import json
+from copy import deepcopy
+
+
+class ConstraintsBase:
+    def __init__(self, **kwargs):
+        self.values = dict(kwargs)
+
+    @property
+    def has_constraints(self):
+        return any(v is not None for v in self.values.values())
+
+    @staticmethod
+    def merge_constraints(a, b):
+        av = a.values if isinstance(a, ConstraintsBase) else {}
+        bv = b.values if isinstance(b, ConstraintsBase) else {}
+        merged = dict(av)
+        merged.update({k: v for k, v in bv.items() if v is not None})
+        return ConstraintsBase(**merged)
+
+    def to_dict(self):
+        return dict(self.values)
+
+
+class Reference:
+    def __init__(self, source=None, path=""):
+        self.source = source
+        self.path = path
+        self.children = []
+
+
+class DataType:
+    def __init__(
+        self,
+        type_name=None,
+        reference=None,
+        is_list=False,
+        is_dict=False,
+        is_union=False,
+        parent=None,
+        data_types=None,
+    ):
+        self.type_name = type_name
+        self.reference = reference
+        self.is_list = is_list
+        self.is_dict = is_dict
+        self.is_union = is_union
+        self.parent = parent
+        self.data_types = data_types or []
+        for d in self.data_types:
+            d.parent = self
+
+    @property
+    def all_data_types(self):
+        result = [self]
+        for d in self.data_types:
+            result.extend(d.all_data_types)
+        return result
+
+    def copy(self):
+        return deepcopy(self)
+
+    def remove_reference(self):
+        self.reference = None
+
+    def to_dict(self):
+        return {
+            "type_name": self.type_name,
+            "reference": self.reference.source.name if self.reference and self.reference.source else None,
+            "is_list": self.is_list,
+            "is_dict": self.is_dict,
+            "is_union": self.is_union,
+            "children": [d.to_dict() for d in self.data_types],
+        }
+
+
+class DataModelField:
+    def __init__(self, name, data_type, constraints=None, extras=None):
+        self.name = name
+        self.data_type = data_type
+        self.data_type.parent = self
+        self.constraints = constraints or ConstraintsBase()
+        self.extras = extras or {}
+        self.imports = []
+
+    def process_const(self):
+        pass
+
+    def to_dict(self):
+        return {
+            "name": self.name,
+            "data_type": self.data_type.to_dict(),
+            "constraints": self.constraints.to_dict(),
+            "extras": dict(self.extras),
+        }
+
+
+class DataModel:
+    def __init__(self, name, fields, is_root=False, module_name="models", path=None):
+        self.name = name
+        self.fields = fields
+        self.is_root = is_root
+        self.module_name = module_name
+        self.path = path or name
+        self.reference = Reference(source=self, path=self.path)
+
+    def to_dict(self):
+        return {
+            "name": self.name,
+            "is_root": self.is_root,
+            "fields": [f.to_dict() for f in self.fields],
+        }
+
+
+def correct_function(test_input):
+    data = json.loads(test_input)
+
+    collapse_root_models = data.get("collapse_root_models", True)
+    field_constraints = data.get("field_constraints", True)
+
+    models_by_name = {}
+    models = []
+
+    for m in data["models"]:
+        model = DataModel(
+            name=m["name"],
+            fields=[],
+            is_root=m.get("is_root", False),
+            module_name=m.get("module_name", "models"),
+            path=m.get("path", m["name"]),
+        )
+        models_by_name[m["name"]] = model
+        models.append(model)
+
+    def build_data_type(spec, parent=None):
+        if spec is None:
+            return None
+        reference = None
+        ref_name = spec.get("reference")
+        if ref_name:
+            reference = Reference(source=models_by_name[ref_name], path=ref_name)
+        dt = DataType(
+            type_name=spec.get("type_name"),
+            reference=reference,
+            is_list=spec.get("is_list", False),
+            is_dict=spec.get("is_dict", False),
+            is_union=spec.get("is_union", False),
+            parent=parent,
+            data_types=[],
+        )
+        for child in spec.get("data_types", []):
+            child_dt = build_data_type(child, parent=dt)
+            dt.data_types.append(child_dt)
+        return dt
+
+    for m in data["models"]:
+        model = models_by_name[m["name"]]
+        for f in m["fields"]:
+            dt = build_data_type(f["data_type"])
+            field = DataModelField(
+                name=f["name"],
+                data_type=dt,
+                constraints=ConstraintsBase(**f.get("constraints", {})),
+                extras=f.get("extras", {}),
+            )
+            model.fields.append(field)
+
+    for model in models:
+        for field in model.fields:
+            for dt in field.data_type.all_data_types:
+                if dt.reference and dt.reference.source:
+                    dt.reference.source.reference.children.append(dt)
+
+    unused_models = []
+
+    if not collapse_root_models:
+        return json.dumps(
+            {
+                "models": [m.to_dict() for m in models],
+                "unused_models": [m.name for m in unused_models],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+
+    for model in models:
+        for model_field in model.fields:
+            for data_type in list(model_field.data_type.all_data_types):
+                reference = data_type.reference
+                if not reference or not reference.source.is_root:
+                    continue
+
+                root_type_model = reference.source
+                root_type_field = root_type_model.fields[0]
+
+                if (
+                    field_constraints
+                    and isinstance(root_type_field.constraints, ConstraintsBase)
+                    and root_type_field.constraints.has_constraints
+                    and any(
+                        d
+                        for d in model_field.data_type.all_data_types
+                        if d.is_dict or d.is_union or d.is_list
+                    )
+                ):
+                    continue
+
+                copied_data_type = root_type_field.data_type.copy()
+
+                if isinstance(data_type.parent, DataModelField):
+                    model_field.extras = {
+                        **root_type_field.extras,
+                        **model_field.extras,
+                    }
+                    model_field.process_const()
+
+                    if field_constraints:
+                        model_field.constraints = ConstraintsBase.merge_constraints(
+                            root_type_field.constraints, model_field.constraints
+                        )
+
+                    data_type.parent.data_type = copied_data_type
+                    copied_data_type.parent = data_type.parent
+
+                elif getattr(data_type.parent, "is_list", False):
+                    if field_constraints:
+                        model_field.constraints = ConstraintsBase.merge_constraints(
+                            root_type_field.constraints, model_field.constraints
+                        )
+
+                    discriminator = root_type_field.extras.get("discriminator")
+                    if discriminator and not model_field.extras.get("discriminator"):
+                        model_field.extras["discriminator"] = discriminator
+
+                    parent = data_type.parent
+                    parent.data_types = [d for d in parent.data_types if d is not data_type]
+                    copied_data_type.parent = parent
+                    parent.data_types.append(copied_data_type)
+
+                elif isinstance(data_type.parent, DataType):
+                    parent = data_type.parent
+                    parent.data_types = [
+                        copied_data_type if d is data_type else d for d in parent.data_types
+                    ]
+                    copied_data_type.parent = parent
+                else:
+                    continue
+
+                data_type.remove_reference()
+
+                root_type_model.reference.children = [
+                    c for c in root_type_model.reference.children if getattr(c, "parent", None)
+                ]
+
+                if not root_type_model.reference.children and root_type_model not in unused_models:
+                    unused_models.append(root_type_model)
+
+    return json.dumps(
+        {
+            "models": [m.to_dict() for m in models],
+            "unused_models": [m.name for m in unused_models],
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))

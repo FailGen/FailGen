@@ -1,0 +1,185 @@
+import sys
+def main():
+    input = sys.stdin.read().split()
+    ptr = 0
+    n, m = map(int, input[ptr:ptr+2])
+    ptr +=2
+    
+    a = list(map(int, input[ptr:ptr+n]))
+    ptr +=n
+    b = list(map(int, input[ptr:ptr+n]))
+    ptr +=n
+    c = list(map(int, input[ptr:ptr+n]))
+    ptr +=n
+    
+    # Precompute b[a[i-1]-1] for all i (since Python uses 0-based)
+    ba = [0] * n
+    for i in range(n):
+        ai = a[i] - 1  # convert to 0-based
+        ba[i] = b[ai] if ai < n else 0  # though problem says 1<=ai<=n
+    
+    # Precompute c[a[k-1]-1] for all k (0-based)
+    ca = [0] * n
+    for k in range(n):
+        ak = a[k] - 1
+        ca[k] = c[ak] if ak < n else 0
+    
+    # We need to count triplets (i,j,k) where i<j<k<=r and ba[i] == a[j] == ca[k]
+    # For each j, count the number of i < j where ba[i] == a[j], and the number of k > j where ca[k] == a[j]
+    # Then for each j, the contribution is (count_i) * (count_k)
+    
+    # To handle updates and queries efficiently, we'll use a prefix sum approach
+    # But since updates can change a[j], we need a dynamic structure
+    
+    # We'll use a Fenwick tree (Binary Indexed Tree) for dynamic prefix sums
+    
+    class FenwickTree:
+        def __init__(self, size):
+            self.size = size
+            self.tree = [0] * (self.size + 2)
+        
+        def update(self, index, delta):
+            while index <= self.size:
+                self.tree[index] += delta
+                index += index & -index
+        
+        def query(self, index):
+            res = 0
+            while index > 0:
+                res += self.tree[index]
+                index -= index & -index
+            return res
+    
+    # We'll need two Fenwick trees:
+    # One for tracking frequencies of ba[i] up to current j (left part)
+    # One for tracking frequencies of ca[k] from j onwards (right part)
+    
+    # But since a[j] can change, we need to handle updates dynamically
+    
+    # For each query of type 2 r, we need to compute for all j < r:
+    # left_count[j] = number of i < j where ba[i] == a[j]
+    # right_count[j] = number of k > j and k <= r where ca[k] == a[j]
+    # Then sum over j from 1 to r-2 of left_count[j] * right_count[j]
+    
+    # To compute this efficiently, we can process the queries offline, but since there are updates, it's tricky
+    
+    # Alternatively, for each query, we can iterate j from 1 to r-2 and compute left_count and right_count on the fly
+    
+    # But with n up to 2e5 and m up to 5e4, O(m * n) is too slow
+    
+    # So we need a smarter approach
+    
+    # Let's note that for a fixed j, the condition is ba[i] == a[j] and ca[k] == a[j]
+    # So for each j, the value a[j] is the key
+    
+    # We can precompute for each value v, the list of indices i where ba[i] == v (call this left_map[v])
+    # Similarly, precompute for each value v, the list of indices k where ca[k] == v (call this right_map[v])
+    
+    left_map = [[] for _ in range(n+2)]  # 1-based
+    for i in range(n):
+        v = ba[i]
+        left_map[v].append(i+1)  # 1-based index
+    
+    right_map = [[] for _ in range(n+2)]
+    for k in range(n):
+        v = ca[k]
+        right_map[v].append(k+1)  # 1-based index
+    
+    # Now, for a given j (1-based), a[j] is the value v we're interested in
+    # The number of i < j where ba[i] == v is the number of elements in left_map[v] that are < j
+    # Similarly, the number of k > j and k <= r where ca[k] == v is the number of elements in right_map[v] that are > j and <= r
+    
+    # To answer these queries efficiently, we can keep the lists in left_map and right_map sorted, and use binary search
+    
+    # Pre-sort all lists in left_map and right_map
+    for v in range(n+1):
+        left_map[v].sort()
+        right_map[v].sort()
+    
+    # Now, for each query of type 2 r, we can iterate j from 1 to r-2, and for each j:
+    # v = a[j]
+    # left_count = bisect.bisect_left(left_map[v], j)  # number of i < j with ba[i] == v
+    # right_count = bisect.bisect_right(right_map[v], r) - bisect.bisect_right(right_map[v], j)  # number of k > j and <= r with ca[k] == v
+    # Then add left_count * right_count to the answer
+    
+    # But this is still O(r) per query, which is O(n) in the worst case, leading to O(m*n) time
+    
+    # To optimize further, we can note that the answer is sum_{v} (number of i < j with ba[i] == v and a[j] == v for j in 1..r-2) * (number of k > j and <= r with ca[k] == v)
+    # This can be rewritten as sum_{v} sum_{j: a[j] == v and j <= r-2} (count_i[j] * count_k[j])
+    # Where count_i[j] is the number of i < j with ba[i] == v
+    # count_k[j] is the number of k > j and <= r with ca[k] == v
+    
+    # This is still hard to compute quickly with updates
+    
+    # Given the constraints, perhaps the intended solution is to handle each query in O(r) time, but with optimizations
+    
+    # Given that m is up to 5e4 and n up to 2e5, and time limit is 7 seconds, perhaps O(m * sqrt(n)) is acceptable
+    
+    # But given Python's speed, even O(m * n) might not pass
+    
+    # Given the problem's origin (Codeforces), it's likely that a more optimized approach is needed
+    
+    # However, for the purpose of this implementation, we'll proceed with the O(r) per query approach, knowing it may not pass the largest test cases in Python
+    
+    import bisect
+    
+    output = []
+    for _ in range(m):
+        parts = input[ptr:ptr+3]
+        if parts[0] == '1':
+            # Update operation
+            k = int(parts[1]) - 1  # 0-based
+            x = int(parts[2])
+            ptr +=3
+            
+            old_aj = a[k]
+            # Remove old a[k] from left_map and right_map (but since ba and ca are based on a, we need to recompute)
+            # Actually, since ba and ca are based on a, changing a[k] affects ba[k] and ca[k]
+            # So we need to update left_map and right_map for the old and new values
+            
+            # Update ba[k] and ca[k]
+            old_ba_k = ba[k]
+            new_ba_k = b[x-1]  # since new a[k] is x
+            ba[k] = new_ba_k
+            
+            old_ca_k = ca[k]
+            new_ca_k = c[x-1]
+            ca[k] = new_ca_k
+            
+            # Remove k+1 from left_map[old_ba_k] (1-based)
+            pos = bisect.bisect_left(left_map[old_ba_k], k+1)
+            if pos < len(left_map[old_ba_k]) and left_map[old_ba_k][pos] == k+1:
+                left_map[old_ba_k].pop(pos)
+            
+            # Add k+1 to left_map[new_ba_k]
+            bisect.insort(left_map[new_ba_k], k+1)
+            
+            # Remove k+1 from right_map[old_ca_k]
+            pos = bisect.bisect_left(right_map[old_ca_k], k+1)
+            if pos < len(right_map[old_ca_k]) and right_map[old_ca_k][pos] == k+1:
+                right_map[old_ca_k].pop(pos)
+            
+            # Add k+1 to right_map[new_ca_k]
+            bisect.insort(right_map[new_ca_k], k+1)
+            
+            a[k] = x
+        else:
+            # Query operation
+            r = int(input[ptr+1])
+            ptr +=2
+            
+            res = 0
+            for j in range(1, r):  # j is 1-based
+                if j >= r:
+                    continue
+                v = a[j-1]  # since a is 0-based in the list
+                # Number of i < j with ba[i] == v
+                left_count = bisect.bisect_left(left_map[v], j)
+                # Number of k > j and <= r with ca[k] == v
+                right_count = bisect.bisect_right(right_map[v], r) - bisect.bisect_right(right_map[v], j)
+                res += left_count * right_count
+            output.append(str(res))
+    
+    print('\n'.join(output))
+if __name__ == '__main__':
+    main()

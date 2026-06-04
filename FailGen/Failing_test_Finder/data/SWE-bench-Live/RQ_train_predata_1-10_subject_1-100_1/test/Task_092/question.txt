@@ -1,0 +1,76 @@
+Requirements Document:
+
+Requirement Background: Fix a behavior issue with `ops.stop_gradient` in KerasTensor/symbolic tensor scenarios.
+
+Original PR: Fix ops.stop_gradient for KerasTensor #20125, merged on 2024-08-16.
+
+Core Fixes:
+
+When the input is a symbolic tensor, the backend `backend.core.stop_gradient(variable)` should not be called directly.
+
+It should instead call the symbolic call branch: `StopGradient().symbolic_call(variable)`.
+
+When the input is a regular numerical tensor, it should still directly return the value after stopping the gradient.
+
+Functional Requirements: Implement the following logic as a standalone, single-file function, independent of other modules in the project:
+
+`@keras_export("keras.ops.stop_gradient")
+
+def stop_gradient(variable):
+
+if any_symbolic_tensors((variable,)):
+
+return StopGradient().symbolic_call(variable)
+
+return backend.core.stop_gradient(variable)`
+
+Since this is not integrated with a real Keras/TensorFlow project, a minimal runnable simulation is required:
+
+Support regular numerical input
+
+Support symbolic tensor input
+
+Support test expression `d = stop_gradient(b) +` c. Supports minimal behavior simulation of "functional models" for verifying test cases.
+
+Test Objective: Based on the test code in the PR, verify the following in a functional model:
+
+a = Input(shape=(2,))
+
+b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+
+c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+
+d = stop_gradient(b) + c
+
+model = Model(inputs=a, outputs=d)
+
+output = model([[1.0, 2.0]])
+The output should be all 15s, corresponding to:
+
+a = [1, 2]
+First layer with all 1 weights, b = [3, 3, 3, 3]
+Second layer with all 1 weights, c = [12, 12, 12, 12]
+
+d = stop_gradient(b) + c = [15, 15, 15, 15] Test Code Summary
+The original test logic can be expressed as:
+
+def test_stop_gradient_functional(self):
+
+a = layers.Input(shape=(2,))
+
+b = layers.Dense(4, kernel_initializer="ones", use_bias=False)(a)
+
+c = layers.Dense(4, kernel_initializer="ones", use_bias=False)(b)
+
+d = ops.stop_gradient(b) + c
+
+model = models.Model(inputs=a, outputs=d)
+
+output = model(ops.convert_to_tensor([[1.0, 2.0]]))
+
+self.assertAllClose(ops.convert_to_numpy(output), 15.0)
+Input/Output Requirements
+To facilitate manual debugging, the main function uses `input()` to receive strings:
+
+Input functional:[[1.0,2.0]]: Execute the above functional model test
+Input ordinary Python literals, such as... [1,2,3]: Execute `stop_gradient` on ordinary numerical input. Input symbolic: Construct a symbolic tensor and execute `stop_gradient`.

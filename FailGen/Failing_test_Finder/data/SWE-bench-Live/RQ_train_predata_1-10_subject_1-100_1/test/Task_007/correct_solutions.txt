@@ -1,0 +1,274 @@
+# 以下代码是从 attrs 项目 _make.py 中提取并简化，移除了外部依赖，使其可以独立运行。
+# 仅用于演示 field_transformer 生成器修复和基础属性顺序检查。
+
+import sys
+from collections import namedtuple
+
+# ---------- 模拟 attrs 内部依赖 ----------
+class _Nothing:
+  pass
+
+NOTHING = _Nothing()
+
+class _CountingAttr:
+  _counter = 0
+  def __init__(self, default=NOTHING, validator=None, repr=True, eq=True,
+               order=True, hash=None, init=True, metadata=None, type=None,
+               converter=None, kw_only=False, inherited=False, on_setattr=None, alias=None):
+    self.default = default
+    self.validator = validator
+    self.repr = repr
+    self.eq = eq
+    self.order = order
+    self.hash = hash
+    self.init = init
+    self.metadata = metadata or {}
+    self.type = type
+    self.converter = converter
+    self.kw_only = kw_only
+    self.inherited = inherited
+    self.on_setattr = on_setattr
+    self.alias = alias
+    self.counter = _CountingAttr._counter
+    _CountingAttr._counter += 1
+
+  def evolve(self, **changes):
+    # 简化版 evolve，仅支持 kw_only
+    new = _CountingAttr.__new__(_CountingAttr)
+    new.__dict__.update(self.__dict__)
+    new.__dict__.update(changes)
+    return new
+
+class Attribute:
+  def __init__(self, name, default, validator, repr, eq, order, hash, init,
+               metadata, type, converter, kw_only, inherited, on_setattr, alias):
+    self.name = name
+    self.default = default
+    self.validator = validator
+    self.repr = repr
+    self.eq = eq
+    self.order = order
+    self.hash = hash
+    self.init = init
+    self.metadata = metadata
+    self.type = type
+    self.converter = converter
+    self.kw_only = kw_only
+    self.inherited = inherited
+    self.on_setattr = on_setattr
+    self.alias = alias
+
+  @staticmethod
+  def from_counting_attr(name, ca, type):
+    return Attribute(
+      name=name,
+      default=ca.default,
+      validator=ca.validator,
+      repr=ca.repr,
+      eq=ca.eq,
+      order=ca.order,
+      hash=ca.hash,
+      init=ca.init,
+      metadata=ca.metadata,
+      type=type or ca.type,
+      converter=ca.converter,
+      kw_only=ca.kw_only,
+      inherited=ca.inherited,
+      on_setattr=ca.on_setattr,
+      alias=ca.alias,
+    )
+
+  def evolve(self, **changes):
+    new = Attribute.__new__(Attribute)
+    new.__dict__.update(self.__dict__)
+    new.__dict__.update(changes)
+    return new
+
+  def __repr__(self):
+    return (f"Attribute(name='{self.name}', default={self.default}, "
+            f"validator={self.validator}, repr={self.repr}, eq={self.eq}, "
+            f"eq_key=None, order={self.order}, order_key=None, "
+            f"hash={self.hash}, init={self.init}, metadata={self.metadata}, "
+            f"type='{self.type}', converter={self.converter}, "
+            f"kw_only={self.kw_only}, inherited={self.inherited}, "
+            f"on_setattr={self.on_setattr}, alias={self.alias})")
+
+def attrib(default=NOTHING, **kwargs):
+  return _CountingAttr(default=default, **kwargs)
+
+class _Attributes:
+  def __init__(self, attrs_tuple, base_attrs, base_attr_map):
+    self.attrs = attrs_tuple
+    self.base_attrs = base_attrs
+    self.base_attr_map = base_attr_map
+
+def _default_init_alias_for(name):
+  return name
+
+_OBJ_SETATTR = object.__setattr__
+
+def _make_attr_tuple_class(cls_name, attr_names):
+  # 使用 namedtuple 简单模拟 AttrsClass，字段名为属性名
+  return namedtuple(cls_name, attr_names)
+
+def _collect_base_attrs(cls, own_names):
+  # 简化版：仅处理空基类
+  return [], {}
+
+def _collect_base_attrs_broken(cls, own_names):
+  return [], {}
+
+def _get_annotations(cls):
+  return cls.__dict__.get('__annotations__', {})
+
+def _is_class_var(type):
+  return False
+
+class UnannotatedAttributeError(Exception):
+  pass
+
+def _transform_attrs(cls, these, auto_attribs, kw_only, collect_by_mro, field_transformer):
+  """
+  将所有 _CountingAttr 转换为 Attribute 对象，并在 field_transformer 执行后进行顺序检查。
+  修复：field_transformer 为生成器时，显式转为 tuple，确保后续可迭代。
+  """
+  cd = cls.__dict__
+  anns = _get_annotations(cls)
+
+  if these is not None:
+    ca_list = list(these.items())
+  elif auto_attribs:
+    ca_names = {name for name, attr in cd.items() if isinstance(attr, _CountingAttr)}
+    ca_list = []
+    annot_names = set()
+    for attr_name, type in anns.items():
+      if _is_class_var(type):
+        continue
+      annot_names.add(attr_name)
+      a = cd.get(attr_name, NOTHING)
+      if not isinstance(a, _CountingAttr):
+        a = attrib(a)
+      ca_list.append((attr_name, a))
+    unannotated = ca_names - annot_names
+    if unannotated:
+      raise UnannotatedAttributeError(
+        "The following `attr.ib`s lack a type annotation: " +
+        ", ".join(sorted(unannotated, key=lambda n: cd.get(n).counter)) + "."
+      )
+  else:
+    ca_list = sorted(
+      ((name, attr) for name, attr in cd.items() if isinstance(attr, _CountingAttr)),
+      key=lambda e: e[1].counter,
+    )
+
+  fca = Attribute.from_counting_attr
+  own_attrs = [fca(attr_name, ca, anns.get(attr_name)) for attr_name, ca in ca_list]
+
+  if collect_by_mro:
+    base_attrs, base_attr_map = _collect_base_attrs(cls, {a.name for a in own_attrs})
+  else:
+    base_attrs, base_attr_map = _collect_base_attrs_broken(cls, {a.name for a in own_attrs})
+
+  if kw_only:
+    own_attrs = [a.evolve(kw_only=True) for a in own_attrs]
+    base_attrs = [a.evolve(kw_only=True) for a in base_attrs]
+
+  attrs = base_attrs + own_attrs
+
+  if field_transformer is not None:
+    # 关键修复：将 field_transformer 的结果转为 tuple，防止生成器导致后续无法迭代
+    attrs = tuple(field_transformer(cls, attrs))
+
+  # 在 field_transformer 之后检查属性顺序
+  had_default = False
+  for a in (a for a in attrs if a.init is not False and a.kw_only is False):
+    if had_default and a.default is NOTHING:
+      msg = (
+        "No mandatory attributes allowed after an attribute with a "
+        "default value or factory.  Attribute in question: "
+        f"{a!r}"
+      )
+      raise ValueError(msg)
+    if not had_default and a.default is not NOTHING:
+      had_default = True
+
+  # 解析默认别名
+  for a in attrs:
+    if not a.alias:
+      _OBJ_SETATTR.__get__(a)("alias", _default_init_alias_for(a.name))
+
+  attr_names = [a.name for a in attrs]
+  AttrsClass = _make_attr_tuple_class(cls.__name__, attr_names)
+  # 修正：解包 attrs 使之成为命名元组的各个字段
+  return _Attributes(AttrsClass(*attrs), base_attrs, base_attr_map)
+
+
+# ---------- 测试用例（直接运行） ----------
+def run_test(test_name):
+  if test_name == "hook_reorder_fields":
+    def hook(cls, attribs):
+      return sorted(attribs, key=lambda x: x.metadata["field_order"])
+
+    class C:
+      x = attrib(metadata={"field_order": 1}, default=NOTHING)
+      y = attrib(metadata={"field_order": 0}, default=NOTHING)
+      __annotations__ = {'x': int, 'y': int}
+
+    res = _transform_attrs(C, None, False, False, False, hook)
+    fields = res.attrs
+    print("Fields:", [f.name for f in fields])
+    assert [f.name for f in fields] == ['y', 'x'], f"Expected ['y', 'x'], got {[f.name for f in fields]}"
+
+  elif test_name == "hook_reorder_fields_before_order_check":
+    def hook(cls, attribs):
+      return sorted(attribs, key=lambda x: x.metadata["field_order"])
+
+    class C:
+      x = attrib(metadata={"field_order": 1}, default=0)
+      y = attrib(metadata={"field_order": 0}, default=NOTHING)
+      __annotations__ = {'x': int, 'y': int}
+
+    res = _transform_attrs(C, None, False, False, False, hook)
+    fields = res.attrs
+    print("Fields:", [f.name for f in fields])
+    assert [f.name for f in fields] == ['y', 'x'], f"Expected ['y', 'x'], got {[f.name for f in fields]}"
+
+  elif test_name == "hook_conflicting_defaults_after_reorder":
+    def hook(cls, attribs):
+      return sorted(attribs, key=lambda x: x.metadata["field_order"])
+
+    class C:
+      x = attrib(metadata={"field_order": 1}, default=NOTHING)  # mandatory
+      y = attrib(metadata={"field_order": 0}, default=0)        # with default
+      __annotations__ = {'x': int, 'y': int}
+
+    try:
+      _transform_attrs(C, None, False, False, False, hook)
+    except ValueError as e:
+      print("Caught expected ValueError:", e)
+    else:
+      print("ERROR: No ValueError raised!")
+
+  elif test_name == "hook_generator":
+    # 测试 field_transformer 为生成器时的修复
+    def hook(cls, attribs):
+      yield from attribs
+
+    class Base:
+      x = attrib()
+      __annotations__ = {'x': int}
+
+    res = _transform_attrs(Base, None, True, False, False, hook)
+    fields = res.attrs
+    print("Fields:", [f.name for f in fields])
+    assert [f.name for f in fields] == ['x'], f"Expected ['x'], got {[f.name for f in fields]}"
+
+  else:
+    print(f"Unknown test: {test_name}")
+
+
+if __name__ == "__main__":
+  print("Available tests: hook_reorder_fields, hook_reorder_fields_before_order_check,"
+        " hook_conflicting_defaults_after_reorder, hook_generator")
+  test_input = input("Enter test name: ").strip()
+  run_test(test_input)

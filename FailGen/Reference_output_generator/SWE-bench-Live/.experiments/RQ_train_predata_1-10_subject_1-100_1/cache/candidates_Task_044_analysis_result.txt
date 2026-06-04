@@ -1,0 +1,3280 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_044
+文件大小: 59310 字节
+提取的字符串数量: 1544
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+src/cfnlint/runner.py
+signature
+None
+description
+Requirements Document: Based on the requirement in PR #3605 "Continue on template decode errors," the revised requirements are as follows:
+Functional Goal: When batch validating multiple template files, even if a template encounters an error during the decode/parsing phase, subsequent templates should continue to be processed instead of the entire process being interrupted.
+Key Behaviors:
+Input is a list of multiple filenames (template paths).
+Decode each file individually.
+If a file's decode results in an error:
+Return the error corresponding to that file.
+Then continue processing the next file.
+If a file's decode succeeds:
+Continue validating the template.
+Do not throw exceptions that interrupt the entire batch processing.
+E0000 Error Handling Rules:
+When `ignore_bad_template = True`, ignore all E0000 errors.
+Alternatively, if `ignore_checks` contains a prefix that matches E0000, also ignore E0000.
+The code logic is: "E0000".startswith(x)
+For example:
+x = "E0000" can match
+x = "E" can also match
+After ignoring errors, if the current file has no remaining errors, continue processing subsequent files.
+Test Objective
+The corresponding test cases are as follows:
+Multiple bad template files input simultaneously
+Input two templates that fail to parse. The system should eventually return multiple errors cumulatively and should not stop due to the first failure.
+Expected total number of errors: 6
+Enable ignore_bad_template
+Input a bad template that will produce E0000, and enable ignore_bad_template.
+Expected total number of errors: 0
+Default return E0000
+Input a bad template that will produce E0000, without ignoring it.
+Expected total number of errors: 1 Test Code Revision Explanation
+Original Core Test Logic:
+runner = Runner(config)
+errs = list(runner.run())
+assert len(errs) == expected_count
+Here we rewrite it into a completely independent and runnable function, independent of the Runner, decode, ParseError, validate_template, etc. implementations in the project, and uses built-in mock data to reproduce the requirements and test behavior.
+canonical_solution
+def correct_function(test_input):
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        return []
+    def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        for filename in filenames:
+            template, matches = decode(filename)
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                # 这里必须保留原逻辑语义：
+                # yield from iter(matches)
+                # continue
+                yield from iter(matches)
+                continue
+            yield from validate_template(filename, template)
+    predefined_tests = {
+        "case1": {
+            "name": "Test decode errors with multiple files",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Test decode errors with E0000 being ignored",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Test decode return E0000 errors",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 via ignore_checks prefix",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue after decode error",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    key = test_input.strip()
+    if key not in predefined_tests:
+        return {
+            "error": "unknown test input",
+            "available_inputs": list(predefined_tests.keys()),
+        }
+    case = predefined_tests[key]
+    errs = list(
+        _validate_filenames(
+            filenames=case["filenames"],
+            ignore_bad_template=case["ignore_bad_template"],
+            ignore_checks=case["ignore_checks"],
+        )
+    )
+    return {
+        "name": case["name"],
+        "input": key,
+        "expected_count": case["expected_count"],
+        "actual_count": len(errs),
+        "passed": len(errs) == case["expected_count"],
+        "errors": [repr(e) for e in errs],
+    }
+if __name__ == "__main__":
+    test_input = input()# 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+task_id
+Task_044
+test_cases
+case1
+case2
+case3
+case4
+case5
+imports
+constraints
+additional_information
+code
+def main():
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+    # Mock data for testing
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        return []
+    def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        for filename in filenames:
+            template, matches = decode(filename)
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                yield from iter(matches)
+                continue
+            yield from validate_template(filename, template)
+    predefined_tests = {
+        "case1": {
+            "name": "Multiple bad templates should continue processing",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Ignore E0000 when ignore_bad_template=True",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Default return E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 when prefix matches in ignore_checks",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue processing after decode failure",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    test_input = input("Enter test case (case1/case2/case3/case4/case5): ").strip()
+    
+    if test_input not in predefined_tests:
+        print({
+            "error": "unknown test input",
+            "available_inputs": list(predefined_tests.keys()),
+            "tip": "Please enter one of: case1, case2, case3, case4, case5"
+        })
+        return
+    case = predefined_tests[test_input]
+    errs = list(
+        _validate_filenames(
+            filenames=case["filenames"],
+            ignore_bad_template=case["ignore_bad_template"],
+            ignore_checks=case["ignore_checks"],
+        )
+    )
+    result = {
+        "name": case["name"],
+        "input": test_input,
+        "filenames": case["filenames"],
+        "ignore_bad_template": case["ignore_bad_template"],
+        "ignore_checks": case["ignore_checks"],
+        "expected_count": case["expected_count"],
+        "actual_count": len(errs),
+        "passed": len(errs) == case["expected_count"],
+        "errors": [repr(e) for e in errs],
+    }
+    print(result)
+if __name__ == "__main__":
+    main()
+def main():
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+    # Mock data for testing
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        return []
+    def run_validation(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        
+        errors = []
+        
+        for filename in filenames:
+            template, matches = decode(filename)
+            
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                
+                errors.extend(matches)
+                continue
+            
+            errors.extend(validate_template(filename, template))
+        
+        return errors
+    test_cases = {
+        "case1": {
+            "name": "Multiple bad templates should continue processing",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Ignore E0000 when ignore_bad_template=True",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Default return E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 when prefix matches in ignore_checks",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue processing after decode failure",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    # Read input and run the test case
+    test_input = input("Enter test case (case1-case5): ").strip()
+    
+    if test_input not in test_cases:
+        print({
+            "error": "Invalid test case",
+            "available_cases": list(test_cases.keys()),
+            "tip": "Please enter case1, case2, case3, case4, or case5"
+        })
+        return
+    case = test_cases[test_input]
+    errors = run_validation(
+        filenames=case["filenames"],
+        ignore_bad_template=case["ignore_bad_template"],
+        ignore_checks=case["ignore_checks"],
+    )
+    result = {
+        "test_case": test_input,
+        "description": case["name"],
+        "expected_errors": case["expected_count"],
+        "actual_errors": len(errors),
+        "passed": len(errors) == case["expected_count"],
+        "errors": [repr(e) for e in errors],
+    }
+    
+    print(result)
+if __name__ == "__main__":
+    main()
+def main():
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+    # Mock data for testing
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        return []
+    def process_files(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        
+        errors = []
+        for filename in filenames:
+            template, matches = decode(filename)
+            
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                
+                errors.extend(matches)
+                continue
+            
+            errors.extend(validate_template(filename, template))
+        
+        return errors
+    test_cases = {
+        "case1": {
+            "name": "Multiple bad templates should continue processing",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Ignore E0000 when ignore_bad_template=True",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Default return E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 when prefix matches in ignore_checks",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue processing after decode failure",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    # Read input and process
+    test_input = input("Enter test case (case1-case5): ").strip()
+    
+    if test_input not in test_cases:
+        print({
+            "error": "Invalid test case",
+            "available_cases": list(test_cases.keys()),
+            "tip": "Please enter one of: case1, case2, case3, case4, case5"
+        })
+        return
+    
+    case = test_cases[test_input]
+    errors = process_files(
+        filenames=case["filenames"],
+        ignore_bad_template=case["ignore_bad_template"],
+        ignore_checks=case["ignore_checks"],
+    )
+    
+    result = {
+        "test_case": test_input,
+        "description": case["name"],
+        "expected_errors": case["expected_count"],
+        "actual_errors": len(errors),
+        "passed": len(errors) == case["expected_count"],
+        "errors": [repr(e) for e in errors],
+    }
+    
+    print(result)
+if __name__ == "__main__":
+    main()
+h%Xi
+def main():
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+    # Mock decode data
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        # Mock validation - no additional errors
+        return []
+    def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        for filename in filenames:
+            template, matches = decode(filename)
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                yield from matches
+                continue
+            # Only validate if decode was successful
+            yield from validate_template(filename, template)
+    predefined_tests = {
+        "case1": {
+            "name": "Multiple bad templates should continue processing",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Ignore E0000 when ignore_bad_template=True",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Default return E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 when prefix matches in ignore_checks",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue processing after decode failure",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    test_input = input("Enter test case (case1-case5): ").strip()
+    
+    if test_input not in predefined_tests:
+        print({
+            "error": "unknown test input",
+            "available_inputs": list(predefined_tests.keys()),
+            "tip": "Please enter case1/case2/case3/case4/case5 for testing"
+        })
+        return
+    case = predefined_tests[test_input]
+    errs = list(
+        _validate_filenames(
+            filenames=case["filenames"],
+            ignore_bad_template=case["ignore_bad_template"],
+            ignore_checks=case["ignore_checks"],
+        )
+    )
+    result = {
+        "name": case["name"],
+        "input": test_input,
+        "filenames": case["filenames"],
+        "ignore_bad_template": case["ignore_bad_template"],
+        "ignore_checks": case["ignore_checks"],
+        "expected_count": case["expected_count"],
+        "actual_count": len(errs),
+        "passed": len(errs) == case["expected_count"],
+        "errors": [repr(e) for e in errs],
+    }
+    print(result)
+if __name__ == "__main__":
+    main()
+h%Xh
+class Match:
+    def __init__(self, rule_id, message, filename):
+        self.rule = type("Rule", (), {"id": rule_id})()
+        self.message = message
+        self.filename = filename
+    def __repr__(self):
+        return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+def correct_function(test_input):
+    # Mock data fixtures
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        # Mock validation - no additional errors
+        return []
+    def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        for filename in filenames:
+            template, matches = decode(filename)
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                yield from matches
+                continue
+            # Only validate if decode was successful
+            yield from validate_template(filename, template)
+    predefined_tests = {
+        "case1": {
+            "name": "Multiple bad template files input",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Enable ignore_bad_template",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Default return E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "ignore_checks prefix match ignores E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue processing after first file decode fails",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    key = test_input.strip()
+    if key not in predefined_tests:
+        return {
+            "error": "unknown test input",
+            "available_inputs": ["case1", "case2", "case3", "case4", "case5"],
+            "tip": "Please enter case1/case2/case3/case4/case5 for testing",
+        }
+    case = predefined_tests[key]
+    errs = list(
+        _validate_filenames(
+            filenames=case["filenames"],
+            ignore_bad_template=case["ignore_bad_template"],
+            ignore_checks=case["ignore_checks"],
+        )
+    )
+    return {
+        "name": case["name"],
+        "input": key,
+        "filenames": case["filenames"],
+        "ignore_bad_template": case["ignore_bad_template"],
+        "ignore_checks": case["ignore_checks"],
+        "expected_count": case["expected_count"],
+        "actual_count": len(errs),
+        "passed": len(errs) == case["expected_count"],
+        "errors": [repr(e) for e in errs],
+    }
+if __name__ == "__main__":
+    test_input = input("Enter test case (case1-case5): ")
+    result = correct_function(test_input)
+    print("\nTest Results:")
+    print(f"Test Name: {result['name']}")
+    print(f"Input: {result['input']}")
+    print(f"Filenames: {result['filenames']}")
+    print(f"Ignore Bad Template: {result['ignore_bad_template']}")
+    print(f"Ignore Checks: {result['ignore_checks']}")
+    print(f"Expected Error Count: {result['expected_count']}")
+    print(f"Actual Error Count: {result['actual_count']}")
+    print(f"Test Passed: {result['passed']}")
+    print("\nErrors Found:")
+    for error in result["errors"]:
+        print(f" - {error}")
+def main():
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+    # Mock data for testing
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        return []
+    def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        for filename in filenames:
+            template, matches = decode(filename)
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                yield from matches
+                continue
+            yield from validate_template(filename, template)
+    predefined_tests = {
+        "case1": {
+            "name": "Multiple bad templates should continue processing",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Ignore E0000 when ignore_bad_template=True",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Default return E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 when prefix matches in ignore_checks",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue processing after decode failure",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    test_input = input().strip()
+    if test_input not in predefined_tests:
+        print({
+            "error": "unknown test input",
+            "available_inputs": list(predefined_tests.keys()),
+            "tip": "Please enter one of: case1, case2, case3, case4, case5"
+        })
+        return
+    case = predefined_tests[test_input]
+    errs = list(
+        _validate_filenames(
+            filenames=case["filenames"],
+            ignore_bad_template=case["ignore_bad_template"],
+            ignore_checks=case["ignore_checks"],
+        )
+    )
+    result = {
+        "name": case["name"],
+        "input": test_input,
+        "filenames": case["filenames"],
+        "ignore_bad_template": case["ignore_bad_template"],
+        "ignore_checks": case["ignore_checks"],
+        "expected_count": case["expected_count"],
+        "actual_count": len(errs),
+        "passed": len(errs) == case["expected_count"],
+        "errors": [repr(e) for e in errs],
+    }
+    print(result)
+if __name__ == "__main__":
+    main()
+def main():
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+    # Mock data for testing
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        return []
+    def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        for filename in filenames:
+            template, matches = decode(filename)
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                yield from matches
+                continue
+            yield from validate_template(filename, template)
+    predefined_tests = {
+        "case1": {
+            "name": "Multiple bad templates should continue processing",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Ignore E0000 when ignore_bad_template=True",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Default return E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 when prefix matches in ignore_checks",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue processing after first file fails",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    test_input = input("Enter test case (case1-case5): ").strip()
+    if test_input not in predefined_tests:
+        print("Invalid input. Please enter case1, case2, case3, case4, or case5")
+        return
+    case = predefined_tests[test_input]
+    errs = list(
+        _validate_filenames(
+            filenames=case["filenames"],
+            ignore_bad_template=case["ignore_bad_template"],
+            ignore_checks=case["ignore_checks"],
+        )
+    )
+    result = {
+        "test_case": test_input,
+        "description": case["name"],
+        "expected_errors": case["expected_count"],
+        "actual_errors": len(errs),
+        "passed": len(errs) == case["expected_count"],
+        "errors": [repr(e) for e in errs],
+    }
+    print("\nTest Results:")
+    for key, value in result.items():
+        if key != "errors":
+            print(f"{key.replace('_', ' ').title()}: {value}")
+    
+    print("\nError Details:")
+    for error in result["errors"]:
+        print(f"  - {error}")
+if __name__ == "__main__":
+    main()
+h%Xo
+def main():
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+    # Mock data for testing
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        return []
+    def run_validation(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        
+        errors = []
+        
+        for filename in filenames:
+            template, matches = decode(filename)
+            
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                
+                errors.extend(matches)
+                continue
+            
+            errors.extend(validate_template(filename, template))
+        
+        return errors
+    test_cases = {
+        "case1": {
+            "name": "Multiple bad templates should continue processing",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Ignore E0000 when ignore_bad_template=True",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Default return E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 when prefix matches in ignore_checks",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue after first file decode fails",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    # Read input and run the test case
+    test_input = input("Enter test case (case1-case5): ").strip()
+    
+    if test_input not in test_cases:
+        print("Invalid test case. Available options: case1, case2, case3, case4, case5")
+        return
+    
+    case = test_cases[test_input]
+    errors = run_validation(
+        filenames=case["filenames"],
+        ignore_bad_template=case["ignore_bad_template"],
+        ignore_checks=case["ignore_checks"],
+    )
+    
+    result = {
+        "test_case": test_input,
+        "name": case["name"],
+        "expected_errors": case["expected_count"],
+        "actual_errors": len(errors),
+        "passed": len(errors) == case["expected_count"],
+        "errors": [repr(e) for e in errors],
+    }
+    
+    print(result)
+if __name__ == "__main__":
+    main()
+h%X[
+def main():
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+    # Mock data for testing
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        return []
+    def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        for filename in filenames:
+            template, matches = decode(filename)
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                yield from matches
+                continue
+            yield from validate_template(filename, template)
+    predefined_tests = {
+        "case1": {
+            "name": "Multiple bad templates should continue processing",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Ignore E0000 when ignore_bad_template=True",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Default return E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 when prefix matches in ignore_checks",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue processing after first file fails",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    test_input = input("Enter test case (case1-case5): ").strip()
+    
+    if test_input not in predefined_tests:
+        print("Invalid input. Please enter one of: case1, case2, case3, case4, case5")
+        return
+    case = predefined_tests[test_input]
+    errs = list(
+        _validate_filenames(
+            filenames=case["filenames"],
+            ignore_bad_template=case["ignore_bad_template"],
+            ignore_checks=case["ignore_checks"],
+        )
+    )
+    result = {
+        "test_case": test_input,
+        "description": case["name"],
+        "expected_errors": case["expected_count"],
+        "actual_errors": len(errs),
+        "passed": len(errs) == case["expected_count"],
+        "errors": [repr(e) for e in errs],
+    }
+    print("\nTest Results:")
+    for key, value in result.items():
+        print(f"{key}: {value}")
+if __name__ == "__main__":
+    main()
+h%X=
+def main():
+    class Match:
+        def __init__(self, rule_id, message, filename):
+            self.rule = type("Rule", (), {"id": rule_id})()
+            self.message = message
+            self.filename = filename
+        def __repr__(self):
+            return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+    # Mock data for testing
+    fixtures = {
+        "test/fixtures/templates/bad/duplicate.yaml": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+            ],
+        ),
+        "test/fixtures/templates/bad/duplicate.json": (
+            None,
+            [
+                Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+                Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+            ],
+        ),
+        "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+            None,
+            [
+                Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+            ],
+        ),
+        "good.yaml": (
+            {"Resources": {}},
+            [],
+        ),
+    }
+    def decode(filename):
+        return fixtures.get(filename, ({"Resources": {}}, []))
+    def validate_template(filename, template):
+        return []
+    def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+        if ignore_checks is None:
+            ignore_checks = []
+        for filename in filenames:
+            template, matches = decode(filename)
+            if matches:
+                if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+                    matches = [match for match in matches if match.rule.id != "E0000"]
+                yield from iter(matches)
+                continue
+            yield from validate_template(filename, template)
+    predefined_tests = {
+        "case1": {
+            "name": "Multiple bad template files must continue processing",
+            "filenames": [
+                "test/fixtures/templates/bad/duplicate.yaml",
+                "test/fixtures/templates/bad/duplicate.json",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 6,
+        },
+        "case2": {
+            "name": "Ignore E0000 when ignore_bad_template=True",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": True,
+            "ignore_checks": [],
+            "expected_count": 0,
+        },
+        "case3": {
+            "name": "Default return E0000",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 1,
+        },
+        "case4": {
+            "name": "Ignore E0000 when prefix matches in ignore_checks",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": ["E"],
+            "expected_count": 0,
+        },
+        "case5": {
+            "name": "Continue processing after first file decode fails",
+            "filenames": [
+                "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+                "good.yaml",
+                "test/fixtures/templates/bad/duplicate.yaml",
+            ],
+            "ignore_bad_template": False,
+            "ignore_checks": [],
+            "expected_count": 4,
+        },
+    }
+    test_input = input("Enter test case (case1/case2/case3/case4/case5): ").strip()
+    
+    if test_input not in predefined_tests:
+        print({
+            "error": "unknown test input",
+            "available_inputs": ["case1", "case2", "case3", "case4", "case5"],
+            "tip": "Please enter case1/case2/case3/case4/case5 for testing",
+        })
+        return
+    case = predefined_tests[test_input]
+    errs = list(
+        _validate_filenames(
+            filenames=case["filenames"],
+            ignore_bad_template=case["ignore_bad_template"],
+            ignore_checks=case["ignore_checks"],
+        )
+    )
+    result = {
+        "name": case["name"],
+        "input": test_input,
+        "filenames": case["filenames"],
+        "ignore_bad_template": case["ignore_bad_template"],
+        "ignore_checks": case["ignore_checks"],
+        "expected_count": case["expected_count"],
+        "actual_count": len(errs),
+        "passed": len(errs) == case["expected_count"],
+        "errors": [repr(e) for e in errs],
+    }
+    print(result)
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): src/cfnlint/runner.py
+偏移 0x00009a (     154): signature
+偏移 0x0000a6 (     166): None
+偏移 0x0000ad (     173): description
+偏移 0x0000be (     190): Requirements Document: Based on the requirement in PR #3605 "Continue on template decode errors," the revised requirements are as follows:
+偏移 0x00014a (     330): Functional Goal: When batch validating multiple template files, even if a template encounters an error during the decode/parsing phase, subsequent templates should continue to be processed instead of the entire process being interrupted.
+偏移 0x000239 (     569): Key Behaviors:
+偏移 0x000249 (     585): Input is a list of multiple filenames (template paths).
+偏移 0x000282 (     642): Decode each file individually.
+偏移 0x0002a2 (     674): If a file's decode results in an error:
+偏移 0x0002cb (     715): Return the error corresponding to that file.
+偏移 0x0002f9 (     761): Then continue processing the next file.
+偏移 0x000322 (     802): If a file's decode succeeds:
+偏移 0x000340 (     832): Continue validating the template.
+偏移 0x000363 (     867): Do not throw exceptions that interrupt the entire batch processing.
+偏移 0x0003a8 (     936): E0000 Error Handling Rules:
+偏移 0x0003c5 (     965): When `ignore_bad_template = True`, ignore all E0000 errors.
+偏移 0x000402 (    1026): Alternatively, if `ignore_checks` contains a prefix that matches E0000, also ignore E0000.
+偏移 0x00045e (    1118): The code logic is: "E0000".startswith(x)
+偏移 0x000488 (    1160): For example:
+偏移 0x000495 (    1173): x = "E0000" can match
+偏移 0x0004ac (    1196): x = "E" can also match
+偏移 0x0004c4 (    1220): After ignoring errors, if the current file has no remaining errors, continue processing subsequent files.
+偏移 0x00052f (    1327): Test Objective
+偏移 0x00053e (    1342): The corresponding test cases are as follows:
+偏移 0x00056c (    1388): Multiple bad template files input simultaneously
+偏移 0x00059e (    1438): Input two templates that fail to parse. The system should eventually return multiple errors cumulatively and should not stop due to the first failure.
+偏移 0x000636 (    1590): Expected total number of errors: 6
+偏移 0x000659 (    1625): Enable ignore_bad_template
+偏移 0x000674 (    1652): Input a bad template that will produce E0000, and enable ignore_bad_template.
+偏移 0x0006c3 (    1731): Expected total number of errors: 0
+偏移 0x0006e6 (    1766): Default return E0000
+偏移 0x0006fb (    1787): Input a bad template that will produce E0000, without ignoring it.
+偏移 0x00073f (    1855): Expected total number of errors: 1 Test Code Revision Explanation
+偏移 0x000781 (    1921): Original Core Test Logic:
+偏移 0x00079c (    1948): runner = Runner(config)
+偏移 0x0007b5 (    1973): errs = list(runner.run())
+偏移 0x0007d0 (    2000): assert len(errs) == expected_count
+偏移 0x0007f3 (    2035): Here we rewrite it into a completely independent and runnable function, independent of the Runner, decode, ParseError, validate_template, etc. implementations in the project, and uses built-in mock data to reproduce the requirements and test behavior.
+偏移 0x0008f1 (    2289): canonical_solution
+偏移 0x000909 (    2313): def correct_function(test_input):
+偏移 0x00092b (    2347):     class Match:
+偏移 0x00093c (    2364):         def __init__(self, rule_id, message, filename):
+偏移 0x000974 (    2420):             self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x0009b0 (    2480):             self.message = message
+偏移 0x0009d3 (    2515):             self.filename = filename
+偏移 0x0009f9 (    2553):         def __repr__(self):
+偏移 0x000a15 (    2581):             return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x000a82 (    2690):     fixtures = {
+偏移 0x000a93 (    2707):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x000acb (    2763):             None,
+偏移 0x000add (    2781):             [
+偏移 0x000aeb (    2795):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x000b52 (    2898):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x000bb9 (    3001):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x000c20 (    3104):             ],
+偏移 0x000c2f (    3119):         ),
+偏移 0x000c3a (    3130):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x000c72 (    3186):             None,
+偏移 0x000c84 (    3204):             [
+偏移 0x000c92 (    3218):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x000cf9 (    3321):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x000d60 (    3424):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x000dc7 (    3527):             ],
+偏移 0x000dd6 (    3542):         ),
+偏移 0x000de1 (    3553):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x000e26 (    3622):             None,
+偏移 0x000e38 (    3640):             [
+偏移 0x000e46 (    3654):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x000eb9 (    3769):             ],
+偏移 0x000ec8 (    3784):         ),
+偏移 0x000ed3 (    3795):         "good.yaml": (
+偏移 0x000eea (    3818):             {"Resources": {}},
+偏移 0x000f09 (    3849):             [],
+偏移 0x000f19 (    3865):         ),
+偏移 0x000f24 (    3876):     }
+偏移 0x000f2b (    3883):     def decode(filename):
+偏移 0x000f45 (    3909):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x000f85 (    3973):     def validate_template(filename, template):
+偏移 0x000fb4 (    4020):         return []
+偏移 0x000fc7 (    4039):     def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x00101e (    4126):         if ignore_checks is None:
+偏移 0x001040 (    4160):             ignore_checks = []
+偏移 0x001060 (    4192):         for filename in filenames:
+偏移 0x001083 (    4227):             template, matches = decode(filename)
+偏移 0x0010b5 (    4277):             if matches:
+偏移 0x0010cd (    4301):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x00112a (    4394):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x001182 (    4482):                 # 这里必须保留原逻辑语义：
+偏移 0x0011b9 (    4537):                 # yield from iter(matches)
+偏移 0x0011e4 (    4580):                 # continue
+偏移 0x0011ff (    4607):                 yield from iter(matches)
+偏移 0x001228 (    4648):                 continue
+偏移 0x001242 (    4674):             yield from validate_template(filename, template)
+偏移 0x001280 (    4736):     predefined_tests = {
+偏移 0x001299 (    4761):         "case1": {
+偏移 0x0012ac (    4780):             "name": "Test decode errors with multiple files",
+偏移 0x0012ea (    4842):             "filenames": [
+偏移 0x001305 (    4869):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x001343 (    4931):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x001381 (    4993):             ],
+偏移 0x001390 (    5008):             "ignore_bad_template": False,
+偏移 0x0013ba (    5050):             "ignore_checks": [],
+偏移 0x0013db (    5083):             "expected_count": 6,
+偏移 0x0013fc (    5116):         },
+偏移 0x001407 (    5127):         "case2": {
+偏移 0x00141a (    5146):             "name": "Test decode errors with E0000 being ignored",
+偏移 0x00145d (    5213):             "filenames": [
+偏移 0x001478 (    5240):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x0014c3 (    5315):             ],
+偏移 0x0014d2 (    5330):             "ignore_bad_template": True,
+偏移 0x0014fb (    5371):             "ignore_checks": [],
+偏移 0x00151c (    5404):             "expected_count": 0,
+偏移 0x00153d (    5437):         },
+偏移 0x001548 (    5448):         "case3": {
+偏移 0x00155b (    5467):             "name": "Test decode return E0000 errors",
+偏移 0x001592 (    5522):             "filenames": [
+偏移 0x0015ad (    5549):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x0015f8 (    5624):             ],
+偏移 0x001607 (    5639):             "ignore_bad_template": False,
+偏移 0x001631 (    5681):             "ignore_checks": [],
+偏移 0x001652 (    5714):             "expected_count": 1,
+偏移 0x001673 (    5747):         },
+偏移 0x00167e (    5758):         "case4": {
+偏移 0x001691 (    5777):             "name": "Ignore E0000 via ignore_checks prefix",
+偏移 0x0016ce (    5838):             "filenames": [
+偏移 0x0016e9 (    5865):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x001734 (    5940):             ],
+偏移 0x001743 (    5955):             "ignore_bad_template": False,
+偏移 0x00176d (    5997):             "ignore_checks": ["E"],
+偏移 0x001791 (    6033):             "expected_count": 0,
+偏移 0x0017b2 (    6066):         },
+偏移 0x0017bd (    6077):         "case5": {
+偏移 0x0017d0 (    6096):             "name": "Continue after decode error",
+偏移 0x001803 (    6147):             "filenames": [
+偏移 0x00181e (    6174):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x001869 (    6249):                 "good.yaml",
+偏移 0x001886 (    6278):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x0018c4 (    6340):             ],
+偏移 0x0018d3 (    6355):             "ignore_bad_template": False,
+偏移 0x0018fd (    6397):             "ignore_checks": [],
+偏移 0x00191e (    6430):             "expected_count": 4,
+偏移 0x00193f (    6463):         },
+偏移 0x00194a (    6474):     }
+偏移 0x001951 (    6481):     key = test_input.strip()
+偏移 0x00196e (    6510):     if key not in predefined_tests:
+偏移 0x001992 (    6546):         return {
+偏移 0x0019a3 (    6563):             "error": "unknown test input",
+偏移 0x0019ce (    6606):             "available_inputs": list(predefined_tests.keys()),
+偏移 0x001a0d (    6669):         }
+偏移 0x001a18 (    6680):     case = predefined_tests[key]
+偏移 0x001a39 (    6713):     errs = list(
+偏移 0x001a4a (    6730):         _validate_filenames(
+偏移 0x001a67 (    6759):             filenames=case["filenames"],
+偏移 0x001a90 (    6800):             ignore_bad_template=case["ignore_bad_template"],
+偏移 0x001acd (    6861):             ignore_checks=case["ignore_checks"],
+偏移 0x001afe (    6910):         )
+偏移 0x001b08 (    6920):     )
+偏移 0x001b0f (    6927):     return {
+偏移 0x001b1c (    6940):         "name": case["name"],
+偏移 0x001b3a (    6970):         "input": key,
+偏移 0x001b50 (    6992):         "expected_count": case["expected_count"],
+偏移 0x001b82 (    7042):         "actual_count": len(errs),
+偏移 0x001ba5 (    7077):         "passed": len(errs) == case["expected_count"],
+偏移 0x001bdc (    7132):         "errors": [repr(e) for e in errs],
+偏移 0x001c07 (    7175):     }
+偏移 0x001c0f (    7183): if __name__ == "__main__":
+偏移 0x001c2a (    7210):     test_input = input()# 这里请你给出几个测试输入方便我手工调试
+偏移 0x001c7e (    7294):     print(correct_function(test_input))
+偏移 0x001ca8 (    7336): task_id
+偏移 0x001cb2 (    7346): Task_044
+偏移 0x001cbd (    7357): test_cases
+偏移 0x001ccf (    7375): case1
+偏移 0x001cda (    7386): case2
+偏移 0x001ce5 (    7397): case3
+偏移 0x001cf0 (    7408): case4
+偏移 0x001cfb (    7419): case5
+偏移 0x001d05 (    7429): imports
+偏移 0x001d10 (    7440): constraints
+偏移 0x001d1f (    7455): additional_information
+偏移 0x001d3b (    7483): code
+偏移 0x001d45 (    7493): def main():
+偏移 0x001d51 (    7505):     class Match:
+偏移 0x001d62 (    7522):         def __init__(self, rule_id, message, filename):
+偏移 0x001d9a (    7578):             self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x001dd6 (    7638):             self.message = message
+偏移 0x001df9 (    7673):             self.filename = filename
+偏移 0x001e1f (    7711):         def __repr__(self):
+偏移 0x001e3b (    7739):             return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x001ea8 (    7848):     # Mock data for testing
+偏移 0x001ec4 (    7876):     fixtures = {
+偏移 0x001ed5 (    7893):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x001f0d (    7949):             None,
+偏移 0x001f1f (    7967):             [
+偏移 0x001f2d (    7981):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x001f94 (    8084):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x001ffb (    8187):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x002062 (    8290):             ],
+偏移 0x002071 (    8305):         ),
+偏移 0x00207c (    8316):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x0020b4 (    8372):             None,
+偏移 0x0020c6 (    8390):             [
+偏移 0x0020d4 (    8404):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00213b (    8507):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x0021a2 (    8610):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x002209 (    8713):             ],
+偏移 0x002218 (    8728):         ),
+偏移 0x002223 (    8739):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x002268 (    8808):             None,
+偏移 0x00227a (    8826):             [
+偏移 0x002288 (    8840):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x0022fb (    8955):             ],
+偏移 0x00230a (    8970):         ),
+偏移 0x002315 (    8981):         "good.yaml": (
+偏移 0x00232c (    9004):             {"Resources": {}},
+偏移 0x00234b (    9035):             [],
+偏移 0x00235b (    9051):         ),
+偏移 0x002366 (    9062):     }
+偏移 0x00236d (    9069):     def decode(filename):
+偏移 0x002387 (    9095):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x0023c7 (    9159):     def validate_template(filename, template):
+偏移 0x0023f6 (    9206):         return []
+偏移 0x002409 (    9225):     def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x002460 (    9312):         if ignore_checks is None:
+偏移 0x002482 (    9346):             ignore_checks = []
+偏移 0x0024a2 (    9378):         for filename in filenames:
+偏移 0x0024c5 (    9413):             template, matches = decode(filename)
+偏移 0x0024f7 (    9463):             if matches:
+偏移 0x00250f (    9487):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x00256c (    9580):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x0025c4 (    9668):                 yield from iter(matches)
+偏移 0x0025ed (    9709):                 continue
+偏移 0x002607 (    9735):             yield from validate_template(filename, template)
+偏移 0x002645 (    9797):     predefined_tests = {
+偏移 0x00265e (    9822):         "case1": {
+偏移 0x002671 (    9841):             "name": "Multiple bad templates should continue processing",
+偏移 0x0026ba (    9914):             "filenames": [
+偏移 0x0026d5 (    9941):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x002713 (   10003):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x002751 (   10065):             ],
+偏移 0x002760 (   10080):             "ignore_bad_template": False,
+偏移 0x00278a (   10122):             "ignore_checks": [],
+偏移 0x0027ab (   10155):             "expected_count": 6,
+偏移 0x0027cc (   10188):         },
+偏移 0x0027d7 (   10199):         "case2": {
+偏移 0x0027ea (   10218):             "name": "Ignore E0000 when ignore_bad_template=True",
+偏移 0x00282c (   10284):             "filenames": [
+偏移 0x002847 (   10311):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x002892 (   10386):             ],
+偏移 0x0028a1 (   10401):             "ignore_bad_template": True,
+偏移 0x0028ca (   10442):             "ignore_checks": [],
+偏移 0x0028eb (   10475):             "expected_count": 0,
+偏移 0x00290c (   10508):         },
+偏移 0x002917 (   10519):         "case3": {
+偏移 0x00292a (   10538):             "name": "Default return E0000",
+偏移 0x002956 (   10582):             "filenames": [
+偏移 0x002971 (   10609):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x0029bc (   10684):             ],
+偏移 0x0029cb (   10699):             "ignore_bad_template": False,
+偏移 0x0029f5 (   10741):             "ignore_checks": [],
+偏移 0x002a16 (   10774):             "expected_count": 1,
+偏移 0x002a37 (   10807):         },
+偏移 0x002a42 (   10818):         "case4": {
+偏移 0x002a55 (   10837):             "name": "Ignore E0000 when prefix matches in ignore_checks",
+偏移 0x002a9e (   10910):             "filenames": [
+偏移 0x002ab9 (   10937):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x002b04 (   11012):             ],
+偏移 0x002b13 (   11027):             "ignore_bad_template": False,
+偏移 0x002b3d (   11069):             "ignore_checks": ["E"],
+偏移 0x002b61 (   11105):             "expected_count": 0,
+偏移 0x002b82 (   11138):         },
+偏移 0x002b8d (   11149):         "case5": {
+偏移 0x002ba0 (   11168):             "name": "Continue processing after decode failure",
+偏移 0x002be0 (   11232):             "filenames": [
+偏移 0x002bfb (   11259):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x002c46 (   11334):                 "good.yaml",
+偏移 0x002c63 (   11363):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x002ca1 (   11425):             ],
+偏移 0x002cb0 (   11440):             "ignore_bad_template": False,
+偏移 0x002cda (   11482):             "ignore_checks": [],
+偏移 0x002cfb (   11515):             "expected_count": 4,
+偏移 0x002d1c (   11548):         },
+偏移 0x002d27 (   11559):     }
+偏移 0x002d2e (   11566):     test_input = input("Enter test case (case1/case2/case3/case4/case5): ").strip()
+偏移 0x002d82 (   11650):     
+偏移 0x002d87 (   11655):     if test_input not in predefined_tests:
+偏移 0x002db2 (   11698):         print({
+偏移 0x002dc2 (   11714):             "error": "unknown test input",
+偏移 0x002ded (   11757):             "available_inputs": list(predefined_tests.keys()),
+偏移 0x002e2c (   11820):             "tip": "Please enter one of: case1, case2, case3, case4, case5"
+偏移 0x002e78 (   11896):         })
+偏移 0x002e83 (   11907):         return
+偏移 0x002e93 (   11923):     case = predefined_tests[test_input]
+偏移 0x002ebb (   11963):     errs = list(
+偏移 0x002ecc (   11980):         _validate_filenames(
+偏移 0x002ee9 (   12009):             filenames=case["filenames"],
+偏移 0x002f12 (   12050):             ignore_bad_template=case["ignore_bad_template"],
+偏移 0x002f4f (   12111):             ignore_checks=case["ignore_checks"],
+偏移 0x002f80 (   12160):         )
+偏移 0x002f8a (   12170):     )
+偏移 0x002f91 (   12177):     result = {
+偏移 0x002fa0 (   12192):         "name": case["name"],
+偏移 0x002fbe (   12222):         "input": test_input,
+偏移 0x002fdb (   12251):         "filenames": case["filenames"],
+偏移 0x003003 (   12291):         "ignore_bad_template": case["ignore_bad_template"],
+偏移 0x00303f (   12351):         "ignore_checks": case["ignore_checks"],
+偏移 0x00306f (   12399):         "expected_count": case["expected_count"],
+偏移 0x0030a1 (   12449):         "actual_count": len(errs),
+偏移 0x0030c4 (   12484):         "passed": len(errs) == case["expected_count"],
+偏移 0x0030fb (   12539):         "errors": [repr(e) for e in errs],
+偏移 0x003126 (   12582):     }
+偏移 0x00312d (   12589):     print(result)
+偏移 0x003140 (   12608): if __name__ == "__main__":
+偏移 0x00315b (   12635):     main()
+偏移 0x00317f (   12671): def main():
+偏移 0x00318b (   12683):     class Match:
+偏移 0x00319c (   12700):         def __init__(self, rule_id, message, filename):
+偏移 0x0031d4 (   12756):             self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x003210 (   12816):             self.message = message
+偏移 0x003233 (   12851):             self.filename = filename
+偏移 0x003259 (   12889):         def __repr__(self):
+偏移 0x003275 (   12917):             return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x0032e2 (   13026):     # Mock data for testing
+偏移 0x0032fe (   13054):     fixtures = {
+偏移 0x00330f (   13071):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x003347 (   13127):             None,
+偏移 0x003359 (   13145):             [
+偏移 0x003367 (   13159):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x0033ce (   13262):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x003435 (   13365):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00349c (   13468):             ],
+偏移 0x0034ab (   13483):         ),
+偏移 0x0034b6 (   13494):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x0034ee (   13550):             None,
+偏移 0x003500 (   13568):             [
+偏移 0x00350e (   13582):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x003575 (   13685):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x0035dc (   13788):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x003643 (   13891):             ],
+偏移 0x003652 (   13906):         ),
+偏移 0x00365d (   13917):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x0036a2 (   13986):             None,
+偏移 0x0036b4 (   14004):             [
+偏移 0x0036c2 (   14018):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x003735 (   14133):             ],
+偏移 0x003744 (   14148):         ),
+偏移 0x00374f (   14159):         "good.yaml": (
+偏移 0x003766 (   14182):             {"Resources": {}},
+偏移 0x003785 (   14213):             [],
+偏移 0x003795 (   14229):         ),
+偏移 0x0037a0 (   14240):     }
+偏移 0x0037a7 (   14247):     def decode(filename):
+偏移 0x0037c1 (   14273):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x003801 (   14337):     def validate_template(filename, template):
+偏移 0x003830 (   14384):         return []
+偏移 0x003843 (   14403):     def run_validation(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x003895 (   14485):         if ignore_checks is None:
+偏移 0x0038b7 (   14519):             ignore_checks = []
+偏移 0x0038d6 (   14550):         
+偏移 0x0038df (   14559):         errors = []
+偏移 0x0038f3 (   14579):         
+偏移 0x0038fc (   14588):         for filename in filenames:
+偏移 0x00391f (   14623):             template, matches = decode(filename)
+偏移 0x003950 (   14672):             
+偏移 0x00395d (   14685):             if matches:
+偏移 0x003975 (   14709):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x0039d2 (   14802):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x003a29 (   14889):                 
+偏移 0x003a3a (   14906):                 errors.extend(matches)
+偏移 0x003a61 (   14945):                 continue
+偏移 0x003a7a (   14970):             
+偏移 0x003a87 (   14983):             errors.extend(validate_template(filename, template))
+偏移 0x003ac8 (   15048):         
+偏移 0x003ad1 (   15057):         return errors
+偏移 0x003ae8 (   15080):     test_cases = {
+偏移 0x003afb (   15099):         "case1": {
+偏移 0x003b0e (   15118):             "name": "Multiple bad templates should continue processing",
+偏移 0x003b57 (   15191):             "filenames": [
+偏移 0x003b72 (   15218):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x003bb0 (   15280):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x003bee (   15342):             ],
+偏移 0x003bfd (   15357):             "ignore_bad_template": False,
+偏移 0x003c27 (   15399):             "ignore_checks": [],
+偏移 0x003c48 (   15432):             "expected_count": 6,
+偏移 0x003c69 (   15465):         },
+偏移 0x003c74 (   15476):         "case2": {
+偏移 0x003c87 (   15495):             "name": "Ignore E0000 when ignore_bad_template=True",
+偏移 0x003cc9 (   15561):             "filenames": [
+偏移 0x003ce4 (   15588):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x003d2f (   15663):             ],
+偏移 0x003d3e (   15678):             "ignore_bad_template": True,
+偏移 0x003d67 (   15719):             "ignore_checks": [],
+偏移 0x003d88 (   15752):             "expected_count": 0,
+偏移 0x003da9 (   15785):         },
+偏移 0x003db4 (   15796):         "case3": {
+偏移 0x003dc7 (   15815):             "name": "Default return E0000",
+偏移 0x003df3 (   15859):             "filenames": [
+偏移 0x003e0e (   15886):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x003e59 (   15961):             ],
+偏移 0x003e68 (   15976):             "ignore_bad_template": False,
+偏移 0x003e92 (   16018):             "ignore_checks": [],
+偏移 0x003eb3 (   16051):             "expected_count": 1,
+偏移 0x003ed4 (   16084):         },
+偏移 0x003edf (   16095):         "case4": {
+偏移 0x003ef2 (   16114):             "name": "Ignore E0000 when prefix matches in ignore_checks",
+偏移 0x003f3b (   16187):             "filenames": [
+偏移 0x003f56 (   16214):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x003fa1 (   16289):             ],
+偏移 0x003fb0 (   16304):             "ignore_bad_template": False,
+偏移 0x003fda (   16346):             "ignore_checks": ["E"],
+偏移 0x003ffe (   16382):             "expected_count": 0,
+偏移 0x00401f (   16415):         },
+偏移 0x00402a (   16426):         "case5": {
+偏移 0x00403d (   16445):             "name": "Continue processing after decode failure",
+偏移 0x00407d (   16509):             "filenames": [
+偏移 0x004098 (   16536):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x0040e3 (   16611):                 "good.yaml",
+偏移 0x004100 (   16640):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x00413e (   16702):             ],
+偏移 0x00414d (   16717):             "ignore_bad_template": False,
+偏移 0x004177 (   16759):             "ignore_checks": [],
+偏移 0x004198 (   16792):             "expected_count": 4,
+偏移 0x0041b9 (   16825):         },
+偏移 0x0041c4 (   16836):     }
+偏移 0x0041cb (   16843):     # Read input and run the test case
+偏移 0x0041f2 (   16882):     test_input = input("Enter test case (case1-case5): ").strip()
+偏移 0x004234 (   16948):     
+偏移 0x004239 (   16953):     if test_input not in test_cases:
+偏移 0x00425e (   16990):         print({
+偏移 0x00426e (   17006):             "error": "Invalid test case",
+偏移 0x004298 (   17048):             "available_cases": list(test_cases.keys()),
+偏移 0x0042d0 (   17104):             "tip": "Please enter case1, case2, case3, case4, or case5"
+偏移 0x004317 (   17175):         })
+偏移 0x004322 (   17186):         return
+偏移 0x004332 (   17202):     case = test_cases[test_input]
+偏移 0x004354 (   17236):     errors = run_validation(
+偏移 0x004371 (   17265):         filenames=case["filenames"],
+偏移 0x004396 (   17302):         ignore_bad_template=case["ignore_bad_template"],
+偏移 0x0043cf (   17359):         ignore_checks=case["ignore_checks"],
+偏移 0x0043fc (   17404):     )
+偏移 0x004403 (   17411):     result = {
+偏移 0x004412 (   17426):         "test_case": test_input,
+偏移 0x004433 (   17459):         "description": case["name"],
+偏移 0x004458 (   17496):         "expected_errors": case["expected_count"],
+偏移 0x00448b (   17547):         "actual_errors": len(errors),
+偏移 0x0044b1 (   17585):         "passed": len(errors) == case["expected_count"],
+偏移 0x0044ea (   17642):         "errors": [repr(e) for e in errors],
+偏移 0x004517 (   17687):     }
+偏移 0x00451d (   17693):     
+偏移 0x004522 (   17698):     print(result)
+偏移 0x004535 (   17717): if __name__ == "__main__":
+偏移 0x004550 (   17744):     main()
+偏移 0x004574 (   17780): def main():
+偏移 0x004580 (   17792):     class Match:
+偏移 0x004591 (   17809):         def __init__(self, rule_id, message, filename):
+偏移 0x0045c9 (   17865):             self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x004605 (   17925):             self.message = message
+偏移 0x004628 (   17960):             self.filename = filename
+偏移 0x00464e (   17998):         def __repr__(self):
+偏移 0x00466a (   18026):             return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x0046d7 (   18135):     # Mock data for testing
+偏移 0x0046f3 (   18163):     fixtures = {
+偏移 0x004704 (   18180):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x00473c (   18236):             None,
+偏移 0x00474e (   18254):             [
+偏移 0x00475c (   18268):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x0047c3 (   18371):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00482a (   18474):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x004891 (   18577):             ],
+偏移 0x0048a0 (   18592):         ),
+偏移 0x0048ab (   18603):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x0048e3 (   18659):             None,
+偏移 0x0048f5 (   18677):             [
+偏移 0x004903 (   18691):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00496a (   18794):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x0049d1 (   18897):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x004a38 (   19000):             ],
+偏移 0x004a47 (   19015):         ),
+偏移 0x004a52 (   19026):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x004a97 (   19095):             None,
+偏移 0x004aa9 (   19113):             [
+偏移 0x004ab7 (   19127):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x004b2a (   19242):             ],
+偏移 0x004b39 (   19257):         ),
+偏移 0x004b44 (   19268):         "good.yaml": (
+偏移 0x004b5b (   19291):             {"Resources": {}},
+偏移 0x004b7a (   19322):             [],
+偏移 0x004b8a (   19338):         ),
+偏移 0x004b95 (   19349):     }
+偏移 0x004b9c (   19356):     def decode(filename):
+偏移 0x004bb6 (   19382):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x004bf6 (   19446):     def validate_template(filename, template):
+偏移 0x004c25 (   19493):         return []
+偏移 0x004c38 (   19512):     def process_files(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x004c89 (   19593):         if ignore_checks is None:
+偏移 0x004cab (   19627):             ignore_checks = []
+偏移 0x004cca (   19658):         
+偏移 0x004cd3 (   19667):         errors = []
+偏移 0x004ce7 (   19687):         for filename in filenames:
+偏移 0x004d0a (   19722):             template, matches = decode(filename)
+偏移 0x004d3b (   19771):             
+偏移 0x004d48 (   19784):             if matches:
+偏移 0x004d60 (   19808):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x004dbd (   19901):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x004e14 (   19988):                 
+偏移 0x004e25 (   20005):                 errors.extend(matches)
+偏移 0x004e4c (   20044):                 continue
+偏移 0x004e65 (   20069):             
+偏移 0x004e72 (   20082):             errors.extend(validate_template(filename, template))
+偏移 0x004eb3 (   20147):         
+偏移 0x004ebc (   20156):         return errors
+偏移 0x004ed3 (   20179):     test_cases = {
+偏移 0x004ee6 (   20198):         "case1": {
+偏移 0x004ef9 (   20217):             "name": "Multiple bad templates should continue processing",
+偏移 0x004f42 (   20290):             "filenames": [
+偏移 0x004f5d (   20317):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x004f9b (   20379):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x004fd9 (   20441):             ],
+偏移 0x004fe8 (   20456):             "ignore_bad_template": False,
+偏移 0x005012 (   20498):             "ignore_checks": [],
+偏移 0x005033 (   20531):             "expected_count": 6,
+偏移 0x005054 (   20564):         },
+偏移 0x00505f (   20575):         "case2": {
+偏移 0x005072 (   20594):             "name": "Ignore E0000 when ignore_bad_template=True",
+偏移 0x0050b4 (   20660):             "filenames": [
+偏移 0x0050cf (   20687):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00511a (   20762):             ],
+偏移 0x005129 (   20777):             "ignore_bad_template": True,
+偏移 0x005152 (   20818):             "ignore_checks": [],
+偏移 0x005173 (   20851):             "expected_count": 0,
+偏移 0x005194 (   20884):         },
+偏移 0x00519f (   20895):         "case3": {
+偏移 0x0051b2 (   20914):             "name": "Default return E0000",
+偏移 0x0051de (   20958):             "filenames": [
+偏移 0x0051f9 (   20985):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x005244 (   21060):             ],
+偏移 0x005253 (   21075):             "ignore_bad_template": False,
+偏移 0x00527d (   21117):             "ignore_checks": [],
+偏移 0x00529e (   21150):             "expected_count": 1,
+偏移 0x0052bf (   21183):         },
+偏移 0x0052ca (   21194):         "case4": {
+偏移 0x0052dd (   21213):             "name": "Ignore E0000 when prefix matches in ignore_checks",
+偏移 0x005326 (   21286):             "filenames": [
+偏移 0x005341 (   21313):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00538c (   21388):             ],
+偏移 0x00539b (   21403):             "ignore_bad_template": False,
+偏移 0x0053c5 (   21445):             "ignore_checks": ["E"],
+偏移 0x0053e9 (   21481):             "expected_count": 0,
+偏移 0x00540a (   21514):         },
+偏移 0x005415 (   21525):         "case5": {
+偏移 0x005428 (   21544):             "name": "Continue processing after decode failure",
+偏移 0x005468 (   21608):             "filenames": [
+偏移 0x005483 (   21635):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x0054ce (   21710):                 "good.yaml",
+偏移 0x0054eb (   21739):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x005529 (   21801):             ],
+偏移 0x005538 (   21816):             "ignore_bad_template": False,
+偏移 0x005562 (   21858):             "ignore_checks": [],
+偏移 0x005583 (   21891):             "expected_count": 4,
+偏移 0x0055a4 (   21924):         },
+偏移 0x0055af (   21935):     }
+偏移 0x0055b6 (   21942):     # Read input and process
+偏移 0x0055d3 (   21971):     test_input = input("Enter test case (case1-case5): ").strip()
+偏移 0x005615 (   22037):     
+偏移 0x00561a (   22042):     if test_input not in test_cases:
+偏移 0x00563f (   22079):         print({
+偏移 0x00564f (   22095):             "error": "Invalid test case",
+偏移 0x005679 (   22137):             "available_cases": list(test_cases.keys()),
+偏移 0x0056b1 (   22193):             "tip": "Please enter one of: case1, case2, case3, case4, case5"
+偏移 0x0056fd (   22269):         })
+偏移 0x005708 (   22280):         return
+偏移 0x005717 (   22295):     
+偏移 0x00571c (   22300):     case = test_cases[test_input]
+偏移 0x00573e (   22334):     errors = process_files(
+偏移 0x00575a (   22362):         filenames=case["filenames"],
+偏移 0x00577f (   22399):         ignore_bad_template=case["ignore_bad_template"],
+偏移 0x0057b8 (   22456):         ignore_checks=case["ignore_checks"],
+偏移 0x0057e5 (   22501):     )
+偏移 0x0057eb (   22507):     
+偏移 0x0057f0 (   22512):     result = {
+偏移 0x0057ff (   22527):         "test_case": test_input,
+偏移 0x005820 (   22560):         "description": case["name"],
+偏移 0x005845 (   22597):         "expected_errors": case["expected_count"],
+偏移 0x005878 (   22648):         "actual_errors": len(errors),
+偏移 0x00589e (   22686):         "passed": len(errors) == case["expected_count"],
+偏移 0x0058d7 (   22743):         "errors": [repr(e) for e in errors],
+偏移 0x005904 (   22788):     }
+偏移 0x00590a (   22794):     
+偏移 0x00590f (   22799):     print(result)
+偏移 0x005922 (   22818): if __name__ == "__main__":
+偏移 0x00593d (   22845):     main()
+偏移 0x00595a (   22874): h%Xi
+偏移 0x005961 (   22881): def main():
+偏移 0x00596d (   22893):     class Match:
+偏移 0x00597e (   22910):         def __init__(self, rule_id, message, filename):
+偏移 0x0059b6 (   22966):             self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x0059f2 (   23026):             self.message = message
+偏移 0x005a15 (   23061):             self.filename = filename
+偏移 0x005a3b (   23099):         def __repr__(self):
+偏移 0x005a57 (   23127):             return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x005ac4 (   23236):     # Mock decode data
+偏移 0x005adb (   23259):     fixtures = {
+偏移 0x005aec (   23276):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x005b24 (   23332):             None,
+偏移 0x005b36 (   23350):             [
+偏移 0x005b44 (   23364):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x005bab (   23467):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x005c12 (   23570):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x005c79 (   23673):             ],
+偏移 0x005c88 (   23688):         ),
+偏移 0x005c93 (   23699):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x005ccb (   23755):             None,
+偏移 0x005cdd (   23773):             [
+偏移 0x005ceb (   23787):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x005d52 (   23890):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x005db9 (   23993):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x005e20 (   24096):             ],
+偏移 0x005e2f (   24111):         ),
+偏移 0x005e3a (   24122):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x005e7f (   24191):             None,
+偏移 0x005e91 (   24209):             [
+偏移 0x005e9f (   24223):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x005f12 (   24338):             ],
+偏移 0x005f21 (   24353):         ),
+偏移 0x005f2c (   24364):         "good.yaml": (
+偏移 0x005f43 (   24387):             {"Resources": {}},
+偏移 0x005f62 (   24418):             [],
+偏移 0x005f72 (   24434):         ),
+偏移 0x005f7d (   24445):     }
+偏移 0x005f84 (   24452):     def decode(filename):
+偏移 0x005f9e (   24478):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x005fde (   24542):     def validate_template(filename, template):
+偏移 0x00600d (   24589):         # Mock validation - no additional errors
+偏移 0x00603e (   24638):         return []
+偏移 0x006051 (   24657):     def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x0060a8 (   24744):         if ignore_checks is None:
+偏移 0x0060ca (   24778):             ignore_checks = []
+偏移 0x0060ea (   24810):         for filename in filenames:
+偏移 0x00610d (   24845):             template, matches = decode(filename)
+偏移 0x00613f (   24895):             if matches:
+偏移 0x006157 (   24919):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x0061b4 (   25012):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x00620c (   25100):                 yield from matches
+偏移 0x00622f (   25135):                 continue
+偏移 0x006249 (   25161):             # Only validate if decode was successful
+偏移 0x00627e (   25214):             yield from validate_template(filename, template)
+偏移 0x0062bc (   25276):     predefined_tests = {
+偏移 0x0062d5 (   25301):         "case1": {
+偏移 0x0062e8 (   25320):             "name": "Multiple bad templates should continue processing",
+偏移 0x006331 (   25393):             "filenames": [
+偏移 0x00634c (   25420):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x00638a (   25482):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x0063c8 (   25544):             ],
+偏移 0x0063d7 (   25559):             "ignore_bad_template": False,
+偏移 0x006401 (   25601):             "ignore_checks": [],
+偏移 0x006422 (   25634):             "expected_count": 6,
+偏移 0x006443 (   25667):         },
+偏移 0x00644e (   25678):         "case2": {
+偏移 0x006461 (   25697):             "name": "Ignore E0000 when ignore_bad_template=True",
+偏移 0x0064a3 (   25763):             "filenames": [
+偏移 0x0064be (   25790):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x006509 (   25865):             ],
+偏移 0x006518 (   25880):             "ignore_bad_template": True,
+偏移 0x006541 (   25921):             "ignore_checks": [],
+偏移 0x006562 (   25954):             "expected_count": 0,
+偏移 0x006583 (   25987):         },
+偏移 0x00658e (   25998):         "case3": {
+偏移 0x0065a1 (   26017):             "name": "Default return E0000",
+偏移 0x0065cd (   26061):             "filenames": [
+偏移 0x0065e8 (   26088):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x006633 (   26163):             ],
+偏移 0x006642 (   26178):             "ignore_bad_template": False,
+偏移 0x00666c (   26220):             "ignore_checks": [],
+偏移 0x00668d (   26253):             "expected_count": 1,
+偏移 0x0066ae (   26286):         },
+偏移 0x0066b9 (   26297):         "case4": {
+偏移 0x0066cc (   26316):             "name": "Ignore E0000 when prefix matches in ignore_checks",
+偏移 0x006715 (   26389):             "filenames": [
+偏移 0x006730 (   26416):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00677b (   26491):             ],
+偏移 0x00678a (   26506):             "ignore_bad_template": False,
+偏移 0x0067b4 (   26548):             "ignore_checks": ["E"],
+偏移 0x0067d8 (   26584):             "expected_count": 0,
+偏移 0x0067f9 (   26617):         },
+偏移 0x006804 (   26628):         "case5": {
+偏移 0x006817 (   26647):             "name": "Continue processing after decode failure",
+偏移 0x006857 (   26711):             "filenames": [
+偏移 0x006872 (   26738):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x0068bd (   26813):                 "good.yaml",
+偏移 0x0068da (   26842):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x006918 (   26904):             ],
+偏移 0x006927 (   26919):             "ignore_bad_template": False,
+偏移 0x006951 (   26961):             "ignore_checks": [],
+偏移 0x006972 (   26994):             "expected_count": 4,
+偏移 0x006993 (   27027):         },
+偏移 0x00699e (   27038):     }
+偏移 0x0069a5 (   27045):     test_input = input("Enter test case (case1-case5): ").strip()
+偏移 0x0069e7 (   27111):     
+偏移 0x0069ec (   27116):     if test_input not in predefined_tests:
+偏移 0x006a17 (   27159):         print({
+偏移 0x006a27 (   27175):             "error": "unknown test input",
+偏移 0x006a52 (   27218):             "available_inputs": list(predefined_tests.keys()),
+偏移 0x006a91 (   27281):             "tip": "Please enter case1/case2/case3/case4/case5 for testing"
+偏移 0x006add (   27357):         })
+偏移 0x006ae8 (   27368):         return
+偏移 0x006af8 (   27384):     case = predefined_tests[test_input]
+偏移 0x006b20 (   27424):     errs = list(
+偏移 0x006b31 (   27441):         _validate_filenames(
+偏移 0x006b4e (   27470):             filenames=case["filenames"],
+偏移 0x006b77 (   27511):             ignore_bad_template=case["ignore_bad_template"],
+偏移 0x006bb4 (   27572):             ignore_checks=case["ignore_checks"],
+偏移 0x006be5 (   27621):         )
+偏移 0x006bef (   27631):     )
+偏移 0x006bf6 (   27638):     result = {
+偏移 0x006c05 (   27653):         "name": case["name"],
+偏移 0x006c23 (   27683):         "input": test_input,
+偏移 0x006c40 (   27712):         "filenames": case["filenames"],
+偏移 0x006c68 (   27752):         "ignore_bad_template": case["ignore_bad_template"],
+偏移 0x006ca4 (   27812):         "ignore_checks": case["ignore_checks"],
+偏移 0x006cd4 (   27860):         "expected_count": case["expected_count"],
+偏移 0x006d06 (   27910):         "actual_count": len(errs),
+偏移 0x006d29 (   27945):         "passed": len(errs) == case["expected_count"],
+偏移 0x006d60 (   28000):         "errors": [repr(e) for e in errs],
+偏移 0x006d8b (   28043):     }
+偏移 0x006d92 (   28050):     print(result)
+偏移 0x006da5 (   28069): if __name__ == "__main__":
+偏移 0x006dc0 (   28096):     main()
+偏移 0x006ddd (   28125): h%Xh
+偏移 0x006de4 (   28132): class Match:
+偏移 0x006df1 (   28145):     def __init__(self, rule_id, message, filename):
+偏移 0x006e25 (   28197):         self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x006e5d (   28253):         self.message = message
+偏移 0x006e7c (   28284):         self.filename = filename
+偏移 0x006e9e (   28318):     def __repr__(self):
+偏移 0x006eb6 (   28342):         return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x006f1f (   28447): def correct_function(test_input):
+偏移 0x006f41 (   28481):     # Mock data fixtures
+偏移 0x006f5a (   28506):     fixtures = {
+偏移 0x006f6b (   28523):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x006fa3 (   28579):             None,
+偏移 0x006fb5 (   28597):             [
+偏移 0x006fc3 (   28611):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00702a (   28714):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x007091 (   28817):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x0070f8 (   28920):             ],
+偏移 0x007107 (   28935):         ),
+偏移 0x007112 (   28946):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x00714a (   29002):             None,
+偏移 0x00715c (   29020):             [
+偏移 0x00716a (   29034):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x0071d1 (   29137):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x007238 (   29240):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00729f (   29343):             ],
+偏移 0x0072ae (   29358):         ),
+偏移 0x0072b9 (   29369):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x0072fe (   29438):             None,
+偏移 0x007310 (   29456):             [
+偏移 0x00731e (   29470):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x007391 (   29585):             ],
+偏移 0x0073a0 (   29600):         ),
+偏移 0x0073ab (   29611):         "good.yaml": (
+偏移 0x0073c2 (   29634):             {"Resources": {}},
+偏移 0x0073e1 (   29665):             [],
+偏移 0x0073f1 (   29681):         ),
+偏移 0x0073fc (   29692):     }
+偏移 0x007403 (   29699):     def decode(filename):
+偏移 0x00741d (   29725):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x00745d (   29789):     def validate_template(filename, template):
+偏移 0x00748c (   29836):         # Mock validation - no additional errors
+偏移 0x0074bd (   29885):         return []
+偏移 0x0074d0 (   29904):     def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x007527 (   29991):         if ignore_checks is None:
+偏移 0x007549 (   30025):             ignore_checks = []
+偏移 0x007569 (   30057):         for filename in filenames:
+偏移 0x00758c (   30092):             template, matches = decode(filename)
+偏移 0x0075be (   30142):             if matches:
+偏移 0x0075d6 (   30166):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x007633 (   30259):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x00768b (   30347):                 yield from matches
+偏移 0x0076ae (   30382):                 continue
+偏移 0x0076c8 (   30408):             # Only validate if decode was successful
+偏移 0x0076fd (   30461):             yield from validate_template(filename, template)
+偏移 0x00773b (   30523):     predefined_tests = {
+偏移 0x007754 (   30548):         "case1": {
+偏移 0x007767 (   30567):             "name": "Multiple bad template files input",
+偏移 0x0077a0 (   30624):             "filenames": [
+偏移 0x0077bb (   30651):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x0077f9 (   30713):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x007837 (   30775):             ],
+偏移 0x007846 (   30790):             "ignore_bad_template": False,
+偏移 0x007870 (   30832):             "ignore_checks": [],
+偏移 0x007891 (   30865):             "expected_count": 6,
+偏移 0x0078b2 (   30898):         },
+偏移 0x0078bd (   30909):         "case2": {
+偏移 0x0078d0 (   30928):             "name": "Enable ignore_bad_template",
+偏移 0x007902 (   30978):             "filenames": [
+偏移 0x00791d (   31005):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x007968 (   31080):             ],
+偏移 0x007977 (   31095):             "ignore_bad_template": True,
+偏移 0x0079a0 (   31136):             "ignore_checks": [],
+偏移 0x0079c1 (   31169):             "expected_count": 0,
+偏移 0x0079e2 (   31202):         },
+偏移 0x0079ed (   31213):         "case3": {
+偏移 0x007a00 (   31232):             "name": "Default return E0000",
+偏移 0x007a2c (   31276):             "filenames": [
+偏移 0x007a47 (   31303):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x007a92 (   31378):             ],
+偏移 0x007aa1 (   31393):             "ignore_bad_template": False,
+偏移 0x007acb (   31435):             "ignore_checks": [],
+偏移 0x007aec (   31468):             "expected_count": 1,
+偏移 0x007b0d (   31501):         },
+偏移 0x007b18 (   31512):         "case4": {
+偏移 0x007b2b (   31531):             "name": "ignore_checks prefix match ignores E0000",
+偏移 0x007b6b (   31595):             "filenames": [
+偏移 0x007b86 (   31622):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x007bd1 (   31697):             ],
+偏移 0x007be0 (   31712):             "ignore_bad_template": False,
+偏移 0x007c0a (   31754):             "ignore_checks": ["E"],
+偏移 0x007c2e (   31790):             "expected_count": 0,
+偏移 0x007c4f (   31823):         },
+偏移 0x007c5a (   31834):         "case5": {
+偏移 0x007c6d (   31853):             "name": "Continue processing after first file decode fails",
+偏移 0x007cb6 (   31926):             "filenames": [
+偏移 0x007cd1 (   31953):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x007d1c (   32028):                 "good.yaml",
+偏移 0x007d39 (   32057):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x007d77 (   32119):             ],
+偏移 0x007d86 (   32134):             "ignore_bad_template": False,
+偏移 0x007db0 (   32176):             "ignore_checks": [],
+偏移 0x007dd1 (   32209):             "expected_count": 4,
+偏移 0x007df2 (   32242):         },
+偏移 0x007dfd (   32253):     }
+偏移 0x007e04 (   32260):     key = test_input.strip()
+偏移 0x007e21 (   32289):     if key not in predefined_tests:
+偏移 0x007e45 (   32325):         return {
+偏移 0x007e56 (   32342):             "error": "unknown test input",
+偏移 0x007e81 (   32385):             "available_inputs": ["case1", "case2", "case3", "case4", "case5"],
+偏移 0x007ed0 (   32464):             "tip": "Please enter case1/case2/case3/case4/case5 for testing",
+偏移 0x007f1d (   32541):         }
+偏移 0x007f28 (   32552):     case = predefined_tests[key]
+偏移 0x007f49 (   32585):     errs = list(
+偏移 0x007f5a (   32602):         _validate_filenames(
+偏移 0x007f77 (   32631):             filenames=case["filenames"],
+偏移 0x007fa0 (   32672):             ignore_bad_template=case["ignore_bad_template"],
+偏移 0x007fdd (   32733):             ignore_checks=case["ignore_checks"],
+偏移 0x00800e (   32782):         )
+偏移 0x008018 (   32792):     )
+偏移 0x00801f (   32799):     return {
+偏移 0x00802c (   32812):         "name": case["name"],
+偏移 0x00804a (   32842):         "input": key,
+偏移 0x008060 (   32864):         "filenames": case["filenames"],
+偏移 0x008088 (   32904):         "ignore_bad_template": case["ignore_bad_template"],
+偏移 0x0080c4 (   32964):         "ignore_checks": case["ignore_checks"],
+偏移 0x0080f4 (   33012):         "expected_count": case["expected_count"],
+偏移 0x008126 (   33062):         "actual_count": len(errs),
+偏移 0x008149 (   33097):         "passed": len(errs) == case["expected_count"],
+偏移 0x008180 (   33152):         "errors": [repr(e) for e in errs],
+偏移 0x0081ab (   33195):     }
+偏移 0x0081b2 (   33202): if __name__ == "__main__":
+偏移 0x0081cd (   33229):     test_input = input("Enter test case (case1-case5): ")
+偏移 0x008207 (   33287):     result = correct_function(test_input)
+偏移 0x008231 (   33329):     print("\nTest Results:")
+偏移 0x00824e (   33358):     print(f"Test Name: {result['name']}")
+偏移 0x008278 (   33400):     print(f"Input: {result['input']}")
+偏移 0x00829f (   33439):     print(f"Filenames: {result['filenames']}")
+偏移 0x0082ce (   33486):     print(f"Ignore Bad Template: {result['ignore_bad_template']}")
+偏移 0x008311 (   33553):     print(f"Ignore Checks: {result['ignore_checks']}")
+偏移 0x008348 (   33608):     print(f"Expected Error Count: {result['expected_count']}")
+偏移 0x008387 (   33671):     print(f"Actual Error Count: {result['actual_count']}")
+偏移 0x0083c2 (   33730):     print(f"Test Passed: {result['passed']}")
+偏移 0x0083f0 (   33776):     print("\nErrors Found:")
+偏移 0x00840d (   33805):     for error in result["errors"]:
+偏移 0x008430 (   33840):         print(f" - {error}")
+偏移 0x008466 (   33894): def main():
+偏移 0x008472 (   33906):     class Match:
+偏移 0x008483 (   33923):         def __init__(self, rule_id, message, filename):
+偏移 0x0084bb (   33979):             self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x0084f7 (   34039):             self.message = message
+偏移 0x00851a (   34074):             self.filename = filename
+偏移 0x008540 (   34112):         def __repr__(self):
+偏移 0x00855c (   34140):             return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x0085c9 (   34249):     # Mock data for testing
+偏移 0x0085e5 (   34277):     fixtures = {
+偏移 0x0085f6 (   34294):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x00862e (   34350):             None,
+偏移 0x008640 (   34368):             [
+偏移 0x00864e (   34382):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x0086b5 (   34485):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00871c (   34588):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x008783 (   34691):             ],
+偏移 0x008792 (   34706):         ),
+偏移 0x00879d (   34717):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x0087d5 (   34773):             None,
+偏移 0x0087e7 (   34791):             [
+偏移 0x0087f5 (   34805):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00885c (   34908):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x0088c3 (   35011):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00892a (   35114):             ],
+偏移 0x008939 (   35129):         ),
+偏移 0x008944 (   35140):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x008989 (   35209):             None,
+偏移 0x00899b (   35227):             [
+偏移 0x0089a9 (   35241):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x008a1c (   35356):             ],
+偏移 0x008a2b (   35371):         ),
+偏移 0x008a36 (   35382):         "good.yaml": (
+偏移 0x008a4d (   35405):             {"Resources": {}},
+偏移 0x008a6c (   35436):             [],
+偏移 0x008a7c (   35452):         ),
+偏移 0x008a87 (   35463):     }
+偏移 0x008a8e (   35470):     def decode(filename):
+偏移 0x008aa8 (   35496):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x008ae8 (   35560):     def validate_template(filename, template):
+偏移 0x008b17 (   35607):         return []
+偏移 0x008b2a (   35626):     def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x008b81 (   35713):         if ignore_checks is None:
+偏移 0x008ba3 (   35747):             ignore_checks = []
+偏移 0x008bc3 (   35779):         for filename in filenames:
+偏移 0x008be6 (   35814):             template, matches = decode(filename)
+偏移 0x008c18 (   35864):             if matches:
+偏移 0x008c30 (   35888):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x008c8d (   35981):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x008ce5 (   36069):                 yield from matches
+偏移 0x008d08 (   36104):                 continue
+偏移 0x008d22 (   36130):             yield from validate_template(filename, template)
+偏移 0x008d60 (   36192):     predefined_tests = {
+偏移 0x008d79 (   36217):         "case1": {
+偏移 0x008d8c (   36236):             "name": "Multiple bad templates should continue processing",
+偏移 0x008dd5 (   36309):             "filenames": [
+偏移 0x008df0 (   36336):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x008e2e (   36398):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x008e6c (   36460):             ],
+偏移 0x008e7b (   36475):             "ignore_bad_template": False,
+偏移 0x008ea5 (   36517):             "ignore_checks": [],
+偏移 0x008ec6 (   36550):             "expected_count": 6,
+偏移 0x008ee7 (   36583):         },
+偏移 0x008ef2 (   36594):         "case2": {
+偏移 0x008f05 (   36613):             "name": "Ignore E0000 when ignore_bad_template=True",
+偏移 0x008f47 (   36679):             "filenames": [
+偏移 0x008f62 (   36706):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x008fad (   36781):             ],
+偏移 0x008fbc (   36796):             "ignore_bad_template": True,
+偏移 0x008fe5 (   36837):             "ignore_checks": [],
+偏移 0x009006 (   36870):             "expected_count": 0,
+偏移 0x009027 (   36903):         },
+偏移 0x009032 (   36914):         "case3": {
+偏移 0x009045 (   36933):             "name": "Default return E0000",
+偏移 0x009071 (   36977):             "filenames": [
+偏移 0x00908c (   37004):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x0090d7 (   37079):             ],
+偏移 0x0090e6 (   37094):             "ignore_bad_template": False,
+偏移 0x009110 (   37136):             "ignore_checks": [],
+偏移 0x009131 (   37169):             "expected_count": 1,
+偏移 0x009152 (   37202):         },
+偏移 0x00915d (   37213):         "case4": {
+偏移 0x009170 (   37232):             "name": "Ignore E0000 when prefix matches in ignore_checks",
+偏移 0x0091b9 (   37305):             "filenames": [
+偏移 0x0091d4 (   37332):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00921f (   37407):             ],
+偏移 0x00922e (   37422):             "ignore_bad_template": False,
+偏移 0x009258 (   37464):             "ignore_checks": ["E"],
+偏移 0x00927c (   37500):             "expected_count": 0,
+偏移 0x00929d (   37533):         },
+偏移 0x0092a8 (   37544):         "case5": {
+偏移 0x0092bb (   37563):             "name": "Continue processing after decode failure",
+偏移 0x0092fb (   37627):             "filenames": [
+偏移 0x009316 (   37654):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x009361 (   37729):                 "good.yaml",
+偏移 0x00937e (   37758):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x0093bc (   37820):             ],
+偏移 0x0093cb (   37835):             "ignore_bad_template": False,
+偏移 0x0093f5 (   37877):             "ignore_checks": [],
+偏移 0x009416 (   37910):             "expected_count": 4,
+偏移 0x009437 (   37943):         },
+偏移 0x009442 (   37954):     }
+偏移 0x009449 (   37961):     test_input = input().strip()
+偏移 0x00946a (   37994):     if test_input not in predefined_tests:
+偏移 0x009495 (   38037):         print({
+偏移 0x0094a5 (   38053):             "error": "unknown test input",
+偏移 0x0094d0 (   38096):             "available_inputs": list(predefined_tests.keys()),
+偏移 0x00950f (   38159):             "tip": "Please enter one of: case1, case2, case3, case4, case5"
+偏移 0x00955b (   38235):         })
+偏移 0x009566 (   38246):         return
+偏移 0x009576 (   38262):     case = predefined_tests[test_input]
+偏移 0x00959e (   38302):     errs = list(
+偏移 0x0095af (   38319):         _validate_filenames(
+偏移 0x0095cc (   38348):             filenames=case["filenames"],
+偏移 0x0095f5 (   38389):             ignore_bad_template=case["ignore_bad_template"],
+偏移 0x009632 (   38450):             ignore_checks=case["ignore_checks"],
+偏移 0x009663 (   38499):         )
+偏移 0x00966d (   38509):     )
+偏移 0x009674 (   38516):     result = {
+偏移 0x009683 (   38531):         "name": case["name"],
+偏移 0x0096a1 (   38561):         "input": test_input,
+偏移 0x0096be (   38590):         "filenames": case["filenames"],
+偏移 0x0096e6 (   38630):         "ignore_bad_template": case["ignore_bad_template"],
+偏移 0x009722 (   38690):         "ignore_checks": case["ignore_checks"],
+偏移 0x009752 (   38738):         "expected_count": case["expected_count"],
+偏移 0x009784 (   38788):         "actual_count": len(errs),
+偏移 0x0097a7 (   38823):         "passed": len(errs) == case["expected_count"],
+偏移 0x0097de (   38878):         "errors": [repr(e) for e in errs],
+偏移 0x009809 (   38921):     }
+偏移 0x00980f (   38927):     print(result)
+偏移 0x009822 (   38946): if __name__ == "__main__":
+偏移 0x00983d (   38973):     main()
+偏移 0x009861 (   39009): def main():
+偏移 0x00986d (   39021):     class Match:
+偏移 0x00987e (   39038):         def __init__(self, rule_id, message, filename):
+偏移 0x0098b6 (   39094):             self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x0098f2 (   39154):             self.message = message
+偏移 0x009915 (   39189):             self.filename = filename
+偏移 0x00993b (   39227):         def __repr__(self):
+偏移 0x009957 (   39255):             return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x0099c4 (   39364):     # Mock data for testing
+偏移 0x0099e0 (   39392):     fixtures = {
+偏移 0x0099f1 (   39409):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x009a29 (   39465):             None,
+偏移 0x009a3b (   39483):             [
+偏移 0x009a49 (   39497):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x009ab0 (   39600):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x009b17 (   39703):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x009b7e (   39806):             ],
+偏移 0x009b8d (   39821):         ),
+偏移 0x009b98 (   39832):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x009bd0 (   39888):             None,
+偏移 0x009be2 (   39906):             [
+偏移 0x009bf0 (   39920):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x009c57 (   40023):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x009cbe (   40126):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x009d25 (   40229):             ],
+偏移 0x009d34 (   40244):         ),
+偏移 0x009d3f (   40255):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x009d84 (   40324):             None,
+偏移 0x009d96 (   40342):             [
+偏移 0x009da4 (   40356):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x009e17 (   40471):             ],
+偏移 0x009e26 (   40486):         ),
+偏移 0x009e31 (   40497):         "good.yaml": (
+偏移 0x009e48 (   40520):             {"Resources": {}},
+偏移 0x009e67 (   40551):             [],
+偏移 0x009e77 (   40567):         ),
+偏移 0x009e82 (   40578):     }
+偏移 0x009e89 (   40585):     def decode(filename):
+偏移 0x009ea3 (   40611):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x009ee3 (   40675):     def validate_template(filename, template):
+偏移 0x009f12 (   40722):         return []
+偏移 0x009f25 (   40741):     def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x009f7c (   40828):         if ignore_checks is None:
+偏移 0x009f9e (   40862):             ignore_checks = []
+偏移 0x009fbe (   40894):         for filename in filenames:
+偏移 0x009fe1 (   40929):             template, matches = decode(filename)
+偏移 0x00a013 (   40979):             if matches:
+偏移 0x00a02b (   41003):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x00a088 (   41096):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x00a0e0 (   41184):                 yield from matches
+偏移 0x00a103 (   41219):                 continue
+偏移 0x00a11d (   41245):             yield from validate_template(filename, template)
+偏移 0x00a15b (   41307):     predefined_tests = {
+偏移 0x00a174 (   41332):         "case1": {
+偏移 0x00a187 (   41351):             "name": "Multiple bad templates should continue processing",
+偏移 0x00a1d0 (   41424):             "filenames": [
+偏移 0x00a1eb (   41451):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x00a229 (   41513):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x00a267 (   41575):             ],
+偏移 0x00a276 (   41590):             "ignore_bad_template": False,
+偏移 0x00a2a0 (   41632):             "ignore_checks": [],
+偏移 0x00a2c1 (   41665):             "expected_count": 6,
+偏移 0x00a2e2 (   41698):         },
+偏移 0x00a2ed (   41709):         "case2": {
+偏移 0x00a300 (   41728):             "name": "Ignore E0000 when ignore_bad_template=True",
+偏移 0x00a342 (   41794):             "filenames": [
+偏移 0x00a35d (   41821):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00a3a8 (   41896):             ],
+偏移 0x00a3b7 (   41911):             "ignore_bad_template": True,
+偏移 0x00a3e0 (   41952):             "ignore_checks": [],
+偏移 0x00a401 (   41985):             "expected_count": 0,
+偏移 0x00a422 (   42018):         },
+偏移 0x00a42d (   42029):         "case3": {
+偏移 0x00a440 (   42048):             "name": "Default return E0000",
+偏移 0x00a46c (   42092):             "filenames": [
+偏移 0x00a487 (   42119):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00a4d2 (   42194):             ],
+偏移 0x00a4e1 (   42209):             "ignore_bad_template": False,
+偏移 0x00a50b (   42251):             "ignore_checks": [],
+偏移 0x00a52c (   42284):             "expected_count": 1,
+偏移 0x00a54d (   42317):         },
+偏移 0x00a558 (   42328):         "case4": {
+偏移 0x00a56b (   42347):             "name": "Ignore E0000 when prefix matches in ignore_checks",
+偏移 0x00a5b4 (   42420):             "filenames": [
+偏移 0x00a5cf (   42447):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00a61a (   42522):             ],
+偏移 0x00a629 (   42537):             "ignore_bad_template": False,
+偏移 0x00a653 (   42579):             "ignore_checks": ["E"],
+偏移 0x00a677 (   42615):             "expected_count": 0,
+偏移 0x00a698 (   42648):         },
+偏移 0x00a6a3 (   42659):         "case5": {
+偏移 0x00a6b6 (   42678):             "name": "Continue processing after first file fails",
+偏移 0x00a6f8 (   42744):             "filenames": [
+偏移 0x00a713 (   42771):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00a75e (   42846):                 "good.yaml",
+偏移 0x00a77b (   42875):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x00a7b9 (   42937):             ],
+偏移 0x00a7c8 (   42952):             "ignore_bad_template": False,
+偏移 0x00a7f2 (   42994):             "ignore_checks": [],
+偏移 0x00a813 (   43027):             "expected_count": 4,
+偏移 0x00a834 (   43060):         },
+偏移 0x00a83f (   43071):     }
+偏移 0x00a846 (   43078):     test_input = input("Enter test case (case1-case5): ").strip()
+偏移 0x00a888 (   43144):     if test_input not in predefined_tests:
+偏移 0x00a8b3 (   43187):         print("Invalid input. Please enter case1, case2, case3, case4, or case5")
+偏移 0x00a905 (   43269):         return
+偏移 0x00a915 (   43285):     case = predefined_tests[test_input]
+偏移 0x00a93d (   43325):     errs = list(
+偏移 0x00a94e (   43342):         _validate_filenames(
+偏移 0x00a96b (   43371):             filenames=case["filenames"],
+偏移 0x00a994 (   43412):             ignore_bad_template=case["ignore_bad_template"],
+偏移 0x00a9d1 (   43473):             ignore_checks=case["ignore_checks"],
+偏移 0x00aa02 (   43522):         )
+偏移 0x00aa0c (   43532):     )
+偏移 0x00aa13 (   43539):     result = {
+偏移 0x00aa22 (   43554):         "test_case": test_input,
+偏移 0x00aa43 (   43587):         "description": case["name"],
+偏移 0x00aa68 (   43624):         "expected_errors": case["expected_count"],
+偏移 0x00aa9b (   43675):         "actual_errors": len(errs),
+偏移 0x00aabf (   43711):         "passed": len(errs) == case["expected_count"],
+偏移 0x00aaf6 (   43766):         "errors": [repr(e) for e in errs],
+偏移 0x00ab21 (   43809):     }
+偏移 0x00ab28 (   43816):     print("\nTest Results:")
+偏移 0x00ab45 (   43845):     for key, value in result.items():
+偏移 0x00ab6b (   43883):         if key != "errors":
+偏移 0x00ab87 (   43911):             print(f"{key.replace('_', ' ').title()}: {value}")
+偏移 0x00abc6 (   43974):     
+偏移 0x00abcb (   43979):     print("\nError Details:")
+偏移 0x00abe9 (   44009):     for error in result["errors"]:
+偏移 0x00ac0c (   44044):         print(f"  - {error}")
+偏移 0x00ac2b (   44075): if __name__ == "__main__":
+偏移 0x00ac46 (   44102):     main()
+偏移 0x00ac63 (   44131): h%Xo
+偏移 0x00ac6a (   44138): def main():
+偏移 0x00ac76 (   44150):     class Match:
+偏移 0x00ac87 (   44167):         def __init__(self, rule_id, message, filename):
+偏移 0x00acbf (   44223):             self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x00acfb (   44283):             self.message = message
+偏移 0x00ad1e (   44318):             self.filename = filename
+偏移 0x00ad44 (   44356):         def __repr__(self):
+偏移 0x00ad60 (   44384):             return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x00adcd (   44493):     # Mock data for testing
+偏移 0x00ade9 (   44521):     fixtures = {
+偏移 0x00adfa (   44538):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x00ae32 (   44594):             None,
+偏移 0x00ae44 (   44612):             [
+偏移 0x00ae52 (   44626):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00aeb9 (   44729):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00af20 (   44832):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00af87 (   44935):             ],
+偏移 0x00af96 (   44950):         ),
+偏移 0x00afa1 (   44961):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x00afd9 (   45017):             None,
+偏移 0x00afeb (   45035):             [
+偏移 0x00aff9 (   45049):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00b060 (   45152):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00b0c7 (   45255):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00b12e (   45358):             ],
+偏移 0x00b13d (   45373):         ),
+偏移 0x00b148 (   45384):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x00b18d (   45453):             None,
+偏移 0x00b19f (   45471):             [
+偏移 0x00b1ad (   45485):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x00b220 (   45600):             ],
+偏移 0x00b22f (   45615):         ),
+偏移 0x00b23a (   45626):         "good.yaml": (
+偏移 0x00b251 (   45649):             {"Resources": {}},
+偏移 0x00b270 (   45680):             [],
+偏移 0x00b280 (   45696):         ),
+偏移 0x00b28b (   45707):     }
+偏移 0x00b292 (   45714):     def decode(filename):
+偏移 0x00b2ac (   45740):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x00b2ec (   45804):     def validate_template(filename, template):
+偏移 0x00b31b (   45851):         return []
+偏移 0x00b32e (   45870):     def run_validation(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x00b380 (   45952):         if ignore_checks is None:
+偏移 0x00b3a2 (   45986):             ignore_checks = []
+偏移 0x00b3c1 (   46017):         
+偏移 0x00b3ca (   46026):         errors = []
+偏移 0x00b3de (   46046):         
+偏移 0x00b3e7 (   46055):         for filename in filenames:
+偏移 0x00b40a (   46090):             template, matches = decode(filename)
+偏移 0x00b43b (   46139):             
+偏移 0x00b448 (   46152):             if matches:
+偏移 0x00b460 (   46176):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x00b4bd (   46269):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x00b514 (   46356):                 
+偏移 0x00b525 (   46373):                 errors.extend(matches)
+偏移 0x00b54c (   46412):                 continue
+偏移 0x00b565 (   46437):             
+偏移 0x00b572 (   46450):             errors.extend(validate_template(filename, template))
+偏移 0x00b5b3 (   46515):         
+偏移 0x00b5bc (   46524):         return errors
+偏移 0x00b5d3 (   46547):     test_cases = {
+偏移 0x00b5e6 (   46566):         "case1": {
+偏移 0x00b5f9 (   46585):             "name": "Multiple bad templates should continue processing",
+偏移 0x00b642 (   46658):             "filenames": [
+偏移 0x00b65d (   46685):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x00b69b (   46747):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x00b6d9 (   46809):             ],
+偏移 0x00b6e8 (   46824):             "ignore_bad_template": False,
+偏移 0x00b712 (   46866):             "ignore_checks": [],
+偏移 0x00b733 (   46899):             "expected_count": 6,
+偏移 0x00b754 (   46932):         },
+偏移 0x00b75f (   46943):         "case2": {
+偏移 0x00b772 (   46962):             "name": "Ignore E0000 when ignore_bad_template=True",
+偏移 0x00b7b4 (   47028):             "filenames": [
+偏移 0x00b7cf (   47055):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00b81a (   47130):             ],
+偏移 0x00b829 (   47145):             "ignore_bad_template": True,
+偏移 0x00b852 (   47186):             "ignore_checks": [],
+偏移 0x00b873 (   47219):             "expected_count": 0,
+偏移 0x00b894 (   47252):         },
+偏移 0x00b89f (   47263):         "case3": {
+偏移 0x00b8b2 (   47282):             "name": "Default return E0000",
+偏移 0x00b8de (   47326):             "filenames": [
+偏移 0x00b8f9 (   47353):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00b944 (   47428):             ],
+偏移 0x00b953 (   47443):             "ignore_bad_template": False,
+偏移 0x00b97d (   47485):             "ignore_checks": [],
+偏移 0x00b99e (   47518):             "expected_count": 1,
+偏移 0x00b9bf (   47551):         },
+偏移 0x00b9ca (   47562):         "case4": {
+偏移 0x00b9dd (   47581):             "name": "Ignore E0000 when prefix matches in ignore_checks",
+偏移 0x00ba26 (   47654):             "filenames": [
+偏移 0x00ba41 (   47681):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00ba8c (   47756):             ],
+偏移 0x00ba9b (   47771):             "ignore_bad_template": False,
+偏移 0x00bac5 (   47813):             "ignore_checks": ["E"],
+偏移 0x00bae9 (   47849):             "expected_count": 0,
+偏移 0x00bb0a (   47882):         },
+偏移 0x00bb15 (   47893):         "case5": {
+偏移 0x00bb28 (   47912):             "name": "Continue after first file decode fails",
+偏移 0x00bb66 (   47974):             "filenames": [
+偏移 0x00bb81 (   48001):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00bbcc (   48076):                 "good.yaml",
+偏移 0x00bbe9 (   48105):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x00bc27 (   48167):             ],
+偏移 0x00bc36 (   48182):             "ignore_bad_template": False,
+偏移 0x00bc60 (   48224):             "ignore_checks": [],
+偏移 0x00bc81 (   48257):             "expected_count": 4,
+偏移 0x00bca2 (   48290):         },
+偏移 0x00bcad (   48301):     }
+偏移 0x00bcb4 (   48308):     # Read input and run the test case
+偏移 0x00bcdb (   48347):     test_input = input("Enter test case (case1-case5): ").strip()
+偏移 0x00bd1d (   48413):     
+偏移 0x00bd22 (   48418):     if test_input not in test_cases:
+偏移 0x00bd47 (   48455):         print("Invalid test case. Available options: case1, case2, case3, case4, case5")
+偏移 0x00bda0 (   48544):         return
+偏移 0x00bdaf (   48559):     
+偏移 0x00bdb4 (   48564):     case = test_cases[test_input]
+偏移 0x00bdd6 (   48598):     errors = run_validation(
+偏移 0x00bdf3 (   48627):         filenames=case["filenames"],
+偏移 0x00be18 (   48664):         ignore_bad_template=case["ignore_bad_template"],
+偏移 0x00be51 (   48721):         ignore_checks=case["ignore_checks"],
+偏移 0x00be7e (   48766):     )
+偏移 0x00be84 (   48772):     
+偏移 0x00be89 (   48777):     result = {
+偏移 0x00be98 (   48792):         "test_case": test_input,
+偏移 0x00beb9 (   48825):         "name": case["name"],
+偏移 0x00bed7 (   48855):         "expected_errors": case["expected_count"],
+偏移 0x00bf0a (   48906):         "actual_errors": len(errors),
+偏移 0x00bf30 (   48944):         "passed": len(errors) == case["expected_count"],
+偏移 0x00bf69 (   49001):         "errors": [repr(e) for e in errors],
+偏移 0x00bf96 (   49046):     }
+偏移 0x00bf9c (   49052):     
+偏移 0x00bfa1 (   49057):     print(result)
+偏移 0x00bfb4 (   49076): if __name__ == "__main__":
+偏移 0x00bfcf (   49103):     main()
+偏移 0x00bfec (   49132): h%X[
+偏移 0x00bff3 (   49139): def main():
+偏移 0x00bfff (   49151):     class Match:
+偏移 0x00c010 (   49168):         def __init__(self, rule_id, message, filename):
+偏移 0x00c048 (   49224):             self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x00c084 (   49284):             self.message = message
+偏移 0x00c0a7 (   49319):             self.filename = filename
+偏移 0x00c0cd (   49357):         def __repr__(self):
+偏移 0x00c0e9 (   49385):             return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x00c156 (   49494):     # Mock data for testing
+偏移 0x00c172 (   49522):     fixtures = {
+偏移 0x00c183 (   49539):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x00c1bb (   49595):             None,
+偏移 0x00c1cd (   49613):             [
+偏移 0x00c1db (   49627):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00c242 (   49730):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00c2a9 (   49833):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00c310 (   49936):             ],
+偏移 0x00c31f (   49951):         ),
+偏移 0x00c32a (   49962):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x00c362 (   50018):             None,
+偏移 0x00c374 (   50036):             [
+偏移 0x00c382 (   50050):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00c3e9 (   50153):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00c450 (   50256):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00c4b7 (   50359):             ],
+偏移 0x00c4c6 (   50374):         ),
+偏移 0x00c4d1 (   50385):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x00c516 (   50454):             None,
+偏移 0x00c528 (   50472):             [
+偏移 0x00c536 (   50486):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x00c5a9 (   50601):             ],
+偏移 0x00c5b8 (   50616):         ),
+偏移 0x00c5c3 (   50627):         "good.yaml": (
+偏移 0x00c5da (   50650):             {"Resources": {}},
+偏移 0x00c5f9 (   50681):             [],
+偏移 0x00c609 (   50697):         ),
+偏移 0x00c614 (   50708):     }
+偏移 0x00c61b (   50715):     def decode(filename):
+偏移 0x00c635 (   50741):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x00c675 (   50805):     def validate_template(filename, template):
+偏移 0x00c6a4 (   50852):         return []
+偏移 0x00c6b7 (   50871):     def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x00c70e (   50958):         if ignore_checks is None:
+偏移 0x00c730 (   50992):             ignore_checks = []
+偏移 0x00c750 (   51024):         for filename in filenames:
+偏移 0x00c773 (   51059):             template, matches = decode(filename)
+偏移 0x00c7a5 (   51109):             if matches:
+偏移 0x00c7bd (   51133):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x00c81a (   51226):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x00c872 (   51314):                 yield from matches
+偏移 0x00c895 (   51349):                 continue
+偏移 0x00c8af (   51375):             yield from validate_template(filename, template)
+偏移 0x00c8ed (   51437):     predefined_tests = {
+偏移 0x00c906 (   51462):         "case1": {
+偏移 0x00c919 (   51481):             "name": "Multiple bad templates should continue processing",
+偏移 0x00c962 (   51554):             "filenames": [
+偏移 0x00c97d (   51581):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x00c9bb (   51643):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x00c9f9 (   51705):             ],
+偏移 0x00ca08 (   51720):             "ignore_bad_template": False,
+偏移 0x00ca32 (   51762):             "ignore_checks": [],
+偏移 0x00ca53 (   51795):             "expected_count": 6,
+偏移 0x00ca74 (   51828):         },
+偏移 0x00ca7f (   51839):         "case2": {
+偏移 0x00ca92 (   51858):             "name": "Ignore E0000 when ignore_bad_template=True",
+偏移 0x00cad4 (   51924):             "filenames": [
+偏移 0x00caef (   51951):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00cb3a (   52026):             ],
+偏移 0x00cb49 (   52041):             "ignore_bad_template": True,
+偏移 0x00cb72 (   52082):             "ignore_checks": [],
+偏移 0x00cb93 (   52115):             "expected_count": 0,
+偏移 0x00cbb4 (   52148):         },
+偏移 0x00cbbf (   52159):         "case3": {
+偏移 0x00cbd2 (   52178):             "name": "Default return E0000",
+偏移 0x00cbfe (   52222):             "filenames": [
+偏移 0x00cc19 (   52249):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00cc64 (   52324):             ],
+偏移 0x00cc73 (   52339):             "ignore_bad_template": False,
+偏移 0x00cc9d (   52381):             "ignore_checks": [],
+偏移 0x00ccbe (   52414):             "expected_count": 1,
+偏移 0x00ccdf (   52447):         },
+偏移 0x00ccea (   52458):         "case4": {
+偏移 0x00ccfd (   52477):             "name": "Ignore E0000 when prefix matches in ignore_checks",
+偏移 0x00cd46 (   52550):             "filenames": [
+偏移 0x00cd61 (   52577):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00cdac (   52652):             ],
+偏移 0x00cdbb (   52667):             "ignore_bad_template": False,
+偏移 0x00cde5 (   52709):             "ignore_checks": ["E"],
+偏移 0x00ce09 (   52745):             "expected_count": 0,
+偏移 0x00ce2a (   52778):         },
+偏移 0x00ce35 (   52789):         "case5": {
+偏移 0x00ce48 (   52808):             "name": "Continue processing after first file fails",
+偏移 0x00ce8a (   52874):             "filenames": [
+偏移 0x00cea5 (   52901):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00cef0 (   52976):                 "good.yaml",
+偏移 0x00cf0d (   53005):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x00cf4b (   53067):             ],
+偏移 0x00cf5a (   53082):             "ignore_bad_template": False,
+偏移 0x00cf84 (   53124):             "ignore_checks": [],
+偏移 0x00cfa5 (   53157):             "expected_count": 4,
+偏移 0x00cfc6 (   53190):         },
+偏移 0x00cfd1 (   53201):     }
+偏移 0x00cfd8 (   53208):     test_input = input("Enter test case (case1-case5): ").strip()
+偏移 0x00d01a (   53274):     
+偏移 0x00d01f (   53279):     if test_input not in predefined_tests:
+偏移 0x00d04a (   53322):         print("Invalid input. Please enter one of: case1, case2, case3, case4, case5")
+偏移 0x00d0a1 (   53409):         return
+偏移 0x00d0b1 (   53425):     case = predefined_tests[test_input]
+偏移 0x00d0d9 (   53465):     errs = list(
+偏移 0x00d0ea (   53482):         _validate_filenames(
+偏移 0x00d107 (   53511):             filenames=case["filenames"],
+偏移 0x00d130 (   53552):             ignore_bad_template=case["ignore_bad_template"],
+偏移 0x00d16d (   53613):             ignore_checks=case["ignore_checks"],
+偏移 0x00d19e (   53662):         )
+偏移 0x00d1a8 (   53672):     )
+偏移 0x00d1af (   53679):     result = {
+偏移 0x00d1be (   53694):         "test_case": test_input,
+偏移 0x00d1df (   53727):         "description": case["name"],
+偏移 0x00d204 (   53764):         "expected_errors": case["expected_count"],
+偏移 0x00d237 (   53815):         "actual_errors": len(errs),
+偏移 0x00d25b (   53851):         "passed": len(errs) == case["expected_count"],
+偏移 0x00d292 (   53906):         "errors": [repr(e) for e in errs],
+偏移 0x00d2bd (   53949):     }
+偏移 0x00d2c4 (   53956):     print("\nTest Results:")
+偏移 0x00d2e1 (   53985):     for key, value in result.items():
+偏移 0x00d307 (   54023):         print(f"{key}: {value}")
+偏移 0x00d329 (   54057): if __name__ == "__main__":
+偏移 0x00d344 (   54084):     main()
+偏移 0x00d361 (   54113): h%X=
+偏移 0x00d368 (   54120): def main():
+偏移 0x00d374 (   54132):     class Match:
+偏移 0x00d385 (   54149):         def __init__(self, rule_id, message, filename):
+偏移 0x00d3bd (   54205):             self.rule = type("Rule", (), {"id": rule_id})()
+偏移 0x00d3f9 (   54265):             self.message = message
+偏移 0x00d41c (   54300):             self.filename = filename
+偏移 0x00d442 (   54338):         def __repr__(self):
+偏移 0x00d45e (   54366):             return f"Match(rule.id={self.rule.id!r}, filename={self.filename!r}, message={self.message!r})"
+偏移 0x00d4cb (   54475):     # Mock data for testing
+偏移 0x00d4e7 (   54503):     fixtures = {
+偏移 0x00d4f8 (   54520):         "test/fixtures/templates/bad/duplicate.yaml": (
+偏移 0x00d530 (   54576):             None,
+偏移 0x00d542 (   54594):             [
+偏移 0x00d550 (   54608):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00d5b7 (   54711):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00d61e (   54814):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.yaml"),
+偏移 0x00d685 (   54917):             ],
+偏移 0x00d694 (   54932):         ),
+偏移 0x00d69f (   54943):         "test/fixtures/templates/bad/duplicate.json": (
+偏移 0x00d6d7 (   54999):             None,
+偏移 0x00d6e9 (   55017):             [
+偏移 0x00d6f7 (   55031):                 Match("E0001", "duplicate key error 1", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00d75e (   55134):                 Match("E0002", "duplicate key error 2", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00d7c5 (   55237):                 Match("E0003", "duplicate key error 3", "test/fixtures/templates/bad/duplicate.json"),
+偏移 0x00d82c (   55340):             ],
+偏移 0x00d83b (   55355):         ),
+偏移 0x00d846 (   55366):         "test/fixtures/templates/bad/core/parse_invalid_map.yaml": (
+偏移 0x00d88b (   55435):             None,
+偏移 0x00d89d (   55453):             [
+偏移 0x00d8ab (   55467):                 Match("E0000", "template parse error", "test/fixtures/templates/bad/core/parse_invalid_map.yaml"),
+偏移 0x00d91e (   55582):             ],
+偏移 0x00d92d (   55597):         ),
+偏移 0x00d938 (   55608):         "good.yaml": (
+偏移 0x00d94f (   55631):             {"Resources": {}},
+偏移 0x00d96e (   55662):             [],
+偏移 0x00d97e (   55678):         ),
+偏移 0x00d989 (   55689):     }
+偏移 0x00d990 (   55696):     def decode(filename):
+偏移 0x00d9aa (   55722):         return fixtures.get(filename, ({"Resources": {}}, []))
+偏移 0x00d9ea (   55786):     def validate_template(filename, template):
+偏移 0x00da19 (   55833):         return []
+偏移 0x00da2c (   55852):     def _validate_filenames(filenames, ignore_bad_template=False, ignore_checks=None):
+偏移 0x00da83 (   55939):         if ignore_checks is None:
+偏移 0x00daa5 (   55973):             ignore_checks = []
+偏移 0x00dac5 (   56005):         for filename in filenames:
+偏移 0x00dae8 (   56040):             template, matches = decode(filename)
+偏移 0x00db1a (   56090):             if matches:
+偏移 0x00db32 (   56114):                 if ignore_bad_template or any("E0000".startswith(x) for x in ignore_checks):
+偏移 0x00db8f (   56207):                     matches = [match for match in matches if match.rule.id != "E0000"]
+偏移 0x00dbe7 (   56295):                 yield from iter(matches)
+偏移 0x00dc10 (   56336):                 continue
+偏移 0x00dc2a (   56362):             yield from validate_template(filename, template)
+偏移 0x00dc68 (   56424):     predefined_tests = {
+偏移 0x00dc81 (   56449):         "case1": {
+偏移 0x00dc94 (   56468):             "name": "Multiple bad template files must continue processing",
+偏移 0x00dce0 (   56544):             "filenames": [
+偏移 0x00dcfb (   56571):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x00dd39 (   56633):                 "test/fixtures/templates/bad/duplicate.json",
+偏移 0x00dd77 (   56695):             ],
+偏移 0x00dd86 (   56710):             "ignore_bad_template": False,
+偏移 0x00ddb0 (   56752):             "ignore_checks": [],
+偏移 0x00ddd1 (   56785):             "expected_count": 6,
+偏移 0x00ddf2 (   56818):         },
+偏移 0x00ddfd (   56829):         "case2": {
+偏移 0x00de10 (   56848):             "name": "Ignore E0000 when ignore_bad_template=True",
+偏移 0x00de52 (   56914):             "filenames": [
+偏移 0x00de6d (   56941):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00deb8 (   57016):             ],
+偏移 0x00dec7 (   57031):             "ignore_bad_template": True,
+偏移 0x00def0 (   57072):             "ignore_checks": [],
+偏移 0x00df11 (   57105):             "expected_count": 0,
+偏移 0x00df32 (   57138):         },
+偏移 0x00df3d (   57149):         "case3": {
+偏移 0x00df50 (   57168):             "name": "Default return E0000",
+偏移 0x00df7c (   57212):             "filenames": [
+偏移 0x00df97 (   57239):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00dfe2 (   57314):             ],
+偏移 0x00dff1 (   57329):             "ignore_bad_template": False,
+偏移 0x00e01b (   57371):             "ignore_checks": [],
+偏移 0x00e03c (   57404):             "expected_count": 1,
+偏移 0x00e05d (   57437):         },
+偏移 0x00e068 (   57448):         "case4": {
+偏移 0x00e07b (   57467):             "name": "Ignore E0000 when prefix matches in ignore_checks",
+偏移 0x00e0c4 (   57540):             "filenames": [
+偏移 0x00e0df (   57567):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00e12a (   57642):             ],
+偏移 0x00e139 (   57657):             "ignore_bad_template": False,
+偏移 0x00e163 (   57699):             "ignore_checks": ["E"],
+偏移 0x00e187 (   57735):             "expected_count": 0,
+偏移 0x00e1a8 (   57768):         },
+偏移 0x00e1b3 (   57779):         "case5": {
+偏移 0x00e1c6 (   57798):             "name": "Continue processing after first file decode fails",
+偏移 0x00e20f (   57871):             "filenames": [
+偏移 0x00e22a (   57898):                 "test/fixtures/templates/bad/core/parse_invalid_map.yaml",
+偏移 0x00e275 (   57973):                 "good.yaml",
+偏移 0x00e292 (   58002):                 "test/fixtures/templates/bad/duplicate.yaml",
+偏移 0x00e2d0 (   58064):             ],
+偏移 0x00e2df (   58079):             "ignore_bad_template": False,
+偏移 0x00e309 (   58121):             "ignore_checks": [],
+偏移 0x00e32a (   58154):             "expected_count": 4,
+偏移 0x00e34b (   58187):         },
+偏移 0x00e356 (   58198):     }
+偏移 0x00e35d (   58205):     test_input = input("Enter test case (case1/case2/case3/case4/case5): ").strip()
+偏移 0x00e3b1 (   58289):     
+偏移 0x00e3b6 (   58294):     if test_input not in predefined_tests:
+偏移 0x00e3e1 (   58337):         print({
+偏移 0x00e3f1 (   58353):             "error": "unknown test input",
+偏移 0x00e41c (   58396):             "available_inputs": ["case1", "case2", "case3", "case4", "case5"],
+偏移 0x00e46b (   58475):             "tip": "Please enter case1/case2/case3/case4/case5 for testing",
+偏移 0x00e4b8 (   58552):         })
+偏移 0x00e4c3 (   58563):         return
+偏移 0x00e4d3 (   58579):     case = predefined_tests[test_input]
+偏移 0x00e4fb (   58619):     errs = list(
+偏移 0x00e50c (   58636):         _validate_filenames(
+偏移 0x00e529 (   58665):             filenames=case["filenames"],
+偏移 0x00e552 (   58706):             ignore_bad_template=case["ignore_bad_template"],
+偏移 0x00e58f (   58767):             ignore_checks=case["ignore_checks"],
+偏移 0x00e5c0 (   58816):         )
+偏移 0x00e5ca (   58826):     )
+偏移 0x00e5d1 (   58833):     result = {
+偏移 0x00e5e0 (   58848):         "name": case["name"],
+偏移 0x00e5fe (   58878):         "input": test_input,
+偏移 0x00e61b (   58907):         "filenames": case["filenames"],
+偏移 0x00e643 (   58947):         "ignore_bad_template": case["ignore_bad_template"],
+偏移 0x00e67f (   59007):         "ignore_checks": case["ignore_checks"],
+偏移 0x00e6af (   59055):         "expected_count": case["expected_count"],
+偏移 0x00e6e1 (   59105):         "actual_count": len(errs),
+偏移 0x00e704 (   59140):         "passed": len(errs) == case["expected_count"],
+偏移 0x00e73b (   59195):         "errors": [repr(e) for e in errs],
+偏移 0x00e766 (   59238):     }
+偏移 0x00e76d (   59245):     print(result)
+偏移 0x00e780 (   59264): if __name__ == "__main__":
+偏移 0x00e79b (   59291):     main()
+偏移 0x00e7aa (   59306): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 25 个字符串
+  长度   5: 49 个字符串
+  长度   7: 2 个字符串
+  长度   8: 10 个字符串
+  长度   9: 11 个字符串
+  长度  10: 115 个字符串
+  长度  11: 11 个字符串
+  长度  12: 10 个字符串
+  长度  13: 34 个字符串
+  长度  14: 108 个字符串
+  长度  15: 17 个字符串
+  长度  16: 34 个字符串
+  长度  17: 51 个字符串
+  长度  18: 59 个字符串
+  长度  19: 3 个字符串
+  长度  20: 1 个字符串
+  长度  21: 7 个字符串
+  长度  22: 14 个字符串
+  长度  23: 14 个字符串
+  长度  24: 20 个字符串
+  长度  25: 13 个字符串
+  长度  26: 68 个字符串
+  长度  27: 21 个字符串
+  长度  28: 35 个字符串
+  长度  29: 9 个字符串
+  长度  30: 25 个字符串
+  长度  32: 109 个字符串
+  长度  33: 17 个字符串
+  长度  34: 37 个字符串
+  长度  35: 15 个字符串
+  长度  36: 20 个字符串
+  长度  37: 5 个字符串
+  长度  38: 6 个字符串
+  长度  39: 14 个字符串
+  长度  40: 23 个字符串
+  长度  41: 48 个字符串
+  长度  42: 21 个字符串
+  长度  43: 10 个字符串
+  长度  44: 8 个字符串
+  长度  45: 2 个字符串
+  长度  46: 12 个字符串
+  长度  47: 5 个字符串
+  长度  48: 22 个字符串
+  长度  49: 7 个字符串
+  长度  50: 6 个字符串
+  长度  51: 1 个字符串
+  长度  52: 2 个字符串
+  长度  54: 10 个字符串
+  长度  55: 36 个字符串
+  长度  56: 7 个字符串
+  长度  57: 1 个字符串
+  长度  58: 1 个字符串
+  长度  59: 16 个字符串
+  长度  60: 17 个字符串
+  长度  61: 35 个字符串
+  长度  62: 17 个字符串
+  长度  63: 6 个字符串
+  长度  64: 3 个字符串
+  长度  65: 18 个字符串
+  长度  66: 3 个字符串
+  长度  67: 1 个字符串
+  长度  68: 11 个字符串
+  长度  70: 1 个字符串
+  长度  72: 19 个字符串
+  长度  74: 44 个字符串
+  长度  75: 5 个字符串
+  长度  76: 2 个字符串
+  长度  77: 1 个字符串
+  长度  78: 2 个字符串
+  长度  80: 1 个字符串
+  长度  81: 3 个字符串
+  长度  83: 2 个字符串
+  长度  86: 20 个字符串
+  长度  88: 1 个字符串
+  长度  90: 1 个字符串
+  长度  92: 11 个字符串
+  长度 102: 66 个字符串
+  长度 103: 1 个字符串
+  长度 105: 1 个字符串
+  长度 107: 10 个字符串
+  长度 114: 11 个字符串
+  长度 138: 1 个字符串
+  长度 150: 1 个字符串
+  长度 237: 1 个字符串
+  长度 251: 1 个字符串
+
+最长字符串 (长度 251):
+  偏移: 0x0007f3
+  内容: Here we rewrite it into a completely independent and runnable function, independent of the Runner, decode, ParseError, validate_template, etc. implementations in the project, and uses built-in mock da...
+
+包含关键词的字符串:
+
+  关键词 'main' (30 个):
+    After ignoring errors, if the current file has no remaining errors, continue processing subsequent files.
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+    ... 还有 20 个
+
+  关键词 'func' (8 个):
+    difftrust.core.function
+    Function
+    Functional Goal: When batch validating multiple template files, even if a template encounters an error during the decode/parsing phase, subsequent templates should continue to be processed instead of the entire process being interrupted.
+    Here we rewrite it into a completely independent and runnable function, independent of the Runner, decode, ParseError, validate_template, etc. implementations in the project, and uses built-in mock data to reproduce the requirements and test behavior.
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    def correct_function(test_input):
+        result = correct_function(test_input)
+
+  关键词 'error' (151 个):
+    Requirements Document: Based on the requirement in PR #3605 "Continue on template decode errors," the revised requirements are as follows:
+    Functional Goal: When batch validating multiple template files, even if a template encounters an error during the decode/parsing phase, subsequent templates should continue to be processed instead of the entire process being interrupted.
+    If a file's decode results in an error:
+    Return the error corresponding to that file.
+    E0000 Error Handling Rules:
+    When `ignore_bad_template = True`, ignore all E0000 errors.
+    After ignoring errors, if the current file has no remaining errors, continue processing subsequent files.
+    Input two templates that fail to parse. The system should eventually return multiple errors cumulatively and should not stop due to the first failure.
+    Expected total number of errors: 6
+    Expected total number of errors: 0
+    ... 还有 141 个
+
+  关键词 'data' (11 个):
+    Here we rewrite it into a completely independent and runnable function, independent of the Runner, decode, ParseError, validate_template, etc. implementations in the project, and uses built-in mock data to reproduce the requirements and test behavior.
+        # Mock data for testing
+        # Mock data for testing
+        # Mock data for testing
+        # Mock decode data
+        # Mock data fixtures
+        # Mock data for testing
+        # Mock data for testing
+        # Mock data for testing
+        # Mock data for testing
+    ... 还有 1 个
+
+  关键词 'code' (46 个):
+    Requirements Document: Based on the requirement in PR #3605 "Continue on template decode errors," the revised requirements are as follows:
+    Functional Goal: When batch validating multiple template files, even if a template encounters an error during the decode/parsing phase, subsequent templates should continue to be processed instead of the entire process being interrupted.
+    Decode each file individually.
+    If a file's decode results in an error:
+    If a file's decode succeeds:
+    The code logic is: "E0000".startswith(x)
+    Expected total number of errors: 1 Test Code Revision Explanation
+    Here we rewrite it into a completely independent and runnable function, independent of the Runner, decode, ParseError, validate_template, etc. implementations in the project, and uses built-in mock data to reproduce the requirements and test behavior.
+        def decode(filename):
+                template, matches = decode(filename)
+    ... 还有 36 个
+
+  关键词 'file' (208 个):
+    Functional Goal: When batch validating multiple template files, even if a template encounters an error during the decode/parsing phase, subsequent templates should continue to be processed instead of the entire process being interrupted.
+    Input is a list of multiple filenames (template paths).
+    Decode each file individually.
+    If a file's decode results in an error:
+    Return the error corresponding to that file.
+    Then continue processing the next file.
+    If a file's decode succeeds:
+    After ignoring errors, if the current file has no remaining errors, continue processing subsequent files.
+    Multiple bad template files input simultaneously
+            def __init__(self, rule_id, message, filename):
+    ... 还有 198 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_044

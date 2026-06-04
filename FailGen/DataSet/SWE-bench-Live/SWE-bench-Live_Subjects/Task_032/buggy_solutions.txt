@@ -1,0 +1,134 @@
+def correct_function(test_input):
+    from functools import partialmethod
+    from typing import NamedTuple
+    from collections import Counter, OrderedDict
+
+    def _get_mro(cls):
+        try:
+            return cls.__mro__
+        except Exception:
+            return (cls, object)
+
+    def _repr_pprint(obj, printer, cycle):
+        return repr(obj)
+
+    def _default_pprint(obj, printer, cycle):
+        return repr(obj)
+
+    def _callable_repr_in_dict(cls):
+        value = cls.__dict__.get("__repr__")
+        return callable(value) or isinstance(value, partialmethod)
+
+    class SimplePrettyPrinter:
+        def __init__(self):
+            self.stack = []
+            self.singleton_pprinters = {}
+            self.type_pprinters = {
+                OrderedDict: self._pprint_ordered_dict,
+                Counter: self._pprint_counter,
+            }
+
+        def begin_group(self):
+            pass
+
+        def end_group(self):
+            pass
+
+        def _in_deferred_types(self, cls):
+            return None
+
+        def _pprint_ordered_dict(self, obj, p, cycle):
+            return f"OrderedDict({dict(obj)!r})"
+
+        def _pprint_counter(self, obj, p, cycle):
+            return f"Counter({dict(obj)!r})"
+
+        def pretty(self, obj):
+            obj_id = id(obj)
+            cycle = obj_id in self.stack
+            self.stack.append(obj_id)
+            self.begin_group()
+            try:
+                obj_class = getattr(obj, "__class__", type(obj))
+
+                try:
+                    printer = self.singleton_pprinters[obj_id]
+                except (TypeError, KeyError):
+                    pass
+                else:
+                    return printer(obj, self, cycle)
+
+                for cls in _get_mro(obj_class):
+                    if cls in self.type_pprinters:
+                        return self.type_pprinters[cls](obj, self, cycle)
+                    else:
+                        printer = self._in_deferred_types(cls)
+                        if printer is not None:
+                            return printer(obj, self, cycle)
+                        else:
+                            if "_repr_pretty_" in cls.__dict__:
+                                meth = cls._repr_pretty_
+                                if callable(meth):
+                                    return meth(obj, self, cycle)
+
+                            if cls is not object \
+                                    and _callable_repr_in_dict(cls):
+                                return _repr_pprint(obj, self, cycle)
+
+                return _default_pprint(obj, self, cycle)
+            finally:
+                self.end_group()
+                self.stack.pop()
+
+    class PlainTextFormatter:
+        def __init__(self):
+            self.pprint = True
+            self.printer = SimplePrettyPrinter()
+
+        def __call__(self, obj):
+            return self.printer.pretty(obj)
+
+    if test_input == "namedtuple_partialmethod":
+        class Foo(NamedTuple):
+            pass
+
+        Foo.__repr__ = partialmethod(lambda obj: "Hello World")
+        foo = Foo()
+        f = PlainTextFormatter()
+        return f(foo)
+
+    elif test_input == "orderedcounter_repr":
+        class OrderedCounter(Counter, OrderedDict):
+            def __repr__(self):
+                return "%s(%r)" % (self.__class__.__name__, OrderedDict(self))
+
+            def __reduce__(self):
+                return self.__class__, (OrderedDict(self),)
+
+        oc = OrderedCounter("abracadabra")
+        f = PlainTextFormatter()
+        return f(oc)
+
+    elif test_input == "normal_namedtuple":
+        class Bar(NamedTuple):
+            x: int = 1
+            y: int = 2
+
+        b = Bar()
+        f = PlainTextFormatter()
+        return f(b)
+
+    else:
+        return (
+            "unsupported test input. "
+            "use one of: namedtuple_partialmethod, orderedcounter_repr, normal_namedtuple"
+        )
+
+
+if __name__ == "__main__":
+    print("可用测试输入：")
+    print("1. namedtuple_partialmethod")
+    print("2. orderedcounter_repr")
+    print("3. normal_namedtuple")
+    test_input = input("请输入测试输入: ")
+    print(correct_function(test_input))

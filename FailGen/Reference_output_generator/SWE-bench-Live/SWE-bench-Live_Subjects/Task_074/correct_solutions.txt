@@ -1,0 +1,245 @@
+def correct_function(test_input=None):
+    crs_mismatch_error = "CRS mismatch between CRS of the passed geometries and 'crs'."
+
+    class SeriesLite:
+        def __init__(self, data, dtype=None, name=None, crs=None):
+            self.data = list(data)
+            self.name = name
+            self._crs = crs
+            self.dtype = dtype if dtype is not None else self._infer_dtype(self.data)
+
+        def _infer_dtype(self, data):
+            if len(data) == 0:
+                return "float"
+            if all(isinstance(x, bool) for x in data):
+                return "bool"
+            if all(x is None or isinstance(x, str) for x in data):
+                return "object"
+            return "object"
+
+        @property
+        def values(self):
+            return self
+
+        @property
+        def crs(self):
+            return self._crs
+
+        def rename(self, new_name):
+            return SeriesLite(self.data, dtype=self.dtype, name=new_name, crs=self._crs)
+
+        def isna(self):
+            return SeriesLite([x is None for x in self.data], dtype="bool", name=self.name)
+
+        def __repr__(self):
+            return f"SeriesLite(name={self.name}, dtype={self.dtype}, data={self.data}, crs={self.crs})"
+
+    class DataFrameLite:
+        def __init__(self, data=None, **kwargs):
+            self._data = {}
+            if data is None:
+                data = {}
+            if "geometry" in kwargs and (data is None or data == {}):
+                data = {"geometry": kwargs["geometry"]}
+
+            for k, v in data.items():
+                if isinstance(v, SeriesLite):
+                    self._data[k] = v
+                else:
+                    self._data[k] = SeriesLite(v, name=k)
+
+        @property
+        def columns(self):
+            return list(self._data.keys())
+
+        @property
+        def nlevels(self):
+            return 1
+
+        def __len__(self):
+            if not self._data:
+                return 0
+            first = next(iter(self._data.values()))
+            return len(first.data)
+
+        def __getitem__(self, key):
+            return self._data[key]
+
+        def __setitem__(self, key, value):
+            if not isinstance(value, SeriesLite):
+                value = SeriesLite(value, name=key)
+            value.name = key
+            self._data[key] = value
+
+        def isna(self):
+            return DataFrameLite({k: v.isna() for k, v in self._data.items()})
+
+        def to_repr(self):
+            return {
+                "data": {k: list(v.data) for k, v in self._data.items()},
+                "dtypes": {k: v.dtype for k, v in self._data.items()},
+            }
+
+        def __repr__(self):
+            return str(self.to_repr())
+
+    def _ensure_geometry(values, crs=None):
+        if values.dtype == "bool":
+            raise TypeError("Boolean data cannot be coerced to geometry")
+        return SeriesLite(values.data, dtype="geometry", name=values.name, crs=crs)
+
+    class GeoDataFrameLite(DataFrameLite):
+        def __init__(self, data=None, *args, geometry=None, crs=None, **kwargs):
+            super().__init__(data, **kwargs)
+            self._geometry_column_name = None
+
+            if geometry is None and isinstance(data, GeoDataFrameLite):
+                self._geometry_column_name = data._geometry_column_name
+                if crs is not None and self.geometry is not None and self.geometry.crs != crs:
+                    raise ValueError(crs_mismatch_error)
+
+            if (
+                geometry is None
+                and self.nlevels == 1
+                and "geometry" in self.columns
+            ):
+                if self.columns.count("geometry") > 1:
+                    raise ValueError(
+                        "GeoDataFrame does not support multiple columns using the geometry column name 'geometry'."
+                    )
+
+                if (
+                    hasattr(self["geometry"].values, "crs")
+                    and self["geometry"].values.crs
+                    and crs
+                    and not self["geometry"].values.crs == crs
+                ):
+                    raise ValueError(crs_mismatch_error)
+
+                geom_dtype = self["geometry"].dtype
+                if (
+                    geom_dtype == "geometry"
+                    or geom_dtype == "object"
+                    or (len(self) == 0 and geom_dtype == "float")
+                ):
+                    try:
+                        self["geometry"] = _ensure_geometry(self["geometry"].values, crs)
+                    except TypeError:
+                        pass
+                    else:
+                        geometry = "geometry"
+
+            if geometry is not None:
+                if (
+                    hasattr(geometry, "crs")
+                    and geometry.crs
+                    and crs
+                    and not geometry.crs == crs
+                ):
+                    raise ValueError(crs_mismatch_error)
+
+                if isinstance(geometry, SeriesLite) and geometry.name not in ("geometry", None):
+                    geometry = geometry.rename("geometry")
+
+                self.set_geometry(geometry, inplace=True, crs=crs)
+
+            if geometry is None and crs:
+                raise ValueError(
+                    "Assigning CRS to a GeoDataFrame without a geometry column is not supported."
+                )
+
+        def set_geometry(self, geometry, inplace=True, crs=None):
+            if isinstance(geometry, str):
+                if geometry not in self.columns:
+                    raise ValueError(f"Unknown column {geometry}")
+                self[geometry] = _ensure_geometry(self[geometry].values, crs)
+                self._geometry_column_name = geometry
+            elif isinstance(geometry, SeriesLite):
+                series = geometry
+                if series.name is None:
+                    series = series.rename("geometry")
+                self[series.name] = _ensure_geometry(series, crs)
+                self._geometry_column_name = series.name
+            else:
+                series = SeriesLite(geometry, name="geometry")
+                self["geometry"] = _ensure_geometry(series, crs)
+                self._geometry_column_name = "geometry"
+
+        @property
+        def geometry(self):
+            if self._geometry_column_name and self._geometry_column_name in self.columns:
+                return self[self._geometry_column_name]
+            if "geometry" in self.columns:
+                return self["geometry"]
+            return None
+
+        def isna(self):
+            return DataFrameLite({k: v.isna() for k, v in self._data.items()})
+
+    def assert_frame_equal(expected, actual):
+        if expected.to_repr() != actual.to_repr():
+            raise AssertionError(f"expected={expected.to_repr()}, actual={actual.to_repr()}")
+
+    if test_input == "test_empty_geometry":
+        df = GeoDataFrameLite({"geometry": []})
+        return df.geometry.dtype
+
+    if test_input == "test_empty_named_geometry":
+        df = GeoDataFrameLite({"a": []}, geometry="a")
+        return df.geometry.dtype
+
+    if test_input == "test_empty_kw_geometry":
+        df = GeoDataFrameLite(geometry=[])
+        return df.geometry.dtype
+
+    if test_input == "test_isna_empty_geometry":
+        expected = DataFrameLite({"geometry": []}).isna()
+        actual = GeoDataFrameLite({"geometry": []}).isna()
+        assert_frame_equal(expected, actual)
+        return actual.to_repr()
+
+    if test_input == "test_isna_empty_named_geometry":
+        expected = DataFrameLite({"a": []}).isna()
+        actual = GeoDataFrameLite({"a": []}, geometry="a").isna()
+        assert_frame_equal(expected, actual)
+        return actual.to_repr()
+
+    if test_input == "test_crs_mismatch":
+        try:
+            g = SeriesLite([], dtype="object", name="geometry", crs="EPSG:4326")
+            GeoDataFrameLite({"geometry": g}, crs="EPSG:3857")
+        except Exception as e:
+            return type(e).__name__ + ": " + str(e)
+        return "no error"
+
+    if test_input == "run_all":
+        results = {}
+        for name in [
+            "test_empty_geometry",
+            "test_empty_named_geometry",
+            "test_empty_kw_geometry",
+            "test_isna_empty_geometry",
+            "test_isna_empty_named_geometry",
+            "test_crs_mismatch",
+        ]:
+            results[name] = correct_function(name)
+        return results
+
+    return (
+        "unknown test input, supported: "
+        "test_empty_geometry, test_empty_named_geometry, test_empty_kw_geometry, "
+        "test_isna_empty_geometry, test_isna_empty_named_geometry, test_crs_mismatch, run_all"
+    )
+
+
+if __name__ == "__main__":
+    # 这里给出几个测试输入方便你手工调试：
+    # 1) test_empty_geometry
+    # 2) test_empty_named_geometry
+    # 3) test_empty_kw_geometry
+    # 4) test_isna_empty_geometry
+    # 5) test_isna_empty_named_geometry
+    # 6) test_crs_mismatch
+    # 7) run_all
+    test_input = input().strip()
+    print(correct_function(test_input))

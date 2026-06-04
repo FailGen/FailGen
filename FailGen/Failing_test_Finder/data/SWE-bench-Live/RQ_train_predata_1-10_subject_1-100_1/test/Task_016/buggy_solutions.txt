@@ -1,0 +1,93 @@
+import json
+import numpy as np
+
+
+def correct_function(test_input):
+    """
+    一个可独立运行的 sparse_categorical_crossentropy 实现，
+    支持:
+    - from_logits
+    - ignore_class
+    - y_true 最后一维为 1 时自动 squeeze
+    - 返回逐元素 loss（不做 reduction）
+    """
+
+    def softmax(x, axis=-1):
+        x = x - np.max(x, axis=axis, keepdims=True)
+        exp_x = np.exp(x)
+        return exp_x / np.sum(exp_x, axis=axis, keepdims=True)
+
+    def sparse_categorical_crossentropy(
+        y_true, y_pred, from_logits=False, ignore_class=None, axis=-1
+    ):
+        y_true = np.array(y_true)
+        y_pred = np.array(y_pred, dtype=np.float64)
+
+        valid_mask = None
+        res_shape = y_pred.shape[:-1]
+
+        if ignore_class is not None:
+            valid_mask = (y_true != ignore_class)
+            y_true = y_true * valid_mask.astype(y_true.dtype)
+            y_pred = y_pred * np.expand_dims(valid_mask, axis=-1).astype(y_pred.dtype)
+
+        if from_logits:
+            probs = softmax(y_pred, axis=axis)
+        else:
+            probs = y_pred
+
+        probs = np.clip(probs, 1e-7, 1.0)
+
+        y_true_int = y_true.astype(np.int64)
+
+        flat_probs = probs.reshape(-1, probs.shape[-1])
+        flat_y_true = y_true_int.reshape(-1)
+
+        flat_loss = -np.log(flat_probs[np.arange(flat_y_true.shape[0]), flat_y_true])
+        res = flat_loss.reshape(res_shape)
+
+        if ignore_class is not None:
+            valid_mask = valid_mask.reshape(res_shape)
+            res = np.where(valid_mask, res, 0.0)
+
+        return res
+
+    # 支持两种输入:
+    # 1) 直接传 dict
+    # 2) 传 JSON 字符串
+    if isinstance(test_input, str):
+        test_input = json.loads(test_input)
+
+    y_true = test_input["y_true"]
+    y_pred = test_input["y_pred"]
+    from_logits = test_input.get("from_logits", False)
+    ignore_class = test_input.get("ignore_class", None)
+    axis = test_input.get("axis", -1)
+
+    result = sparse_categorical_crossentropy(
+        y_true=y_true,
+        y_pred=y_pred,
+        from_logits=from_logits,
+        ignore_class=ignore_class,
+        axis=axis,
+    )
+    return result.tolist()
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+"""
+可手工调试测试输入1：PR中的核心用例
+{"y_true":[[-1,2]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"ignore_class":-1,"axis":-1}
+
+可手工调试测试输入2：不使用 ignore_class
+{"y_true":[[1,2]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"axis":-1}
+
+可手工调试测试输入3：y_true 最后一维为 1，需要 squeeze
+{"y_true":[[[-1],[2]]],"y_pred":[[[0.854,0.698,0.598],[0.088,0.86,0.018]]],"from_logits":true,"ignore_class":-1,"axis":-1}
+
+可手工调试测试输入4：输入已是概率分布
+{"y_true":[1,2],"y_pred":[[0.05,0.95,0.0],[0.1,0.8,0.1]],"from_logits":false,"axis":-1}
+"""

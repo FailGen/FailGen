@@ -1,0 +1,2 @@
+1. input['var_name'] == 'tuple' and output_type == type_to_str(input['var_type']['args'][0])
+2. (input['var_name'] == 'tuple' and isinstance(input['index'], (int, slice))) or (input['var_name'] == 'str' and output_type == 'str')

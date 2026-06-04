@@ -1,0 +1,252 @@
+def correct_function(test_input):
+    import numpy as np
+
+    class PivOptions:
+        def __init__(self, fea_tol=1e-10, tol_piv=1e-12, tol_ratio_diff=1e-12):
+            self.fea_tol = fea_tol
+            self.tol_piv = tol_piv
+            self.tol_ratio_diff = tol_ratio_diff
+
+    def _pivoting(tableau, pivcol, pivrow):
+        pivot = tableau[pivrow, pivcol]
+        tableau[pivrow, :] = tableau[pivrow, :] / pivot
+        m = tableau.shape[0]
+        for r in range(m):
+            if r != pivrow:
+                factor = tableau[r, pivcol]
+                if factor != 0.0:
+                    tableau[r, :] -= factor * tableau[pivrow, :]
+
+    def _initialize_tableau(M, q, d, tableau, basis):
+        n = M.shape[0]
+        # columns:
+        # [w(0..n-1) | z(0..n-1) | art | rhs]
+        tableau[:, :] = 0.0
+        tableau[:, 0:n] = np.eye(n)
+        tableau[:, n:2*n] = -M
+        tableau[:, 2*n] = -d
+        tableau[:, 2*n+1] = q
+        basis[:] = np.arange(n)  # w variables initially basic
+
+    def _lex_min_ratio_test(tableau, pivcol, start_row, argmins, tol_piv, tol_ratio_diff):
+        m, total_cols = tableau.shape
+        rhs_col = total_cols - 1
+
+        candidates = []
+        for i in range(start_row, m):
+            a = tableau[i, pivcol]
+            if a > tol_piv:
+                candidates.append(i)
+
+        if len(candidates) == 0:
+            return False, -1
+
+        active = candidates[:]
+        for k in range(total_cols):
+            if k == pivcol:
+                continue
+
+            vals = []
+            min_val = None
+            for i in active:
+                ratio = tableau[i, k] / tableau[i, pivcol]
+                vals.append((i, ratio))
+                if min_val is None or ratio < min_val - tol_ratio_diff:
+                    min_val = ratio
+
+            new_active = []
+            for i, ratio in vals:
+                if ratio <= min_val + tol_ratio_diff:
+                    new_active.append(i)
+
+            active = new_active
+            if len(active) == 1:
+                break
+
+        return True, active[0]
+
+    def _get_solution(tableau, basis, z):
+        n = z.shape[0]
+        rhs_col = tableau.shape[1] - 1
+        z[:] = 0.0
+        for i in range(n):
+            var = basis[i]
+            if n <= var < 2*n:
+                z[var - n] = tableau[i, rhs_col]
+
+    def lcp_lemke(M, q, d=None, max_iter=10**6, piv_options=None,
+                  tableau=None, basis=None, z=None):
+        M = np.asarray(M, dtype=float)
+        q = np.asarray(q, dtype=float)
+
+        n = M.shape[0]
+        if piv_options is None:
+            piv_options = PivOptions()
+
+        success = False
+        status = 1
+        num_iter = 0
+
+        if z is None:
+            z = np.empty(n, dtype=float)
+
+        if np.all(q >= 0):  # Trivial case
+            z[:] = 0.0
+            success = True
+            status = 0
+            return {
+                "z": z.tolist(),
+                "success": success,
+                "status": status,
+                "num_iter": num_iter
+            }
+
+        if d is None:
+            d = np.ones(n, dtype=float)
+        else:
+            d = np.asarray(d, dtype=float)
+
+        if tableau is None:
+            tableau = np.empty((n, 2*n+2), dtype=float)
+        if basis is None:
+            basis = np.empty(n, dtype=int)
+
+        _initialize_tableau(M, q, d, tableau, basis)
+
+        art_var = 2*n
+        pivcol = art_var
+
+        # 下面这段首次迭代逻辑不能丢
+        pivrow = 0
+        ratio_min = q[0] / d[0]
+        for i in range(1, n):
+            ratio = q[i] / d[i]
+            if ratio <= ratio_min + piv_options.tol_ratio_diff:
+                pivrow = i
+                ratio_min = ratio
+
+        _pivoting(tableau, pivcol, pivrow)
+        basis[pivrow], pivcol = pivcol, pivrow + n
+        num_iter += 1
+
+        argmins = np.empty(n, dtype=int)
+
+        while num_iter < max_iter:
+            pivrow_found, pivrow = _lex_min_ratio_test(
+                tableau, pivcol, 0, argmins,
+                piv_options.tol_piv, piv_options.tol_ratio_diff
+            )
+
+            if not pivrow_found:
+                success = False
+                status = 2
+                break
+
+            _pivoting(tableau, pivcol, pivrow)
+            basis[pivrow], leaving_var = pivcol, basis[pivrow]
+            num_iter += 1
+
+            if leaving_var == art_var:
+                success = True
+                status = 0
+                break
+            elif leaving_var < n:
+                pivcol = leaving_var + n
+            else:
+                pivcol = leaving_var - n
+
+        _get_solution(tableau, basis, z)
+
+        return {
+            "z": z.tolist(),
+            "success": success,
+            "status": status,
+            "num_iter": num_iter
+        }
+
+    def _assert_success(res, M, q, tol=1e-7):
+        z = np.asarray(res["z"], dtype=float)
+        w = M @ z + q
+        ok = (
+            res["success"] is True and
+            np.all(z >= -tol) and
+            np.all(w >= -tol) and
+            abs(float(z @ w)) <= 1e-6
+        )
+        return {
+            "pass": ok,
+            "z_nonnegative": bool(np.all(z >= -tol)),
+            "w_nonnegative": bool(np.all(w >= -tol)),
+            "complementarity": float(z @ w),
+            "w": w.tolist()
+        }
+
+    mode = test_input.get("mode", "solve")
+
+    if mode == "solve":
+        M = np.array(test_input["M"], dtype=float)
+        q = np.array(test_input["q"], dtype=float)
+        d = test_input.get("d", None)
+        max_iter = test_input.get("max_iter", 10**6)
+        return lcp_lemke(M, q, d=d, max_iter=max_iter)
+
+    elif mode == "test_bug_768":
+        n = test_input.get("n", 10)
+        seed = test_input.get("seed", 0)
+        rng = np.random.RandomState(seed)
+        A = rng.standard_normal((n, n))
+        M = A.T @ A + np.eye(n)
+        q = rng.standard_normal(n)
+        res = lcp_lemke(M, q)
+        check = _assert_success(res, M, q)
+        return {
+            "test_name": "test_bug_768",
+            "input_summary": {
+                "n": n,
+                "seed": seed
+            },
+            "result": res,
+            "check": check
+        }
+
+    elif mode == "test_trivial":
+        M = np.array(test_input["M"], dtype=float)
+        q = np.array(test_input["q"], dtype=float)
+        res = lcp_lemke(M, q)
+        return {
+            "result": res
+        }
+
+    elif mode == "test_known_example":
+        M = np.array([[1, 0, 0], [2, 1, 0], [2, 2, 1]], dtype=float)
+        q = np.array([-8, -12, -14], dtype=float)
+        res = lcp_lemke(M, q)
+        check = _assert_success(res, M, q)
+        return {
+            "test_name": "test_known_example",
+            "result": res,
+            "check": check
+        }
+
+    else:
+        return {"error": "unsupported mode"}
+
+
+if __name__ == "__main__":
+    import ast
+
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(ast.literal_eval(test_input)))
+
+    # 可手工输入的测试样例：
+    # 1. bug_768 回归测试
+    # {"mode": "test_bug_768", "n": 10, "seed": 0}
+
+    # 2. 已知示例测试
+    # {"mode": "test_known_example"}
+
+    # 3. 平凡情形 q >= 0
+    # {"mode": "test_trivial", "M": [[1, 0], [0, 1]], "q": [1, 2]}
+
+    # 4. 直接求解自定义输入
+    # {"mode": "solve", "M": [[2, 1], [1, 2]], "q": [-1, -1]}

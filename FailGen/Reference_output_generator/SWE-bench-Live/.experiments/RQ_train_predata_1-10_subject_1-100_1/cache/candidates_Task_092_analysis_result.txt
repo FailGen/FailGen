@@ -1,0 +1,2889 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_092
+文件大小: 49093 字节
+提取的字符串数量: 1357
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+keras/src/ops/core.py
+signature
+None
+description
+Requirements Document:
+Requirement Background: Fix a behavior issue with `ops.stop_gradient` in KerasTensor/symbolic tensor scenarios.
+Original PR: Fix ops.stop_gradient for KerasTensor #20125, merged on 2024-08-16.
+Core Fixes:
+When the input is a symbolic tensor, the backend `backend.core.stop_gradient(variable)` should not be called directly.
+It should instead call the symbolic call branch: `StopGradient().symbolic_call(variable)`.
+When the input is a regular numerical tensor, it should still directly return the value after stopping the gradient.
+Functional Requirements: Implement the following logic as a standalone, single-file function, independent of other modules in the project:
+`@keras_export("keras.ops.stop_gradient")
+def stop_gradient(variable):
+if any_symbolic_tensors((variable,)):
+return StopGradient().symbolic_call(variable)
+return backend.core.stop_gradient(variable)`
+Since this is not integrated with a real Keras/TensorFlow project, a minimal runnable simulation is required:
+Support regular numerical input
+Support symbolic tensor input
+Support test expression `d = stop_gradient(b) +` c. Supports minimal behavior simulation of "functional models" for verifying test cases.
+Test Objective: Based on the test code in the PR, verify the following in a functional model:
+a = Input(shape=(2,))
+b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+d = stop_gradient(b) + c
+model = Model(inputs=a, outputs=d)
+output = model([[1.0, 2.0]])
+The output should be all 15s, corresponding to:
+a = [1, 2]
+First layer with all 1 weights, b = [3, 3, 3, 3]
+Second layer with all 1 weights, c = [12, 12, 12, 12]
+d = stop_gradient(b) + c = [15, 15, 15, 15] Test Code Summary
+The original test logic can be expressed as:
+def test_stop_gradient_functional(self):
+a = layers.Input(shape=(2,))
+b = layers.Dense(4, kernel_initializer="ones", use_bias=False)(a)
+c = layers.Dense(4, kernel_initializer="ones", use_bias=False)(b)
+d = ops.stop_gradient(b) + c
+model = models.Model(inputs=a, outputs=d)
+output = model(ops.convert_to_tensor([[1.0, 2.0]]))
+self.assertAllClose(ops.convert_to_numpy(output), 15.0)
+Input/Output Requirements
+To facilitate manual debugging, the main function uses `input()` to receive strings:
+Input functional:[[1.0,2.0]]: Execute the above functional model test
+Input ordinary Python literals, such as... [1,2,3]: Execute `stop_gradient` on ordinary numerical input. Input symbolic: Construct a symbolic tensor and execute `stop_gradient`.
+canonical_solution
+def correct_function(test_input):
+    import ast
+    class Tensor:
+        def __init__(self, data):
+            self.data = data
+        def __repr__(self):
+            return f"Tensor({self.data})"
+    class KerasTensor:
+        def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+            self.func = func
+            self.shape = shape
+            self.name = name
+            self.stop_grad = stop_grad
+        def eval(self, x):
+            return self.func(x)
+        def __add__(self, other):
+            if not isinstance(other, KerasTensor):
+                other = KerasTensor(func=lambda _x, v=other: v, name="const")
+            return KerasTensor(
+                func=lambda x: add_values(self.eval(x), other.eval(x)),
+                name="add",
+            )
+        def __repr__(self):
+            return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+    def any_symbolic_tensors(values):
+        return any(isinstance(v, KerasTensor) for v in values)
+    class StopGradient:
+        def symbolic_call(self, variable):
+            return KerasTensor(
+                func=lambda x: variable.eval(x),
+                shape=variable.shape,
+                name="stop_gradient",
+                stop_grad=True,
+            )
+    class backend:
+        class core:
+            @staticmethod
+            def stop_gradient(variable):
+                return variable
+    def stop_gradient(variable):
+        if any_symbolic_tensors((variable,)):
+            return StopGradient().symbolic_call(variable)
+        return backend.core.stop_gradient(variable)
+    def add_values(a, b):
+        if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+            return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+        if isinstance(a, list):
+            return [x + y for x, y in zip(a, b)]
+        return a + b
+    def matmul_2d(x, w):
+        batch = len(x)
+        in_dim = len(x[0])
+        out_dim = len(w[0])
+        result = []
+        for i in range(batch):
+            row = []
+            for j in range(out_dim):
+                s = 0.0
+                for k in range(in_dim):
+                    s += x[i][k] * w[k][j]
+                row.append(s)
+            result.append(row)
+        return result
+    def Input(shape):
+        return KerasTensor(func=lambda x: x, shape=shape, name="input")
+    class Dense:
+        def __init__(self, units, kernel_initializer="ones", use_bias=False):
+            self.units = units
+            self.kernel_initializer = kernel_initializer
+            self.use_bias = use_bias
+        def __call__(self, x):
+            if not isinstance(x, KerasTensor):
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+            in_dim = x.shape[0]
+            if self.kernel_initializer == "ones":
+                kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+            else:
+                kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+            return KerasTensor(
+                func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+                shape=(self.units,),
+                name="dense",
+            )
+    class Model:
+        def __init__(self, inputs, outputs):
+            self.inputs = inputs
+            self.outputs = outputs
+        def __call__(self, x):
+            return self.outputs.eval(x)
+    def convert_to_tensor(x):
+        return x
+    def convert_to_numpy(x):
+        return x
+    # 1. 功能测试：模拟 PR 中的 functional model 测试
+ PR 
+ functional model 
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        return convert_to_numpy(output)
+    # 2. 符号张量测试
+    if test_input.strip() == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        return repr(result)
+    # 3. 普通数值测试
+    value = ast.literal_eval(test_input)
+    return stop_gradient(value)
+if __name__ == "__main__":
+    test_input = input()  # 可选测试输入：
+    # functional:[[1.0,2.0]]
+    # [1,2,3]
+    # symbolic
+    print(correct_function(test_input))
+task_id
+Task_092
+test_cases
+functional:[[1.0,2.0]]
+[1,2,3]
+symbolic
+imports
+constraints
+additional_information
+code
+import ast
+class Tensor:
+    def __init__(self, data):
+        self.data = data
+    def __repr__(self):
+        return f"Tensor({self.data})"
+class KerasTensor:
+    def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+        self.func = func
+        self.shape = shape
+        self.name = name
+        self.stop_grad = stop_grad
+    def eval(self, x):
+        return self.func(x)
+    def __add__(self, other):
+        if not isinstance(other, KerasTensor):
+            other = KerasTensor(func=lambda _x, v=other: v, name="const")
+        return KerasTensor(
+            func=lambda x: add_values(self.eval(x), other.eval(x)),
+            name="add",
+        )
+    def __repr__(self):
+        return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+def any_symbolic_tensors(values):
+    return any(isinstance(v, KerasTensor) for v in values)
+class StopGradient:
+    def symbolic_call(self, variable):
+        return KerasTensor(
+            func=lambda x: variable.eval(x),
+            shape=variable.shape,
+            name="stop_gradient",
+            stop_grad=True,
+        )
+class backend:
+    class core:
+        @staticmethod
+        def stop_gradient(variable):
+            return variable
+def stop_gradient(variable):
+    if any_symbolic_tensors((variable,)):
+        return StopGradient().symbolic_call(variable)
+    return backend.core.stop_gradient(variable)
+def add_values(a, b):
+    if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+        return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+    if isinstance(a, list):
+        return [x + y for x, y in zip(a, b)]
+    return a + b
+def matmul_2d(x, w):
+    batch = len(x)
+    in_dim = len(x[0])
+    out_dim = len(w[0])
+    result = []
+    for i in range(batch):
+        row = []
+        for j in range(out_dim):
+            s = 0.0
+            for k in range(in_dim):
+                s += x[i][k] * w[k][j]
+            row.append(s)
+        result.append(row)
+    return result
+def Input(shape):
+    return KerasTensor(func=lambda x: x, shape=shape, name="input")
+class Dense:
+    def __init__(self, units, kernel_initializer="ones", use_bias=False):
+        self.units = units
+        self.kernel_initializer = kernel_initializer
+        self.use_bias = use_bias
+    def __call__(self, x):
+        if not isinstance(x, KerasTensor):
+            raise TypeError("Dense expects a symbolic KerasTensor input.")
+        in_dim = x.shape[0]
+        if self.kernel_initializer == "ones":
+            kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+        else:
+            kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+        return KerasTensor(
+            func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+            shape=(self.units,),
+            name="dense",
+        )
+class Model:
+    def __init__(self, inputs, outputs):
+        self.inputs = inputs
+        self.outputs = outputs
+    def __call__(self, x):
+        return self.outputs.eval(x)
+def convert_to_tensor(x):
+    return x
+def convert_to_numpy(x):
+    return x
+def process_input(test_input):
+    # Functional model test
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        return convert_to_numpy(output)
+    # Symbolic tensor test
+    if test_input.strip() == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        return repr(result)
+    # Regular numerical test
+    value = ast.literal_eval(test_input)
+    return stop_gradient(value)
+if __name__ == "__main__":
+    test_input = input()
+    print(process_input(test_input))
+import ast
+class Tensor:
+    def __init__(self, data):
+        self.data = data
+    def __repr__(self):
+        return f"Tensor({self.data})"
+class KerasTensor:
+    def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+        self.func = func
+        self.shape = shape
+        self.name = name
+        self.stop_grad = stop_grad
+    def eval(self, x):
+        return self.func(x)
+    def __add__(self, other):
+        if not isinstance(other, KerasTensor):
+            other = KerasTensor(func=lambda _x, v=other: v, name="const")
+        return KerasTensor(
+            func=lambda x: add_values(self.eval(x), other.eval(x)),
+            name="add",
+        )
+    def __repr__(self):
+        return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+def any_symbolic_tensors(values):
+    return any(isinstance(v, KerasTensor) for v in values)
+class StopGradient:
+    def symbolic_call(self, variable):
+        return KerasTensor(
+            func=lambda x: variable.eval(x),
+            shape=variable.shape,
+            name="stop_gradient",
+            stop_grad=True,
+        )
+class backend:
+    class core:
+        @staticmethod
+        def stop_gradient(variable):
+            return variable
+def stop_gradient(variable):
+    if any_symbolic_tensors((variable,)):
+        return StopGradient().symbolic_call(variable)
+    return backend.core.stop_gradient(variable)
+def add_values(a, b):
+    if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+        return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+    if isinstance(a, list):
+        return [x + y for x, y in zip(a, b)]
+    return a + b
+def matmul_2d(x, w):
+    batch = len(x)
+    in_dim = len(x[0])
+    out_dim = len(w[0])
+    result = []
+    for i in range(batch):
+        row = []
+        for j in range(out_dim):
+            s = 0.0
+            for k in range(in_dim):
+                s += x[i][k] * w[k][j]
+            row.append(s)
+        result.append(row)
+    return result
+def Input(shape):
+    return KerasTensor(func=lambda x: x, shape=shape, name="input")
+class Dense:
+    def __init__(self, units, kernel_initializer="ones", use_bias=False):
+        self.units = units
+        self.kernel_initializer = kernel_initializer
+        self.use_bias = use_bias
+    def __call__(self, x):
+        if not isinstance(x, KerasTensor):
+            raise TypeError("Dense expects a symbolic KerasTensor input.")
+        in_dim = x.shape[0]
+        if self.kernel_initializer == "ones":
+            kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+        else:
+            kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+        return KerasTensor(
+            func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+            shape=(self.units,),
+            name="dense",
+        )
+class Model:
+    def __init__(self, inputs, outputs):
+        self.inputs = inputs
+        self.outputs = outputs
+    def __call__(self, x):
+        return self.outputs.eval(x)
+def convert_to_tensor(x):
+    return x
+def convert_to_numpy(x):
+    return x
+def process_input(test_input):
+    # 1. Functional model test
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        return convert_to_numpy(output)
+    # 2. Symbolic tensor test
+    if test_input.strip() == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        return repr(result)
+    # 3. Regular numerical test
+    value = ast.literal_eval(test_input)
+    return stop_gradient(value)
+if __name__ == "__main__":
+    test_input = input().strip()
+    print(process_input(test_input))
+import ast
+class Tensor:
+    def __init__(self, data):
+        self.data = data
+    def __repr__(self):
+        return f"Tensor({self.data})"
+class KerasTensor:
+    def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+        self.func = func
+        self.shape = shape
+        self.name = name
+        self.stop_grad = stop_grad
+    def eval(self, x):
+        return self.func(x)
+    def __add__(self, other):
+        if not isinstance(other, KerasTensor):
+            other = KerasTensor(func=lambda _x, v=other: v, name="const")
+        return KerasTensor(
+            func=lambda x: add_values(self.eval(x), other.eval(x)),
+            name="add",
+        )
+    def __repr__(self):
+        return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+def any_symbolic_tensors(values):
+    return any(isinstance(v, KerasTensor) for v in values)
+class StopGradient:
+    def symbolic_call(self, variable):
+        return KerasTensor(
+            func=lambda x: variable.eval(x),
+            shape=variable.shape,
+            name="stop_gradient",
+            stop_grad=True,
+        )
+class backend:
+    class core:
+        @staticmethod
+        def stop_gradient(variable):
+            return variable
+def stop_gradient(variable):
+    if any_symbolic_tensors((variable,)):
+        return StopGradient().symbolic_call(variable)
+    return backend.core.stop_gradient(variable)
+def add_values(a, b):
+    if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+        return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+    if isinstance(a, list):
+        return [x + y for x, y in zip(a, b)]
+    return a + b
+def matmul_2d(x, w):
+    batch = len(x)
+    in_dim = len(x[0])
+    out_dim = len(w[0])
+    result = []
+    for i in range(batch):
+        row = []
+        for j in range(out_dim):
+            s = 0.0
+            for k in range(in_dim):
+                s += x[i][k] * w[k][j]
+            row.append(s)
+        result.append(row)
+    return result
+def Input(shape):
+    return KerasTensor(func=lambda x: x, shape=shape, name="input")
+class Dense:
+    def __init__(self, units, kernel_initializer="ones", use_bias=False):
+        self.units = units
+        self.kernel_initializer = kernel_initializer
+        self.use_bias = use_bias
+    def __call__(self, x):
+        if not isinstance(x, KerasTensor):
+            raise TypeError("Dense expects a symbolic KerasTensor input.")
+        in_dim = x.shape[0]
+        if self.kernel_initializer == "ones":
+            kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+        else:
+            kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+        return KerasTensor(
+            func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+            shape=(self.units,),
+            name="dense",
+        )
+class Model:
+    def __init__(self, inputs, outputs):
+        self.inputs = inputs
+        self.outputs = outputs
+    def __call__(self, x):
+        return self.outputs.eval(x)
+def convert_to_tensor(x):
+    return x
+def convert_to_numpy(x):
+    return x
+def process_input(test_input):
+    # 1. Functional model test
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        return convert_to_numpy(output)
+    # 2. Symbolic tensor test
+    if test_input.strip() == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        return repr(result)
+    # 3. Regular numerical test
+    value = ast.literal_eval(test_input)
+    return stop_gradient(value)
+if __name__ == "__main__":
+    test_input = input().strip()
+    print(process_input(test_input))
+import ast
+class Tensor:
+    def __init__(self, data):
+        self.data = data
+    def __repr__(self):
+        return f"Tensor({self.data})"
+class KerasTensor:
+    def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+        self.func = func
+        self.shape = shape
+        self.name = name
+        self.stop_grad = stop_grad
+    def eval(self, x):
+        return self.func(x)
+    def __add__(self, other):
+        if not isinstance(other, KerasTensor):
+            other = KerasTensor(func=lambda _x, v=other: v, name="const")
+        return KerasTensor(
+            func=lambda x: add_values(self.eval(x), other.eval(x)),
+            name="add",
+        )
+    def __repr__(self):
+        return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+def any_symbolic_tensors(values):
+    return any(isinstance(v, KerasTensor) for v in values)
+class StopGradient:
+    def symbolic_call(self, variable):
+        return KerasTensor(
+            func=lambda x: variable.eval(x),
+            shape=variable.shape,
+            name="stop_gradient",
+            stop_grad=True,
+        )
+class backend:
+    class core:
+        @staticmethod
+        def stop_gradient(variable):
+            return variable
+def stop_gradient(variable):
+    if any_symbolic_tensors((variable,)):
+        return StopGradient().symbolic_call(variable)
+    return backend.core.stop_gradient(variable)
+def add_values(a, b):
+    if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+        return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+    if isinstance(a, list):
+        return [x + y for x, y in zip(a, b)]
+    return a + b
+def matmul_2d(x, w):
+    batch = len(x)
+    in_dim = len(x[0])
+    out_dim = len(w[0])
+    result = []
+    for i in range(batch):
+        row = []
+        for j in range(out_dim):
+            s = 0.0
+            for k in range(in_dim):
+                s += x[i][k] * w[k][j]
+            row.append(s)
+        result.append(row)
+    return result
+def Input(shape):
+    return KerasTensor(func=lambda x: x, shape=shape, name="input")
+class Dense:
+    def __init__(self, units, kernel_initializer="ones", use_bias=False):
+        self.units = units
+        self.kernel_initializer = kernel_initializer
+        self.use_bias = use_bias
+    def __call__(self, x):
+        if not isinstance(x, KerasTensor):
+            raise TypeError("Dense expects a symbolic KerasTensor input.")
+        in_dim = x.shape[0]
+        if self.kernel_initializer == "ones":
+            kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+        else:
+            kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+        return KerasTensor(
+            func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+            shape=(self.units,),
+            name="dense",
+        )
+class Model:
+    def __init__(self, inputs, outputs):
+        self.inputs = inputs
+        self.outputs = outputs
+    def __call__(self, x):
+        return self.outputs.eval(x)
+def convert_to_tensor(x):
+    return x
+def convert_to_numpy(x):
+    return x
+def main():
+    test_input = input().strip()
+    
+    # 1. Functional model test
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        print(convert_to_numpy(output))
+    
+    # 2. Symbolic tensor test
+    elif test_input == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        print(repr(result))
+    
+    # 3. Regular numerical test
+    else:
+        value = ast.literal_eval(test_input)
+        result = stop_gradient(value)
+        print(result)
+if __name__ == "__main__":
+    main()
+def main():
+    import ast
+    class Tensor:
+        def __init__(self, data):
+            self.data = data
+        def __repr__(self):
+            return f"Tensor({self.data})"
+    class KerasTensor:
+        def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+            self.func = func
+            self.shape = shape
+            self.name = name
+            self.stop_grad = stop_grad
+        def eval(self, x):
+            return self.func(x)
+        def __add__(self, other):
+            if not isinstance(other, KerasTensor):
+                other = KerasTensor(func=lambda _x, v=other: v, name="const")
+            return KerasTensor(
+                func=lambda x: add_values(self.eval(x), other.eval(x)),
+                name="add",
+            )
+        def __repr__(self):
+            return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+    def any_symbolic_tensors(values):
+        return any(isinstance(v, KerasTensor) for v in values)
+    class StopGradient:
+        def symbolic_call(self, variable):
+            return KerasTensor(
+                func=lambda x: variable.eval(x),
+                shape=variable.shape,
+                name="stop_gradient",
+                stop_grad=True,
+            )
+    class backend:
+        class core:
+            @staticmethod
+            def stop_gradient(variable):
+                return variable
+    def stop_gradient(variable):
+        if any_symbolic_tensors((variable,)):
+            return StopGradient().symbolic_call(variable)
+        return backend.core.stop_gradient(variable)
+    def add_values(a, b):
+        if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+            return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+        if isinstance(a, list):
+            return [x + y for x, y in zip(a, b)]
+        return a + b
+    def matmul_2d(x, w):
+        batch = len(x)
+        in_dim = len(x[0])
+        out_dim = len(w[0])
+        result = []
+        for i in range(batch):
+            row = []
+            for j in range(out_dim):
+                s = 0.0
+                for k in range(in_dim):
+                    s += x[i][k] * w[k][j]
+                row.append(s)
+            result.append(row)
+        return result
+    def Input(shape):
+        return KerasTensor(func=lambda x: x, shape=shape, name="input")
+    class Dense:
+        def __init__(self, units, kernel_initializer="ones", use_bias=False):
+            self.units = units
+            self.kernel_initializer = kernel_initializer
+            self.use_bias = use_bias
+        def __call__(self, x):
+            if not isinstance(x, KerasTensor):
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+            in_dim = x.shape[0]
+            if self.kernel_initializer == "ones":
+                kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+            else:
+                kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+            return KerasTensor(
+                func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+                shape=(self.units,),
+                name="dense",
+            )
+    class Model:
+        def __init__(self, inputs, outputs):
+            self.inputs = inputs
+            self.outputs = outputs
+        def __call__(self, x):
+            return self.outputs.eval(x)
+    def convert_to_tensor(x):
+        return x
+    def convert_to_numpy(x):
+        return x
+    test_input = input().strip()
+    # Functional model test
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        print(convert_to_numpy(output))
+    
+    # Symbolic tensor test
+    elif test_input == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        print(repr(result))
+    
+    # Regular numerical input test
+    else:
+        value = ast.literal_eval(test_input)
+        print(stop_gradient(value))
+if __name__ == "__main__":
+    main()
+import ast
+class Tensor:
+    def __init__(self, data):
+        self.data = data
+    def __repr__(self):
+        return f"Tensor({self.data})"
+class KerasTensor:
+    def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+        self.func = func
+        self.shape = shape
+        self.name = name
+        self.stop_grad = stop_grad
+    def eval(self, x):
+        return self.func(x)
+    def __add__(self, other):
+        if not isinstance(other, KerasTensor):
+            other = KerasTensor(func=lambda _x, v=other: v, name="const")
+        return KerasTensor(
+            func=lambda x: add_values(self.eval(x), other.eval(x)),
+            name="add",
+        )
+    def __repr__(self):
+        return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+def any_symbolic_tensors(values):
+    return any(isinstance(v, KerasTensor) for v in values)
+class StopGradient:
+    def symbolic_call(self, variable):
+        return KerasTensor(
+            func=lambda x: variable.eval(x),
+            shape=variable.shape,
+            name="stop_gradient",
+            stop_grad=True,
+        )
+class backend:
+    class core:
+        @staticmethod
+        def stop_gradient(variable):
+            return variable
+def stop_gradient(variable):
+    if any_symbolic_tensors((variable,)):
+        return StopGradient().symbolic_call(variable)
+    return backend.core.stop_gradient(variable)
+def add_values(a, b):
+    if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+        return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+    if isinstance(a, list):
+        return [x + y for x, y in zip(a, b)]
+    return a + b
+def matmul_2d(x, w):
+    batch = len(x)
+    in_dim = len(x[0])
+    out_dim = len(w[0])
+    result = []
+    for i in range(batch):
+        row = []
+        for j in range(out_dim):
+            s = 0.0
+            for k in range(in_dim):
+                s += x[i][k] * w[k][j]
+            row.append(s)
+        result.append(row)
+    return result
+def Input(shape):
+    return KerasTensor(func=lambda x: x, shape=shape, name="input")
+class Dense:
+    def __init__(self, units, kernel_initializer="ones", use_bias=False):
+        self.units = units
+        self.kernel_initializer = kernel_initializer
+        self.use_bias = use_bias
+    def __call__(self, x):
+        if not isinstance(x, KerasTensor):
+            raise TypeError("Dense expects a symbolic KerasTensor input.")
+        in_dim = x.shape[0]
+        if self.kernel_initializer == "ones":
+            kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+        else:
+            kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+        return KerasTensor(
+            func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+            shape=(self.units,),
+            name="dense",
+        )
+class Model:
+    def __init__(self, inputs, outputs):
+        self.inputs = inputs
+        self.outputs = outputs
+    def __call__(self, x):
+        return self.outputs.eval(x)
+def convert_to_tensor(x):
+    return x
+def convert_to_numpy(x):
+    return x
+def process_input(test_input):
+    # 1. Functional test: simulate the PR's functional model test
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        return convert_to_numpy(output)
+    # 2. Symbolic tensor test
+    if test_input.strip() == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        return repr(result)
+    # 3. Regular numerical test
+    value = ast.literal_eval(test_input)
+    return stop_gradient(value)
+if __name__ == "__main__":
+    test_input = input().strip()
+    print(process_input(test_input))
+def main():
+    import ast
+    class Tensor:
+        def __init__(self, data):
+            self.data = data
+        def __repr__(self):
+            return f"Tensor({self.data})"
+    class KerasTensor:
+        def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+            self.func = func
+            self.shape = shape
+            self.name = name
+            self.stop_grad = stop_grad
+        def eval(self, x):
+            return self.func(x)
+        def __add__(self, other):
+            if not isinstance(other, KerasTensor):
+                other = KerasTensor(func=lambda _x, v=other: v, name="const")
+            return KerasTensor(
+                func=lambda x: add_values(self.eval(x), other.eval(x)),
+                name="add",
+            )
+        def __repr__(self):
+            return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+    def any_symbolic_tensors(values):
+        return any(isinstance(v, KerasTensor) for v in values)
+    class StopGradient:
+        def symbolic_call(self, variable):
+            return KerasTensor(
+                func=lambda x: variable.eval(x),
+                shape=variable.shape,
+                name="stop_gradient",
+                stop_grad=True,
+            )
+    class backend:
+        class core:
+            @staticmethod
+            def stop_gradient(variable):
+                return variable
+    def stop_gradient(variable):
+        if any_symbolic_tensors((variable,)):
+            return StopGradient().symbolic_call(variable)
+        return backend.core.stop_gradient(variable)
+    def add_values(a, b):
+        if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+            return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+        if isinstance(a, list):
+            return [x + y for x, y in zip(a, b)]
+        return a + b
+    def matmul_2d(x, w):
+        batch = len(x)
+        in_dim = len(x[0])
+        out_dim = len(w[0])
+        result = []
+        for i in range(batch):
+            row = []
+            for j in range(out_dim):
+                s = 0.0
+                for k in range(in_dim):
+                    s += x[i][k] * w[k][j]
+                row.append(s)
+            result.append(row)
+        return result
+    def Input(shape):
+        return KerasTensor(func=lambda x: x, shape=shape, name="input")
+    class Dense:
+        def __init__(self, units, kernel_initializer="ones", use_bias=False):
+            self.units = units
+            self.kernel_initializer = kernel_initializer
+            self.use_bias = use_bias
+        def __call__(self, x):
+            if not isinstance(x, KerasTensor):
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+            in_dim = x.shape[0]
+            if self.kernel_initializer == "ones":
+                kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+            else:
+                kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+            return KerasTensor(
+                func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+                shape=(self.units,),
+                name="dense",
+            )
+    class Model:
+        def __init__(self, inputs, outputs):
+            self.inputs = inputs
+            self.outputs = outputs
+        def __call__(self, x):
+            return self.outputs.eval(x)
+    def convert_to_tensor(x):
+        return x
+    def convert_to_numpy(x):
+        return x
+    test_input = input().strip()
+    # Functional model test
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        print(convert_to_numpy(output))
+    
+    # Symbolic tensor test
+    elif test_input == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        print(repr(result))
+    
+    # Regular numerical input test
+    else:
+        value = ast.literal_eval(test_input)
+        print(stop_gradient(value))
+if __name__ == "__main__":
+    main()
+h!X)
+import ast
+class Tensor:
+    def __init__(self, data):
+        self.data = data
+    def __repr__(self):
+        return f"Tensor({self.data})"
+class KerasTensor:
+    def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+        self.func = func
+        self.shape = shape
+        self.name = name
+        self.stop_grad = stop_grad
+    def eval(self, x):
+        return self.func(x)
+    def __add__(self, other):
+        if not isinstance(other, KerasTensor):
+            other = KerasTensor(func=lambda _x, v=other: v, name="const")
+        return KerasTensor(
+            func=lambda x: add_values(self.eval(x), other.eval(x)),
+            name="add",
+        )
+    def __repr__(self):
+        return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+def any_symbolic_tensors(values):
+    return any(isinstance(v, KerasTensor) for v in values)
+class StopGradient:
+    def symbolic_call(self, variable):
+        return KerasTensor(
+            func=lambda x: variable.eval(x),
+            shape=variable.shape,
+            name="stop_gradient",
+            stop_grad=True,
+        )
+class backend:
+    class core:
+        @staticmethod
+        def stop_gradient(variable):
+            return variable
+def stop_gradient(variable):
+    if any_symbolic_tensors((variable,)):
+        return StopGradient().symbolic_call(variable)
+    return backend.core.stop_gradient(variable)
+def add_values(a, b):
+    if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+        return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+    if isinstance(a, list):
+        return [x + y for x, y in zip(a, b)]
+    return a + b
+def matmul_2d(x, w):
+    batch = len(x)
+    in_dim = len(x[0])
+    out_dim = len(w[0])
+    result = []
+    for i in range(batch):
+        row = []
+        for j in range(out_dim):
+            s = 0.0
+            for k in range(in_dim):
+                s += x[i][k] * w[k][j]
+            row.append(s)
+        result.append(row)
+    return result
+def Input(shape):
+    return KerasTensor(func=lambda x: x, shape=shape, name="input")
+class Dense:
+    def __init__(self, units, kernel_initializer="ones", use_bias=False):
+        self.units = units
+        self.kernel_initializer = kernel_initializer
+        self.use_bias = use_bias
+    def __call__(self, x):
+        if not isinstance(x, KerasTensor):
+            raise TypeError("Dense expects a symbolic KerasTensor input.")
+        in_dim = x.shape[0]
+        if self.kernel_initializer == "ones":
+            kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+        else:
+            kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+        return KerasTensor(
+            func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+            shape=(self.units,),
+            name="dense",
+        )
+class Model:
+    def __init__(self, inputs, outputs):
+        self.inputs = inputs
+        self.outputs = outputs
+    def __call__(self, x):
+        return self.outputs.eval(x)
+def convert_to_tensor(x):
+    return x
+def convert_to_numpy(x):
+    return x
+def process_input(test_input):
+    # 1. Functional test: simulate the functional model test from PR
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        return convert_to_numpy(output)
+    # 2. Symbolic tensor test
+    if test_input.strip() == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        return repr(result)
+    # 3. Regular numerical test
+    value = ast.literal_eval(test_input)
+    return stop_gradient(value)
+if __name__ == "__main__":
+    test_input = input()  # Possible test inputs:
+    # functional:[[1.0,2.0]]
+    # [1,2,3]
+    # symbolic
+    print(process_input(test_input))
+import ast
+class Tensor:
+    def __init__(self, data):
+        self.data = data
+    def __repr__(self):
+        return f"Tensor({self.data})"
+class KerasTensor:
+    def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+        self.func = func
+        self.shape = shape
+        self.name = name
+        self.stop_grad = stop_grad
+    def eval(self, x):
+        return self.func(x)
+    def __add__(self, other):
+        if not isinstance(other, KerasTensor):
+            other = KerasTensor(func=lambda _x, v=other: v, name="const")
+        return KerasTensor(
+            func=lambda x: add_values(self.eval(x), other.eval(x)),
+            name="add",
+        )
+    def __repr__(self):
+        return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+def any_symbolic_tensors(values):
+    return any(isinstance(v, KerasTensor) for v in values)
+class StopGradient:
+    def symbolic_call(self, variable):
+        return KerasTensor(
+            func=lambda x: variable.eval(x),
+            shape=variable.shape,
+            name="stop_gradient",
+            stop_grad=True,
+        )
+class backend:
+    class core:
+        @staticmethod
+        def stop_gradient(variable):
+            return variable
+def stop_gradient(variable):
+    if any_symbolic_tensors((variable,)):
+        return StopGradient().symbolic_call(variable)
+    return backend.core.stop_gradient(variable)
+def add_values(a, b):
+    if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+        return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+    if isinstance(a, list):
+        return [x + y for x, y in zip(a, b)]
+    return a + b
+def matmul_2d(x, w):
+    batch = len(x)
+    in_dim = len(x[0])
+    out_dim = len(w[0])
+    result = []
+    for i in range(batch):
+        row = []
+        for j in range(out_dim):
+            s = 0.0
+            for k in range(in_dim):
+                s += x[i][k] * w[k][j]
+            row.append(s)
+        result.append(row)
+    return result
+def Input(shape):
+    return KerasTensor(func=lambda x: x, shape=shape, name="input")
+class Dense:
+    def __init__(self, units, kernel_initializer="ones", use_bias=False):
+        self.units = units
+        self.kernel_initializer = kernel_initializer
+        self.use_bias = use_bias
+    def __call__(self, x):
+        if not isinstance(x, KerasTensor):
+            raise TypeError("Dense expects a symbolic KerasTensor input.")
+        in_dim = x.shape[0]
+        if self.kernel_initializer == "ones":
+            kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+        else:
+            kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+        return KerasTensor(
+            func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+            shape=(self.units,),
+            name="dense",
+        )
+class Model:
+    def __init__(self, inputs, outputs):
+        self.inputs = inputs
+        self.outputs = outputs
+    def __call__(self, x):
+        return self.outputs.eval(x)
+def convert_to_tensor(x):
+    return x
+def convert_to_numpy(x):
+    return x
+def main():
+    test_input = input().strip()
+    
+    # 1. Functional model test
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        print(convert_to_numpy(output))
+    
+    # 2. Symbolic tensor test
+    elif test_input == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        print(repr(result))
+    
+    # 3. Regular numerical test
+    else:
+        value = ast.literal_eval(test_input)
+        result = stop_gradient(value)
+        print(result)
+if __name__ == "__main__":
+    main()
+def main():
+    import ast
+    class Tensor:
+        def __init__(self, data):
+            self.data = data
+        def __repr__(self):
+            return f"Tensor({self.data})"
+    class KerasTensor:
+        def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+            self.func = func
+            self.shape = shape
+            self.name = name
+            self.stop_grad = stop_grad
+        def eval(self, x):
+            return self.func(x)
+        def __add__(self, other):
+            if not isinstance(other, KerasTensor):
+                other = KerasTensor(func=lambda _x, v=other: v, name="const")
+            return KerasTensor(
+                func=lambda x: add_values(self.eval(x), other.eval(x)),
+                name="add",
+            )
+        def __repr__(self):
+            return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+    def any_symbolic_tensors(values):
+        return any(isinstance(v, KerasTensor) for v in values)
+    class StopGradient:
+        def symbolic_call(self, variable):
+            return KerasTensor(
+                func=lambda x: variable.eval(x),
+                shape=variable.shape,
+                name="stop_gradient",
+                stop_grad=True,
+            )
+    class backend:
+        class core:
+            @staticmethod
+            def stop_gradient(variable):
+                return variable
+    def stop_gradient(variable):
+        if any_symbolic_tensors((variable,)):
+            return StopGradient().symbolic_call(variable)
+        return backend.core.stop_gradient(variable)
+    def add_values(a, b):
+        if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+            return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+        if isinstance(a, list):
+            return [x + y for x, y in zip(a, b)]
+        return a + b
+    def matmul_2d(x, w):
+        batch = len(x)
+        in_dim = len(x[0])
+        out_dim = len(w[0])
+        result = []
+        for i in range(batch):
+            row = []
+            for j in range(out_dim):
+                s = 0.0
+                for k in range(in_dim):
+                    s += x[i][k] * w[k][j]
+                row.append(s)
+            result.append(row)
+        return result
+    def Input(shape):
+        return KerasTensor(func=lambda x: x, shape=shape, name="input")
+    class Dense:
+        def __init__(self, units, kernel_initializer="ones", use_bias=False):
+            self.units = units
+            self.kernel_initializer = kernel_initializer
+            self.use_bias = use_bias
+        def __call__(self, x):
+            if not isinstance(x, KerasTensor):
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+            in_dim = x.shape[0]
+            if self.kernel_initializer == "ones":
+                kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+            else:
+                kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+            return KerasTensor(
+                func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+                shape=(self.units,),
+                name="dense",
+            )
+    class Model:
+        def __init__(self, inputs, outputs):
+            self.inputs = inputs
+            self.outputs = outputs
+        def __call__(self, x):
+            return self.outputs.eval(x)
+    def convert_to_tensor(x):
+        return x
+    def convert_to_numpy(x):
+        return x
+    test_input = input().strip()
+    # Functional model test
+    if test_input.startswith("functional:"):
+        raw = test_input.split("functional:", 1)[1].strip()
+        x = ast.literal_eval(raw)
+        a = Input(shape=(2,))
+        b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+        c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+        d = stop_gradient(b) + c
+        model = Model(inputs=a, outputs=d)
+        output = model(convert_to_tensor(x))
+        print(convert_to_numpy(output))
+    
+    # Symbolic tensor test
+    elif test_input == "symbolic":
+        a = Input(shape=(2,))
+        result = stop_gradient(a)
+        print(repr(result))
+    
+    # Regular numerical input test
+    else:
+        value = ast.literal_eval(test_input)
+        print(stop_gradient(value))
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): keras/src/ops/core.py
+偏移 0x00009a (     154): signature
+偏移 0x0000a6 (     166): None
+偏移 0x0000ad (     173): description
+偏移 0x0000be (     190): Requirements Document:
+偏移 0x0000d6 (     214): Requirement Background: Fix a behavior issue with `ops.stop_gradient` in KerasTensor/symbolic tensor scenarios.
+偏移 0x000147 (     327): Original PR: Fix ops.stop_gradient for KerasTensor #20125, merged on 2024-08-16.
+偏移 0x000199 (     409): Core Fixes:
+偏移 0x0001a6 (     422): When the input is a symbolic tensor, the backend `backend.core.stop_gradient(variable)` should not be called directly.
+偏移 0x00021e (     542): It should instead call the symbolic call branch: `StopGradient().symbolic_call(variable)`.
+偏移 0x00027a (     634): When the input is a regular numerical tensor, it should still directly return the value after stopping the gradient.
+偏移 0x0002f0 (     752): Functional Requirements: Implement the following logic as a standalone, single-file function, independent of other modules in the project:
+偏移 0x00037c (     892): `@keras_export("keras.ops.stop_gradient")
+偏移 0x0003a7 (     935): def stop_gradient(variable):
+偏移 0x0003c5 (     965): if any_symbolic_tensors((variable,)):
+偏移 0x0003ec (    1004): return StopGradient().symbolic_call(variable)
+偏移 0x00041b (    1051): return backend.core.stop_gradient(variable)`
+偏移 0x000449 (    1097): Since this is not integrated with a real Keras/TensorFlow project, a minimal runnable simulation is required:
+偏移 0x0004b8 (    1208): Support regular numerical input
+偏移 0x0004d9 (    1241): Support symbolic tensor input
+偏移 0x0004f8 (    1272): Support test expression `d = stop_gradient(b) +` c. Supports minimal behavior simulation of "functional models" for verifying test cases.
+偏移 0x000583 (    1411): Test Objective: Based on the test code in the PR, verify the following in a functional model:
+偏移 0x0005e2 (    1506): a = Input(shape=(2,))
+偏移 0x0005f9 (    1529): b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x000635 (    1589): c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x000671 (    1649): d = stop_gradient(b) + c
+偏移 0x00068b (    1675): model = Model(inputs=a, outputs=d)
+偏移 0x0006af (    1711): output = model([[1.0, 2.0]])
+偏移 0x0006cc (    1740): The output should be all 15s, corresponding to:
+偏移 0x0006fd (    1789): a = [1, 2]
+偏移 0x000708 (    1800): First layer with all 1 weights, b = [3, 3, 3, 3]
+偏移 0x000739 (    1849): Second layer with all 1 weights, c = [12, 12, 12, 12]
+偏移 0x000770 (    1904): d = stop_gradient(b) + c = [15, 15, 15, 15] Test Code Summary
+偏移 0x0007ae (    1966): The original test logic can be expressed as:
+偏移 0x0007dc (    2012): def test_stop_gradient_functional(self):
+偏移 0x000806 (    2054): a = layers.Input(shape=(2,))
+偏移 0x000824 (    2084): b = layers.Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x000867 (    2151): c = layers.Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x0008aa (    2218): d = ops.stop_gradient(b) + c
+偏移 0x0008c8 (    2248): model = models.Model(inputs=a, outputs=d)
+偏移 0x0008f3 (    2291): output = model(ops.convert_to_tensor([[1.0, 2.0]]))
+偏移 0x000928 (    2344): self.assertAllClose(ops.convert_to_numpy(output), 15.0)
+偏移 0x000960 (    2400): Input/Output Requirements
+偏移 0x00097a (    2426): To facilitate manual debugging, the main function uses `input()` to receive strings:
+偏移 0x0009d0 (    2512): Input functional:[[1.0,2.0]]: Execute the above functional model test
+偏移 0x000a16 (    2582): Input ordinary Python literals, such as... [1,2,3]: Execute `stop_gradient` on ordinary numerical input. Input symbolic: Construct a symbolic tensor and execute `stop_gradient`.
+偏移 0x000aca (    2762): canonical_solution
+偏移 0x000ae2 (    2786): def correct_function(test_input):
+偏移 0x000b04 (    2820):     import ast
+偏移 0x000b14 (    2836):     class Tensor:
+偏移 0x000b26 (    2854):         def __init__(self, data):
+偏移 0x000b48 (    2888):             self.data = data
+偏移 0x000b66 (    2918):         def __repr__(self):
+偏移 0x000b82 (    2946):             return f"Tensor({self.data})"
+偏移 0x000bad (    2989):     class KerasTensor:
+偏移 0x000bc4 (    3012):         def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x000c13 (    3091):             self.func = func
+偏移 0x000c30 (    3120):             self.shape = shape
+偏移 0x000c4f (    3151):             self.name = name
+偏移 0x000c6c (    3180):             self.stop_grad = stop_grad
+偏移 0x000c94 (    3220):         def eval(self, x):
+偏移 0x000caf (    3247):             return self.func(x)
+偏移 0x000cd0 (    3280):         def __add__(self, other):
+偏移 0x000cf2 (    3314):             if not isinstance(other, KerasTensor):
+偏移 0x000d25 (    3365):                 other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x000d74 (    3444):             return KerasTensor(
+偏移 0x000d94 (    3476):                 func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x000ddc (    3548):                 name="add",
+偏移 0x000df8 (    3576):             )
+偏移 0x000e07 (    3591):         def __repr__(self):
+偏移 0x000e23 (    3619):             return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x000e74 (    3700):     def any_symbolic_tensors(values):
+偏移 0x000e9a (    3738):         return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x000eda (    3802):     class StopGradient:
+偏移 0x000ef2 (    3826):         def symbolic_call(self, variable):
+偏移 0x000f1d (    3869):             return KerasTensor(
+偏移 0x000f3d (    3901):                 func=lambda x: variable.eval(x),
+偏移 0x000f6e (    3950):                 shape=variable.shape,
+偏移 0x000f94 (    3988):                 name="stop_gradient",
+偏移 0x000fba (    4026):                 stop_grad=True,
+偏移 0x000fda (    4058):             )
+偏移 0x000fe9 (    4073):     class backend:
+偏移 0x000ffc (    4092):         class core:
+偏移 0x001010 (    4112):             @staticmethod
+偏移 0x00102a (    4138):             def stop_gradient(variable):
+偏移 0x001053 (    4179):                 return variable
+偏移 0x001074 (    4212):     def stop_gradient(variable):
+偏移 0x001095 (    4245):         if any_symbolic_tensors((variable,)):
+偏移 0x0010c3 (    4291):             return StopGradient().symbolic_call(variable)
+偏移 0x0010fd (    4349):         return backend.core.stop_gradient(variable)
+偏移 0x001132 (    4402):     def add_values(a, b):
+偏移 0x00114c (    4428):         if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x001196 (    4502):             return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x0011e3 (    4579):         if isinstance(a, list):
+偏移 0x001203 (    4611):             return [x + y for x, y in zip(a, b)]
+偏移 0x001234 (    4660):         return a + b
+偏移 0x00124a (    4682):     def matmul_2d(x, w):
+偏移 0x001263 (    4707):         batch = len(x)
+偏移 0x00127a (    4730):         in_dim = len(x[0])
+偏移 0x001295 (    4757):         out_dim = len(w[0])
+偏移 0x0012b1 (    4785):         result = []
+偏移 0x0012c5 (    4805):         for i in range(batch):
+偏移 0x0012e4 (    4836):             row = []
+偏移 0x0012f9 (    4857):             for j in range(out_dim):
+偏移 0x00131e (    4894):                 s = 0.0
+偏移 0x001336 (    4918):                 for k in range(in_dim):
+偏移 0x00135e (    4958):                     s += x[i][k] * w[k][j]
+偏移 0x001389 (    5001):                 row.append(s)
+偏移 0x0013a7 (    5031):             result.append(row)
+偏移 0x0013c6 (    5062):         return result
+偏移 0x0013dd (    5085):     def Input(shape):
+偏移 0x0013f3 (    5107):         return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x00143c (    5180):     class Dense:
+偏移 0x00144d (    5197):         def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x00149b (    5275):             self.units = units
+偏移 0x0014ba (    5306):             self.kernel_initializer = kernel_initializer
+偏移 0x0014f3 (    5363):             self.use_bias = use_bias
+偏移 0x001519 (    5401):         def __call__(self, x):
+偏移 0x001538 (    5432):             if not isinstance(x, KerasTensor):
+偏移 0x001567 (    5479):                 raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x0015b6 (    5558):             in_dim = x.shape[0]
+偏移 0x0015d6 (    5590):             if self.kernel_initializer == "ones":
+偏移 0x001608 (    5640):                 kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x00165b (    5723):             else:
+偏移 0x00166d (    5741):                 kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x0016c1 (    5825):             return KerasTensor(
+偏移 0x0016e1 (    5857):                 func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x001732 (    5938):                 shape=(self.units,),
+偏移 0x001757 (    5975):                 name="dense",
+偏移 0x001775 (    6005):             )
+偏移 0x001784 (    6020):     class Model:
+偏移 0x001795 (    6037):         def __init__(self, inputs, outputs):
+偏移 0x0017c2 (    6082):             self.inputs = inputs
+偏移 0x0017e3 (    6115):             self.outputs = outputs
+偏移 0x001807 (    6151):         def __call__(self, x):
+偏移 0x001826 (    6182):             return self.outputs.eval(x)
+偏移 0x00184f (    6223):     def convert_to_tensor(x):
+偏移 0x00186d (    6253):         return x
+偏移 0x00187f (    6271):     def convert_to_numpy(x):
+偏移 0x00189c (    6300):         return x
+偏移 0x0018ae (    6318):     # 1. 功能测试：模拟 PR 中的 functional model 测试
+偏移 0x0018cc (    6348):  PR 
+偏移 0x0018d6 (    6358):  functional model 
+偏移 0x0018ef (    6383):     if test_input.startswith("functional:"):
+偏移 0x00191c (    6428):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x001958 (    6488):         x = ast.literal_eval(raw)
+偏移 0x00197b (    6523):         a = Input(shape=(2,))
+偏移 0x001999 (    6553):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x0019dc (    6620):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x001a1f (    6687):         d = stop_gradient(b) + c
+偏移 0x001a40 (    6720):         model = Model(inputs=a, outputs=d)
+偏移 0x001a6b (    6763):         output = model(convert_to_tensor(x))
+偏移 0x001a98 (    6808):         return convert_to_numpy(output)
+偏移 0x001ac1 (    6849):     # 2. 符号张量测试
+偏移 0x001add (    6877):     if test_input.strip() == "symbolic":
+偏移 0x001b06 (    6918):         a = Input(shape=(2,))
+偏移 0x001b24 (    6948):         result = stop_gradient(a)
+偏移 0x001b46 (    6982):         return repr(result)
+偏移 0x001b63 (    7011):     # 3. 普通数值测试
+偏移 0x001b7f (    7039):     value = ast.literal_eval(test_input)
+偏移 0x001ba8 (    7080):     return stop_gradient(value)
+偏移 0x001bca (    7114): if __name__ == "__main__":
+偏移 0x001be5 (    7141):     test_input = input()  # 可选测试输入：
+偏移 0x001c17 (    7191):     # functional:[[1.0,2.0]]
+偏移 0x001c34 (    7220):     # [1,2,3]
+偏移 0x001c42 (    7234):     # symbolic
+偏移 0x001c51 (    7249):     print(correct_function(test_input))
+偏移 0x001c7b (    7291): task_id
+偏移 0x001c85 (    7301): Task_092
+偏移 0x001c90 (    7312): test_cases
+偏移 0x001ca2 (    7330): functional:[[1.0,2.0]]
+偏移 0x001cbe (    7358): [1,2,3]
+偏移 0x001ccb (    7371): symbolic
+偏移 0x001cd8 (    7384): imports
+偏移 0x001ce3 (    7395): constraints
+偏移 0x001cf2 (    7410): additional_information
+偏移 0x001d0e (    7438): code
+偏移 0x001d18 (    7448): import ast
+偏移 0x001d24 (    7460): class Tensor:
+偏移 0x001d32 (    7474):     def __init__(self, data):
+偏移 0x001d50 (    7504):         self.data = data
+偏移 0x001d6a (    7530):     def __repr__(self):
+偏移 0x001d82 (    7554):         return f"Tensor({self.data})"
+偏移 0x001da9 (    7593): class KerasTensor:
+偏移 0x001dbc (    7612):     def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x001e07 (    7687):         self.func = func
+偏移 0x001e20 (    7712):         self.shape = shape
+偏移 0x001e3b (    7739):         self.name = name
+偏移 0x001e54 (    7764):         self.stop_grad = stop_grad
+偏移 0x001e78 (    7800):     def eval(self, x):
+偏移 0x001e8f (    7823):         return self.func(x)
+偏移 0x001eac (    7852):     def __add__(self, other):
+偏移 0x001eca (    7882):         if not isinstance(other, KerasTensor):
+偏移 0x001ef9 (    7929):             other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x001f44 (    8004):         return KerasTensor(
+偏移 0x001f60 (    8032):             func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x001fa4 (    8100):             name="add",
+偏移 0x001fbc (    8124):         )
+偏移 0x001fc7 (    8135):     def __repr__(self):
+偏移 0x001fdf (    8159):         return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x00202c (    8236): def any_symbolic_tensors(values):
+偏移 0x00204e (    8270):     return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x00208a (    8330): class StopGradient:
+偏移 0x00209e (    8350):     def symbolic_call(self, variable):
+偏移 0x0020c5 (    8389):         return KerasTensor(
+偏移 0x0020e1 (    8417):             func=lambda x: variable.eval(x),
+偏移 0x00210e (    8462):             shape=variable.shape,
+偏移 0x002130 (    8496):             name="stop_gradient",
+偏移 0x002152 (    8530):             stop_grad=True,
+偏移 0x00216e (    8558):         )
+偏移 0x002179 (    8569): class backend:
+偏移 0x002188 (    8584):     class core:
+偏移 0x002198 (    8600):         @staticmethod
+偏移 0x0021ae (    8622):         def stop_gradient(variable):
+偏移 0x0021d3 (    8659):             return variable
+偏移 0x0021f0 (    8688): def stop_gradient(variable):
+偏移 0x00220d (    8717):     if any_symbolic_tensors((variable,)):
+偏移 0x002237 (    8759):         return StopGradient().symbolic_call(variable)
+偏移 0x00226d (    8813):     return backend.core.stop_gradient(variable)
+偏移 0x00229e (    8862): def add_values(a, b):
+偏移 0x0022b4 (    8884):     if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x0022fa (    8954):         return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x002343 (    9027):     if isinstance(a, list):
+偏移 0x00235f (    9055):         return [x + y for x, y in zip(a, b)]
+偏移 0x00238c (    9100):     return a + b
+偏移 0x00239e (    9118): def matmul_2d(x, w):
+偏移 0x0023b3 (    9139):     batch = len(x)
+偏移 0x0023c6 (    9158):     in_dim = len(x[0])
+偏移 0x0023dd (    9181):     out_dim = len(w[0])
+偏移 0x0023f5 (    9205):     result = []
+偏移 0x002405 (    9221):     for i in range(batch):
+偏移 0x002420 (    9248):         row = []
+偏移 0x002431 (    9265):         for j in range(out_dim):
+偏移 0x002452 (    9298):             s = 0.0
+偏移 0x002466 (    9318):             for k in range(in_dim):
+偏移 0x00248a (    9354):                 s += x[i][k] * w[k][j]
+偏移 0x0024b1 (    9393):             row.append(s)
+偏移 0x0024cb (    9419):         result.append(row)
+偏移 0x0024e6 (    9446):     return result
+偏移 0x0024f9 (    9465): def Input(shape):
+偏移 0x00250b (    9483):     return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x002550 (    9552): class Dense:
+偏移 0x00255d (    9565):     def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x0025a7 (    9639):         self.units = units
+偏移 0x0025c2 (    9666):         self.kernel_initializer = kernel_initializer
+偏移 0x0025f7 (    9719):         self.use_bias = use_bias
+偏移 0x002619 (    9753):     def __call__(self, x):
+偏移 0x002634 (    9780):         if not isinstance(x, KerasTensor):
+偏移 0x00265f (    9823):             raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x0026aa (    9898):         in_dim = x.shape[0]
+偏移 0x0026c6 (    9926):         if self.kernel_initializer == "ones":
+偏移 0x0026f4 (    9972):             kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x002743 (   10051):         else:
+偏移 0x002751 (   10065):             kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x0027a1 (   10145):         return KerasTensor(
+偏移 0x0027bd (   10173):             func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x00280a (   10250):             shape=(self.units,),
+偏移 0x00282b (   10283):             name="dense",
+偏移 0x002845 (   10309):         )
+偏移 0x002850 (   10320): class Model:
+偏移 0x00285d (   10333):     def __init__(self, inputs, outputs):
+偏移 0x002886 (   10374):         self.inputs = inputs
+偏移 0x0028a3 (   10403):         self.outputs = outputs
+偏移 0x0028c3 (   10435):     def __call__(self, x):
+偏移 0x0028de (   10462):         return self.outputs.eval(x)
+偏移 0x002903 (   10499): def convert_to_tensor(x):
+偏移 0x00291d (   10525):     return x
+偏移 0x00292b (   10539): def convert_to_numpy(x):
+偏移 0x002944 (   10564):     return x
+偏移 0x002952 (   10578): def process_input(test_input):
+偏移 0x002971 (   10609):     # Functional model test
+偏移 0x00298d (   10637):     if test_input.startswith("functional:"):
+偏移 0x0029ba (   10682):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x0029f6 (   10742):         x = ast.literal_eval(raw)
+偏移 0x002a19 (   10777):         a = Input(shape=(2,))
+偏移 0x002a37 (   10807):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x002a7a (   10874):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x002abd (   10941):         d = stop_gradient(b) + c
+偏移 0x002ade (   10974):         model = Model(inputs=a, outputs=d)
+偏移 0x002b09 (   11017):         output = model(convert_to_tensor(x))
+偏移 0x002b36 (   11062):         return convert_to_numpy(output)
+偏移 0x002b5f (   11103):     # Symbolic tensor test
+偏移 0x002b7a (   11130):     if test_input.strip() == "symbolic":
+偏移 0x002ba3 (   11171):         a = Input(shape=(2,))
+偏移 0x002bc1 (   11201):         result = stop_gradient(a)
+偏移 0x002be3 (   11235):         return repr(result)
+偏移 0x002c00 (   11264):     # Regular numerical test
+偏移 0x002c1d (   11293):     value = ast.literal_eval(test_input)
+偏移 0x002c46 (   11334):     return stop_gradient(value)
+偏移 0x002c67 (   11367): if __name__ == "__main__":
+偏移 0x002c82 (   11394):     test_input = input()
+偏移 0x002c9b (   11419):     print(process_input(test_input))
+偏移 0x002cd9 (   11481): import ast
+偏移 0x002ce5 (   11493): class Tensor:
+偏移 0x002cf3 (   11507):     def __init__(self, data):
+偏移 0x002d11 (   11537):         self.data = data
+偏移 0x002d2b (   11563):     def __repr__(self):
+偏移 0x002d43 (   11587):         return f"Tensor({self.data})"
+偏移 0x002d6a (   11626): class KerasTensor:
+偏移 0x002d7d (   11645):     def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x002dc8 (   11720):         self.func = func
+偏移 0x002de1 (   11745):         self.shape = shape
+偏移 0x002dfc (   11772):         self.name = name
+偏移 0x002e15 (   11797):         self.stop_grad = stop_grad
+偏移 0x002e39 (   11833):     def eval(self, x):
+偏移 0x002e50 (   11856):         return self.func(x)
+偏移 0x002e6d (   11885):     def __add__(self, other):
+偏移 0x002e8b (   11915):         if not isinstance(other, KerasTensor):
+偏移 0x002eba (   11962):             other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x002f05 (   12037):         return KerasTensor(
+偏移 0x002f21 (   12065):             func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x002f65 (   12133):             name="add",
+偏移 0x002f7d (   12157):         )
+偏移 0x002f88 (   12168):     def __repr__(self):
+偏移 0x002fa0 (   12192):         return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x002fed (   12269): def any_symbolic_tensors(values):
+偏移 0x00300f (   12303):     return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x00304b (   12363): class StopGradient:
+偏移 0x00305f (   12383):     def symbolic_call(self, variable):
+偏移 0x003086 (   12422):         return KerasTensor(
+偏移 0x0030a2 (   12450):             func=lambda x: variable.eval(x),
+偏移 0x0030cf (   12495):             shape=variable.shape,
+偏移 0x0030f1 (   12529):             name="stop_gradient",
+偏移 0x003113 (   12563):             stop_grad=True,
+偏移 0x00312f (   12591):         )
+偏移 0x00313a (   12602): class backend:
+偏移 0x003149 (   12617):     class core:
+偏移 0x003159 (   12633):         @staticmethod
+偏移 0x00316f (   12655):         def stop_gradient(variable):
+偏移 0x003194 (   12692):             return variable
+偏移 0x0031b1 (   12721): def stop_gradient(variable):
+偏移 0x0031ce (   12750):     if any_symbolic_tensors((variable,)):
+偏移 0x0031f8 (   12792):         return StopGradient().symbolic_call(variable)
+偏移 0x00322e (   12846):     return backend.core.stop_gradient(variable)
+偏移 0x00325f (   12895): def add_values(a, b):
+偏移 0x003275 (   12917):     if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x0032bb (   12987):         return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x003304 (   13060):     if isinstance(a, list):
+偏移 0x003320 (   13088):         return [x + y for x, y in zip(a, b)]
+偏移 0x00334d (   13133):     return a + b
+偏移 0x00335f (   13151): def matmul_2d(x, w):
+偏移 0x003374 (   13172):     batch = len(x)
+偏移 0x003387 (   13191):     in_dim = len(x[0])
+偏移 0x00339e (   13214):     out_dim = len(w[0])
+偏移 0x0033b6 (   13238):     result = []
+偏移 0x0033c6 (   13254):     for i in range(batch):
+偏移 0x0033e1 (   13281):         row = []
+偏移 0x0033f2 (   13298):         for j in range(out_dim):
+偏移 0x003413 (   13331):             s = 0.0
+偏移 0x003427 (   13351):             for k in range(in_dim):
+偏移 0x00344b (   13387):                 s += x[i][k] * w[k][j]
+偏移 0x003472 (   13426):             row.append(s)
+偏移 0x00348c (   13452):         result.append(row)
+偏移 0x0034a7 (   13479):     return result
+偏移 0x0034ba (   13498): def Input(shape):
+偏移 0x0034cc (   13516):     return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x003511 (   13585): class Dense:
+偏移 0x00351e (   13598):     def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x003568 (   13672):         self.units = units
+偏移 0x003583 (   13699):         self.kernel_initializer = kernel_initializer
+偏移 0x0035b8 (   13752):         self.use_bias = use_bias
+偏移 0x0035da (   13786):     def __call__(self, x):
+偏移 0x0035f5 (   13813):         if not isinstance(x, KerasTensor):
+偏移 0x003620 (   13856):             raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x00366b (   13931):         in_dim = x.shape[0]
+偏移 0x003687 (   13959):         if self.kernel_initializer == "ones":
+偏移 0x0036b5 (   14005):             kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x003704 (   14084):         else:
+偏移 0x003712 (   14098):             kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x003762 (   14178):         return KerasTensor(
+偏移 0x00377e (   14206):             func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x0037cb (   14283):             shape=(self.units,),
+偏移 0x0037ec (   14316):             name="dense",
+偏移 0x003806 (   14342):         )
+偏移 0x003811 (   14353): class Model:
+偏移 0x00381e (   14366):     def __init__(self, inputs, outputs):
+偏移 0x003847 (   14407):         self.inputs = inputs
+偏移 0x003864 (   14436):         self.outputs = outputs
+偏移 0x003884 (   14468):     def __call__(self, x):
+偏移 0x00389f (   14495):         return self.outputs.eval(x)
+偏移 0x0038c4 (   14532): def convert_to_tensor(x):
+偏移 0x0038de (   14558):     return x
+偏移 0x0038ec (   14572): def convert_to_numpy(x):
+偏移 0x003905 (   14597):     return x
+偏移 0x003913 (   14611): def process_input(test_input):
+偏移 0x003932 (   14642):     # 1. Functional model test
+偏移 0x003951 (   14673):     if test_input.startswith("functional:"):
+偏移 0x00397e (   14718):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x0039ba (   14778):         x = ast.literal_eval(raw)
+偏移 0x0039dd (   14813):         a = Input(shape=(2,))
+偏移 0x0039fb (   14843):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x003a3e (   14910):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x003a81 (   14977):         d = stop_gradient(b) + c
+偏移 0x003aa2 (   15010):         model = Model(inputs=a, outputs=d)
+偏移 0x003acd (   15053):         output = model(convert_to_tensor(x))
+偏移 0x003afa (   15098):         return convert_to_numpy(output)
+偏移 0x003b23 (   15139):     # 2. Symbolic tensor test
+偏移 0x003b41 (   15169):     if test_input.strip() == "symbolic":
+偏移 0x003b6a (   15210):         a = Input(shape=(2,))
+偏移 0x003b88 (   15240):         result = stop_gradient(a)
+偏移 0x003baa (   15274):         return repr(result)
+偏移 0x003bc7 (   15303):     # 3. Regular numerical test
+偏移 0x003be7 (   15335):     value = ast.literal_eval(test_input)
+偏移 0x003c10 (   15376):     return stop_gradient(value)
+偏移 0x003c31 (   15409): if __name__ == "__main__":
+偏移 0x003c4c (   15436):     test_input = input().strip()
+偏移 0x003c6d (   15469):     print(process_input(test_input))
+偏移 0x003cab (   15531): import ast
+偏移 0x003cb7 (   15543): class Tensor:
+偏移 0x003cc5 (   15557):     def __init__(self, data):
+偏移 0x003ce3 (   15587):         self.data = data
+偏移 0x003cfd (   15613):     def __repr__(self):
+偏移 0x003d15 (   15637):         return f"Tensor({self.data})"
+偏移 0x003d3c (   15676): class KerasTensor:
+偏移 0x003d4f (   15695):     def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x003d9a (   15770):         self.func = func
+偏移 0x003db3 (   15795):         self.shape = shape
+偏移 0x003dce (   15822):         self.name = name
+偏移 0x003de7 (   15847):         self.stop_grad = stop_grad
+偏移 0x003e0b (   15883):     def eval(self, x):
+偏移 0x003e22 (   15906):         return self.func(x)
+偏移 0x003e3f (   15935):     def __add__(self, other):
+偏移 0x003e5d (   15965):         if not isinstance(other, KerasTensor):
+偏移 0x003e8c (   16012):             other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x003ed7 (   16087):         return KerasTensor(
+偏移 0x003ef3 (   16115):             func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x003f37 (   16183):             name="add",
+偏移 0x003f4f (   16207):         )
+偏移 0x003f5a (   16218):     def __repr__(self):
+偏移 0x003f72 (   16242):         return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x003fbf (   16319): def any_symbolic_tensors(values):
+偏移 0x003fe1 (   16353):     return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x00401d (   16413): class StopGradient:
+偏移 0x004031 (   16433):     def symbolic_call(self, variable):
+偏移 0x004058 (   16472):         return KerasTensor(
+偏移 0x004074 (   16500):             func=lambda x: variable.eval(x),
+偏移 0x0040a1 (   16545):             shape=variable.shape,
+偏移 0x0040c3 (   16579):             name="stop_gradient",
+偏移 0x0040e5 (   16613):             stop_grad=True,
+偏移 0x004101 (   16641):         )
+偏移 0x00410c (   16652): class backend:
+偏移 0x00411b (   16667):     class core:
+偏移 0x00412b (   16683):         @staticmethod
+偏移 0x004141 (   16705):         def stop_gradient(variable):
+偏移 0x004166 (   16742):             return variable
+偏移 0x004183 (   16771): def stop_gradient(variable):
+偏移 0x0041a0 (   16800):     if any_symbolic_tensors((variable,)):
+偏移 0x0041ca (   16842):         return StopGradient().symbolic_call(variable)
+偏移 0x004200 (   16896):     return backend.core.stop_gradient(variable)
+偏移 0x004231 (   16945): def add_values(a, b):
+偏移 0x004247 (   16967):     if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x00428d (   17037):         return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x0042d6 (   17110):     if isinstance(a, list):
+偏移 0x0042f2 (   17138):         return [x + y for x, y in zip(a, b)]
+偏移 0x00431f (   17183):     return a + b
+偏移 0x004331 (   17201): def matmul_2d(x, w):
+偏移 0x004346 (   17222):     batch = len(x)
+偏移 0x004359 (   17241):     in_dim = len(x[0])
+偏移 0x004370 (   17264):     out_dim = len(w[0])
+偏移 0x004388 (   17288):     result = []
+偏移 0x004398 (   17304):     for i in range(batch):
+偏移 0x0043b3 (   17331):         row = []
+偏移 0x0043c4 (   17348):         for j in range(out_dim):
+偏移 0x0043e5 (   17381):             s = 0.0
+偏移 0x0043f9 (   17401):             for k in range(in_dim):
+偏移 0x00441d (   17437):                 s += x[i][k] * w[k][j]
+偏移 0x004444 (   17476):             row.append(s)
+偏移 0x00445e (   17502):         result.append(row)
+偏移 0x004479 (   17529):     return result
+偏移 0x00448c (   17548): def Input(shape):
+偏移 0x00449e (   17566):     return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x0044e3 (   17635): class Dense:
+偏移 0x0044f0 (   17648):     def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x00453a (   17722):         self.units = units
+偏移 0x004555 (   17749):         self.kernel_initializer = kernel_initializer
+偏移 0x00458a (   17802):         self.use_bias = use_bias
+偏移 0x0045ac (   17836):     def __call__(self, x):
+偏移 0x0045c7 (   17863):         if not isinstance(x, KerasTensor):
+偏移 0x0045f2 (   17906):             raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x00463d (   17981):         in_dim = x.shape[0]
+偏移 0x004659 (   18009):         if self.kernel_initializer == "ones":
+偏移 0x004687 (   18055):             kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x0046d6 (   18134):         else:
+偏移 0x0046e4 (   18148):             kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x004734 (   18228):         return KerasTensor(
+偏移 0x004750 (   18256):             func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x00479d (   18333):             shape=(self.units,),
+偏移 0x0047be (   18366):             name="dense",
+偏移 0x0047d8 (   18392):         )
+偏移 0x0047e3 (   18403): class Model:
+偏移 0x0047f0 (   18416):     def __init__(self, inputs, outputs):
+偏移 0x004819 (   18457):         self.inputs = inputs
+偏移 0x004836 (   18486):         self.outputs = outputs
+偏移 0x004856 (   18518):     def __call__(self, x):
+偏移 0x004871 (   18545):         return self.outputs.eval(x)
+偏移 0x004896 (   18582): def convert_to_tensor(x):
+偏移 0x0048b0 (   18608):     return x
+偏移 0x0048be (   18622): def convert_to_numpy(x):
+偏移 0x0048d7 (   18647):     return x
+偏移 0x0048e5 (   18661): def process_input(test_input):
+偏移 0x004904 (   18692):     # 1. Functional model test
+偏移 0x004923 (   18723):     if test_input.startswith("functional:"):
+偏移 0x004950 (   18768):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x00498c (   18828):         x = ast.literal_eval(raw)
+偏移 0x0049af (   18863):         a = Input(shape=(2,))
+偏移 0x0049cd (   18893):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x004a10 (   18960):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x004a53 (   19027):         d = stop_gradient(b) + c
+偏移 0x004a74 (   19060):         model = Model(inputs=a, outputs=d)
+偏移 0x004a9f (   19103):         output = model(convert_to_tensor(x))
+偏移 0x004acc (   19148):         return convert_to_numpy(output)
+偏移 0x004af5 (   19189):     # 2. Symbolic tensor test
+偏移 0x004b13 (   19219):     if test_input.strip() == "symbolic":
+偏移 0x004b3c (   19260):         a = Input(shape=(2,))
+偏移 0x004b5a (   19290):         result = stop_gradient(a)
+偏移 0x004b7c (   19324):         return repr(result)
+偏移 0x004b99 (   19353):     # 3. Regular numerical test
+偏移 0x004bb9 (   19385):     value = ast.literal_eval(test_input)
+偏移 0x004be2 (   19426):     return stop_gradient(value)
+偏移 0x004c03 (   19459): if __name__ == "__main__":
+偏移 0x004c1e (   19486):     test_input = input().strip()
+偏移 0x004c3f (   19519):     print(process_input(test_input))
+偏移 0x004c7d (   19581): import ast
+偏移 0x004c89 (   19593): class Tensor:
+偏移 0x004c97 (   19607):     def __init__(self, data):
+偏移 0x004cb5 (   19637):         self.data = data
+偏移 0x004ccf (   19663):     def __repr__(self):
+偏移 0x004ce7 (   19687):         return f"Tensor({self.data})"
+偏移 0x004d0e (   19726): class KerasTensor:
+偏移 0x004d21 (   19745):     def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x004d6c (   19820):         self.func = func
+偏移 0x004d85 (   19845):         self.shape = shape
+偏移 0x004da0 (   19872):         self.name = name
+偏移 0x004db9 (   19897):         self.stop_grad = stop_grad
+偏移 0x004ddd (   19933):     def eval(self, x):
+偏移 0x004df4 (   19956):         return self.func(x)
+偏移 0x004e11 (   19985):     def __add__(self, other):
+偏移 0x004e2f (   20015):         if not isinstance(other, KerasTensor):
+偏移 0x004e5e (   20062):             other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x004ea9 (   20137):         return KerasTensor(
+偏移 0x004ec5 (   20165):             func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x004f09 (   20233):             name="add",
+偏移 0x004f21 (   20257):         )
+偏移 0x004f2c (   20268):     def __repr__(self):
+偏移 0x004f44 (   20292):         return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x004f91 (   20369): def any_symbolic_tensors(values):
+偏移 0x004fb3 (   20403):     return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x004fef (   20463): class StopGradient:
+偏移 0x005003 (   20483):     def symbolic_call(self, variable):
+偏移 0x00502a (   20522):         return KerasTensor(
+偏移 0x005046 (   20550):             func=lambda x: variable.eval(x),
+偏移 0x005073 (   20595):             shape=variable.shape,
+偏移 0x005095 (   20629):             name="stop_gradient",
+偏移 0x0050b7 (   20663):             stop_grad=True,
+偏移 0x0050d3 (   20691):         )
+偏移 0x0050de (   20702): class backend:
+偏移 0x0050ed (   20717):     class core:
+偏移 0x0050fd (   20733):         @staticmethod
+偏移 0x005113 (   20755):         def stop_gradient(variable):
+偏移 0x005138 (   20792):             return variable
+偏移 0x005155 (   20821): def stop_gradient(variable):
+偏移 0x005172 (   20850):     if any_symbolic_tensors((variable,)):
+偏移 0x00519c (   20892):         return StopGradient().symbolic_call(variable)
+偏移 0x0051d2 (   20946):     return backend.core.stop_gradient(variable)
+偏移 0x005203 (   20995): def add_values(a, b):
+偏移 0x005219 (   21017):     if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x00525f (   21087):         return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x0052a8 (   21160):     if isinstance(a, list):
+偏移 0x0052c4 (   21188):         return [x + y for x, y in zip(a, b)]
+偏移 0x0052f1 (   21233):     return a + b
+偏移 0x005303 (   21251): def matmul_2d(x, w):
+偏移 0x005318 (   21272):     batch = len(x)
+偏移 0x00532b (   21291):     in_dim = len(x[0])
+偏移 0x005342 (   21314):     out_dim = len(w[0])
+偏移 0x00535a (   21338):     result = []
+偏移 0x00536a (   21354):     for i in range(batch):
+偏移 0x005385 (   21381):         row = []
+偏移 0x005396 (   21398):         for j in range(out_dim):
+偏移 0x0053b7 (   21431):             s = 0.0
+偏移 0x0053cb (   21451):             for k in range(in_dim):
+偏移 0x0053ef (   21487):                 s += x[i][k] * w[k][j]
+偏移 0x005416 (   21526):             row.append(s)
+偏移 0x005430 (   21552):         result.append(row)
+偏移 0x00544b (   21579):     return result
+偏移 0x00545e (   21598): def Input(shape):
+偏移 0x005470 (   21616):     return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x0054b5 (   21685): class Dense:
+偏移 0x0054c2 (   21698):     def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x00550c (   21772):         self.units = units
+偏移 0x005527 (   21799):         self.kernel_initializer = kernel_initializer
+偏移 0x00555c (   21852):         self.use_bias = use_bias
+偏移 0x00557e (   21886):     def __call__(self, x):
+偏移 0x005599 (   21913):         if not isinstance(x, KerasTensor):
+偏移 0x0055c4 (   21956):             raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x00560f (   22031):         in_dim = x.shape[0]
+偏移 0x00562b (   22059):         if self.kernel_initializer == "ones":
+偏移 0x005659 (   22105):             kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x0056a8 (   22184):         else:
+偏移 0x0056b6 (   22198):             kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x005706 (   22278):         return KerasTensor(
+偏移 0x005722 (   22306):             func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x00576f (   22383):             shape=(self.units,),
+偏移 0x005790 (   22416):             name="dense",
+偏移 0x0057aa (   22442):         )
+偏移 0x0057b5 (   22453): class Model:
+偏移 0x0057c2 (   22466):     def __init__(self, inputs, outputs):
+偏移 0x0057eb (   22507):         self.inputs = inputs
+偏移 0x005808 (   22536):         self.outputs = outputs
+偏移 0x005828 (   22568):     def __call__(self, x):
+偏移 0x005843 (   22595):         return self.outputs.eval(x)
+偏移 0x005868 (   22632): def convert_to_tensor(x):
+偏移 0x005882 (   22658):     return x
+偏移 0x005890 (   22672): def convert_to_numpy(x):
+偏移 0x0058a9 (   22697):     return x
+偏移 0x0058b7 (   22711): def main():
+偏移 0x0058c3 (   22723):     test_input = input().strip()
+偏移 0x0058e4 (   22756):     
+偏移 0x0058e9 (   22761):     # 1. Functional model test
+偏移 0x005908 (   22792):     if test_input.startswith("functional:"):
+偏移 0x005935 (   22837):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x005971 (   22897):         x = ast.literal_eval(raw)
+偏移 0x005994 (   22932):         a = Input(shape=(2,))
+偏移 0x0059b2 (   22962):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x0059f5 (   23029):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x005a38 (   23096):         d = stop_gradient(b) + c
+偏移 0x005a59 (   23129):         model = Model(inputs=a, outputs=d)
+偏移 0x005a84 (   23172):         output = model(convert_to_tensor(x))
+偏移 0x005ab1 (   23217):         print(convert_to_numpy(output))
+偏移 0x005ad9 (   23257):     
+偏移 0x005ade (   23262):     # 2. Symbolic tensor test
+偏移 0x005afc (   23292):     elif test_input == "symbolic":
+偏移 0x005b1f (   23327):         a = Input(shape=(2,))
+偏移 0x005b3d (   23357):         result = stop_gradient(a)
+偏移 0x005b5f (   23391):         print(repr(result))
+偏移 0x005b7b (   23419):     
+偏移 0x005b80 (   23424):     # 3. Regular numerical test
+偏移 0x005ba0 (   23456):     else:
+偏移 0x005baa (   23466):         value = ast.literal_eval(test_input)
+偏移 0x005bd7 (   23511):         result = stop_gradient(value)
+偏移 0x005bfd (   23549):         print(result)
+偏移 0x005c14 (   23572): if __name__ == "__main__":
+偏移 0x005c2f (   23599):     main()
+偏移 0x005c53 (   23635): def main():
+偏移 0x005c5f (   23647):     import ast
+偏移 0x005c6f (   23663):     class Tensor:
+偏移 0x005c81 (   23681):         def __init__(self, data):
+偏移 0x005ca3 (   23715):             self.data = data
+偏移 0x005cc1 (   23745):         def __repr__(self):
+偏移 0x005cdd (   23773):             return f"Tensor({self.data})"
+偏移 0x005d08 (   23816):     class KerasTensor:
+偏移 0x005d1f (   23839):         def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x005d6e (   23918):             self.func = func
+偏移 0x005d8b (   23947):             self.shape = shape
+偏移 0x005daa (   23978):             self.name = name
+偏移 0x005dc7 (   24007):             self.stop_grad = stop_grad
+偏移 0x005def (   24047):         def eval(self, x):
+偏移 0x005e0a (   24074):             return self.func(x)
+偏移 0x005e2b (   24107):         def __add__(self, other):
+偏移 0x005e4d (   24141):             if not isinstance(other, KerasTensor):
+偏移 0x005e80 (   24192):                 other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x005ecf (   24271):             return KerasTensor(
+偏移 0x005eef (   24303):                 func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x005f37 (   24375):                 name="add",
+偏移 0x005f53 (   24403):             )
+偏移 0x005f62 (   24418):         def __repr__(self):
+偏移 0x005f7e (   24446):             return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x005fcf (   24527):     def any_symbolic_tensors(values):
+偏移 0x005ff5 (   24565):         return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x006035 (   24629):     class StopGradient:
+偏移 0x00604d (   24653):         def symbolic_call(self, variable):
+偏移 0x006078 (   24696):             return KerasTensor(
+偏移 0x006098 (   24728):                 func=lambda x: variable.eval(x),
+偏移 0x0060c9 (   24777):                 shape=variable.shape,
+偏移 0x0060ef (   24815):                 name="stop_gradient",
+偏移 0x006115 (   24853):                 stop_grad=True,
+偏移 0x006135 (   24885):             )
+偏移 0x006144 (   24900):     class backend:
+偏移 0x006157 (   24919):         class core:
+偏移 0x00616b (   24939):             @staticmethod
+偏移 0x006185 (   24965):             def stop_gradient(variable):
+偏移 0x0061ae (   25006):                 return variable
+偏移 0x0061cf (   25039):     def stop_gradient(variable):
+偏移 0x0061f0 (   25072):         if any_symbolic_tensors((variable,)):
+偏移 0x00621e (   25118):             return StopGradient().symbolic_call(variable)
+偏移 0x006258 (   25176):         return backend.core.stop_gradient(variable)
+偏移 0x00628d (   25229):     def add_values(a, b):
+偏移 0x0062a7 (   25255):         if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x0062f1 (   25329):             return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x00633e (   25406):         if isinstance(a, list):
+偏移 0x00635e (   25438):             return [x + y for x, y in zip(a, b)]
+偏移 0x00638f (   25487):         return a + b
+偏移 0x0063a5 (   25509):     def matmul_2d(x, w):
+偏移 0x0063be (   25534):         batch = len(x)
+偏移 0x0063d5 (   25557):         in_dim = len(x[0])
+偏移 0x0063f0 (   25584):         out_dim = len(w[0])
+偏移 0x00640c (   25612):         result = []
+偏移 0x006420 (   25632):         for i in range(batch):
+偏移 0x00643f (   25663):             row = []
+偏移 0x006454 (   25684):             for j in range(out_dim):
+偏移 0x006479 (   25721):                 s = 0.0
+偏移 0x006491 (   25745):                 for k in range(in_dim):
+偏移 0x0064b9 (   25785):                     s += x[i][k] * w[k][j]
+偏移 0x0064e4 (   25828):                 row.append(s)
+偏移 0x006502 (   25858):             result.append(row)
+偏移 0x006521 (   25889):         return result
+偏移 0x006538 (   25912):     def Input(shape):
+偏移 0x00654e (   25934):         return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x006597 (   26007):     class Dense:
+偏移 0x0065a8 (   26024):         def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x0065f6 (   26102):             self.units = units
+偏移 0x006615 (   26133):             self.kernel_initializer = kernel_initializer
+偏移 0x00664e (   26190):             self.use_bias = use_bias
+偏移 0x006674 (   26228):         def __call__(self, x):
+偏移 0x006693 (   26259):             if not isinstance(x, KerasTensor):
+偏移 0x0066c2 (   26306):                 raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x006711 (   26385):             in_dim = x.shape[0]
+偏移 0x006731 (   26417):             if self.kernel_initializer == "ones":
+偏移 0x006763 (   26467):                 kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x0067b6 (   26550):             else:
+偏移 0x0067c8 (   26568):                 kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x00681c (   26652):             return KerasTensor(
+偏移 0x00683c (   26684):                 func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x00688d (   26765):                 shape=(self.units,),
+偏移 0x0068b2 (   26802):                 name="dense",
+偏移 0x0068d0 (   26832):             )
+偏移 0x0068df (   26847):     class Model:
+偏移 0x0068f0 (   26864):         def __init__(self, inputs, outputs):
+偏移 0x00691d (   26909):             self.inputs = inputs
+偏移 0x00693e (   26942):             self.outputs = outputs
+偏移 0x006962 (   26978):         def __call__(self, x):
+偏移 0x006981 (   27009):             return self.outputs.eval(x)
+偏移 0x0069aa (   27050):     def convert_to_tensor(x):
+偏移 0x0069c8 (   27080):         return x
+偏移 0x0069da (   27098):     def convert_to_numpy(x):
+偏移 0x0069f7 (   27127):         return x
+偏移 0x006a09 (   27145):     test_input = input().strip()
+偏移 0x006a2b (   27179):     # Functional model test
+偏移 0x006a47 (   27207):     if test_input.startswith("functional:"):
+偏移 0x006a74 (   27252):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x006ab0 (   27312):         x = ast.literal_eval(raw)
+偏移 0x006ad3 (   27347):         a = Input(shape=(2,))
+偏移 0x006af1 (   27377):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x006b34 (   27444):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x006b77 (   27511):         d = stop_gradient(b) + c
+偏移 0x006b98 (   27544):         model = Model(inputs=a, outputs=d)
+偏移 0x006bc3 (   27587):         output = model(convert_to_tensor(x))
+偏移 0x006bf0 (   27632):         print(convert_to_numpy(output))
+偏移 0x006c18 (   27672):     
+偏移 0x006c1d (   27677):     # Symbolic tensor test
+偏移 0x006c38 (   27704):     elif test_input == "symbolic":
+偏移 0x006c5b (   27739):         a = Input(shape=(2,))
+偏移 0x006c79 (   27769):         result = stop_gradient(a)
+偏移 0x006c9b (   27803):         print(repr(result))
+偏移 0x006cb7 (   27831):     
+偏移 0x006cbc (   27836):     # Regular numerical input test
+偏移 0x006cdf (   27871):     else:
+偏移 0x006ce9 (   27881):         value = ast.literal_eval(test_input)
+偏移 0x006d16 (   27926):         print(stop_gradient(value))
+偏移 0x006d3b (   27963): if __name__ == "__main__":
+偏移 0x006d56 (   27990):     main()
+偏移 0x006d7a (   28026): import ast
+偏移 0x006d86 (   28038): class Tensor:
+偏移 0x006d94 (   28052):     def __init__(self, data):
+偏移 0x006db2 (   28082):         self.data = data
+偏移 0x006dcc (   28108):     def __repr__(self):
+偏移 0x006de4 (   28132):         return f"Tensor({self.data})"
+偏移 0x006e0b (   28171): class KerasTensor:
+偏移 0x006e1e (   28190):     def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x006e69 (   28265):         self.func = func
+偏移 0x006e82 (   28290):         self.shape = shape
+偏移 0x006e9d (   28317):         self.name = name
+偏移 0x006eb6 (   28342):         self.stop_grad = stop_grad
+偏移 0x006eda (   28378):     def eval(self, x):
+偏移 0x006ef1 (   28401):         return self.func(x)
+偏移 0x006f0e (   28430):     def __add__(self, other):
+偏移 0x006f2c (   28460):         if not isinstance(other, KerasTensor):
+偏移 0x006f5b (   28507):             other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x006fa6 (   28582):         return KerasTensor(
+偏移 0x006fc2 (   28610):             func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x007006 (   28678):             name="add",
+偏移 0x00701e (   28702):         )
+偏移 0x007029 (   28713):     def __repr__(self):
+偏移 0x007041 (   28737):         return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x00708e (   28814): def any_symbolic_tensors(values):
+偏移 0x0070b0 (   28848):     return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x0070ec (   28908): class StopGradient:
+偏移 0x007100 (   28928):     def symbolic_call(self, variable):
+偏移 0x007127 (   28967):         return KerasTensor(
+偏移 0x007143 (   28995):             func=lambda x: variable.eval(x),
+偏移 0x007170 (   29040):             shape=variable.shape,
+偏移 0x007192 (   29074):             name="stop_gradient",
+偏移 0x0071b4 (   29108):             stop_grad=True,
+偏移 0x0071d0 (   29136):         )
+偏移 0x0071db (   29147): class backend:
+偏移 0x0071ea (   29162):     class core:
+偏移 0x0071fa (   29178):         @staticmethod
+偏移 0x007210 (   29200):         def stop_gradient(variable):
+偏移 0x007235 (   29237):             return variable
+偏移 0x007252 (   29266): def stop_gradient(variable):
+偏移 0x00726f (   29295):     if any_symbolic_tensors((variable,)):
+偏移 0x007299 (   29337):         return StopGradient().symbolic_call(variable)
+偏移 0x0072cf (   29391):     return backend.core.stop_gradient(variable)
+偏移 0x007300 (   29440): def add_values(a, b):
+偏移 0x007316 (   29462):     if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x00735c (   29532):         return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x0073a5 (   29605):     if isinstance(a, list):
+偏移 0x0073c1 (   29633):         return [x + y for x, y in zip(a, b)]
+偏移 0x0073ee (   29678):     return a + b
+偏移 0x007400 (   29696): def matmul_2d(x, w):
+偏移 0x007415 (   29717):     batch = len(x)
+偏移 0x007428 (   29736):     in_dim = len(x[0])
+偏移 0x00743f (   29759):     out_dim = len(w[0])
+偏移 0x007457 (   29783):     result = []
+偏移 0x007467 (   29799):     for i in range(batch):
+偏移 0x007482 (   29826):         row = []
+偏移 0x007493 (   29843):         for j in range(out_dim):
+偏移 0x0074b4 (   29876):             s = 0.0
+偏移 0x0074c8 (   29896):             for k in range(in_dim):
+偏移 0x0074ec (   29932):                 s += x[i][k] * w[k][j]
+偏移 0x007513 (   29971):             row.append(s)
+偏移 0x00752d (   29997):         result.append(row)
+偏移 0x007548 (   30024):     return result
+偏移 0x00755b (   30043): def Input(shape):
+偏移 0x00756d (   30061):     return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x0075b2 (   30130): class Dense:
+偏移 0x0075bf (   30143):     def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x007609 (   30217):         self.units = units
+偏移 0x007624 (   30244):         self.kernel_initializer = kernel_initializer
+偏移 0x007659 (   30297):         self.use_bias = use_bias
+偏移 0x00767b (   30331):     def __call__(self, x):
+偏移 0x007696 (   30358):         if not isinstance(x, KerasTensor):
+偏移 0x0076c1 (   30401):             raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x00770c (   30476):         in_dim = x.shape[0]
+偏移 0x007728 (   30504):         if self.kernel_initializer == "ones":
+偏移 0x007756 (   30550):             kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x0077a5 (   30629):         else:
+偏移 0x0077b3 (   30643):             kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x007803 (   30723):         return KerasTensor(
+偏移 0x00781f (   30751):             func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x00786c (   30828):             shape=(self.units,),
+偏移 0x00788d (   30861):             name="dense",
+偏移 0x0078a7 (   30887):         )
+偏移 0x0078b2 (   30898): class Model:
+偏移 0x0078bf (   30911):     def __init__(self, inputs, outputs):
+偏移 0x0078e8 (   30952):         self.inputs = inputs
+偏移 0x007905 (   30981):         self.outputs = outputs
+偏移 0x007925 (   31013):     def __call__(self, x):
+偏移 0x007940 (   31040):         return self.outputs.eval(x)
+偏移 0x007965 (   31077): def convert_to_tensor(x):
+偏移 0x00797f (   31103):     return x
+偏移 0x00798d (   31117): def convert_to_numpy(x):
+偏移 0x0079a6 (   31142):     return x
+偏移 0x0079b4 (   31156): def process_input(test_input):
+偏移 0x0079d3 (   31187):     # 1. Functional test: simulate the PR's functional model test
+偏移 0x007a15 (   31253):     if test_input.startswith("functional:"):
+偏移 0x007a42 (   31298):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x007a7e (   31358):         x = ast.literal_eval(raw)
+偏移 0x007aa1 (   31393):         a = Input(shape=(2,))
+偏移 0x007abf (   31423):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x007b02 (   31490):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x007b45 (   31557):         d = stop_gradient(b) + c
+偏移 0x007b66 (   31590):         model = Model(inputs=a, outputs=d)
+偏移 0x007b91 (   31633):         output = model(convert_to_tensor(x))
+偏移 0x007bbe (   31678):         return convert_to_numpy(output)
+偏移 0x007be7 (   31719):     # 2. Symbolic tensor test
+偏移 0x007c05 (   31749):     if test_input.strip() == "symbolic":
+偏移 0x007c2e (   31790):         a = Input(shape=(2,))
+偏移 0x007c4c (   31820):         result = stop_gradient(a)
+偏移 0x007c6e (   31854):         return repr(result)
+偏移 0x007c8b (   31883):     # 3. Regular numerical test
+偏移 0x007cab (   31915):     value = ast.literal_eval(test_input)
+偏移 0x007cd4 (   31956):     return stop_gradient(value)
+偏移 0x007cf5 (   31989): if __name__ == "__main__":
+偏移 0x007d10 (   32016):     test_input = input().strip()
+偏移 0x007d31 (   32049):     print(process_input(test_input))
+偏移 0x007d6f (   32111): def main():
+偏移 0x007d7b (   32123):     import ast
+偏移 0x007d8b (   32139):     class Tensor:
+偏移 0x007d9d (   32157):         def __init__(self, data):
+偏移 0x007dbf (   32191):             self.data = data
+偏移 0x007ddd (   32221):         def __repr__(self):
+偏移 0x007df9 (   32249):             return f"Tensor({self.data})"
+偏移 0x007e24 (   32292):     class KerasTensor:
+偏移 0x007e3b (   32315):         def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x007e8a (   32394):             self.func = func
+偏移 0x007ea7 (   32423):             self.shape = shape
+偏移 0x007ec6 (   32454):             self.name = name
+偏移 0x007ee3 (   32483):             self.stop_grad = stop_grad
+偏移 0x007f0b (   32523):         def eval(self, x):
+偏移 0x007f26 (   32550):             return self.func(x)
+偏移 0x007f47 (   32583):         def __add__(self, other):
+偏移 0x007f69 (   32617):             if not isinstance(other, KerasTensor):
+偏移 0x007f9c (   32668):                 other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x007feb (   32747):             return KerasTensor(
+偏移 0x00800b (   32779):                 func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x008053 (   32851):                 name="add",
+偏移 0x00806f (   32879):             )
+偏移 0x00807e (   32894):         def __repr__(self):
+偏移 0x00809a (   32922):             return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x0080eb (   33003):     def any_symbolic_tensors(values):
+偏移 0x008111 (   33041):         return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x008151 (   33105):     class StopGradient:
+偏移 0x008169 (   33129):         def symbolic_call(self, variable):
+偏移 0x008194 (   33172):             return KerasTensor(
+偏移 0x0081b4 (   33204):                 func=lambda x: variable.eval(x),
+偏移 0x0081e5 (   33253):                 shape=variable.shape,
+偏移 0x00820b (   33291):                 name="stop_gradient",
+偏移 0x008231 (   33329):                 stop_grad=True,
+偏移 0x008251 (   33361):             )
+偏移 0x008260 (   33376):     class backend:
+偏移 0x008273 (   33395):         class core:
+偏移 0x008287 (   33415):             @staticmethod
+偏移 0x0082a1 (   33441):             def stop_gradient(variable):
+偏移 0x0082ca (   33482):                 return variable
+偏移 0x0082eb (   33515):     def stop_gradient(variable):
+偏移 0x00830c (   33548):         if any_symbolic_tensors((variable,)):
+偏移 0x00833a (   33594):             return StopGradient().symbolic_call(variable)
+偏移 0x008374 (   33652):         return backend.core.stop_gradient(variable)
+偏移 0x0083a9 (   33705):     def add_values(a, b):
+偏移 0x0083c3 (   33731):         if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x00840d (   33805):             return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x00845a (   33882):         if isinstance(a, list):
+偏移 0x00847a (   33914):             return [x + y for x, y in zip(a, b)]
+偏移 0x0084ab (   33963):         return a + b
+偏移 0x0084c1 (   33985):     def matmul_2d(x, w):
+偏移 0x0084da (   34010):         batch = len(x)
+偏移 0x0084f1 (   34033):         in_dim = len(x[0])
+偏移 0x00850c (   34060):         out_dim = len(w[0])
+偏移 0x008528 (   34088):         result = []
+偏移 0x00853c (   34108):         for i in range(batch):
+偏移 0x00855b (   34139):             row = []
+偏移 0x008570 (   34160):             for j in range(out_dim):
+偏移 0x008595 (   34197):                 s = 0.0
+偏移 0x0085ad (   34221):                 for k in range(in_dim):
+偏移 0x0085d5 (   34261):                     s += x[i][k] * w[k][j]
+偏移 0x008600 (   34304):                 row.append(s)
+偏移 0x00861e (   34334):             result.append(row)
+偏移 0x00863d (   34365):         return result
+偏移 0x008654 (   34388):     def Input(shape):
+偏移 0x00866a (   34410):         return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x0086b3 (   34483):     class Dense:
+偏移 0x0086c4 (   34500):         def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x008712 (   34578):             self.units = units
+偏移 0x008731 (   34609):             self.kernel_initializer = kernel_initializer
+偏移 0x00876a (   34666):             self.use_bias = use_bias
+偏移 0x008790 (   34704):         def __call__(self, x):
+偏移 0x0087af (   34735):             if not isinstance(x, KerasTensor):
+偏移 0x0087de (   34782):                 raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x00882d (   34861):             in_dim = x.shape[0]
+偏移 0x00884d (   34893):             if self.kernel_initializer == "ones":
+偏移 0x00887f (   34943):                 kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x0088d2 (   35026):             else:
+偏移 0x0088e4 (   35044):                 kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x008938 (   35128):             return KerasTensor(
+偏移 0x008958 (   35160):                 func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x0089a9 (   35241):                 shape=(self.units,),
+偏移 0x0089ce (   35278):                 name="dense",
+偏移 0x0089ec (   35308):             )
+偏移 0x0089fb (   35323):     class Model:
+偏移 0x008a0c (   35340):         def __init__(self, inputs, outputs):
+偏移 0x008a39 (   35385):             self.inputs = inputs
+偏移 0x008a5a (   35418):             self.outputs = outputs
+偏移 0x008a7e (   35454):         def __call__(self, x):
+偏移 0x008a9d (   35485):             return self.outputs.eval(x)
+偏移 0x008ac6 (   35526):     def convert_to_tensor(x):
+偏移 0x008ae4 (   35556):         return x
+偏移 0x008af6 (   35574):     def convert_to_numpy(x):
+偏移 0x008b13 (   35603):         return x
+偏移 0x008b25 (   35621):     test_input = input().strip()
+偏移 0x008b47 (   35655):     # Functional model test
+偏移 0x008b63 (   35683):     if test_input.startswith("functional:"):
+偏移 0x008b90 (   35728):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x008bcc (   35788):         x = ast.literal_eval(raw)
+偏移 0x008bef (   35823):         a = Input(shape=(2,))
+偏移 0x008c0d (   35853):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x008c50 (   35920):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x008c93 (   35987):         d = stop_gradient(b) + c
+偏移 0x008cb4 (   36020):         model = Model(inputs=a, outputs=d)
+偏移 0x008cdf (   36063):         output = model(convert_to_tensor(x))
+偏移 0x008d0c (   36108):         print(convert_to_numpy(output))
+偏移 0x008d34 (   36148):     
+偏移 0x008d39 (   36153):     # Symbolic tensor test
+偏移 0x008d54 (   36180):     elif test_input == "symbolic":
+偏移 0x008d77 (   36215):         a = Input(shape=(2,))
+偏移 0x008d95 (   36245):         result = stop_gradient(a)
+偏移 0x008db7 (   36279):         print(repr(result))
+偏移 0x008dd3 (   36307):     
+偏移 0x008dd8 (   36312):     # Regular numerical input test
+偏移 0x008dfb (   36347):     else:
+偏移 0x008e05 (   36357):         value = ast.literal_eval(test_input)
+偏移 0x008e32 (   36402):         print(stop_gradient(value))
+偏移 0x008e57 (   36439): if __name__ == "__main__":
+偏移 0x008e72 (   36466):     main()
+偏移 0x008e8f (   36495): h!X)
+偏移 0x008e96 (   36502): import ast
+偏移 0x008ea2 (   36514): class Tensor:
+偏移 0x008eb0 (   36528):     def __init__(self, data):
+偏移 0x008ece (   36558):         self.data = data
+偏移 0x008ee8 (   36584):     def __repr__(self):
+偏移 0x008f00 (   36608):         return f"Tensor({self.data})"
+偏移 0x008f27 (   36647): class KerasTensor:
+偏移 0x008f3a (   36666):     def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x008f85 (   36741):         self.func = func
+偏移 0x008f9e (   36766):         self.shape = shape
+偏移 0x008fb9 (   36793):         self.name = name
+偏移 0x008fd2 (   36818):         self.stop_grad = stop_grad
+偏移 0x008ff6 (   36854):     def eval(self, x):
+偏移 0x00900d (   36877):         return self.func(x)
+偏移 0x00902a (   36906):     def __add__(self, other):
+偏移 0x009048 (   36936):         if not isinstance(other, KerasTensor):
+偏移 0x009077 (   36983):             other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x0090c2 (   37058):         return KerasTensor(
+偏移 0x0090de (   37086):             func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x009122 (   37154):             name="add",
+偏移 0x00913a (   37178):         )
+偏移 0x009145 (   37189):     def __repr__(self):
+偏移 0x00915d (   37213):         return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x0091aa (   37290): def any_symbolic_tensors(values):
+偏移 0x0091cc (   37324):     return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x009208 (   37384): class StopGradient:
+偏移 0x00921c (   37404):     def symbolic_call(self, variable):
+偏移 0x009243 (   37443):         return KerasTensor(
+偏移 0x00925f (   37471):             func=lambda x: variable.eval(x),
+偏移 0x00928c (   37516):             shape=variable.shape,
+偏移 0x0092ae (   37550):             name="stop_gradient",
+偏移 0x0092d0 (   37584):             stop_grad=True,
+偏移 0x0092ec (   37612):         )
+偏移 0x0092f7 (   37623): class backend:
+偏移 0x009306 (   37638):     class core:
+偏移 0x009316 (   37654):         @staticmethod
+偏移 0x00932c (   37676):         def stop_gradient(variable):
+偏移 0x009351 (   37713):             return variable
+偏移 0x00936e (   37742): def stop_gradient(variable):
+偏移 0x00938b (   37771):     if any_symbolic_tensors((variable,)):
+偏移 0x0093b5 (   37813):         return StopGradient().symbolic_call(variable)
+偏移 0x0093eb (   37867):     return backend.core.stop_gradient(variable)
+偏移 0x00941c (   37916): def add_values(a, b):
+偏移 0x009432 (   37938):     if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x009478 (   38008):         return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x0094c1 (   38081):     if isinstance(a, list):
+偏移 0x0094dd (   38109):         return [x + y for x, y in zip(a, b)]
+偏移 0x00950a (   38154):     return a + b
+偏移 0x00951c (   38172): def matmul_2d(x, w):
+偏移 0x009531 (   38193):     batch = len(x)
+偏移 0x009544 (   38212):     in_dim = len(x[0])
+偏移 0x00955b (   38235):     out_dim = len(w[0])
+偏移 0x009573 (   38259):     result = []
+偏移 0x009583 (   38275):     for i in range(batch):
+偏移 0x00959e (   38302):         row = []
+偏移 0x0095af (   38319):         for j in range(out_dim):
+偏移 0x0095d0 (   38352):             s = 0.0
+偏移 0x0095e4 (   38372):             for k in range(in_dim):
+偏移 0x009608 (   38408):                 s += x[i][k] * w[k][j]
+偏移 0x00962f (   38447):             row.append(s)
+偏移 0x009649 (   38473):         result.append(row)
+偏移 0x009664 (   38500):     return result
+偏移 0x009677 (   38519): def Input(shape):
+偏移 0x009689 (   38537):     return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x0096ce (   38606): class Dense:
+偏移 0x0096db (   38619):     def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x009725 (   38693):         self.units = units
+偏移 0x009740 (   38720):         self.kernel_initializer = kernel_initializer
+偏移 0x009775 (   38773):         self.use_bias = use_bias
+偏移 0x009797 (   38807):     def __call__(self, x):
+偏移 0x0097b2 (   38834):         if not isinstance(x, KerasTensor):
+偏移 0x0097dd (   38877):             raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x009828 (   38952):         in_dim = x.shape[0]
+偏移 0x009844 (   38980):         if self.kernel_initializer == "ones":
+偏移 0x009872 (   39026):             kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x0098c1 (   39105):         else:
+偏移 0x0098cf (   39119):             kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x00991f (   39199):         return KerasTensor(
+偏移 0x00993b (   39227):             func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x009988 (   39304):             shape=(self.units,),
+偏移 0x0099a9 (   39337):             name="dense",
+偏移 0x0099c3 (   39363):         )
+偏移 0x0099ce (   39374): class Model:
+偏移 0x0099db (   39387):     def __init__(self, inputs, outputs):
+偏移 0x009a04 (   39428):         self.inputs = inputs
+偏移 0x009a21 (   39457):         self.outputs = outputs
+偏移 0x009a41 (   39489):     def __call__(self, x):
+偏移 0x009a5c (   39516):         return self.outputs.eval(x)
+偏移 0x009a81 (   39553): def convert_to_tensor(x):
+偏移 0x009a9b (   39579):     return x
+偏移 0x009aa9 (   39593): def convert_to_numpy(x):
+偏移 0x009ac2 (   39618):     return x
+偏移 0x009ad0 (   39632): def process_input(test_input):
+偏移 0x009aef (   39663):     # 1. Functional test: simulate the functional model test from PR
+偏移 0x009b34 (   39732):     if test_input.startswith("functional:"):
+偏移 0x009b61 (   39777):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x009b9d (   39837):         x = ast.literal_eval(raw)
+偏移 0x009bc0 (   39872):         a = Input(shape=(2,))
+偏移 0x009bde (   39902):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x009c21 (   39969):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x009c64 (   40036):         d = stop_gradient(b) + c
+偏移 0x009c85 (   40069):         model = Model(inputs=a, outputs=d)
+偏移 0x009cb0 (   40112):         output = model(convert_to_tensor(x))
+偏移 0x009cdd (   40157):         return convert_to_numpy(output)
+偏移 0x009d06 (   40198):     # 2. Symbolic tensor test
+偏移 0x009d24 (   40228):     if test_input.strip() == "symbolic":
+偏移 0x009d4d (   40269):         a = Input(shape=(2,))
+偏移 0x009d6b (   40299):         result = stop_gradient(a)
+偏移 0x009d8d (   40333):         return repr(result)
+偏移 0x009daa (   40362):     # 3. Regular numerical test
+偏移 0x009dca (   40394):     value = ast.literal_eval(test_input)
+偏移 0x009df3 (   40435):     return stop_gradient(value)
+偏移 0x009e14 (   40468): if __name__ == "__main__":
+偏移 0x009e2f (   40495):     test_input = input()  # Possible test inputs:
+偏移 0x009e61 (   40545):     # functional:[[1.0,2.0]]
+偏移 0x009e7e (   40574):     # [1,2,3]
+偏移 0x009e8c (   40588):     # symbolic
+偏移 0x009e9b (   40603):     print(process_input(test_input))
+偏移 0x009ed9 (   40665): import ast
+偏移 0x009ee5 (   40677): class Tensor:
+偏移 0x009ef3 (   40691):     def __init__(self, data):
+偏移 0x009f11 (   40721):         self.data = data
+偏移 0x009f2b (   40747):     def __repr__(self):
+偏移 0x009f43 (   40771):         return f"Tensor({self.data})"
+偏移 0x009f6a (   40810): class KerasTensor:
+偏移 0x009f7d (   40829):     def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x009fc8 (   40904):         self.func = func
+偏移 0x009fe1 (   40929):         self.shape = shape
+偏移 0x009ffc (   40956):         self.name = name
+偏移 0x00a015 (   40981):         self.stop_grad = stop_grad
+偏移 0x00a039 (   41017):     def eval(self, x):
+偏移 0x00a050 (   41040):         return self.func(x)
+偏移 0x00a06d (   41069):     def __add__(self, other):
+偏移 0x00a08b (   41099):         if not isinstance(other, KerasTensor):
+偏移 0x00a0ba (   41146):             other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x00a105 (   41221):         return KerasTensor(
+偏移 0x00a121 (   41249):             func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x00a165 (   41317):             name="add",
+偏移 0x00a17d (   41341):         )
+偏移 0x00a188 (   41352):     def __repr__(self):
+偏移 0x00a1a0 (   41376):         return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x00a1ed (   41453): def any_symbolic_tensors(values):
+偏移 0x00a20f (   41487):     return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x00a24b (   41547): class StopGradient:
+偏移 0x00a25f (   41567):     def symbolic_call(self, variable):
+偏移 0x00a286 (   41606):         return KerasTensor(
+偏移 0x00a2a2 (   41634):             func=lambda x: variable.eval(x),
+偏移 0x00a2cf (   41679):             shape=variable.shape,
+偏移 0x00a2f1 (   41713):             name="stop_gradient",
+偏移 0x00a313 (   41747):             stop_grad=True,
+偏移 0x00a32f (   41775):         )
+偏移 0x00a33a (   41786): class backend:
+偏移 0x00a349 (   41801):     class core:
+偏移 0x00a359 (   41817):         @staticmethod
+偏移 0x00a36f (   41839):         def stop_gradient(variable):
+偏移 0x00a394 (   41876):             return variable
+偏移 0x00a3b1 (   41905): def stop_gradient(variable):
+偏移 0x00a3ce (   41934):     if any_symbolic_tensors((variable,)):
+偏移 0x00a3f8 (   41976):         return StopGradient().symbolic_call(variable)
+偏移 0x00a42e (   42030):     return backend.core.stop_gradient(variable)
+偏移 0x00a45f (   42079): def add_values(a, b):
+偏移 0x00a475 (   42101):     if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x00a4bb (   42171):         return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x00a504 (   42244):     if isinstance(a, list):
+偏移 0x00a520 (   42272):         return [x + y for x, y in zip(a, b)]
+偏移 0x00a54d (   42317):     return a + b
+偏移 0x00a55f (   42335): def matmul_2d(x, w):
+偏移 0x00a574 (   42356):     batch = len(x)
+偏移 0x00a587 (   42375):     in_dim = len(x[0])
+偏移 0x00a59e (   42398):     out_dim = len(w[0])
+偏移 0x00a5b6 (   42422):     result = []
+偏移 0x00a5c6 (   42438):     for i in range(batch):
+偏移 0x00a5e1 (   42465):         row = []
+偏移 0x00a5f2 (   42482):         for j in range(out_dim):
+偏移 0x00a613 (   42515):             s = 0.0
+偏移 0x00a627 (   42535):             for k in range(in_dim):
+偏移 0x00a64b (   42571):                 s += x[i][k] * w[k][j]
+偏移 0x00a672 (   42610):             row.append(s)
+偏移 0x00a68c (   42636):         result.append(row)
+偏移 0x00a6a7 (   42663):     return result
+偏移 0x00a6ba (   42682): def Input(shape):
+偏移 0x00a6cc (   42700):     return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x00a711 (   42769): class Dense:
+偏移 0x00a71e (   42782):     def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x00a768 (   42856):         self.units = units
+偏移 0x00a783 (   42883):         self.kernel_initializer = kernel_initializer
+偏移 0x00a7b8 (   42936):         self.use_bias = use_bias
+偏移 0x00a7da (   42970):     def __call__(self, x):
+偏移 0x00a7f5 (   42997):         if not isinstance(x, KerasTensor):
+偏移 0x00a820 (   43040):             raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x00a86b (   43115):         in_dim = x.shape[0]
+偏移 0x00a887 (   43143):         if self.kernel_initializer == "ones":
+偏移 0x00a8b5 (   43189):             kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x00a904 (   43268):         else:
+偏移 0x00a912 (   43282):             kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x00a962 (   43362):         return KerasTensor(
+偏移 0x00a97e (   43390):             func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x00a9cb (   43467):             shape=(self.units,),
+偏移 0x00a9ec (   43500):             name="dense",
+偏移 0x00aa06 (   43526):         )
+偏移 0x00aa11 (   43537): class Model:
+偏移 0x00aa1e (   43550):     def __init__(self, inputs, outputs):
+偏移 0x00aa47 (   43591):         self.inputs = inputs
+偏移 0x00aa64 (   43620):         self.outputs = outputs
+偏移 0x00aa84 (   43652):     def __call__(self, x):
+偏移 0x00aa9f (   43679):         return self.outputs.eval(x)
+偏移 0x00aac4 (   43716): def convert_to_tensor(x):
+偏移 0x00aade (   43742):     return x
+偏移 0x00aaec (   43756): def convert_to_numpy(x):
+偏移 0x00ab05 (   43781):     return x
+偏移 0x00ab13 (   43795): def main():
+偏移 0x00ab1f (   43807):     test_input = input().strip()
+偏移 0x00ab40 (   43840):     
+偏移 0x00ab45 (   43845):     # 1. Functional model test
+偏移 0x00ab64 (   43876):     if test_input.startswith("functional:"):
+偏移 0x00ab91 (   43921):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x00abcd (   43981):         x = ast.literal_eval(raw)
+偏移 0x00abf0 (   44016):         a = Input(shape=(2,))
+偏移 0x00ac0e (   44046):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x00ac51 (   44113):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x00ac94 (   44180):         d = stop_gradient(b) + c
+偏移 0x00acb5 (   44213):         model = Model(inputs=a, outputs=d)
+偏移 0x00ace0 (   44256):         output = model(convert_to_tensor(x))
+偏移 0x00ad0d (   44301):         print(convert_to_numpy(output))
+偏移 0x00ad35 (   44341):     
+偏移 0x00ad3a (   44346):     # 2. Symbolic tensor test
+偏移 0x00ad58 (   44376):     elif test_input == "symbolic":
+偏移 0x00ad7b (   44411):         a = Input(shape=(2,))
+偏移 0x00ad99 (   44441):         result = stop_gradient(a)
+偏移 0x00adbb (   44475):         print(repr(result))
+偏移 0x00add7 (   44503):     
+偏移 0x00addc (   44508):     # 3. Regular numerical test
+偏移 0x00adfc (   44540):     else:
+偏移 0x00ae06 (   44550):         value = ast.literal_eval(test_input)
+偏移 0x00ae33 (   44595):         result = stop_gradient(value)
+偏移 0x00ae59 (   44633):         print(result)
+偏移 0x00ae70 (   44656): if __name__ == "__main__":
+偏移 0x00ae8b (   44683):     main()
+偏移 0x00aeaf (   44719): def main():
+偏移 0x00aebb (   44731):     import ast
+偏移 0x00aecb (   44747):     class Tensor:
+偏移 0x00aedd (   44765):         def __init__(self, data):
+偏移 0x00aeff (   44799):             self.data = data
+偏移 0x00af1d (   44829):         def __repr__(self):
+偏移 0x00af39 (   44857):             return f"Tensor({self.data})"
+偏移 0x00af64 (   44900):     class KerasTensor:
+偏移 0x00af7b (   44923):         def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+偏移 0x00afca (   45002):             self.func = func
+偏移 0x00afe7 (   45031):             self.shape = shape
+偏移 0x00b006 (   45062):             self.name = name
+偏移 0x00b023 (   45091):             self.stop_grad = stop_grad
+偏移 0x00b04b (   45131):         def eval(self, x):
+偏移 0x00b066 (   45158):             return self.func(x)
+偏移 0x00b087 (   45191):         def __add__(self, other):
+偏移 0x00b0a9 (   45225):             if not isinstance(other, KerasTensor):
+偏移 0x00b0dc (   45276):                 other = KerasTensor(func=lambda _x, v=other: v, name="const")
+偏移 0x00b12b (   45355):             return KerasTensor(
+偏移 0x00b14b (   45387):                 func=lambda x: add_values(self.eval(x), other.eval(x)),
+偏移 0x00b193 (   45459):                 name="add",
+偏移 0x00b1af (   45487):             )
+偏移 0x00b1be (   45502):         def __repr__(self):
+偏移 0x00b1da (   45530):             return f"KerasTensor(name={self.name}, stop_grad={self.stop_grad})"
+偏移 0x00b22b (   45611):     def any_symbolic_tensors(values):
+偏移 0x00b251 (   45649):         return any(isinstance(v, KerasTensor) for v in values)
+偏移 0x00b291 (   45713):     class StopGradient:
+偏移 0x00b2a9 (   45737):         def symbolic_call(self, variable):
+偏移 0x00b2d4 (   45780):             return KerasTensor(
+偏移 0x00b2f4 (   45812):                 func=lambda x: variable.eval(x),
+偏移 0x00b325 (   45861):                 shape=variable.shape,
+偏移 0x00b34b (   45899):                 name="stop_gradient",
+偏移 0x00b371 (   45937):                 stop_grad=True,
+偏移 0x00b391 (   45969):             )
+偏移 0x00b3a0 (   45984):     class backend:
+偏移 0x00b3b3 (   46003):         class core:
+偏移 0x00b3c7 (   46023):             @staticmethod
+偏移 0x00b3e1 (   46049):             def stop_gradient(variable):
+偏移 0x00b40a (   46090):                 return variable
+偏移 0x00b42b (   46123):     def stop_gradient(variable):
+偏移 0x00b44c (   46156):         if any_symbolic_tensors((variable,)):
+偏移 0x00b47a (   46202):             return StopGradient().symbolic_call(variable)
+偏移 0x00b4b4 (   46260):         return backend.core.stop_gradient(variable)
+偏移 0x00b4e9 (   46313):     def add_values(a, b):
+偏移 0x00b503 (   46339):         if isinstance(a, list) and len(a) > 0 and isinstance(a[0], list):
+偏移 0x00b54d (   46413):             return [[x + y for x, y in zip(ar, br)] for ar, br in zip(a, b)]
+偏移 0x00b59a (   46490):         if isinstance(a, list):
+偏移 0x00b5ba (   46522):             return [x + y for x, y in zip(a, b)]
+偏移 0x00b5eb (   46571):         return a + b
+偏移 0x00b601 (   46593):     def matmul_2d(x, w):
+偏移 0x00b61a (   46618):         batch = len(x)
+偏移 0x00b631 (   46641):         in_dim = len(x[0])
+偏移 0x00b64c (   46668):         out_dim = len(w[0])
+偏移 0x00b668 (   46696):         result = []
+偏移 0x00b67c (   46716):         for i in range(batch):
+偏移 0x00b69b (   46747):             row = []
+偏移 0x00b6b0 (   46768):             for j in range(out_dim):
+偏移 0x00b6d5 (   46805):                 s = 0.0
+偏移 0x00b6ed (   46829):                 for k in range(in_dim):
+偏移 0x00b715 (   46869):                     s += x[i][k] * w[k][j]
+偏移 0x00b740 (   46912):                 row.append(s)
+偏移 0x00b75e (   46942):             result.append(row)
+偏移 0x00b77d (   46973):         return result
+偏移 0x00b794 (   46996):     def Input(shape):
+偏移 0x00b7aa (   47018):         return KerasTensor(func=lambda x: x, shape=shape, name="input")
+偏移 0x00b7f3 (   47091):     class Dense:
+偏移 0x00b804 (   47108):         def __init__(self, units, kernel_initializer="ones", use_bias=False):
+偏移 0x00b852 (   47186):             self.units = units
+偏移 0x00b871 (   47217):             self.kernel_initializer = kernel_initializer
+偏移 0x00b8aa (   47274):             self.use_bias = use_bias
+偏移 0x00b8d0 (   47312):         def __call__(self, x):
+偏移 0x00b8ef (   47343):             if not isinstance(x, KerasTensor):
+偏移 0x00b91e (   47390):                 raise TypeError("Dense expects a symbolic KerasTensor input.")
+偏移 0x00b96d (   47469):             in_dim = x.shape[0]
+偏移 0x00b98d (   47501):             if self.kernel_initializer == "ones":
+偏移 0x00b9bf (   47551):                 kernel = [[1.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x00ba12 (   47634):             else:
+偏移 0x00ba24 (   47652):                 kernel = [[0.0 for _ in range(self.units)] for _ in range(in_dim)]
+偏移 0x00ba78 (   47736):             return KerasTensor(
+偏移 0x00ba98 (   47768):                 func=lambda inp, prev=x, k=kernel: matmul_2d(prev.eval(inp), k),
+偏移 0x00bae9 (   47849):                 shape=(self.units,),
+偏移 0x00bb0e (   47886):                 name="dense",
+偏移 0x00bb2c (   47916):             )
+偏移 0x00bb3b (   47931):     class Model:
+偏移 0x00bb4c (   47948):         def __init__(self, inputs, outputs):
+偏移 0x00bb79 (   47993):             self.inputs = inputs
+偏移 0x00bb9a (   48026):             self.outputs = outputs
+偏移 0x00bbbe (   48062):         def __call__(self, x):
+偏移 0x00bbdd (   48093):             return self.outputs.eval(x)
+偏移 0x00bc06 (   48134):     def convert_to_tensor(x):
+偏移 0x00bc24 (   48164):         return x
+偏移 0x00bc36 (   48182):     def convert_to_numpy(x):
+偏移 0x00bc53 (   48211):         return x
+偏移 0x00bc65 (   48229):     test_input = input().strip()
+偏移 0x00bc87 (   48263):     # Functional model test
+偏移 0x00bca3 (   48291):     if test_input.startswith("functional:"):
+偏移 0x00bcd0 (   48336):         raw = test_input.split("functional:", 1)[1].strip()
+偏移 0x00bd0c (   48396):         x = ast.literal_eval(raw)
+偏移 0x00bd2f (   48431):         a = Input(shape=(2,))
+偏移 0x00bd4d (   48461):         b = Dense(4, kernel_initializer="ones", use_bias=False)(a)
+偏移 0x00bd90 (   48528):         c = Dense(4, kernel_initializer="ones", use_bias=False)(b)
+偏移 0x00bdd3 (   48595):         d = stop_gradient(b) + c
+偏移 0x00bdf4 (   48628):         model = Model(inputs=a, outputs=d)
+偏移 0x00be1f (   48671):         output = model(convert_to_tensor(x))
+偏移 0x00be4c (   48716):         print(convert_to_numpy(output))
+偏移 0x00be74 (   48756):     
+偏移 0x00be79 (   48761):     # Symbolic tensor test
+偏移 0x00be94 (   48788):     elif test_input == "symbolic":
+偏移 0x00beb7 (   48823):         a = Input(shape=(2,))
+偏移 0x00bed5 (   48853):         result = stop_gradient(a)
+偏移 0x00bef7 (   48887):         print(repr(result))
+偏移 0x00bf13 (   48915):     
+偏移 0x00bf18 (   48920):     # Regular numerical input test
+偏移 0x00bf3b (   48955):     else:
+偏移 0x00bf45 (   48965):         value = ast.literal_eval(test_input)
+偏移 0x00bf72 (   49010):         print(stop_gradient(value))
+偏移 0x00bf97 (   49047): if __name__ == "__main__":
+偏移 0x00bfb2 (   49074):     main()
+偏移 0x00bfc1 (   49089): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 19 个字符串
+  长度   7: 3 个字符串
+  长度   8: 3 个字符串
+  长度   9: 27 个字符串
+  长度  10: 14 个字符串
+  长度  11: 8 个字符串
+  长度  12: 28 个字符串
+  长度  13: 29 个字符串
+  长度  14: 13 个字符串
+  长度  15: 16 个字符串
+  长度  16: 30 个字符串
+  长度  17: 22 个字符串
+  长度  18: 20 个字符串
+  长度  19: 22 个字符串
+  长度  20: 15 个字符串
+  长度  21: 26 个字符串
+  长度  22: 25 个字符串
+  长度  23: 37 个字符串
+  长度  24: 34 个字符串
+  长度  25: 30 个字符串
+  长度  26: 65 个字符串
+  长度  27: 87 个字符串
+  长度  28: 38 个字符串
+  长度  29: 55 个字符串
+  长度  30: 40 个字符串
+  长度  31: 45 个字符串
+  长度  32: 48 个字符串
+  长度  33: 52 个字符串
+  长度  34: 20 个字符串
+  长度  35: 18 个字符串
+  长度  36: 24 个字符串
+  长度  37: 22 个字符串
+  长度  38: 18 个字符串
+  长度  39: 20 个字符串
+  长度  40: 24 个字符串
+  长度  41: 13 个字符串
+  长度  42: 27 个字符串
+  长度  44: 47 个字符串
+  长度  45: 12 个字符串
+  长度  46: 11 个字符串
+  长度  47: 8 个字符串
+  长度  48: 9 个字符串
+  长度  49: 5 个字符串
+  长度  50: 4 个字符串
+  长度  51: 5 个字符串
+  长度  52: 7 个字符串
+  长度  53: 8 个字符串
+  长度  55: 1 个字符串
+  长度  56: 4 个字符串
+  长度  57: 4 个字符串
+  长度  58: 9 个字符串
+  长度  59: 11 个字符串
+  长度  61: 1 个字符串
+  长度  62: 4 个字符串
+  长度  65: 3 个字符串
+  长度  66: 22 个字符串
+  长度  67: 14 个字符串
+  长度  68: 1 个字符串
+  长度  69: 8 个字符串
+  长度  71: 8 个字符串
+  长度  72: 7 个字符串
+  长度  73: 18 个字符串
+  长度  74: 14 个字符串
+  长度  75: 7 个字符串
+  长度  76: 11 个字符串
+  长度  77: 8 个字符串
+  长度  78: 22 个字符串
+  长度  79: 4 个字符串
+  长度  80: 5 个字符串
+  长度  82: 8 个字符串
+  长度  84: 1 个字符串
+  长度  90: 1 个字符串
+  长度  93: 1 个字符串
+  长度 109: 1 个字符串
+  长度 111: 1 个字符串
+  长度 116: 1 个字符串
+  长度 118: 1 个字符串
+  长度 137: 1 个字符串
+  长度 138: 1 个字符串
+  长度 177: 1 个字符串
+
+最长字符串 (长度 177):
+  偏移: 0x000a16
+  内容: Input ordinary Python literals, such as... [1,2,3]: Execute `stop_gradient` on ordinary numerical input. Input symbolic: Construct a symbolic tensor and execute `stop_gradient`.
+
+包含关键词的字符串:
+
+  关键词 'main' (22 个):
+    To facilitate manual debugging, the main function uses `input()` to receive strings:
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+    ... 还有 12 个
+
+  关键词 'func' (135 个):
+    difftrust.core.function
+    Function
+    Functional Requirements: Implement the following logic as a standalone, single-file function, independent of other modules in the project:
+    Support test expression `d = stop_gradient(b) +` c. Supports minimal behavior simulation of "functional models" for verifying test cases.
+    Test Objective: Based on the test code in the PR, verify the following in a functional model:
+    def test_stop_gradient_functional(self):
+    To facilitate manual debugging, the main function uses `input()` to receive strings:
+    Input functional:[[1.0,2.0]]: Execute the above functional model test
+    def correct_function(test_input):
+            def __init__(self, func=None, shape=None, name=None, stop_grad=False):
+    ... 还有 125 个
+
+  关键词 'error' (11 个):
+                    raise TypeError("Dense expects a symbolic KerasTensor input.")
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+                    raise TypeError("Dense expects a symbolic KerasTensor input.")
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+                    raise TypeError("Dense expects a symbolic KerasTensor input.")
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+                raise TypeError("Dense expects a symbolic KerasTensor input.")
+    ... 还有 1 个
+
+  关键词 'string' (1 个):
+    To facilitate manual debugging, the main function uses `input()` to receive strings:
+
+  关键词 'data' (33 个):
+            def __init__(self, data):
+                self.data = data
+                return f"Tensor({self.data})"
+        def __init__(self, data):
+            self.data = data
+            return f"Tensor({self.data})"
+        def __init__(self, data):
+            self.data = data
+            return f"Tensor({self.data})"
+        def __init__(self, data):
+    ... 还有 23 个
+
+  关键词 'code' (3 个):
+    Test Objective: Based on the test code in the PR, verify the following in a functional model:
+    d = stop_gradient(b) + c = [15, 15, 15, 15] Test Code Summary
+    code
+
+  关键词 'file' (1 个):
+    Functional Requirements: Implement the following logic as a standalone, single-file function, independent of other modules in the project:
+
+  关键词 'task' (2 个):
+    task_id
+    Task_092

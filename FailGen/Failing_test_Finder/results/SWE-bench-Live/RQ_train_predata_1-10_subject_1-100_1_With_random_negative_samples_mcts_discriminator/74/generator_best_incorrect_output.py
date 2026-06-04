@@ -1,0 +1,1 @@
+{"success": 6, "error_type": "StoreGitCloneError", "message": "clone"}

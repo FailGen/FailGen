@@ -1,0 +1,2188 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_067
+文件大小: 35671 字节
+提取的字符串数量: 1028
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+conan/tools/env/environment.py
+signature
+None
+description
+Requirements Document:
+Requirement Title: Improve environment output dumps prepend order #17863
+Requirement Description: The output order of environment variable output dumps() needs improvement, especially the output order of the prepend (i.e., the =+) operation.
+Rule Explanation
+The environment variable configuration text is parsed and output according to the following rules:
+VAR+=VALUE indicates append
+VAR=+VALUE indicates prefix
+VAR=(path)VALUE, VAR+=(path)VALUE, VAR=+(path)VALUE indicate path type variables
+If the same variable has multiple prepend items, they must maintain their original input order in the output.
+If the same variable has both prepend and append:
+Prepend items are always output first.
+Append items are always output last.
+The internal order of each item maintains its original relative order.
+If the variable only has ordinary assignments (e.g., VAR=VALUE1, VAR=VALUE2), then the first item output is VAR=VALUE1, and subsequent items output VAR+=VALUE2.
+Test Scenario Summary
+Test 1: Multiple appends
+Input:
+MyVar1+=MyValue1
+MyVar1+=MyValue2
+MyPath1 +=(path)/my/path1
+MyPath1 +=(path)/my/path2 Expected Output:
+MyVar1+=MyValue1
+MyVar1+=MyValue2
+MyPath1+=(path)/my/path1
+MyPath1+=(path)/my/path2
+Test 2: prepend multiple times
+Input:
+MyVar1=+MyValue1
+MyVar1=+MyValue2
+MyPath1=+(path)/my/path1
+MyPath1=+(path)/my/path2
+Expected Output:
+MyVar1=+MyValue1
+MyVar1=+MyValue2
+MyPath1=+(path)/my/path1
+MyPath1=+(path)/my/path2
+Test 3: prepend and append Mixed Input:
+MyVar1=+MyValue11
+MyVar1=+MyValue12
+MyVar1+=MyValue13
+MyVar1+=MyValue14
+MyPath1=+(path)/my/path11
+MyPath1=+(path)/my/path12
+MyPath1+=(path)/my/path13
+MyPath1+=(path)/my/path12
+Expected Output:
+MyVar1=+MyValue11
+MyVar1=+MyValue12
+MyVar1+=MyValue13
+MyVar1+=MyValue14
+MyPath1=+(path)/my/path11
+MyPath1=+(path)/my/path12
+MyPath1+=(path)/my/path13
+MyPath1+=(path)/my/path12
+Test 4: append before, prepend Input:
+MyVar1+=MyValue11
+MyVar1=+MyValue12
+MyPath1+=(path)/my/path11
+MyPath1=+(path)/my/path12
+Expected output:
+MyVar1=+MyValue12
+MyVar1+=MyValue11
+MyPath1=+(path)/my/path12
+MyPath1+=(path)/my/path11
+canonical_solution
+def correct_function(test_input: str) -> str:
+    """
+    独立可运行版本
+    保留 dumps 中这一关键逻辑：
+ dumps 
+        for v in reversed(self._values[:index])
+    """
+    from collections import OrderedDict
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            # 为了保留 dumps 里的 reversed(self._values[:index]) 逻辑，
+ dumps 
+ reversed(self._values[:index]) 
+            # prepend 必须存成“后来的放前面”
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:  # Empty means unset
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            # 这一段逻辑必须保留，不能丢
+            for v in reversed(env["_values"][:index]):
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    test_input = input()  # 例如可输入：MyVar1=+MyValue1
+MyVar1=+MyValue1
+    print(correct_function(test_input))
+    print("\n===== 以下是几个测试输入方便手工调试 =====\n")
+ =====\n")
+    sample1 = """\
+MyVar1+=MyValue1
+MyVar1+=MyValue2
+MyPath1 +=(path)/my/path1
+MyPath1 +=(path)/my/path2
+    print("【测试输入1】")
+    print(sample1)
+    print("【输出】")
+    print(correct_function(sample1))
+    print()
+    sample2 = """\
+MyVar1=+MyValue1
+MyVar1=+MyValue2
+MyPath1=+(path)/my/path1
+MyPath1=+(path)/my/path2
+    print("【测试输入2】")
+    print(sample2)
+    print("【输出】")
+    print(correct_function(sample2))
+    print()
+    sample3 = """\
+MyVar1=+MyValue11
+MyVar1=+MyValue12
+MyVar1+=MyValue13
+MyVar1+=MyValue14
+MyPath1=+(path)/my/path11
+MyPath1=+(path)/my/path12
+MyPath1+=(path)/my/path13
+MyPath1+=(path)/my/path12
+    print("【测试输入3】")
+    print(sample3)
+    print("【输出】")
+    print(correct_function(sample3))
+    print()
+    sample4 = """\
+MyVar1+=MyValue11
+MyVar1=+MyValue12
+MyPath1+=(path)/my/path11
+MyPath1=+(path)/my/path12
+    print("【测试输入4】")
+    print(sample4)
+    print("【输出】")
+    print(correct_function(sample4))
+task_id
+Task_067
+test_cases
+UMyVar1+=MyValue1
+MyVar1+=MyValue2
+MyPath1 +=(path)/my/path1
+MyPath1 +=(path)/my/path2
+SMyVar1=+MyValue1
+MyVar1=+MyValue2
+MyPath1=+(path)/my/path1
+MyPath1=+(path)/my/path2
+MyVar1=+MyValue11
+MyVar1=+MyValue12
+MyVar1+=MyValue13
+MyVar1+=MyValue14
+MyPath1=+(path)/my/path11
+MyPath1=+(path)/my/path12
+MyPath1+=(path)/my/path13
+MyPath1+=(path)/my/path12
+WMyVar1+=MyValue11
+MyVar1=+MyValue12
+MyPath1+=(path)/my/path11
+MyPath1=+(path)/my/path12
+imports
+constraints
+additional_information
+code
+from collections import OrderedDict
+def correct_function(test_input: str) -> str:
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    print(correct_function(input_data))
+from collections import OrderedDict
+def correct_function(test_input: str) -> str:
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    print(correct_function(input_data))
+from collections import OrderedDict
+def correct_function(test_input: str) -> str:
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    print(correct_function(input_data))
+from collections import OrderedDict
+def correct_function(test_input: str) -> str:
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    print(correct_function(input_data))
+from collections import OrderedDict
+def correct_function(test_input: str) -> str:
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    print(correct_function(input_data))
+from collections import OrderedDict
+def correct_function(test_input: str) -> str:
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    print(correct_function(input_data))
+from collections import OrderedDict
+def correct_function(test_input: str) -> str:
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    print(correct_function(input_data))
+from collections import OrderedDict
+def correct_function(test_input: str) -> str:
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    print(correct_function(input_data))
+from collections import OrderedDict
+def correct_function(test_input: str) -> str:
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    print(correct_function(input_data))
+from collections import OrderedDict
+def correct_function(test_input: str) -> str:
+    PLACEHOLDER = object()
+    envs = OrderedDict()
+    lines = test_input.splitlines()
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = line.replace(" ", "")
+        if "=+" in line:
+            name, value = line.split("=+", 1)
+            op = "prepend"
+        elif "+=" in line:
+            name, value = line.split("+=", 1)
+            op = "append"
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            op = "set"
+        else:
+            continue
+        is_path = False
+        if value.startswith("(path)"):
+            is_path = True
+            value = value[len("(path)"):]
+        if name not in envs:
+            envs[name] = {
+                "_name": name,
+                "_path": is_path,
+                "_sep": " ",
+                "_values": []
+            }
+        env = envs[name]
+        if is_path:
+            env["_path"] = True
+        values = env["_values"]
+        if op == "prepend":
+            if PLACEHOLDER in values:
+                index = values.index(PLACEHOLDER)
+                values.insert(0, value) if index == 0 else values.insert(index, value)
+            else:
+                values.insert(0, value)
+        elif op == "append":
+            if PLACEHOLDER not in values:
+                values.append(PLACEHOLDER)
+            values.append(value)
+        elif op == "set":
+            if not values:
+                values.append(value)
+            else:
+                if PLACEHOLDER not in values:
+                    values.append(PLACEHOLDER)
+                values.append(value)
+    def dumps_one(env):
+        result = []
+        path = "(path)" if env["_path"] else ""
+        sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+        if not env["_values"]:
+            result.append("{}=!".format(env["_name"]))
+        elif PLACEHOLDER in env["_values"]:
+            index = env["_values"].index(PLACEHOLDER)
+            for v in env["_values"][:index]:
+                result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+            for v in env["_values"][index + 1:]:
+                result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+        else:
+            append = ""
+            for v in env["_values"]:
+                result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+                append = "+"
+        return "\n".join(result)
+    output = []
+    for env in envs.values():
+        output.append(dumps_one(env))
+    return "\n".join(output)
+if __name__ == "__main__":
+    import sys
+    input_data = sys.stdin.read()
+    print(correct_function(input_data))
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): conan/tools/env/environment.py
+偏移 0x0000a3 (     163): signature
+偏移 0x0000af (     175): None
+偏移 0x0000b6 (     182): description
+偏移 0x0000c7 (     199): Requirements Document:
+偏移 0x0000df (     223): Requirement Title: Improve environment output dumps prepend order #17863
+偏移 0x000129 (     297): Requirement Description: The output order of environment variable output dumps() needs improvement, especially the output order of the prepend (i.e., the =+) operation.
+偏移 0x0001d3 (     467): Rule Explanation
+偏移 0x0001e5 (     485): The environment variable configuration text is parsed and output according to the following rules:
+偏移 0x000249 (     585): VAR+=VALUE indicates append
+偏移 0x000266 (     614): VAR=+VALUE indicates prefix
+偏移 0x000283 (     643): VAR=(path)VALUE, VAR+=(path)VALUE, VAR=+(path)VALUE indicate path type variables
+偏移 0x0002d5 (     725): If the same variable has multiple prepend items, they must maintain their original input order in the output.
+偏移 0x000344 (     836): If the same variable has both prepend and append:
+偏移 0x000377 (     887): Prepend items are always output first.
+偏移 0x00039f (     927): Append items are always output last.
+偏移 0x0003c5 (     965): The internal order of each item maintains its original relative order.
+偏移 0x00040d (    1037): If the variable only has ordinary assignments (e.g., VAR=VALUE1, VAR=VALUE2), then the first item output is VAR=VALUE1, and subsequent items output VAR+=VALUE2.
+偏移 0x0004af (    1199): Test Scenario Summary
+偏移 0x0004c6 (    1222): Test 1: Multiple appends
+偏移 0x0004e0 (    1248): Input:
+偏移 0x0004e8 (    1256): MyVar1+=MyValue1
+偏移 0x0004fa (    1274): MyVar1+=MyValue2
+偏移 0x00050c (    1292): MyPath1 +=(path)/my/path1
+偏移 0x000527 (    1319): MyPath1 +=(path)/my/path2 Expected Output:
+偏移 0x000553 (    1363): MyVar1+=MyValue1
+偏移 0x000564 (    1380): MyVar1+=MyValue2
+偏移 0x000575 (    1397): MyPath1+=(path)/my/path1
+偏移 0x00058e (    1422): MyPath1+=(path)/my/path2
+偏移 0x0005a7 (    1447): Test 2: prepend multiple times
+偏移 0x0005c6 (    1478): Input:
+偏移 0x0005ce (    1486): MyVar1=+MyValue1
+偏移 0x0005df (    1503): MyVar1=+MyValue2
+偏移 0x0005f0 (    1520): MyPath1=+(path)/my/path1
+偏移 0x000609 (    1545): MyPath1=+(path)/my/path2
+偏移 0x000622 (    1570): Expected Output:
+偏移 0x000634 (    1588): MyVar1=+MyValue1
+偏移 0x000645 (    1605): MyVar1=+MyValue2
+偏移 0x000656 (    1622): MyPath1=+(path)/my/path1
+偏移 0x00066f (    1647): MyPath1=+(path)/my/path2
+偏移 0x000688 (    1672): Test 3: prepend and append Mixed Input:
+偏移 0x0006b1 (    1713): MyVar1=+MyValue11
+偏移 0x0006c3 (    1731): MyVar1=+MyValue12
+偏移 0x0006d5 (    1749): MyVar1+=MyValue13
+偏移 0x0006e7 (    1767): MyVar1+=MyValue14
+偏移 0x0006f9 (    1785): MyPath1=+(path)/my/path11
+偏移 0x000713 (    1811): MyPath1=+(path)/my/path12
+偏移 0x00072d (    1837): MyPath1+=(path)/my/path13
+偏移 0x000747 (    1863): MyPath1+=(path)/my/path12
+偏移 0x000761 (    1889): Expected Output:
+偏移 0x000773 (    1907): MyVar1=+MyValue11
+偏移 0x000785 (    1925): MyVar1=+MyValue12
+偏移 0x000797 (    1943): MyVar1+=MyValue13
+偏移 0x0007a9 (    1961): MyVar1+=MyValue14
+偏移 0x0007bb (    1979): MyPath1=+(path)/my/path11
+偏移 0x0007d5 (    2005): MyPath1=+(path)/my/path12
+偏移 0x0007ef (    2031): MyPath1+=(path)/my/path13
+偏移 0x000809 (    2057): MyPath1+=(path)/my/path12
+偏移 0x000823 (    2083): Test 4: append before, prepend Input:
+偏移 0x00084a (    2122): MyVar1+=MyValue11
+偏移 0x00085c (    2140): MyVar1=+MyValue12
+偏移 0x00086e (    2158): MyPath1+=(path)/my/path11
+偏移 0x000888 (    2184): MyPath1=+(path)/my/path12
+偏移 0x0008a2 (    2210): Expected output:
+偏移 0x0008b4 (    2228): MyVar1=+MyValue12
+偏移 0x0008c6 (    2246): MyVar1+=MyValue11
+偏移 0x0008d8 (    2264): MyPath1=+(path)/my/path12
+偏移 0x0008f2 (    2290): MyPath1+=(path)/my/path11
+偏移 0x00090e (    2318): canonical_solution
+偏移 0x000926 (    2342): def correct_function(test_input: str) -> str:
+偏移 0x000954 (    2388):     """
+偏移 0x00095c (    2396):     独立可运行版本
+偏移 0x000976 (    2422):     保留 dumps 中这一关键逻辑：
+偏移 0x000980 (    2432):  dumps 
+偏移 0x0009a0 (    2464):         for v in reversed(self._values[:index])
+偏移 0x0009d0 (    2512):     """
+偏移 0x0009d9 (    2521):     from collections import OrderedDict
+偏移 0x000a02 (    2562):     PLACEHOLDER = object()
+偏移 0x000a1d (    2589):     envs = OrderedDict()
+偏移 0x000a37 (    2615):     lines = test_input.splitlines()
+偏移 0x000a5b (    2651):     for raw_line in lines:
+偏移 0x000a76 (    2678):         line = raw_line.strip()
+偏移 0x000a96 (    2710):         if not line or line.startswith("#"):
+偏移 0x000ac3 (    2755):             continue
+偏移 0x000ad9 (    2777):         line = line.replace(" ", "")
+偏移 0x000aff (    2815):         if "=+" in line:
+偏移 0x000b18 (    2840):             name, value = line.split("=+", 1)
+偏移 0x000b46 (    2886):             op = "prepend"
+偏移 0x000b61 (    2913):         elif "+=" in line:
+偏移 0x000b7c (    2940):             name, value = line.split("+=", 1)
+偏移 0x000baa (    2986):             op = "append"
+偏移 0x000bc4 (    3012):         elif "=" in line:
+偏移 0x000bde (    3038):             name, value = line.split("=", 1)
+偏移 0x000c0b (    3083):             op = "set"
+偏移 0x000c22 (    3106):         else:
+偏移 0x000c30 (    3120):             continue
+偏移 0x000c46 (    3142):         is_path = False
+偏移 0x000c5e (    3166):         if value.startswith("(path)"):
+偏移 0x000c85 (    3205):             is_path = True
+偏移 0x000ca0 (    3232):             value = value[len("(path)"):]
+偏移 0x000ccb (    3275):         if name not in envs:
+偏移 0x000ce8 (    3304):             envs[name] = {
+偏移 0x000d03 (    3331):                 "_name": name,
+偏移 0x000d22 (    3362):                 "_path": is_path,
+偏移 0x000d44 (    3396):                 "_sep": " ",
+偏移 0x000d61 (    3425):                 "_values": []
+偏移 0x000d7f (    3455):             }
+偏移 0x000d8e (    3470):         env = envs[name]
+偏移 0x000da7 (    3495):         if is_path:
+偏移 0x000dbb (    3515):             env["_path"] = True
+偏移 0x000ddc (    3548):         values = env["_values"]
+偏移 0x000dfd (    3581):         if op == "prepend":
+偏移 0x000e19 (    3609):             # 为了保留 dumps 里的 reversed(self._values[:index]) 逻辑，
+偏移 0x000e33 (    3635):  dumps 
+偏移 0x000e40 (    3648):  reversed(self._values[:index]) 
+偏移 0x000e6a (    3690):             # prepend 必须存成“后来的放前面”
+偏移 0x000ea5 (    3749):             if PLACEHOLDER in values:
+偏移 0x000ecb (    3787):                 index = values.index(PLACEHOLDER)
+偏移 0x000efd (    3837):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x000f54 (    3924):             else:
+偏移 0x000f66 (    3942):                 values.insert(0, value)
+偏移 0x000f8f (    3983):         elif op == "append":
+偏移 0x000fac (    4012):             if PLACEHOLDER not in values:
+偏移 0x000fd6 (    4054):                 values.append(PLACEHOLDER)
+偏移 0x001001 (    4097):             values.append(value)
+偏移 0x001023 (    4131):         elif op == "set":
+偏移 0x00103d (    4157):             if not values:
+偏移 0x001058 (    4184):                 values.append(value)
+偏移 0x00107d (    4221):             else:
+偏移 0x00108f (    4239):                 if PLACEHOLDER not in values:
+偏移 0x0010bd (    4285):                     values.append(PLACEHOLDER)
+偏移 0x0010ec (    4332):                 values.append(value)
+偏移 0x001112 (    4370):     def dumps_one(env):
+偏移 0x00112a (    4394):         result = []
+偏移 0x00113e (    4414):         path = "(path)" if env["_path"] else ""
+偏移 0x00116e (    4462):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x0011c7 (    4551):         if not env["_values"]:  # Empty means unset
+偏移 0x0011fb (    4603):             result.append("{}=!".format(env["_name"]))
+偏移 0x001232 (    4658):         elif PLACEHOLDER in env["_values"]:
+偏移 0x00125e (    4702):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x001294 (    4756):             # 这一段逻辑必须保留，不能丢
+偏移 0x0012ca (    4810):             for v in reversed(env["_values"][:index]):
+偏移 0x001301 (    4865):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x001350 (    4944):             for v in env["_values"][index + 1:]:
+偏移 0x001381 (    4993):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x0013d0 (    5072):         else:
+偏移 0x0013de (    5086):             append = ""
+偏移 0x0013f6 (    5110):             for v in env["_values"]:
+偏移 0x00141b (    5147):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x001473 (    5235):                 append = "+"
+偏移 0x001491 (    5265):         return "\n".join(result)
+偏移 0x0014b3 (    5299):     output = []
+偏移 0x0014c3 (    5315):     for env in envs.values():
+偏移 0x0014e1 (    5345):         output.append(dumps_one(env))
+偏移 0x001507 (    5383):     return "\n".join(output)
+偏移 0x001526 (    5414): if __name__ == "__main__":
+偏移 0x001541 (    5441):     test_input = input()  # 例如可输入：MyVar1=+MyValue1
+偏移 0x00156f (    5487): MyVar1=+MyValue1
+偏移 0x001580 (    5504):     print(correct_function(test_input))
+偏移 0x0015a9 (    5545):     print("\n===== 以下是几个测试输入方便手工调试 =====\n")
+偏移 0x0015e9 (    5609):  =====\n")
+偏移 0x0015f5 (    5621):     sample1 = """\
+偏移 0x001608 (    5640): MyVar1+=MyValue1
+偏移 0x001619 (    5657): MyVar1+=MyValue2
+偏移 0x00162a (    5674): MyPath1 +=(path)/my/path1
+偏移 0x001644 (    5700): MyPath1 +=(path)/my/path2
+偏移 0x001662 (    5730):     print("【测试输入1】")
+偏移 0x001683 (    5763):     print(sample1)
+偏移 0x001696 (    5782):     print("【输出】")
+偏移 0x0016b0 (    5808):     print(correct_function(sample1))
+偏移 0x0016d5 (    5845):     print()
+偏移 0x0016e2 (    5858):     sample2 = """\
+偏移 0x0016f5 (    5877): MyVar1=+MyValue1
+偏移 0x001706 (    5894): MyVar1=+MyValue2
+偏移 0x001717 (    5911): MyPath1=+(path)/my/path1
+偏移 0x001730 (    5936): MyPath1=+(path)/my/path2
+偏移 0x00174d (    5965):     print("【测试输入2】")
+偏移 0x00176e (    5998):     print(sample2)
+偏移 0x001781 (    6017):     print("【输出】")
+偏移 0x00179b (    6043):     print(correct_function(sample2))
+偏移 0x0017c0 (    6080):     print()
+偏移 0x0017cd (    6093):     sample3 = """\
+偏移 0x0017e0 (    6112): MyVar1=+MyValue11
+偏移 0x0017f2 (    6130): MyVar1=+MyValue12
+偏移 0x001804 (    6148): MyVar1+=MyValue13
+偏移 0x001816 (    6166): MyVar1+=MyValue14
+偏移 0x001828 (    6184): MyPath1=+(path)/my/path11
+偏移 0x001842 (    6210): MyPath1=+(path)/my/path12
+偏移 0x00185c (    6236): MyPath1+=(path)/my/path13
+偏移 0x001876 (    6262): MyPath1+=(path)/my/path12
+偏移 0x001894 (    6292):     print("【测试输入3】")
+偏移 0x0018b5 (    6325):     print(sample3)
+偏移 0x0018c8 (    6344):     print("【输出】")
+偏移 0x0018e2 (    6370):     print(correct_function(sample3))
+偏移 0x001907 (    6407):     print()
+偏移 0x001914 (    6420):     sample4 = """\
+偏移 0x001927 (    6439): MyVar1+=MyValue11
+偏移 0x001939 (    6457): MyVar1=+MyValue12
+偏移 0x00194b (    6475): MyPath1+=(path)/my/path11
+偏移 0x001965 (    6501): MyPath1=+(path)/my/path12
+偏移 0x001983 (    6531):     print("【测试输入4】")
+偏移 0x0019a4 (    6564):     print(sample4)
+偏移 0x0019b7 (    6583):     print("【输出】")
+偏移 0x0019d1 (    6609):     print(correct_function(sample4))
+偏移 0x0019f8 (    6648): task_id
+偏移 0x001a02 (    6658): Task_067
+偏移 0x001a0d (    6669): test_cases
+偏移 0x001a1e (    6686): UMyVar1+=MyValue1
+偏移 0x001a30 (    6704): MyVar1+=MyValue2
+偏移 0x001a41 (    6721): MyPath1 +=(path)/my/path1
+偏移 0x001a5b (    6747): MyPath1 +=(path)/my/path2
+偏移 0x001a79 (    6777): SMyVar1=+MyValue1
+偏移 0x001a8b (    6795): MyVar1=+MyValue2
+偏移 0x001a9c (    6812): MyPath1=+(path)/my/path1
+偏移 0x001ab5 (    6837): MyPath1=+(path)/my/path2
+偏移 0x001ad3 (    6867): MyVar1=+MyValue11
+偏移 0x001ae5 (    6885): MyVar1=+MyValue12
+偏移 0x001af7 (    6903): MyVar1+=MyValue13
+偏移 0x001b09 (    6921): MyVar1+=MyValue14
+偏移 0x001b1b (    6939): MyPath1=+(path)/my/path11
+偏移 0x001b35 (    6965): MyPath1=+(path)/my/path12
+偏移 0x001b4f (    6991): MyPath1+=(path)/my/path13
+偏移 0x001b69 (    7017): MyPath1+=(path)/my/path12
+偏移 0x001b87 (    7047): WMyVar1+=MyValue11
+偏移 0x001b9a (    7066): MyVar1=+MyValue12
+偏移 0x001bac (    7084): MyPath1+=(path)/my/path11
+偏移 0x001bc6 (    7110): MyPath1=+(path)/my/path12
+偏移 0x001be4 (    7140): imports
+偏移 0x001bef (    7151): constraints
+偏移 0x001bfe (    7166): additional_information
+偏移 0x001c1a (    7194): code
+偏移 0x001c24 (    7204): from collections import OrderedDict
+偏移 0x001c49 (    7241): def correct_function(test_input: str) -> str:
+偏移 0x001c77 (    7287):     PLACEHOLDER = object()
+偏移 0x001c92 (    7314):     envs = OrderedDict()
+偏移 0x001cac (    7340):     lines = test_input.splitlines()
+偏移 0x001cd0 (    7376):     for raw_line in lines:
+偏移 0x001ceb (    7403):         line = raw_line.strip()
+偏移 0x001d0b (    7435):         if not line or line.startswith("#"):
+偏移 0x001d38 (    7480):             continue
+偏移 0x001d4e (    7502):         line = line.replace(" ", "")
+偏移 0x001d74 (    7540):         if "=+" in line:
+偏移 0x001d8d (    7565):             name, value = line.split("=+", 1)
+偏移 0x001dbb (    7611):             op = "prepend"
+偏移 0x001dd6 (    7638):         elif "+=" in line:
+偏移 0x001df1 (    7665):             name, value = line.split("+=", 1)
+偏移 0x001e1f (    7711):             op = "append"
+偏移 0x001e39 (    7737):         elif "=" in line:
+偏移 0x001e53 (    7763):             name, value = line.split("=", 1)
+偏移 0x001e80 (    7808):             op = "set"
+偏移 0x001e97 (    7831):         else:
+偏移 0x001ea5 (    7845):             continue
+偏移 0x001ebb (    7867):         is_path = False
+偏移 0x001ed3 (    7891):         if value.startswith("(path)"):
+偏移 0x001efa (    7930):             is_path = True
+偏移 0x001f15 (    7957):             value = value[len("(path)"):]
+偏移 0x001f40 (    8000):         if name not in envs:
+偏移 0x001f5d (    8029):             envs[name] = {
+偏移 0x001f78 (    8056):                 "_name": name,
+偏移 0x001f97 (    8087):                 "_path": is_path,
+偏移 0x001fb9 (    8121):                 "_sep": " ",
+偏移 0x001fd6 (    8150):                 "_values": []
+偏移 0x001ff4 (    8180):             }
+偏移 0x002003 (    8195):         env = envs[name]
+偏移 0x00201c (    8220):         if is_path:
+偏移 0x002030 (    8240):             env["_path"] = True
+偏移 0x002051 (    8273):         values = env["_values"]
+偏移 0x002072 (    8306):         if op == "prepend":
+偏移 0x00208e (    8334):             if PLACEHOLDER in values:
+偏移 0x0020b4 (    8372):                 index = values.index(PLACEHOLDER)
+偏移 0x0020e6 (    8422):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x00213d (    8509):             else:
+偏移 0x00214f (    8527):                 values.insert(0, value)
+偏移 0x002178 (    8568):         elif op == "append":
+偏移 0x002195 (    8597):             if PLACEHOLDER not in values:
+偏移 0x0021bf (    8639):                 values.append(PLACEHOLDER)
+偏移 0x0021ea (    8682):             values.append(value)
+偏移 0x00220c (    8716):         elif op == "set":
+偏移 0x002226 (    8742):             if not values:
+偏移 0x002241 (    8769):                 values.append(value)
+偏移 0x002266 (    8806):             else:
+偏移 0x002278 (    8824):                 if PLACEHOLDER not in values:
+偏移 0x0022a6 (    8870):                     values.append(PLACEHOLDER)
+偏移 0x0022d5 (    8917):                 values.append(value)
+偏移 0x0022fb (    8955):     def dumps_one(env):
+偏移 0x002313 (    8979):         result = []
+偏移 0x002327 (    8999):         path = "(path)" if env["_path"] else ""
+偏移 0x002357 (    9047):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x0023b0 (    9136):         if not env["_values"]:
+偏移 0x0023cf (    9167):             result.append("{}=!".format(env["_name"]))
+偏移 0x002406 (    9222):         elif PLACEHOLDER in env["_values"]:
+偏移 0x002432 (    9266):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x002468 (    9320):             for v in env["_values"][:index]:
+偏移 0x002495 (    9365):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x0024e4 (    9444):             for v in env["_values"][index + 1:]:
+偏移 0x002515 (    9493):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x002564 (    9572):         else:
+偏移 0x002572 (    9586):             append = ""
+偏移 0x00258a (    9610):             for v in env["_values"]:
+偏移 0x0025af (    9647):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x002607 (    9735):                 append = "+"
+偏移 0x002625 (    9765):         return "\n".join(result)
+偏移 0x002647 (    9799):     output = []
+偏移 0x002657 (    9815):     for env in envs.values():
+偏移 0x002675 (    9845):         output.append(dumps_one(env))
+偏移 0x00269b (    9883):     return "\n".join(output)
+偏移 0x0026b9 (    9913): if __name__ == "__main__":
+偏移 0x0026d4 (    9940):     import sys
+偏移 0x0026e3 (    9955):     input_data = sys.stdin.read()
+偏移 0x002705 (    9989):     print(correct_function(input_data))
+偏移 0x002746 (   10054): from collections import OrderedDict
+偏移 0x00276b (   10091): def correct_function(test_input: str) -> str:
+偏移 0x002799 (   10137):     PLACEHOLDER = object()
+偏移 0x0027b4 (   10164):     envs = OrderedDict()
+偏移 0x0027ce (   10190):     lines = test_input.splitlines()
+偏移 0x0027f2 (   10226):     for raw_line in lines:
+偏移 0x00280d (   10253):         line = raw_line.strip()
+偏移 0x00282d (   10285):         if not line or line.startswith("#"):
+偏移 0x00285a (   10330):             continue
+偏移 0x002870 (   10352):         line = line.replace(" ", "")
+偏移 0x002896 (   10390):         if "=+" in line:
+偏移 0x0028af (   10415):             name, value = line.split("=+", 1)
+偏移 0x0028dd (   10461):             op = "prepend"
+偏移 0x0028f8 (   10488):         elif "+=" in line:
+偏移 0x002913 (   10515):             name, value = line.split("+=", 1)
+偏移 0x002941 (   10561):             op = "append"
+偏移 0x00295b (   10587):         elif "=" in line:
+偏移 0x002975 (   10613):             name, value = line.split("=", 1)
+偏移 0x0029a2 (   10658):             op = "set"
+偏移 0x0029b9 (   10681):         else:
+偏移 0x0029c7 (   10695):             continue
+偏移 0x0029dd (   10717):         is_path = False
+偏移 0x0029f5 (   10741):         if value.startswith("(path)"):
+偏移 0x002a1c (   10780):             is_path = True
+偏移 0x002a37 (   10807):             value = value[len("(path)"):]
+偏移 0x002a62 (   10850):         if name not in envs:
+偏移 0x002a7f (   10879):             envs[name] = {
+偏移 0x002a9a (   10906):                 "_name": name,
+偏移 0x002ab9 (   10937):                 "_path": is_path,
+偏移 0x002adb (   10971):                 "_sep": " ",
+偏移 0x002af8 (   11000):                 "_values": []
+偏移 0x002b16 (   11030):             }
+偏移 0x002b25 (   11045):         env = envs[name]
+偏移 0x002b3e (   11070):         if is_path:
+偏移 0x002b52 (   11090):             env["_path"] = True
+偏移 0x002b73 (   11123):         values = env["_values"]
+偏移 0x002b94 (   11156):         if op == "prepend":
+偏移 0x002bb0 (   11184):             if PLACEHOLDER in values:
+偏移 0x002bd6 (   11222):                 index = values.index(PLACEHOLDER)
+偏移 0x002c08 (   11272):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x002c5f (   11359):             else:
+偏移 0x002c71 (   11377):                 values.insert(0, value)
+偏移 0x002c9a (   11418):         elif op == "append":
+偏移 0x002cb7 (   11447):             if PLACEHOLDER not in values:
+偏移 0x002ce1 (   11489):                 values.append(PLACEHOLDER)
+偏移 0x002d0c (   11532):             values.append(value)
+偏移 0x002d2e (   11566):         elif op == "set":
+偏移 0x002d48 (   11592):             if not values:
+偏移 0x002d63 (   11619):                 values.append(value)
+偏移 0x002d88 (   11656):             else:
+偏移 0x002d9a (   11674):                 if PLACEHOLDER not in values:
+偏移 0x002dc8 (   11720):                     values.append(PLACEHOLDER)
+偏移 0x002df7 (   11767):                 values.append(value)
+偏移 0x002e1d (   11805):     def dumps_one(env):
+偏移 0x002e35 (   11829):         result = []
+偏移 0x002e49 (   11849):         path = "(path)" if env["_path"] else ""
+偏移 0x002e79 (   11897):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x002ed2 (   11986):         if not env["_values"]:
+偏移 0x002ef1 (   12017):             result.append("{}=!".format(env["_name"]))
+偏移 0x002f28 (   12072):         elif PLACEHOLDER in env["_values"]:
+偏移 0x002f54 (   12116):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x002f8a (   12170):             for v in env["_values"][:index]:
+偏移 0x002fb7 (   12215):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x003006 (   12294):             for v in env["_values"][index + 1:]:
+偏移 0x003037 (   12343):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x003086 (   12422):         else:
+偏移 0x003094 (   12436):             append = ""
+偏移 0x0030ac (   12460):             for v in env["_values"]:
+偏移 0x0030d1 (   12497):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x003129 (   12585):                 append = "+"
+偏移 0x003147 (   12615):         return "\n".join(result)
+偏移 0x003169 (   12649):     output = []
+偏移 0x003179 (   12665):     for env in envs.values():
+偏移 0x003197 (   12695):         output.append(dumps_one(env))
+偏移 0x0031bd (   12733):     return "\n".join(output)
+偏移 0x0031db (   12763): if __name__ == "__main__":
+偏移 0x0031f6 (   12790):     import sys
+偏移 0x003205 (   12805):     input_data = sys.stdin.read()
+偏移 0x003227 (   12839):     print(correct_function(input_data))
+偏移 0x003268 (   12904): from collections import OrderedDict
+偏移 0x00328d (   12941): def correct_function(test_input: str) -> str:
+偏移 0x0032bb (   12987):     PLACEHOLDER = object()
+偏移 0x0032d6 (   13014):     envs = OrderedDict()
+偏移 0x0032f0 (   13040):     lines = test_input.splitlines()
+偏移 0x003314 (   13076):     for raw_line in lines:
+偏移 0x00332f (   13103):         line = raw_line.strip()
+偏移 0x00334f (   13135):         if not line or line.startswith("#"):
+偏移 0x00337c (   13180):             continue
+偏移 0x003392 (   13202):         line = line.replace(" ", "")
+偏移 0x0033b8 (   13240):         if "=+" in line:
+偏移 0x0033d1 (   13265):             name, value = line.split("=+", 1)
+偏移 0x0033ff (   13311):             op = "prepend"
+偏移 0x00341a (   13338):         elif "+=" in line:
+偏移 0x003435 (   13365):             name, value = line.split("+=", 1)
+偏移 0x003463 (   13411):             op = "append"
+偏移 0x00347d (   13437):         elif "=" in line:
+偏移 0x003497 (   13463):             name, value = line.split("=", 1)
+偏移 0x0034c4 (   13508):             op = "set"
+偏移 0x0034db (   13531):         else:
+偏移 0x0034e9 (   13545):             continue
+偏移 0x0034ff (   13567):         is_path = False
+偏移 0x003517 (   13591):         if value.startswith("(path)"):
+偏移 0x00353e (   13630):             is_path = True
+偏移 0x003559 (   13657):             value = value[len("(path)"):]
+偏移 0x003584 (   13700):         if name not in envs:
+偏移 0x0035a1 (   13729):             envs[name] = {
+偏移 0x0035bc (   13756):                 "_name": name,
+偏移 0x0035db (   13787):                 "_path": is_path,
+偏移 0x0035fd (   13821):                 "_sep": " ",
+偏移 0x00361a (   13850):                 "_values": []
+偏移 0x003638 (   13880):             }
+偏移 0x003647 (   13895):         env = envs[name]
+偏移 0x003660 (   13920):         if is_path:
+偏移 0x003674 (   13940):             env["_path"] = True
+偏移 0x003695 (   13973):         values = env["_values"]
+偏移 0x0036b6 (   14006):         if op == "prepend":
+偏移 0x0036d2 (   14034):             if PLACEHOLDER in values:
+偏移 0x0036f8 (   14072):                 index = values.index(PLACEHOLDER)
+偏移 0x00372a (   14122):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x003781 (   14209):             else:
+偏移 0x003793 (   14227):                 values.insert(0, value)
+偏移 0x0037bb (   14267):         elif op == "append":
+偏移 0x0037d8 (   14296):             if PLACEHOLDER not in values:
+偏移 0x003802 (   14338):                 values.append(PLACEHOLDER)
+偏移 0x00382d (   14381):             values.append(value)
+偏移 0x00384e (   14414):         elif op == "set":
+偏移 0x003868 (   14440):             if not values:
+偏移 0x003883 (   14467):                 values.append(value)
+偏移 0x0038a8 (   14504):             else:
+偏移 0x0038ba (   14522):                 if PLACEHOLDER not in values:
+偏移 0x0038e8 (   14568):                     values.append(PLACEHOLDER)
+偏移 0x003917 (   14615):                 values.append(value)
+偏移 0x00393d (   14653):     def dumps_one(env):
+偏移 0x003955 (   14677):         result = []
+偏移 0x003969 (   14697):         path = "(path)" if env["_path"] else ""
+偏移 0x003999 (   14745):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x0039f2 (   14834):         if not env["_values"]:
+偏移 0x003a11 (   14865):             result.append("{}=!".format(env["_name"]))
+偏移 0x003a48 (   14920):         elif PLACEHOLDER in env["_values"]:
+偏移 0x003a74 (   14964):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x003aaa (   15018):             for v in env["_values"][:index]:
+偏移 0x003ad7 (   15063):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x003b26 (   15142):             for v in env["_values"][index + 1:]:
+偏移 0x003b57 (   15191):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x003ba6 (   15270):         else:
+偏移 0x003bb4 (   15284):             append = ""
+偏移 0x003bcc (   15308):             for v in env["_values"]:
+偏移 0x003bf1 (   15345):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x003c49 (   15433):                 append = "+"
+偏移 0x003c67 (   15463):         return "\n".join(result)
+偏移 0x003c89 (   15497):     output = []
+偏移 0x003c99 (   15513):     for env in envs.values():
+偏移 0x003cb7 (   15543):         output.append(dumps_one(env))
+偏移 0x003cdd (   15581):     return "\n".join(output)
+偏移 0x003cfb (   15611): if __name__ == "__main__":
+偏移 0x003d16 (   15638):     import sys
+偏移 0x003d25 (   15653):     input_data = sys.stdin.read()
+偏移 0x003d47 (   15687):     print(correct_function(input_data))
+偏移 0x003d88 (   15752): from collections import OrderedDict
+偏移 0x003dad (   15789): def correct_function(test_input: str) -> str:
+偏移 0x003ddb (   15835):     PLACEHOLDER = object()
+偏移 0x003df6 (   15862):     envs = OrderedDict()
+偏移 0x003e10 (   15888):     lines = test_input.splitlines()
+偏移 0x003e34 (   15924):     for raw_line in lines:
+偏移 0x003e4f (   15951):         line = raw_line.strip()
+偏移 0x003e6f (   15983):         if not line or line.startswith("#"):
+偏移 0x003e9c (   16028):             continue
+偏移 0x003eb2 (   16050):         line = line.replace(" ", "")
+偏移 0x003ed8 (   16088):         if "=+" in line:
+偏移 0x003ef1 (   16113):             name, value = line.split("=+", 1)
+偏移 0x003f1f (   16159):             op = "prepend"
+偏移 0x003f3a (   16186):         elif "+=" in line:
+偏移 0x003f55 (   16213):             name, value = line.split("+=", 1)
+偏移 0x003f83 (   16259):             op = "append"
+偏移 0x003f9d (   16285):         elif "=" in line:
+偏移 0x003fb7 (   16311):             name, value = line.split("=", 1)
+偏移 0x003fe4 (   16356):             op = "set"
+偏移 0x003ffb (   16379):         else:
+偏移 0x004009 (   16393):             continue
+偏移 0x00401f (   16415):         is_path = False
+偏移 0x004037 (   16439):         if value.startswith("(path)"):
+偏移 0x00405e (   16478):             is_path = True
+偏移 0x004079 (   16505):             value = value[len("(path)"):]
+偏移 0x0040a4 (   16548):         if name not in envs:
+偏移 0x0040c1 (   16577):             envs[name] = {
+偏移 0x0040dc (   16604):                 "_name": name,
+偏移 0x0040fb (   16635):                 "_path": is_path,
+偏移 0x00411d (   16669):                 "_sep": " ",
+偏移 0x00413a (   16698):                 "_values": []
+偏移 0x004158 (   16728):             }
+偏移 0x004167 (   16743):         env = envs[name]
+偏移 0x004180 (   16768):         if is_path:
+偏移 0x004194 (   16788):             env["_path"] = True
+偏移 0x0041b5 (   16821):         values = env["_values"]
+偏移 0x0041d6 (   16854):         if op == "prepend":
+偏移 0x0041f2 (   16882):             if PLACEHOLDER in values:
+偏移 0x004218 (   16920):                 index = values.index(PLACEHOLDER)
+偏移 0x00424a (   16970):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x0042a1 (   17057):             else:
+偏移 0x0042b3 (   17075):                 values.insert(0, value)
+偏移 0x0042db (   17115):         elif op == "append":
+偏移 0x0042f8 (   17144):             if PLACEHOLDER not in values:
+偏移 0x004322 (   17186):                 values.append(PLACEHOLDER)
+偏移 0x00434d (   17229):             values.append(value)
+偏移 0x00436e (   17262):         elif op == "set":
+偏移 0x004388 (   17288):             if not values:
+偏移 0x0043a3 (   17315):                 values.append(value)
+偏移 0x0043c8 (   17352):             else:
+偏移 0x0043da (   17370):                 if PLACEHOLDER not in values:
+偏移 0x004408 (   17416):                     values.append(PLACEHOLDER)
+偏移 0x004437 (   17463):                 values.append(value)
+偏移 0x00445d (   17501):     def dumps_one(env):
+偏移 0x004475 (   17525):         result = []
+偏移 0x004489 (   17545):         path = "(path)" if env["_path"] else ""
+偏移 0x0044b9 (   17593):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x004512 (   17682):         if not env["_values"]:
+偏移 0x004531 (   17713):             result.append("{}=!".format(env["_name"]))
+偏移 0x004568 (   17768):         elif PLACEHOLDER in env["_values"]:
+偏移 0x004594 (   17812):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x0045ca (   17866):             for v in env["_values"][:index]:
+偏移 0x0045f7 (   17911):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x004646 (   17990):             for v in env["_values"][index + 1:]:
+偏移 0x004677 (   18039):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x0046c6 (   18118):         else:
+偏移 0x0046d4 (   18132):             append = ""
+偏移 0x0046ec (   18156):             for v in env["_values"]:
+偏移 0x004711 (   18193):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x004769 (   18281):                 append = "+"
+偏移 0x004787 (   18311):         return "\n".join(result)
+偏移 0x0047a9 (   18345):     output = []
+偏移 0x0047b9 (   18361):     for env in envs.values():
+偏移 0x0047d7 (   18391):         output.append(dumps_one(env))
+偏移 0x0047fd (   18429):     return "\n".join(output)
+偏移 0x00481b (   18459): if __name__ == "__main__":
+偏移 0x004836 (   18486):     import sys
+偏移 0x004845 (   18501):     input_data = sys.stdin.read()
+偏移 0x004867 (   18535):     print(correct_function(input_data))
+偏移 0x0048a8 (   18600): from collections import OrderedDict
+偏移 0x0048cd (   18637): def correct_function(test_input: str) -> str:
+偏移 0x0048fb (   18683):     PLACEHOLDER = object()
+偏移 0x004916 (   18710):     envs = OrderedDict()
+偏移 0x004930 (   18736):     lines = test_input.splitlines()
+偏移 0x004954 (   18772):     for raw_line in lines:
+偏移 0x00496f (   18799):         line = raw_line.strip()
+偏移 0x00498f (   18831):         if not line or line.startswith("#"):
+偏移 0x0049bc (   18876):             continue
+偏移 0x0049d2 (   18898):         line = line.replace(" ", "")
+偏移 0x0049f8 (   18936):         if "=+" in line:
+偏移 0x004a11 (   18961):             name, value = line.split("=+", 1)
+偏移 0x004a3f (   19007):             op = "prepend"
+偏移 0x004a5a (   19034):         elif "+=" in line:
+偏移 0x004a75 (   19061):             name, value = line.split("+=", 1)
+偏移 0x004aa3 (   19107):             op = "append"
+偏移 0x004abd (   19133):         elif "=" in line:
+偏移 0x004ad7 (   19159):             name, value = line.split("=", 1)
+偏移 0x004b04 (   19204):             op = "set"
+偏移 0x004b1b (   19227):         else:
+偏移 0x004b29 (   19241):             continue
+偏移 0x004b3f (   19263):         is_path = False
+偏移 0x004b57 (   19287):         if value.startswith("(path)"):
+偏移 0x004b7e (   19326):             is_path = True
+偏移 0x004b99 (   19353):             value = value[len("(path)"):]
+偏移 0x004bc4 (   19396):         if name not in envs:
+偏移 0x004be1 (   19425):             envs[name] = {
+偏移 0x004bfc (   19452):                 "_name": name,
+偏移 0x004c1b (   19483):                 "_path": is_path,
+偏移 0x004c3d (   19517):                 "_sep": " ",
+偏移 0x004c5a (   19546):                 "_values": []
+偏移 0x004c78 (   19576):             }
+偏移 0x004c87 (   19591):         env = envs[name]
+偏移 0x004ca0 (   19616):         if is_path:
+偏移 0x004cb4 (   19636):             env["_path"] = True
+偏移 0x004cd5 (   19669):         values = env["_values"]
+偏移 0x004cf6 (   19702):         if op == "prepend":
+偏移 0x004d12 (   19730):             if PLACEHOLDER in values:
+偏移 0x004d38 (   19768):                 index = values.index(PLACEHOLDER)
+偏移 0x004d6a (   19818):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x004dc1 (   19905):             else:
+偏移 0x004dd3 (   19923):                 values.insert(0, value)
+偏移 0x004dfb (   19963):         elif op == "append":
+偏移 0x004e18 (   19992):             if PLACEHOLDER not in values:
+偏移 0x004e42 (   20034):                 values.append(PLACEHOLDER)
+偏移 0x004e6d (   20077):             values.append(value)
+偏移 0x004e8e (   20110):         elif op == "set":
+偏移 0x004ea8 (   20136):             if not values:
+偏移 0x004ec3 (   20163):                 values.append(value)
+偏移 0x004ee8 (   20200):             else:
+偏移 0x004efa (   20218):                 if PLACEHOLDER not in values:
+偏移 0x004f28 (   20264):                     values.append(PLACEHOLDER)
+偏移 0x004f57 (   20311):                 values.append(value)
+偏移 0x004f7d (   20349):     def dumps_one(env):
+偏移 0x004f95 (   20373):         result = []
+偏移 0x004fa9 (   20393):         path = "(path)" if env["_path"] else ""
+偏移 0x004fd9 (   20441):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x005032 (   20530):         if not env["_values"]:
+偏移 0x005051 (   20561):             result.append("{}=!".format(env["_name"]))
+偏移 0x005088 (   20616):         elif PLACEHOLDER in env["_values"]:
+偏移 0x0050b4 (   20660):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x0050ea (   20714):             for v in env["_values"][:index]:
+偏移 0x005117 (   20759):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x005166 (   20838):             for v in env["_values"][index + 1:]:
+偏移 0x005197 (   20887):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x0051e6 (   20966):         else:
+偏移 0x0051f4 (   20980):             append = ""
+偏移 0x00520c (   21004):             for v in env["_values"]:
+偏移 0x005231 (   21041):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x005289 (   21129):                 append = "+"
+偏移 0x0052a7 (   21159):         return "\n".join(result)
+偏移 0x0052c9 (   21193):     output = []
+偏移 0x0052d9 (   21209):     for env in envs.values():
+偏移 0x0052f7 (   21239):         output.append(dumps_one(env))
+偏移 0x00531d (   21277):     return "\n".join(output)
+偏移 0x00533b (   21307): if __name__ == "__main__":
+偏移 0x005356 (   21334):     import sys
+偏移 0x005365 (   21349):     input_data = sys.stdin.read()
+偏移 0x005387 (   21383):     print(correct_function(input_data))
+偏移 0x0053c8 (   21448): from collections import OrderedDict
+偏移 0x0053ed (   21485): def correct_function(test_input: str) -> str:
+偏移 0x00541b (   21531):     PLACEHOLDER = object()
+偏移 0x005436 (   21558):     envs = OrderedDict()
+偏移 0x005450 (   21584):     lines = test_input.splitlines()
+偏移 0x005474 (   21620):     for raw_line in lines:
+偏移 0x00548f (   21647):         line = raw_line.strip()
+偏移 0x0054af (   21679):         if not line or line.startswith("#"):
+偏移 0x0054dc (   21724):             continue
+偏移 0x0054f2 (   21746):         line = line.replace(" ", "")
+偏移 0x005518 (   21784):         if "=+" in line:
+偏移 0x005531 (   21809):             name, value = line.split("=+", 1)
+偏移 0x00555f (   21855):             op = "prepend"
+偏移 0x00557a (   21882):         elif "+=" in line:
+偏移 0x005595 (   21909):             name, value = line.split("+=", 1)
+偏移 0x0055c3 (   21955):             op = "append"
+偏移 0x0055dd (   21981):         elif "=" in line:
+偏移 0x0055f7 (   22007):             name, value = line.split("=", 1)
+偏移 0x005624 (   22052):             op = "set"
+偏移 0x00563b (   22075):         else:
+偏移 0x005649 (   22089):             continue
+偏移 0x00565f (   22111):         is_path = False
+偏移 0x005677 (   22135):         if value.startswith("(path)"):
+偏移 0x00569e (   22174):             is_path = True
+偏移 0x0056b9 (   22201):             value = value[len("(path)"):]
+偏移 0x0056e4 (   22244):         if name not in envs:
+偏移 0x005701 (   22273):             envs[name] = {
+偏移 0x00571c (   22300):                 "_name": name,
+偏移 0x00573b (   22331):                 "_path": is_path,
+偏移 0x00575d (   22365):                 "_sep": " ",
+偏移 0x00577a (   22394):                 "_values": []
+偏移 0x005798 (   22424):             }
+偏移 0x0057a7 (   22439):         env = envs[name]
+偏移 0x0057c0 (   22464):         if is_path:
+偏移 0x0057d4 (   22484):             env["_path"] = True
+偏移 0x0057f5 (   22517):         values = env["_values"]
+偏移 0x005816 (   22550):         if op == "prepend":
+偏移 0x005832 (   22578):             if PLACEHOLDER in values:
+偏移 0x005858 (   22616):                 index = values.index(PLACEHOLDER)
+偏移 0x00588a (   22666):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x0058e1 (   22753):             else:
+偏移 0x0058f3 (   22771):                 values.insert(0, value)
+偏移 0x00591b (   22811):         elif op == "append":
+偏移 0x005938 (   22840):             if PLACEHOLDER not in values:
+偏移 0x005962 (   22882):                 values.append(PLACEHOLDER)
+偏移 0x00598d (   22925):             values.append(value)
+偏移 0x0059ae (   22958):         elif op == "set":
+偏移 0x0059c8 (   22984):             if not values:
+偏移 0x0059e3 (   23011):                 values.append(value)
+偏移 0x005a08 (   23048):             else:
+偏移 0x005a1a (   23066):                 if PLACEHOLDER not in values:
+偏移 0x005a48 (   23112):                     values.append(PLACEHOLDER)
+偏移 0x005a77 (   23159):                 values.append(value)
+偏移 0x005a9d (   23197):     def dumps_one(env):
+偏移 0x005ab5 (   23221):         result = []
+偏移 0x005ac9 (   23241):         path = "(path)" if env["_path"] else ""
+偏移 0x005af9 (   23289):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x005b52 (   23378):         if not env["_values"]:
+偏移 0x005b71 (   23409):             result.append("{}=!".format(env["_name"]))
+偏移 0x005ba8 (   23464):         elif PLACEHOLDER in env["_values"]:
+偏移 0x005bd4 (   23508):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x005c0a (   23562):             for v in env["_values"][:index]:
+偏移 0x005c37 (   23607):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x005c86 (   23686):             for v in env["_values"][index + 1:]:
+偏移 0x005cb7 (   23735):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x005d06 (   23814):         else:
+偏移 0x005d14 (   23828):             append = ""
+偏移 0x005d2c (   23852):             for v in env["_values"]:
+偏移 0x005d51 (   23889):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x005da9 (   23977):                 append = "+"
+偏移 0x005dc7 (   24007):         return "\n".join(result)
+偏移 0x005de9 (   24041):     output = []
+偏移 0x005df9 (   24057):     for env in envs.values():
+偏移 0x005e17 (   24087):         output.append(dumps_one(env))
+偏移 0x005e3d (   24125):     return "\n".join(output)
+偏移 0x005e5b (   24155): if __name__ == "__main__":
+偏移 0x005e76 (   24182):     import sys
+偏移 0x005e85 (   24197):     input_data = sys.stdin.read()
+偏移 0x005ea7 (   24231):     print(correct_function(input_data))
+偏移 0x005ee8 (   24296): from collections import OrderedDict
+偏移 0x005f0d (   24333): def correct_function(test_input: str) -> str:
+偏移 0x005f3b (   24379):     PLACEHOLDER = object()
+偏移 0x005f56 (   24406):     envs = OrderedDict()
+偏移 0x005f70 (   24432):     lines = test_input.splitlines()
+偏移 0x005f94 (   24468):     for raw_line in lines:
+偏移 0x005faf (   24495):         line = raw_line.strip()
+偏移 0x005fcf (   24527):         if not line or line.startswith("#"):
+偏移 0x005ffc (   24572):             continue
+偏移 0x006012 (   24594):         line = line.replace(" ", "")
+偏移 0x006038 (   24632):         if "=+" in line:
+偏移 0x006051 (   24657):             name, value = line.split("=+", 1)
+偏移 0x00607f (   24703):             op = "prepend"
+偏移 0x00609a (   24730):         elif "+=" in line:
+偏移 0x0060b5 (   24757):             name, value = line.split("+=", 1)
+偏移 0x0060e3 (   24803):             op = "append"
+偏移 0x0060fd (   24829):         elif "=" in line:
+偏移 0x006117 (   24855):             name, value = line.split("=", 1)
+偏移 0x006144 (   24900):             op = "set"
+偏移 0x00615b (   24923):         else:
+偏移 0x006169 (   24937):             continue
+偏移 0x00617f (   24959):         is_path = False
+偏移 0x006197 (   24983):         if value.startswith("(path)"):
+偏移 0x0061be (   25022):             is_path = True
+偏移 0x0061d9 (   25049):             value = value[len("(path)"):]
+偏移 0x006204 (   25092):         if name not in envs:
+偏移 0x006221 (   25121):             envs[name] = {
+偏移 0x00623c (   25148):                 "_name": name,
+偏移 0x00625b (   25179):                 "_path": is_path,
+偏移 0x00627d (   25213):                 "_sep": " ",
+偏移 0x00629a (   25242):                 "_values": []
+偏移 0x0062b8 (   25272):             }
+偏移 0x0062c7 (   25287):         env = envs[name]
+偏移 0x0062e0 (   25312):         if is_path:
+偏移 0x0062f4 (   25332):             env["_path"] = True
+偏移 0x006315 (   25365):         values = env["_values"]
+偏移 0x006336 (   25398):         if op == "prepend":
+偏移 0x006352 (   25426):             if PLACEHOLDER in values:
+偏移 0x006378 (   25464):                 index = values.index(PLACEHOLDER)
+偏移 0x0063aa (   25514):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x006401 (   25601):             else:
+偏移 0x006413 (   25619):                 values.insert(0, value)
+偏移 0x00643b (   25659):         elif op == "append":
+偏移 0x006458 (   25688):             if PLACEHOLDER not in values:
+偏移 0x006482 (   25730):                 values.append(PLACEHOLDER)
+偏移 0x0064ad (   25773):             values.append(value)
+偏移 0x0064ce (   25806):         elif op == "set":
+偏移 0x0064e8 (   25832):             if not values:
+偏移 0x006503 (   25859):                 values.append(value)
+偏移 0x006528 (   25896):             else:
+偏移 0x00653a (   25914):                 if PLACEHOLDER not in values:
+偏移 0x006568 (   25960):                     values.append(PLACEHOLDER)
+偏移 0x006597 (   26007):                 values.append(value)
+偏移 0x0065bd (   26045):     def dumps_one(env):
+偏移 0x0065d5 (   26069):         result = []
+偏移 0x0065e9 (   26089):         path = "(path)" if env["_path"] else ""
+偏移 0x006619 (   26137):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x006672 (   26226):         if not env["_values"]:
+偏移 0x006691 (   26257):             result.append("{}=!".format(env["_name"]))
+偏移 0x0066c8 (   26312):         elif PLACEHOLDER in env["_values"]:
+偏移 0x0066f4 (   26356):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x00672a (   26410):             for v in env["_values"][:index]:
+偏移 0x006757 (   26455):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x0067a6 (   26534):             for v in env["_values"][index + 1:]:
+偏移 0x0067d7 (   26583):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x006826 (   26662):         else:
+偏移 0x006834 (   26676):             append = ""
+偏移 0x00684c (   26700):             for v in env["_values"]:
+偏移 0x006871 (   26737):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x0068c9 (   26825):                 append = "+"
+偏移 0x0068e7 (   26855):         return "\n".join(result)
+偏移 0x006909 (   26889):     output = []
+偏移 0x006919 (   26905):     for env in envs.values():
+偏移 0x006937 (   26935):         output.append(dumps_one(env))
+偏移 0x00695d (   26973):     return "\n".join(output)
+偏移 0x00697b (   27003): if __name__ == "__main__":
+偏移 0x006996 (   27030):     import sys
+偏移 0x0069a5 (   27045):     input_data = sys.stdin.read()
+偏移 0x0069c7 (   27079):     print(correct_function(input_data))
+偏移 0x006a08 (   27144): from collections import OrderedDict
+偏移 0x006a2d (   27181): def correct_function(test_input: str) -> str:
+偏移 0x006a5b (   27227):     PLACEHOLDER = object()
+偏移 0x006a76 (   27254):     envs = OrderedDict()
+偏移 0x006a90 (   27280):     lines = test_input.splitlines()
+偏移 0x006ab4 (   27316):     for raw_line in lines:
+偏移 0x006acf (   27343):         line = raw_line.strip()
+偏移 0x006aef (   27375):         if not line or line.startswith("#"):
+偏移 0x006b1c (   27420):             continue
+偏移 0x006b32 (   27442):         line = line.replace(" ", "")
+偏移 0x006b58 (   27480):         if "=+" in line:
+偏移 0x006b71 (   27505):             name, value = line.split("=+", 1)
+偏移 0x006b9f (   27551):             op = "prepend"
+偏移 0x006bba (   27578):         elif "+=" in line:
+偏移 0x006bd5 (   27605):             name, value = line.split("+=", 1)
+偏移 0x006c03 (   27651):             op = "append"
+偏移 0x006c1d (   27677):         elif "=" in line:
+偏移 0x006c37 (   27703):             name, value = line.split("=", 1)
+偏移 0x006c64 (   27748):             op = "set"
+偏移 0x006c7b (   27771):         else:
+偏移 0x006c89 (   27785):             continue
+偏移 0x006c9f (   27807):         is_path = False
+偏移 0x006cb7 (   27831):         if value.startswith("(path)"):
+偏移 0x006cde (   27870):             is_path = True
+偏移 0x006cf9 (   27897):             value = value[len("(path)"):]
+偏移 0x006d24 (   27940):         if name not in envs:
+偏移 0x006d41 (   27969):             envs[name] = {
+偏移 0x006d5c (   27996):                 "_name": name,
+偏移 0x006d7b (   28027):                 "_path": is_path,
+偏移 0x006d9d (   28061):                 "_sep": " ",
+偏移 0x006dba (   28090):                 "_values": []
+偏移 0x006dd8 (   28120):             }
+偏移 0x006de7 (   28135):         env = envs[name]
+偏移 0x006e00 (   28160):         if is_path:
+偏移 0x006e14 (   28180):             env["_path"] = True
+偏移 0x006e35 (   28213):         values = env["_values"]
+偏移 0x006e56 (   28246):         if op == "prepend":
+偏移 0x006e72 (   28274):             if PLACEHOLDER in values:
+偏移 0x006e98 (   28312):                 index = values.index(PLACEHOLDER)
+偏移 0x006eca (   28362):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x006f21 (   28449):             else:
+偏移 0x006f33 (   28467):                 values.insert(0, value)
+偏移 0x006f5b (   28507):         elif op == "append":
+偏移 0x006f78 (   28536):             if PLACEHOLDER not in values:
+偏移 0x006fa2 (   28578):                 values.append(PLACEHOLDER)
+偏移 0x006fcd (   28621):             values.append(value)
+偏移 0x006fee (   28654):         elif op == "set":
+偏移 0x007008 (   28680):             if not values:
+偏移 0x007023 (   28707):                 values.append(value)
+偏移 0x007048 (   28744):             else:
+偏移 0x00705a (   28762):                 if PLACEHOLDER not in values:
+偏移 0x007088 (   28808):                     values.append(PLACEHOLDER)
+偏移 0x0070b7 (   28855):                 values.append(value)
+偏移 0x0070dd (   28893):     def dumps_one(env):
+偏移 0x0070f5 (   28917):         result = []
+偏移 0x007109 (   28937):         path = "(path)" if env["_path"] else ""
+偏移 0x007139 (   28985):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x007192 (   29074):         if not env["_values"]:
+偏移 0x0071b1 (   29105):             result.append("{}=!".format(env["_name"]))
+偏移 0x0071e8 (   29160):         elif PLACEHOLDER in env["_values"]:
+偏移 0x007214 (   29204):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x00724a (   29258):             for v in env["_values"][:index]:
+偏移 0x007277 (   29303):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x0072c6 (   29382):             for v in env["_values"][index + 1:]:
+偏移 0x0072f7 (   29431):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x007346 (   29510):         else:
+偏移 0x007354 (   29524):             append = ""
+偏移 0x00736c (   29548):             for v in env["_values"]:
+偏移 0x007391 (   29585):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x0073e9 (   29673):                 append = "+"
+偏移 0x007407 (   29703):         return "\n".join(result)
+偏移 0x007429 (   29737):     output = []
+偏移 0x007439 (   29753):     for env in envs.values():
+偏移 0x007457 (   29783):         output.append(dumps_one(env))
+偏移 0x00747d (   29821):     return "\n".join(output)
+偏移 0x00749b (   29851): if __name__ == "__main__":
+偏移 0x0074b6 (   29878):     import sys
+偏移 0x0074c5 (   29893):     input_data = sys.stdin.read()
+偏移 0x0074e7 (   29927):     print(correct_function(input_data))
+偏移 0x007528 (   29992): from collections import OrderedDict
+偏移 0x00754d (   30029): def correct_function(test_input: str) -> str:
+偏移 0x00757b (   30075):     PLACEHOLDER = object()
+偏移 0x007596 (   30102):     envs = OrderedDict()
+偏移 0x0075b0 (   30128):     lines = test_input.splitlines()
+偏移 0x0075d4 (   30164):     for raw_line in lines:
+偏移 0x0075ef (   30191):         line = raw_line.strip()
+偏移 0x00760f (   30223):         if not line or line.startswith("#"):
+偏移 0x00763c (   30268):             continue
+偏移 0x007652 (   30290):         line = line.replace(" ", "")
+偏移 0x007678 (   30328):         if "=+" in line:
+偏移 0x007691 (   30353):             name, value = line.split("=+", 1)
+偏移 0x0076bf (   30399):             op = "prepend"
+偏移 0x0076da (   30426):         elif "+=" in line:
+偏移 0x0076f5 (   30453):             name, value = line.split("+=", 1)
+偏移 0x007723 (   30499):             op = "append"
+偏移 0x00773d (   30525):         elif "=" in line:
+偏移 0x007757 (   30551):             name, value = line.split("=", 1)
+偏移 0x007784 (   30596):             op = "set"
+偏移 0x00779b (   30619):         else:
+偏移 0x0077a9 (   30633):             continue
+偏移 0x0077bf (   30655):         is_path = False
+偏移 0x0077d7 (   30679):         if value.startswith("(path)"):
+偏移 0x0077fe (   30718):             is_path = True
+偏移 0x007819 (   30745):             value = value[len("(path)"):]
+偏移 0x007844 (   30788):         if name not in envs:
+偏移 0x007861 (   30817):             envs[name] = {
+偏移 0x00787c (   30844):                 "_name": name,
+偏移 0x00789b (   30875):                 "_path": is_path,
+偏移 0x0078bd (   30909):                 "_sep": " ",
+偏移 0x0078da (   30938):                 "_values": []
+偏移 0x0078f8 (   30968):             }
+偏移 0x007907 (   30983):         env = envs[name]
+偏移 0x007920 (   31008):         if is_path:
+偏移 0x007934 (   31028):             env["_path"] = True
+偏移 0x007955 (   31061):         values = env["_values"]
+偏移 0x007976 (   31094):         if op == "prepend":
+偏移 0x007992 (   31122):             if PLACEHOLDER in values:
+偏移 0x0079b8 (   31160):                 index = values.index(PLACEHOLDER)
+偏移 0x0079ea (   31210):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x007a41 (   31297):             else:
+偏移 0x007a53 (   31315):                 values.insert(0, value)
+偏移 0x007a7b (   31355):         elif op == "append":
+偏移 0x007a98 (   31384):             if PLACEHOLDER not in values:
+偏移 0x007ac2 (   31426):                 values.append(PLACEHOLDER)
+偏移 0x007aed (   31469):             values.append(value)
+偏移 0x007b0e (   31502):         elif op == "set":
+偏移 0x007b28 (   31528):             if not values:
+偏移 0x007b43 (   31555):                 values.append(value)
+偏移 0x007b68 (   31592):             else:
+偏移 0x007b7a (   31610):                 if PLACEHOLDER not in values:
+偏移 0x007ba8 (   31656):                     values.append(PLACEHOLDER)
+偏移 0x007bd7 (   31703):                 values.append(value)
+偏移 0x007bfd (   31741):     def dumps_one(env):
+偏移 0x007c15 (   31765):         result = []
+偏移 0x007c29 (   31785):         path = "(path)" if env["_path"] else ""
+偏移 0x007c59 (   31833):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x007cb2 (   31922):         if not env["_values"]:
+偏移 0x007cd1 (   31953):             result.append("{}=!".format(env["_name"]))
+偏移 0x007d08 (   32008):         elif PLACEHOLDER in env["_values"]:
+偏移 0x007d34 (   32052):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x007d6a (   32106):             for v in env["_values"][:index]:
+偏移 0x007d97 (   32151):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x007de6 (   32230):             for v in env["_values"][index + 1:]:
+偏移 0x007e17 (   32279):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x007e66 (   32358):         else:
+偏移 0x007e74 (   32372):             append = ""
+偏移 0x007e8c (   32396):             for v in env["_values"]:
+偏移 0x007eb1 (   32433):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x007f09 (   32521):                 append = "+"
+偏移 0x007f27 (   32551):         return "\n".join(result)
+偏移 0x007f49 (   32585):     output = []
+偏移 0x007f59 (   32601):     for env in envs.values():
+偏移 0x007f77 (   32631):         output.append(dumps_one(env))
+偏移 0x007f9d (   32669):     return "\n".join(output)
+偏移 0x007fbb (   32699): if __name__ == "__main__":
+偏移 0x007fd6 (   32726):     import sys
+偏移 0x007fe5 (   32741):     input_data = sys.stdin.read()
+偏移 0x008007 (   32775):     print(correct_function(input_data))
+偏移 0x008048 (   32840): from collections import OrderedDict
+偏移 0x00806d (   32877): def correct_function(test_input: str) -> str:
+偏移 0x00809b (   32923):     PLACEHOLDER = object()
+偏移 0x0080b6 (   32950):     envs = OrderedDict()
+偏移 0x0080d0 (   32976):     lines = test_input.splitlines()
+偏移 0x0080f4 (   33012):     for raw_line in lines:
+偏移 0x00810f (   33039):         line = raw_line.strip()
+偏移 0x00812f (   33071):         if not line or line.startswith("#"):
+偏移 0x00815c (   33116):             continue
+偏移 0x008172 (   33138):         line = line.replace(" ", "")
+偏移 0x008198 (   33176):         if "=+" in line:
+偏移 0x0081b1 (   33201):             name, value = line.split("=+", 1)
+偏移 0x0081df (   33247):             op = "prepend"
+偏移 0x0081fa (   33274):         elif "+=" in line:
+偏移 0x008215 (   33301):             name, value = line.split("+=", 1)
+偏移 0x008243 (   33347):             op = "append"
+偏移 0x00825d (   33373):         elif "=" in line:
+偏移 0x008277 (   33399):             name, value = line.split("=", 1)
+偏移 0x0082a4 (   33444):             op = "set"
+偏移 0x0082bb (   33467):         else:
+偏移 0x0082c9 (   33481):             continue
+偏移 0x0082df (   33503):         is_path = False
+偏移 0x0082f7 (   33527):         if value.startswith("(path)"):
+偏移 0x00831e (   33566):             is_path = True
+偏移 0x008339 (   33593):             value = value[len("(path)"):]
+偏移 0x008364 (   33636):         if name not in envs:
+偏移 0x008381 (   33665):             envs[name] = {
+偏移 0x00839c (   33692):                 "_name": name,
+偏移 0x0083bb (   33723):                 "_path": is_path,
+偏移 0x0083dd (   33757):                 "_sep": " ",
+偏移 0x0083fa (   33786):                 "_values": []
+偏移 0x008418 (   33816):             }
+偏移 0x008427 (   33831):         env = envs[name]
+偏移 0x008440 (   33856):         if is_path:
+偏移 0x008454 (   33876):             env["_path"] = True
+偏移 0x008475 (   33909):         values = env["_values"]
+偏移 0x008496 (   33942):         if op == "prepend":
+偏移 0x0084b2 (   33970):             if PLACEHOLDER in values:
+偏移 0x0084d8 (   34008):                 index = values.index(PLACEHOLDER)
+偏移 0x00850a (   34058):                 values.insert(0, value) if index == 0 else values.insert(index, value)
+偏移 0x008561 (   34145):             else:
+偏移 0x008573 (   34163):                 values.insert(0, value)
+偏移 0x00859b (   34203):         elif op == "append":
+偏移 0x0085b8 (   34232):             if PLACEHOLDER not in values:
+偏移 0x0085e2 (   34274):                 values.append(PLACEHOLDER)
+偏移 0x00860d (   34317):             values.append(value)
+偏移 0x00862e (   34350):         elif op == "set":
+偏移 0x008648 (   34376):             if not values:
+偏移 0x008663 (   34403):                 values.append(value)
+偏移 0x008688 (   34440):             else:
+偏移 0x00869a (   34458):                 if PLACEHOLDER not in values:
+偏移 0x0086c8 (   34504):                     values.append(PLACEHOLDER)
+偏移 0x0086f7 (   34551):                 values.append(value)
+偏移 0x00871d (   34589):     def dumps_one(env):
+偏移 0x008735 (   34613):         result = []
+偏移 0x008749 (   34633):         path = "(path)" if env["_path"] else ""
+偏移 0x008779 (   34681):         sep = f"(sep={env['_sep']})" if env["_sep"] != " " and not env["_path"] else ""
+偏移 0x0087d2 (   34770):         if not env["_values"]:
+偏移 0x0087f1 (   34801):             result.append("{}=!".format(env["_name"]))
+偏移 0x008828 (   34856):         elif PLACEHOLDER in env["_values"]:
+偏移 0x008854 (   34900):             index = env["_values"].index(PLACEHOLDER)
+偏移 0x00888a (   34954):             for v in env["_values"][:index]:
+偏移 0x0088b7 (   34999):                 result.append("{}=+{}{}{}".format(env["_name"], path, sep, v))
+偏移 0x008906 (   35078):             for v in env["_values"][index + 1:]:
+偏移 0x008937 (   35127):                 result.append("{}+={}{}{}".format(env["_name"], path, sep, v))
+偏移 0x008986 (   35206):         else:
+偏移 0x008994 (   35220):             append = ""
+偏移 0x0089ac (   35244):             for v in env["_values"]:
+偏移 0x0089d1 (   35281):                 result.append("{}{}={}{}{}".format(env["_name"], append, path, sep, v))
+偏移 0x008a29 (   35369):                 append = "+"
+偏移 0x008a47 (   35399):         return "\n".join(result)
+偏移 0x008a69 (   35433):     output = []
+偏移 0x008a79 (   35449):     for env in envs.values():
+偏移 0x008a97 (   35479):         output.append(dumps_one(env))
+偏移 0x008abd (   35517):     return "\n".join(output)
+偏移 0x008adb (   35547): if __name__ == "__main__":
+偏移 0x008af6 (   35574):     import sys
+偏移 0x008b05 (   35589):     input_data = sys.stdin.read()
+偏移 0x008b27 (   35623):     print(correct_function(input_data))
+偏移 0x008b53 (   35667): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 5 个字符串
+  长度   6: 2 个字符串
+  长度   7: 6 个字符串
+  长度   8: 2 个字符串
+  长度   9: 1 个字符串
+  长度  10: 2 个字符串
+  长度  11: 6 个字符串
+  长度  13: 34 个字符串
+  长度  14: 10 个字符串
+  长度  15: 11 个字符串
+  长度  16: 19 个字符串
+  长度  17: 51 个字符串
+  长度  18: 10 个字符串
+  长度  19: 22 个字符串
+  长度  20: 26 个字符串
+  长度  21: 2 个字符串
+  长度  22: 13 个字符串
+  长度  23: 34 个字符串
+  长度  24: 44 个字符串
+  长度  25: 62 个字符串
+  长度  26: 88 个字符串
+  长度  27: 14 个字符串
+  长度  28: 56 个字符串
+  长度  29: 22 个字符串
+  长度  30: 23 个字符串
+  长度  31: 33 个字符串
+  长度  32: 23 个字符串
+  长度  33: 21 个字符串
+  长度  34: 1 个字符串
+  长度  35: 21 个字符串
+  长度  36: 49 个字符串
+  长度  37: 23 个字符串
+  长度  38: 12 个字符串
+  长度  39: 24 个字符串
+  长度  41: 22 个字符串
+  长度  42: 12 个字符串
+  长度  43: 11 个字符串
+  长度  44: 33 个字符串
+  长度  45: 44 个字符串
+  长度  46: 11 个字符串
+  长度  47: 12 个字符串
+  长度  48: 11 个字符串
+  长度  49: 12 个字符串
+  长度  50: 1 个字符串
+  长度  51: 1 个字符串
+  长度  53: 11 个字符串
+  长度  54: 12 个字符串
+  长度  62: 1 个字符串
+  长度  70: 1 个字符串
+  长度  72: 1 个字符串
+  长度  78: 22 个字符串
+  长度  80: 1 个字符串
+  长度  86: 11 个字符串
+  长度  87: 22 个字符串
+  长度  98: 1 个字符串
+  长度 109: 1 个字符串
+  长度 160: 1 个字符串
+  长度 168: 1 个字符串
+
+最长字符串 (长度 168):
+  偏移: 0x000129
+  内容: Requirement Description: The output order of environment variable output dumps() needs improvement, especially the output order of the prepend (i.e., the =+) operation.
+
+包含关键词的字符串:
+
+  关键词 'main' (13 个):
+    If the same variable has multiple prepend items, they must maintain their original input order in the output.
+    The internal order of each item maintains its original relative order.
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    ... 还有 3 个
+
+  关键词 'func' (28 个):
+    difftrust.core.function
+    Function
+    def correct_function(test_input: str) -> str:
+        print(correct_function(test_input))
+        print(correct_function(sample1))
+        print(correct_function(sample2))
+        print(correct_function(sample3))
+        print(correct_function(sample4))
+    def correct_function(test_input: str) -> str:
+        print(correct_function(input_data))
+    ... 还有 18 个
+
+  关键词 'data' (20 个):
+        input_data = sys.stdin.read()
+        print(correct_function(input_data))
+        input_data = sys.stdin.read()
+        print(correct_function(input_data))
+        input_data = sys.stdin.read()
+        print(correct_function(input_data))
+        input_data = sys.stdin.read()
+        print(correct_function(input_data))
+        input_data = sys.stdin.read()
+        print(correct_function(input_data))
+    ... 还有 10 个
+
+  关键词 'code' (1 个):
+    code
+
+  关键词 'task' (2 个):
+    task_id
+    Task_067

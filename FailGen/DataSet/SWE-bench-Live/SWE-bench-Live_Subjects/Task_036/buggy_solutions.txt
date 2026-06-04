@@ -1,0 +1,209 @@
+import json
+
+
+class DictionaryObject(dict):
+    pass
+
+
+class NullObject:
+    def __repr__(self):
+        return "NullObject()"
+
+
+class IndirectReference:
+    def __init__(self, idnum):
+        self.idnum = idnum
+
+    def __repr__(self):
+        return f"IndirectReference({self.idnum})"
+
+
+class PageObject:
+    def __init__(self, idnum):
+        self.indirect_reference = IndirectReference(idnum)
+
+    def __repr__(self):
+        return f"PageObject(idnum={self.indirect_reference.idnum})"
+
+
+class SrcPageEntry:
+    def __init__(self, page_number=None, indirect_idnum=None):
+        self.page_number = page_number
+        self.indirect_reference = (
+            IndirectReference(indirect_idnum) if indirect_idnum is not None else None
+        )
+
+
+class Destination:
+    def __init__(self, title, page, fit="/Fit"):
+        self.store = {
+            "/Title": title,
+            "/Page": page,
+        }
+        self.dest_array = [page, fit]
+
+    def __getitem__(self, key):
+        return self.store[key]
+
+    def __repr__(self):
+        return f"Destination(title={self.store['/Title']}, page={self.store['/Page']})"
+
+
+def correct_function(test_input):
+    data = json.loads(test_input)
+
+    root_object = DictionaryObject(data.get("root_object", {}))
+    reader_pages_raw = data.get("reader_pages", [])
+    srcpages_raw = data.get("srcpages", {})
+    dest_raw = data.get("destination", {})
+
+    def parse_page(v):
+        if v is None:
+            return None
+        if isinstance(v, int):
+            return v
+        if isinstance(v, dict):
+            if v.get("type") == "NullObject":
+                return NullObject()
+            if v.get("type") == "PageRef":
+                return PageObject(v["idnum"])
+        return v
+
+    reader_pages = [PageObject(item["idnum"]) for item in reader_pages_raw]
+
+    srcpages = {}
+    for k, v in srcpages_raw.items():
+        srcpages[int(k)] = SrcPageEntry(
+            page_number=v.get("page_number"),
+            indirect_idnum=v.get("indirect_idnum"),
+        )
+
+    dest = Destination(
+        title=dest_raw.get("title"),
+        page=parse_page(dest_raw.get("page")),
+    )
+
+    added = []
+
+    def add_named_destination_array(title, arr):
+        if "/Names" not in root_object:
+            root_object["/Names"] = DictionaryObject()
+        else:
+            root_object["/Names"] = DictionaryObject(root_object["/Names"])
+
+        if "/Dests" not in root_object["/Names"]:
+            root_object["/Names"]["/Dests"] = DictionaryObject()
+        else:
+            root_object["/Names"]["/Dests"] = DictionaryObject(root_object["/Names"]["/Dests"])
+
+        if "/Names" not in root_object["/Names"]["/Dests"]:
+            root_object["/Names"]["/Dests"]["/Names"] = []
+
+        serialized_arr0 = arr[0]
+        if isinstance(serialized_arr0, IndirectReference):
+            serialized_arr0 = {"type": "IndirectReference", "idnum": serialized_arr0.idnum}
+
+        root_object["/Names"]["/Dests"]["/Names"].append(title)
+        root_object["/Names"]["/Dests"]["/Names"].append(
+            {
+                "/Title": title,
+                "/DestArray": [serialized_arr0] + arr[1:],
+            }
+        )
+        added.append(title)
+
+    def safe_get_dests_names():
+        if "/Names" not in root_object:
+            return DictionaryObject()
+        return DictionaryObject(
+            DictionaryObject(root_object["/Names"]).get("/Dests", DictionaryObject())
+        ).get("/Names", DictionaryObject())
+
+    def direct_get_dests_names():
+        return DictionaryObject(
+            DictionaryObject(root_object["/Names"])["/Dests"]
+        )["/Names"]
+
+    def _process_named_dests(dest):
+        arr = list(dest.dest_array)
+
+        if "/Names" in root_object and dest["/Title"] in safe_get_dests_names():
+            # already exists: should not duplicate it
+            pass
+        elif dest["/Page"] is None or isinstance(dest["/Page"], NullObject):
+            pass
+        elif isinstance(dest["/Page"], int):
+            # the page reference is a page number normally not a PDF Reference
+            # page numbers as int are normally accepted only in external goto
+            try:
+                p = reader_pages[dest["/Page"]]
+            except IndexError:
+                return
+            try:
+                arr[0] = srcpages[p.indirect_reference.idnum].page_number
+                add_named_destination_array(dest["/Title"], arr)
+            except KeyError:
+                pass
+        elif dest["/Page"].indirect_reference.idnum in srcpages:
+            arr[0] = srcpages[dest["/Page"].indirect_reference.idnum].indirect_reference
+            add_named_destination_array(dest["/Title"], arr)
+
+    _process_named_dests(dest)
+
+    direct_access_result = None
+    direct_access_error = None
+    try:
+        direct_access_result = direct_get_dests_names()
+    except Exception as e:
+        direct_access_error = f"{type(e).__name__}: {e}"
+
+    def to_builtin(obj):
+        if isinstance(obj, dict):
+            return {k: to_builtin(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [to_builtin(x) for x in obj]
+        if isinstance(obj, IndirectReference):
+            return {"type": "IndirectReference", "idnum": obj.idnum}
+        if isinstance(obj, NullObject):
+            return {"type": "NullObject"}
+        return obj
+
+    return json.dumps(
+        {
+            "root_object": to_builtin(root_object),
+            "safe_get_dests_names": to_builtin(safe_get_dests_names()),
+            "direct_get_dests_names": to_builtin(direct_access_result) if direct_access_result is not None else None,
+            "direct_get_dests_names_error": direct_access_error,
+            "added_named_destinations": added,
+        },
+        ensure_ascii=False,
+    )
+
+
+if __name__ == "__main__":
+    test_input = input()# 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+    # 1. 有 /Names 但没有 /Dests
+    # {"root_object":{"/Names":{}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+
+    # 2. 有 /Names 和 /Dests 但没有 /Names 子项
+    # {"root_object":{"/Names":{"/Dests":{}}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+
+    # 3. 标题已存在
+    # {"root_object":{"/Names":{"/Dests":{"/Names":["test.pdf",{"old":"dest"}]}}},"destination":{"title":"test.pdf","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+
+    # 4. 页码是整数，合法
+    # {"root_object":{},"destination":{"title":"chapter1","page":0},"reader_pages":[{"idnum":10},{"idnum":11}],"srcpages":{"10":{"page_number":5,"indirect_idnum":201},"11":{"page_number":6,"indirect_idnum":202}}}
+
+    # 5. 页码是整数，越界
+    # {"root_object":{},"destination":{"title":"chapterX","page":5},"reader_pages":[{"idnum":10},{"idnum":11}],"srcpages":{"10":{"page_number":5,"indirect_idnum":201},"11":{"page_number":6,"indirect_idnum":202}}}
+
+    # 6. Page 为 null
+    # {"root_object":{},"destination":{"title":"null_case","page":null},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+
+    # 7. Page 为 NullObject
+    # {"root_object":{},"destination":{"title":"null_obj_case","page":{"type":"NullObject"}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}
+
+    # 8. direct 访问成功
+    # {"root_object":{"/Names":{"/Dests":{"/Names":["abc",{"x":1}]}}},"destination":{"title":"new_title","page":{"type":"PageRef","idnum":10}},"reader_pages":[{"idnum":10}],"srcpages":{"10":{"page_number":1,"indirect_idnum":101}}}

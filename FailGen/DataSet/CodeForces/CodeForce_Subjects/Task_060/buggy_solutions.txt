@@ -1,0 +1,125 @@
+import sys
+def solve():
+    n, k = map(int, sys.stdin.readline().split())
+    x = list(map(int, sys.stdin.readline().split()))
+    robots = []
+    for _ in range(n):
+        instructions = list(map(int, sys.stdin.readline().split()))
+        robots.append(instructions)
+    
+    q = int(sys.stdin.readline())
+    queries = []
+    for _ in range(q):
+        ai, ti = map(int, sys.stdin.readline().split())
+        queries.append((ai-1, ti))  # converting to 0-based index
+    
+    # Precompute for each time modulo k, the instruction indices
+    # Also, precompute the positions after each full cycle (k steps)
+    # But since ti can be up to 1e18, we need to find a cycle in the positions
+    
+    # We'll simulate step by step until we detect a cycle in the positions
+    # Then for large ti, we can jump over the cycle
+    
+    # To detect cycles, we'll keep track of the state (x positions and current time mod k)
+    # Once a state repeats, we've found a cycle
+    
+    # Initialize
+    current_x = x.copy()
+    time = 0
+    state_dict = {}
+    history = []
+    
+    cycle_start = -1
+    cycle_length = -1
+    
+    while True:
+        mod = time % k
+        state_key = (tuple(current_x), mod)
+        if state_key in state_dict:
+            cycle_start = state_dict[state_key]
+            cycle_length = time - cycle_start
+            break
+        state_dict[state_key] = time
+        history.append(current_x.copy())
+        
+        if time >= k * 100:  # safety net to prevent infinite loops (though problem says it's possible)
+            break
+        
+        # Perform the step for time 'time'
+        # 1. Determine the instruction for each robot
+        instructions_this_step = []
+        for i in range(n):
+            instr_index = (time) % k
+            instructions_this_step.append(robots[i][instr_index])
+        
+        # 2. Group the robots
+        groups = []
+        current_group = []
+        for i in range(n):
+            if not current_group:
+                current_group.append(i)
+            else:
+                # Check if adjacent to previous
+                if current_x[i] == current_x[i-1] + 1:
+                    current_group.append(i)
+                else:
+                    groups.append(current_group)
+                    current_group = [i]
+        if current_group:
+            groups.append(current_group)
+        
+        # 3. For each group, compute sum S
+        group_sums = []
+        for group in groups:
+            S = 0
+            for robot in group:
+                S += instructions_this_step[robot]
+            group_sums.append(S)
+        
+        # 4. Handle group merging when moving towards each other with one unit gap
+        # We need to check all pairs of adjacent groups separated by exactly one unit
+        i = 0
+        while i < len(groups) - 1:
+            left_group = groups[i]
+            right_group = groups[i+1]
+            # Check if separated by exactly one unit
+            if current_x[left_group[-1]] + 1 == current_x[right_group[0]] - 1:
+                S_left = group_sums[i]
+                S_right = group_sums[i+1]
+                if (S_left > 0 and S_right < 0):
+                    # They are moving towards each other
+                    if abs(S_left) <= abs(S_right):
+                        # Only right moves
+                        group_sums[i] = 0
+                    else:
+                        # Only left moves
+                        group_sums[i+1] = 0
+            i += 1
+        
+        # 5. Move the groups according to their sums
+        new_x = current_x.copy()
+        for group_idx in range(len(groups)):
+            group = groups[group_idx]
+            S = group_sums[group_idx]
+            if S > 0:
+                # Move right
+                for robot in group:
+                    new_x[robot] += 1
+            elif S < 0:
+                # Move left
+                for robot in group:
+                    new_x[robot] -= 1
+        
+        current_x = new_x
+        time += 1
+    
+    # Now, for each query, we can find the answer
+    for ai, ti in queries:
+        if ti < len(history):
+            print(history[ti][ai])
+        else:
+            # Find the position in the cycle
+            cycle_pos = (ti - cycle_start) % cycle_length
+            print(history[cycle_start + cycle_pos][ai])
+if __name__ == '__main__':
+    solve()

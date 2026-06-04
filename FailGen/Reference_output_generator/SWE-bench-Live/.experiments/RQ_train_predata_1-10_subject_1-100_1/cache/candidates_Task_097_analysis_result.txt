@@ -1,0 +1,1892 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_097
+文件大小: 33344 字节
+提取的字符串数量: 865
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+dvc/repo/diff.py
+signature
+None
+description
+Requirements Document:
+Objective: Fix diff behavior: When a directory entry (.dir object) is missing from the cache, it should be displayed in the "Not in cache" field.
+Background: From the change: fix(diff): show in "Not in cache" if dir entry is missing.
+This fix only works when the second revision parameter of dvc diff is missing, i.e., comparing:
+a_rev vs workspace
+If a second revision is explicitly passed (e.g., dvc.diff("v1", "v2")), missing cached entries are not checked, so "Not in cache" should be empty.
+Requirements Rules
+Assume the `diff` return structure is as follows:
+"added": List of newly added items
+"deleted": List of deleted items
+"modified": List of modified items
+"renamed": List of renamed items
+"not in cache": List of missing cached items
+Directory Path Rules
+If an entry is a directory, the path should be in the form of `os.path.join("dir", "")`, i.e., the directory path should end with a separator.
+In this standalone implementation, a directory path like "dir/" is used uniformly.
+Cache Missing Detection Rules
+`with_missing=True` is enabled only when the second revision is missing, i.e., when comparing `a_rev` with `workspace`.
+If an entry in an older version has a hash but is not cached, the entry should be added to "not in cache".
+This also applies to directory entries, especially when the `.dir` hash object is missing, it must be displayed.
+Test Scenario
+Scenario A: diff("v1")
+The hash of the directory dir/ in v1 is 61d9c7f006e1ae7138fec5e574676ee2.dir
+Content at the same path in the workspace has been modified
+The cache has been deleted
+Expected:
+modified contains dir/
+not in cache contains dir/ and its old hash
+The rest are empty
+Scenario B: diff("v1", "v2")
+Explicitly pass in a second revision
+Even if the cache is lost, do not check "not in cache"
+Expected:
+modified contains dir/
+not in cache is empty
+Scenario C: diff(), the directory in the workspace is deleted
+dir/ existed in the old version HEAD
+The workspace deleted the directory
+The cache is missing
+Expected:
+deleted contains dir/
+not in cache also contains dir/
+modified is empty
+Original test code semantics summary
+def test_diff_no_cache(tmp_dir, scm, dvc): 
+tmp_dir.dvc_gen({"dir": {"file": "file content"}}, commit="first") 
+scm.tag("v1") 
+tmp_dir.dvc_gen({"dir": {"file": "modified file content"}}, commit="second") 
+scm.tag("v2") 
+remove(dvc.cache.local.path) 
+diff = dvc.diff("v1") 
+assert diff["added"] == [] 
+assert diff["deleted"] == [] 
+assert first(diff["modified"])["path"] == os.path.join("dir", "") 
+assert diff["renamed"] == [] 
+assert diff["not in cache"] == [ 
+"hash": "61d9c7f006e1ae7138fec5e574676ee2.dir", 
+"path": os.path.join("dir", ""), 
+diff = dvc.diff("v1", "v2") 
+assert diff["added"] == [] 
+assert diff["deleted"] == [] 
+assert diff["renamed"] == [] 
+assert first(diff["modified"])["path"] == os.path.join("dir", "") 
+assert diff["not in cache"] == [] 
+(tmp_dir / "dir" / "file").unlink() 
+remove(str(tmp_dir / "dir")) 
+diff = dvc.diff() 
+assert diff["added"] == [] 
+assert diff["deleted"] == [ 
+"path": os.path.join("dir", ""),
+"hash": "f0f7a307d223921557c929f944bf5303.dir",
+assert diff["renamed"] == []
+assert diff["modified"] == []
+assert diff["not in cache"] == [
+"path": os.path.join("dir", ""),
+"hash": "f0f7a307d223921557c929f944bf5303.dir",
+] Independent Implementation Notes
+To be independent of project dependencies, the following correct_function():
+Does not depend on DVC internal modules
+Accepts a JSON string as input
+Explicitly provides in the input:
+Old/new item set
+Whether to enable missing cache checking
+The hash set existing in the cache
+Output diff result
+canonical_solution
+import json
+def correct_function(test_input):
+    data = json.loads(test_input)
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return path.rstrip("/") + "/"
+        return path.rstrip("/")
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    ret = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            ret["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            ret["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                ret["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        if with_missing and old is not None and entry_hash(old):
+            if entry_hash(old) not in cache_exists:
+                ret["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": entry_hash(old),
+                })
+    if not any(ret.values()):
+        return {}
+    return ret
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+    # 可手工调试用测试输入示例：
+    #
+    # 1. 对应 diff("v1")，应命中 modified 和 not in cache
+ diff("v1")
+ modified 
+ not in cache
+    # {"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":true,"cache_exists":[]}
+    #
+    # 2. 对应 diff("v1", "v2")，应只有 modified，不应有 not in cache
+ diff("v1", "v2")
+ modified
+ not in cache
+    # {"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":false,"cache_exists":[]}
+    #
+    # 3. 对应 diff()，workspace 删除目录，应命中 deleted 和 not in cache
+ diff()
+workspace 
+ deleted 
+ not in cache
+    # {"old":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"new":{},"with_missing":true,"cache_exists":[]}
+    #
+    # 4. cache 存在时，不应出现在 not in cache
+ not in cache
+    # {"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":true,"cache_exists":["61d9c7f006e1ae7138fec5e574676ee2.dir"]}
+task_id
+Task_097
+test_cases
+{"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":true,"cache_exists":[]}
+{"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":false,"cache_exists":[]}
+{"old":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"new":{},"with_missing":true,"cache_exists":[]}
+{"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":true,"cache_exists":["61d9c7f006e1ae7138fec5e574676ee2.dir"]}
+imports
+constraints
+additional_information
+code
+import json
+def correct_function(test_input):
+    data = json.loads(test_input)
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return path.rstrip("/") + "/"
+        return path.rstrip("/")
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    ret = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        # Skip directory entries without hash
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            ret["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            ret["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                ret["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        # Check for missing cache entries only when with_missing is True
+        if with_missing and old is not None:
+            old_hash = entry_hash(old)
+            if old_hash and old_hash not in cache_exists:
+                ret["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": old_hash,
+                })
+    # Return empty dict if all fields are empty
+    if not any(ret.values()):
+        return {}
+    return ret
+if __name__ == "__main__":
+    test_input = input()
+    result = correct_function(test_input)
+    print(json.dumps(result, indent=2))
+import json
+def correct_function(test_input):
+    data = json.loads(test_input)
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return path.rstrip("/") + "/"
+        return path.rstrip("/")
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    ret = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            ret["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            ret["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                ret["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        if with_missing and old is not None and entry_hash(old):
+            if entry_hash(old) not in cache_exists:
+                ret["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": entry_hash(old),
+                })
+    if not any(ret.values()):
+        return {}
+    return ret
+if __name__ == "__main__":
+    test_input = input()
+    print(json.dumps(correct_function(test_input)))
+import json
+def correct_function(test_input):
+    data = json.loads(test_input)
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return path.rstrip("/") + "/"
+        return path.rstrip("/")
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    ret = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        # Skip entries that are directories without hashes
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            ret["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            ret["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                ret["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        # Check for missing cache entries only when with_missing is True
+        if with_missing and old is not None:
+            old_hash = entry_hash(old)
+            if old_hash and old_hash not in cache_exists:
+                ret["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": old_hash,
+                })
+    if not any(ret.values()):
+        return {}
+    return ret
+if __name__ == "__main__":
+    test_input = input()
+    result = correct_function(test_input)
+    print(json.dumps(result, indent=2))
+h#XC
+import json
+def correct_function(test_input):
+    data = json.loads(test_input)
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return path.rstrip("/") + "/"
+        return path.rstrip("/")
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    ret = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        # Skip directory entries without hash
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            ret["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            ret["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                ret["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        # Check for missing cache entries only when with_missing is True
+        if with_missing and old is not None:
+            old_hash = entry_hash(old)
+            if old_hash and old_hash not in cache_exists:
+                ret["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": old_hash,
+                })
+    # Return empty dict if all fields are empty
+    if not any(ret.values()):
+        return {}
+    return ret
+if __name__ == "__main__":
+    try:
+        test_input = input()
+        result = correct_function(test_input)
+        print(json.dumps(result, indent=2))
+    except json.JSONDecodeError:
+        print("{}")
+    except Exception:
+        print("{}")
+import json
+def correct_function(test_input):
+    data = json.loads(test_input)
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return path.rstrip("/") + "/"
+        return path.rstrip("/")
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    ret = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        # Skip directory entries without hash
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            ret["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            ret["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                ret["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        # Check for missing cache entries
+        if with_missing and old is not None:
+            old_hash = entry_hash(old)
+            if old_hash and old_hash not in cache_exists:
+                ret["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": old_hash,
+                })
+    # Remove empty fields if the result is empty
+    if not any(ret.values()):
+        return {}
+    return ret
+if __name__ == "__main__":
+    test_input = input()
+    result = correct_function(test_input)
+    print(json.dumps(result, indent=2))
+import json
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return path.rstrip("/") + "/"
+        return path.rstrip("/")
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    result = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        # Skip directory entries without hash
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            result["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            result["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                result["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        # Check for missing cache entries only when with_missing is True
+        if with_missing and old is not None:
+            hash_value = entry_hash(old)
+            if hash_value and hash_value not in cache_exists:
+                result["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": hash_value,
+                })
+    # Remove empty fields if the result is empty
+    if not any(result.values()):
+        result = {}
+    # Output the result as JSON
+    print(json.dumps(result))
+if __name__ == "__main__":
+    main()
+import json
+def correct_function(test_input):
+    data = json.loads(test_input)
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return path.rstrip("/") + "/"
+        return path.rstrip("/")
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    ret = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        # Skip directory entries without hash
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            ret["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            ret["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                ret["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        # Check for missing cache entries
+        if with_missing and old is not None:
+            old_hash = entry_hash(old)
+            if old_hash and old_hash not in cache_exists:
+                ret["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": old_hash,
+                })
+    # Remove empty fields if the result is empty
+    if not any(ret.values()):
+        return {}
+    return ret
+if __name__ == "__main__":
+    test_input = input()
+    result = correct_function(test_input)
+    print(json.dumps(result, indent=2))
+import json
+def correct_function(test_input):
+    data = json.loads(test_input)
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return path.rstrip("/") + "/"
+        return path.rstrip("/")
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    ret = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        # Skip directory entries without hash
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            ret["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            ret["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                ret["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        # Check for missing cache entries only when with_missing is True
+        if with_missing and old is not None:
+            old_hash = entry_hash(old)
+            if old_hash and old_hash not in cache_exists:
+                ret["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": old_hash,
+                })
+    # Return empty dict if all fields are empty
+    if not any(ret.values()):
+        return {}
+    return ret
+if __name__ == "__main__":
+    test_input = input()
+    result = correct_function(test_input)
+    print(json.dumps(result, indent=2))
+import json
+import os
+def correct_function(test_input):
+    data = json.loads(test_input)
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return os.path.join(path, "")
+        return path
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    ret = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            ret["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            ret["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                ret["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        if with_missing and old is not None and entry_hash(old):
+            if entry_hash(old) not in cache_exists:
+                ret["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": entry_hash(old),
+                })
+    if not any(ret.values()):
+        return {}
+    return ret
+if __name__ == "__main__":
+    test_input = input()
+    result = correct_function(test_input)
+    print(json.dumps(result, indent=2))
+h#Xv
+import json
+def correct_function(test_input):
+    data = json.loads(test_input)
+    old_entries = data.get("old", {})
+    new_entries = data.get("new", {})
+    with_missing = data.get("with_missing", False)
+    cache_exists = set(data.get("cache_exists", []))
+    def normalize_path(path, isdir):
+        if isdir:
+            return path.rstrip("/") + "/"
+        return path.rstrip("/")
+    def entry_path(entry):
+        return normalize_path(entry["path"], entry.get("isdir", False))
+    def entry_hash(entry):
+        return entry.get("hash")
+    ret = {
+        "added": [],
+        "deleted": [],
+        "modified": [],
+        "renamed": [],
+        "not in cache": [],
+    }
+    all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+    for raw_path in all_paths:
+        old = old_entries.get(raw_path)
+        new = new_entries.get(raw_path)
+        # Skip directory entries without hash
+        if old and old.get("isdir") and not old.get("hash"):
+            continue
+        if new and new.get("isdir") and not new.get("hash"):
+            continue
+        if old is None and new is not None:
+            ret["added"].append({
+                "path": entry_path(new),
+                "hash": entry_hash(new),
+            })
+        elif old is not None and new is None:
+            ret["deleted"].append({
+                "path": entry_path(old),
+                "hash": entry_hash(old),
+            })
+        elif old is not None and new is not None:
+            old_hash = entry_hash(old)
+            new_hash = entry_hash(new)
+            old_isdir = old.get("isdir", False)
+            new_isdir = new.get("isdir", False)
+            if old_hash != new_hash or old_isdir != new_isdir:
+                ret["modified"].append({
+                    "path": entry_path(old),
+                    "hash": {"old": old_hash, "new": new_hash},
+                })
+        # Check for missing cache entries
+        if with_missing and old is not None:
+            old_hash = entry_hash(old)
+            if old_hash and old_hash not in cache_exists:
+                ret["not in cache"].append({
+                    "path": entry_path(old),
+                    "hash": old_hash,
+                })
+    if not any(ret.values()):
+        return {}
+    return ret
+if __name__ == "__main__":
+    test_input = input()
+    result = correct_function(test_input)
+    print(json.dumps(result))
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): dvc/repo/diff.py
+偏移 0x000095 (     149): signature
+偏移 0x0000a1 (     161): None
+偏移 0x0000a8 (     168): description
+偏移 0x0000b9 (     185): Requirements Document:
+偏移 0x0000d1 (     209): Objective: Fix diff behavior: When a directory entry (.dir object) is missing from the cache, it should be displayed in the "Not in cache" field.
+偏移 0x000164 (     356): Background: From the change: fix(diff): show in "Not in cache" if dir entry is missing.
+偏移 0x0001bd (     445): This fix only works when the second revision parameter of dvc diff is missing, i.e., comparing:
+偏移 0x00021e (     542): a_rev vs workspace
+偏移 0x000231 (     561): If a second revision is explicitly passed (e.g., dvc.diff("v1", "v2")), missing cached entries are not checked, so "Not in cache" should be empty.
+偏移 0x0002c5 (     709): Requirements Rules
+偏移 0x0002d9 (     729): Assume the `diff` return structure is as follows:
+偏移 0x00030c (     780): "added": List of newly added items
+偏移 0x000330 (     816): "deleted": List of deleted items
+偏移 0x000352 (     850): "modified": List of modified items
+偏移 0x000376 (     886): "renamed": List of renamed items
+偏移 0x000398 (     920): "not in cache": List of missing cached items
+偏移 0x0003c6 (     966): Directory Path Rules
+偏移 0x0003dc (     988): If an entry is a directory, the path should be in the form of `os.path.join("dir", "")`, i.e., the directory path should end with a separator.
+偏移 0x00046c (    1132): In this standalone implementation, a directory path like "dir/" is used uniformly.
+偏移 0x0004c0 (    1216): Cache Missing Detection Rules
+偏移 0x0004df (    1247): `with_missing=True` is enabled only when the second revision is missing, i.e., when comparing `a_rev` with `workspace`.
+偏移 0x000558 (    1368): If an entry in an older version has a hash but is not cached, the entry should be added to "not in cache".
+偏移 0x0005c4 (    1476): This also applies to directory entries, especially when the `.dir` hash object is missing, it must be displayed.
+偏移 0x000636 (    1590): Test Scenario
+偏移 0x000645 (    1605): Scenario A: diff("v1")
+偏移 0x00065d (    1629): The hash of the directory dir/ in v1 is 61d9c7f006e1ae7138fec5e574676ee2.dir
+偏移 0x0006ab (    1707): Content at the same path in the workspace has been modified
+偏移 0x0006e8 (    1768): The cache has been deleted
+偏移 0x000704 (    1796): Expected:
+偏移 0x00070f (    1807): modified contains dir/
+偏移 0x000727 (    1831): not in cache contains dir/ and its old hash
+偏移 0x000754 (    1876): The rest are empty
+偏移 0x000768 (    1896): Scenario B: diff("v1", "v2")
+偏移 0x000786 (    1926): Explicitly pass in a second revision
+偏移 0x0007ac (    1964): Even if the cache is lost, do not check "not in cache"
+偏移 0x0007e4 (    2020): Expected:
+偏移 0x0007ef (    2031): modified contains dir/
+偏移 0x000807 (    2055): not in cache is empty
+偏移 0x00081e (    2078): Scenario C: diff(), the directory in the workspace is deleted
+偏移 0x00085d (    2141): dir/ existed in the old version HEAD
+偏移 0x000883 (    2179): The workspace deleted the directory
+偏移 0x0008a8 (    2216): The cache is missing
+偏移 0x0008be (    2238): Expected:
+偏移 0x0008c9 (    2249): deleted contains dir/
+偏移 0x0008e0 (    2272): not in cache also contains dir/
+偏移 0x000901 (    2305): modified is empty
+偏移 0x000914 (    2324): Original test code semantics summary
+偏移 0x00093a (    2362): def test_diff_no_cache(tmp_dir, scm, dvc): 
+偏移 0x000966 (    2406): tmp_dir.dvc_gen({"dir": {"file": "file content"}}, commit="first") 
+偏移 0x0009aa (    2474): scm.tag("v1") 
+偏移 0x0009ba (    2490): tmp_dir.dvc_gen({"dir": {"file": "modified file content"}}, commit="second") 
+偏移 0x000a08 (    2568): scm.tag("v2") 
+偏移 0x000a18 (    2584): remove(dvc.cache.local.path) 
+偏移 0x000a37 (    2615): diff = dvc.diff("v1") 
+偏移 0x000a4e (    2638): assert diff["added"] == [] 
+偏移 0x000a6a (    2666): assert diff["deleted"] == [] 
+偏移 0x000a88 (    2696): assert first(diff["modified"])["path"] == os.path.join("dir", "") 
+偏移 0x000acb (    2763): assert diff["renamed"] == [] 
+偏移 0x000ae9 (    2793): assert diff["not in cache"] == [ 
+偏移 0x000b0e (    2830): "hash": "61d9c7f006e1ae7138fec5e574676ee2.dir", 
+偏移 0x000b3f (    2879): "path": os.path.join("dir", ""), 
+偏移 0x000b68 (    2920): diff = dvc.diff("v1", "v2") 
+偏移 0x000b85 (    2949): assert diff["added"] == [] 
+偏移 0x000ba1 (    2977): assert diff["deleted"] == [] 
+偏移 0x000bbf (    3007): assert diff["renamed"] == [] 
+偏移 0x000bdd (    3037): assert first(diff["modified"])["path"] == os.path.join("dir", "") 
+偏移 0x000c20 (    3104): assert diff["not in cache"] == [] 
+偏移 0x000c44 (    3140): (tmp_dir / "dir" / "file").unlink() 
+偏移 0x000c69 (    3177): remove(str(tmp_dir / "dir")) 
+偏移 0x000c87 (    3207): diff = dvc.diff() 
+偏移 0x000c9a (    3226): assert diff["added"] == [] 
+偏移 0x000cb6 (    3254): assert diff["deleted"] == [ 
+偏移 0x000cd6 (    3286): "path": os.path.join("dir", ""),
+偏移 0x000cf8 (    3320): "hash": "f0f7a307d223921557c929f944bf5303.dir",
+偏移 0x000d2d (    3373): assert diff["renamed"] == []
+偏移 0x000d4a (    3402): assert diff["modified"] == []
+偏移 0x000d68 (    3432): assert diff["not in cache"] == [
+偏移 0x000d8b (    3467): "path": os.path.join("dir", ""),
+偏移 0x000dad (    3501): "hash": "f0f7a307d223921557c929f944bf5303.dir",
+偏移 0x000de0 (    3552): ] Independent Implementation Notes
+偏移 0x000e03 (    3587): To be independent of project dependencies, the following correct_function():
+偏移 0x000e50 (    3664): Does not depend on DVC internal modules
+偏移 0x000e78 (    3704): Accepts a JSON string as input
+偏移 0x000e97 (    3735): Explicitly provides in the input:
+偏移 0x000eb9 (    3769): Old/new item set
+偏移 0x000eca (    3786): Whether to enable missing cache checking
+偏移 0x000ef3 (    3827): The hash set existing in the cache
+偏移 0x000f16 (    3862): Output diff result
+偏移 0x000f2b (    3883): canonical_solution
+偏移 0x000f43 (    3907): import json
+偏移 0x000f50 (    3920): def correct_function(test_input):
+偏移 0x000f72 (    3954):     data = json.loads(test_input)
+偏移 0x000f95 (    3989):     old_entries = data.get("old", {})
+偏移 0x000fbb (    4027):     new_entries = data.get("new", {})
+偏移 0x000fe1 (    4065):     with_missing = data.get("with_missing", False)
+偏移 0x001014 (    4116):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x00104a (    4170):     def normalize_path(path, isdir):
+偏移 0x00106f (    4207):         if isdir:
+偏移 0x001081 (    4225):             return path.rstrip("/") + "/"
+偏移 0x0010ab (    4267):         return path.rstrip("/")
+偏移 0x0010cc (    4300):     def entry_path(entry):
+偏移 0x0010e7 (    4327):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x001130 (    4400):     def entry_hash(entry):
+偏移 0x00114b (    4427):         return entry.get("hash")
+偏移 0x00116d (    4461):     ret = {
+偏移 0x001179 (    4473):         "added": [],
+偏移 0x00118e (    4494):         "deleted": [],
+偏移 0x0011a5 (    4517):         "modified": [],
+偏移 0x0011bd (    4541):         "renamed": [],
+偏移 0x0011d4 (    4564):         "not in cache": [],
+偏移 0x0011f0 (    4592):     }
+偏移 0x0011f7 (    4599):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x001242 (    4674):     for raw_path in all_paths:
+偏移 0x001261 (    4705):         old = old_entries.get(raw_path)
+偏移 0x001289 (    4745):         new = new_entries.get(raw_path)
+偏移 0x0012b2 (    4786):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x0012ef (    4847):             continue
+偏移 0x001304 (    4868):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x001341 (    4929):             continue
+偏移 0x001357 (    4951):         if old is None and new is not None:
+偏移 0x001383 (    4995):             ret["added"].append({
+偏移 0x0013a5 (    5029):                 "path": entry_path(new),
+偏移 0x0013ce (    5070):                 "hash": entry_hash(new),
+偏移 0x0013f7 (    5111):             })
+偏移 0x001406 (    5126):         elif old is not None and new is None:
+偏移 0x001434 (    5172):             ret["deleted"].append({
+偏移 0x001458 (    5208):                 "path": entry_path(old),
+偏移 0x001481 (    5249):                 "hash": entry_hash(old),
+偏移 0x0014aa (    5290):             })
+偏移 0x0014b9 (    5305):         elif old is not None and new is not None:
+偏移 0x0014eb (    5355):             old_hash = entry_hash(old)
+偏移 0x001512 (    5394):             new_hash = entry_hash(new)
+偏移 0x001539 (    5433):             old_isdir = old.get("isdir", False)
+偏移 0x001569 (    5481):             new_isdir = new.get("isdir", False)
+偏移 0x00159a (    5530):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x0015d9 (    5593):                 ret["modified"].append({
+偏移 0x001602 (    5634):                     "path": entry_path(old),
+偏移 0x00162f (    5679):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x00166f (    5743):                 })
+偏移 0x001683 (    5763):         if with_missing and old is not None and entry_hash(old):
+偏移 0x0016c4 (    5828):             if entry_hash(old) not in cache_exists:
+偏移 0x0016f8 (    5880):                 ret["not in cache"].append({
+偏移 0x001725 (    5925):                     "path": entry_path(old),
+偏移 0x001752 (    5970):                     "hash": entry_hash(old),
+偏移 0x00177f (    6015):                 })
+偏移 0x001793 (    6035):     if not any(ret.values()):
+偏移 0x0017b1 (    6065):         return {}
+偏移 0x0017c4 (    6084):     return ret
+偏移 0x0017d5 (    6101): if __name__ == "__main__":
+偏移 0x0017f0 (    6128):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x001846 (    6214):     print(correct_function(test_input))
+偏移 0x00186f (    6255):     # 可手工调试用测试输入示例：
+偏移 0x00189d (    6301):     #
+偏移 0x0018a3 (    6307):     # 1. 对应 diff("v1")，应命中 modified 和 not in cache
+偏移 0x0018b2 (    6322):  diff("v1")
+偏移 0x0018c9 (    6345):  modified 
+偏移 0x0018d6 (    6358):  not in cache
+偏移 0x0018e4 (    6372):     # {"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":true,"cache_exists":[]}
+偏移 0x0019c2 (    6594):     #
+偏移 0x0019c8 (    6600):     # 2. 对应 diff("v1", "v2")，应只有 modified，不应有 not in cache
+偏移 0x0019d7 (    6615):  diff("v1", "v2")
+偏移 0x0019f4 (    6644):  modified
+偏移 0x001a09 (    6665):  not in cache
+偏移 0x001a17 (    6679):     # {"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":false,"cache_exists":[]}
+偏移 0x001af6 (    6902):     #
+偏移 0x001afc (    6908):     # 3. 对应 diff()，workspace 删除目录，应命中 deleted 和 not in cache
+偏移 0x001b0b (    6923):  diff()
+偏移 0x001b15 (    6933): workspace 
+偏移 0x001b37 (    6967):  deleted 
+偏移 0x001b43 (    6979):  not in cache
+偏移 0x001b51 (    6993):     # {"old":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"new":{},"with_missing":true,"cache_exists":[]}
+偏移 0x001be0 (    7136):     #
+偏移 0x001be6 (    7142):     # 4. cache 存在时，不应出现在 not in cache
+偏移 0x001c10 (    7184):  not in cache
+偏移 0x001c1e (    7198):     # {"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":true,"cache_exists":["61d9c7f006e1ae7138fec5e574676ee2.dir"]}
+偏移 0x001d24 (    7460): task_id
+偏移 0x001d2e (    7470): Task_097
+偏移 0x001d39 (    7481): test_cases
+偏移 0x001d4b (    7499): {"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":true,"cache_exists":[]}
+偏移 0x001e28 (    7720): {"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":false,"cache_exists":[]}
+偏移 0x001f06 (    7942): {"old":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"new":{},"with_missing":true,"cache_exists":[]}
+偏移 0x001f94 (    8084): {"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":true,"cache_exists":["61d9c7f006e1ae7138fec5e574676ee2.dir"]}
+偏移 0x002096 (    8342): imports
+偏移 0x0020a1 (    8353): constraints
+偏移 0x0020b0 (    8368): additional_information
+偏移 0x0020cc (    8396): code
+偏移 0x0020d6 (    8406): import json
+偏移 0x0020e3 (    8419): def correct_function(test_input):
+偏移 0x002105 (    8453):     data = json.loads(test_input)
+偏移 0x002128 (    8488):     old_entries = data.get("old", {})
+偏移 0x00214e (    8526):     new_entries = data.get("new", {})
+偏移 0x002174 (    8564):     with_missing = data.get("with_missing", False)
+偏移 0x0021a7 (    8615):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x0021dd (    8669):     def normalize_path(path, isdir):
+偏移 0x002202 (    8706):         if isdir:
+偏移 0x002214 (    8724):             return path.rstrip("/") + "/"
+偏移 0x00223e (    8766):         return path.rstrip("/")
+偏移 0x00225f (    8799):     def entry_path(entry):
+偏移 0x00227a (    8826):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x0022c3 (    8899):     def entry_hash(entry):
+偏移 0x0022de (    8926):         return entry.get("hash")
+偏移 0x002300 (    8960):     ret = {
+偏移 0x00230c (    8972):         "added": [],
+偏移 0x002321 (    8993):         "deleted": [],
+偏移 0x002338 (    9016):         "modified": [],
+偏移 0x002350 (    9040):         "renamed": [],
+偏移 0x002367 (    9063):         "not in cache": [],
+偏移 0x002383 (    9091):     }
+偏移 0x00238a (    9098):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x0023d5 (    9173):     for raw_path in all_paths:
+偏移 0x0023f4 (    9204):         old = old_entries.get(raw_path)
+偏移 0x00241c (    9244):         new = new_entries.get(raw_path)
+偏移 0x002445 (    9285):         # Skip directory entries without hash
+偏移 0x002473 (    9331):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x0024b0 (    9392):             continue
+偏移 0x0024c5 (    9413):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x002502 (    9474):             continue
+偏移 0x002518 (    9496):         if old is None and new is not None:
+偏移 0x002544 (    9540):             ret["added"].append({
+偏移 0x002566 (    9574):                 "path": entry_path(new),
+偏移 0x00258f (    9615):                 "hash": entry_hash(new),
+偏移 0x0025b8 (    9656):             })
+偏移 0x0025c7 (    9671):         elif old is not None and new is None:
+偏移 0x0025f5 (    9717):             ret["deleted"].append({
+偏移 0x002619 (    9753):                 "path": entry_path(old),
+偏移 0x002642 (    9794):                 "hash": entry_hash(old),
+偏移 0x00266b (    9835):             })
+偏移 0x00267a (    9850):         elif old is not None and new is not None:
+偏移 0x0026ac (    9900):             old_hash = entry_hash(old)
+偏移 0x0026d3 (    9939):             new_hash = entry_hash(new)
+偏移 0x0026fa (    9978):             old_isdir = old.get("isdir", False)
+偏移 0x00272a (   10026):             new_isdir = new.get("isdir", False)
+偏移 0x00275b (   10075):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x00279a (   10138):                 ret["modified"].append({
+偏移 0x0027c3 (   10179):                     "path": entry_path(old),
+偏移 0x0027f0 (   10224):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x002830 (   10288):                 })
+偏移 0x002844 (   10308):         # Check for missing cache entries only when with_missing is True
+偏移 0x00288d (   10381):         if with_missing and old is not None:
+偏移 0x0028ba (   10426):             old_hash = entry_hash(old)
+偏移 0x0028e1 (   10465):             if old_hash and old_hash not in cache_exists:
+偏移 0x00291b (   10523):                 ret["not in cache"].append({
+偏移 0x002948 (   10568):                     "path": entry_path(old),
+偏移 0x002975 (   10613):                     "hash": old_hash,
+偏移 0x00299b (   10651):                 })
+偏移 0x0029af (   10671):     # Return empty dict if all fields are empty
+偏移 0x0029df (   10719):     if not any(ret.values()):
+偏移 0x0029fd (   10749):         return {}
+偏移 0x002a10 (   10768):     return ret
+偏移 0x002a20 (   10784): if __name__ == "__main__":
+偏移 0x002a3b (   10811):     test_input = input()
+偏移 0x002a54 (   10836):     result = correct_function(test_input)
+偏移 0x002a7e (   10878):     print(json.dumps(result, indent=2))
+偏移 0x002abf (   10943): import json
+偏移 0x002acc (   10956): def correct_function(test_input):
+偏移 0x002aee (   10990):     data = json.loads(test_input)
+偏移 0x002b11 (   11025):     old_entries = data.get("old", {})
+偏移 0x002b37 (   11063):     new_entries = data.get("new", {})
+偏移 0x002b5d (   11101):     with_missing = data.get("with_missing", False)
+偏移 0x002b90 (   11152):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x002bc6 (   11206):     def normalize_path(path, isdir):
+偏移 0x002beb (   11243):         if isdir:
+偏移 0x002bfd (   11261):             return path.rstrip("/") + "/"
+偏移 0x002c27 (   11303):         return path.rstrip("/")
+偏移 0x002c48 (   11336):     def entry_path(entry):
+偏移 0x002c63 (   11363):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x002cac (   11436):     def entry_hash(entry):
+偏移 0x002cc7 (   11463):         return entry.get("hash")
+偏移 0x002ce9 (   11497):     ret = {
+偏移 0x002cf5 (   11509):         "added": [],
+偏移 0x002d0a (   11530):         "deleted": [],
+偏移 0x002d21 (   11553):         "modified": [],
+偏移 0x002d39 (   11577):         "renamed": [],
+偏移 0x002d50 (   11600):         "not in cache": [],
+偏移 0x002d6c (   11628):     }
+偏移 0x002d73 (   11635):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x002dbe (   11710):     for raw_path in all_paths:
+偏移 0x002ddd (   11741):         old = old_entries.get(raw_path)
+偏移 0x002e05 (   11781):         new = new_entries.get(raw_path)
+偏移 0x002e2e (   11822):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x002e6b (   11883):             continue
+偏移 0x002e80 (   11904):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x002ebd (   11965):             continue
+偏移 0x002ed3 (   11987):         if old is None and new is not None:
+偏移 0x002eff (   12031):             ret["added"].append({
+偏移 0x002f21 (   12065):                 "path": entry_path(new),
+偏移 0x002f4a (   12106):                 "hash": entry_hash(new),
+偏移 0x002f73 (   12147):             })
+偏移 0x002f82 (   12162):         elif old is not None and new is None:
+偏移 0x002fb0 (   12208):             ret["deleted"].append({
+偏移 0x002fd4 (   12244):                 "path": entry_path(old),
+偏移 0x002ffd (   12285):                 "hash": entry_hash(old),
+偏移 0x003026 (   12326):             })
+偏移 0x003035 (   12341):         elif old is not None and new is not None:
+偏移 0x003067 (   12391):             old_hash = entry_hash(old)
+偏移 0x00308e (   12430):             new_hash = entry_hash(new)
+偏移 0x0030b5 (   12469):             old_isdir = old.get("isdir", False)
+偏移 0x0030e5 (   12517):             new_isdir = new.get("isdir", False)
+偏移 0x003116 (   12566):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x003155 (   12629):                 ret["modified"].append({
+偏移 0x00317e (   12670):                     "path": entry_path(old),
+偏移 0x0031ab (   12715):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x0031eb (   12779):                 })
+偏移 0x0031ff (   12799):         if with_missing and old is not None and entry_hash(old):
+偏移 0x003240 (   12864):             if entry_hash(old) not in cache_exists:
+偏移 0x003274 (   12916):                 ret["not in cache"].append({
+偏移 0x0032a1 (   12961):                     "path": entry_path(old),
+偏移 0x0032ce (   13006):                     "hash": entry_hash(old),
+偏移 0x0032fb (   13051):                 })
+偏移 0x00330f (   13071):     if not any(ret.values()):
+偏移 0x00332d (   13101):         return {}
+偏移 0x003340 (   13120):     return ret
+偏移 0x003350 (   13136): if __name__ == "__main__":
+偏移 0x00336b (   13163):     test_input = input()
+偏移 0x003384 (   13188):     print(json.dumps(correct_function(test_input)))
+偏移 0x0033d1 (   13265): import json
+偏移 0x0033de (   13278): def correct_function(test_input):
+偏移 0x003400 (   13312):     data = json.loads(test_input)
+偏移 0x003423 (   13347):     old_entries = data.get("old", {})
+偏移 0x003449 (   13385):     new_entries = data.get("new", {})
+偏移 0x00346f (   13423):     with_missing = data.get("with_missing", False)
+偏移 0x0034a2 (   13474):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x0034d8 (   13528):     def normalize_path(path, isdir):
+偏移 0x0034fd (   13565):         if isdir:
+偏移 0x00350f (   13583):             return path.rstrip("/") + "/"
+偏移 0x003539 (   13625):         return path.rstrip("/")
+偏移 0x00355a (   13658):     def entry_path(entry):
+偏移 0x003575 (   13685):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x0035be (   13758):     def entry_hash(entry):
+偏移 0x0035d9 (   13785):         return entry.get("hash")
+偏移 0x0035fb (   13819):     ret = {
+偏移 0x003607 (   13831):         "added": [],
+偏移 0x00361c (   13852):         "deleted": [],
+偏移 0x003633 (   13875):         "modified": [],
+偏移 0x00364b (   13899):         "renamed": [],
+偏移 0x003662 (   13922):         "not in cache": [],
+偏移 0x00367e (   13950):     }
+偏移 0x003685 (   13957):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x0036d0 (   14032):     for raw_path in all_paths:
+偏移 0x0036ef (   14063):         old = old_entries.get(raw_path)
+偏移 0x003717 (   14103):         new = new_entries.get(raw_path)
+偏移 0x003740 (   14144):         # Skip entries that are directories without hashes
+偏移 0x00377b (   14203):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x0037b8 (   14264):             continue
+偏移 0x0037cd (   14285):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x00380a (   14346):             continue
+偏移 0x003820 (   14368):         if old is None and new is not None:
+偏移 0x00384c (   14412):             ret["added"].append({
+偏移 0x00386e (   14446):                 "path": entry_path(new),
+偏移 0x003897 (   14487):                 "hash": entry_hash(new),
+偏移 0x0038c0 (   14528):             })
+偏移 0x0038cf (   14543):         elif old is not None and new is None:
+偏移 0x0038fd (   14589):             ret["deleted"].append({
+偏移 0x003921 (   14625):                 "path": entry_path(old),
+偏移 0x00394a (   14666):                 "hash": entry_hash(old),
+偏移 0x003973 (   14707):             })
+偏移 0x003982 (   14722):         elif old is not None and new is not None:
+偏移 0x0039b4 (   14772):             old_hash = entry_hash(old)
+偏移 0x0039db (   14811):             new_hash = entry_hash(new)
+偏移 0x003a02 (   14850):             old_isdir = old.get("isdir", False)
+偏移 0x003a32 (   14898):             new_isdir = new.get("isdir", False)
+偏移 0x003a63 (   14947):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x003aa2 (   15010):                 ret["modified"].append({
+偏移 0x003acb (   15051):                     "path": entry_path(old),
+偏移 0x003af8 (   15096):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x003b38 (   15160):                 })
+偏移 0x003b4c (   15180):         # Check for missing cache entries only when with_missing is True
+偏移 0x003b95 (   15253):         if with_missing and old is not None:
+偏移 0x003bc2 (   15298):             old_hash = entry_hash(old)
+偏移 0x003be9 (   15337):             if old_hash and old_hash not in cache_exists:
+偏移 0x003c23 (   15395):                 ret["not in cache"].append({
+偏移 0x003c50 (   15440):                     "path": entry_path(old),
+偏移 0x003c7d (   15485):                     "hash": old_hash,
+偏移 0x003ca3 (   15523):                 })
+偏移 0x003cb7 (   15543):     if not any(ret.values()):
+偏移 0x003cd5 (   15573):         return {}
+偏移 0x003ce8 (   15592):     return ret
+偏移 0x003cf8 (   15608): if __name__ == "__main__":
+偏移 0x003d13 (   15635):     test_input = input()
+偏移 0x003d2c (   15660):     result = correct_function(test_input)
+偏移 0x003d56 (   15702):     print(json.dumps(result, indent=2))
+偏移 0x003d90 (   15760): h#XC
+偏移 0x003d97 (   15767): import json
+偏移 0x003da4 (   15780): def correct_function(test_input):
+偏移 0x003dc6 (   15814):     data = json.loads(test_input)
+偏移 0x003de9 (   15849):     old_entries = data.get("old", {})
+偏移 0x003e0f (   15887):     new_entries = data.get("new", {})
+偏移 0x003e35 (   15925):     with_missing = data.get("with_missing", False)
+偏移 0x003e68 (   15976):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x003e9e (   16030):     def normalize_path(path, isdir):
+偏移 0x003ec3 (   16067):         if isdir:
+偏移 0x003ed5 (   16085):             return path.rstrip("/") + "/"
+偏移 0x003eff (   16127):         return path.rstrip("/")
+偏移 0x003f20 (   16160):     def entry_path(entry):
+偏移 0x003f3b (   16187):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x003f84 (   16260):     def entry_hash(entry):
+偏移 0x003f9f (   16287):         return entry.get("hash")
+偏移 0x003fc1 (   16321):     ret = {
+偏移 0x003fcd (   16333):         "added": [],
+偏移 0x003fe2 (   16354):         "deleted": [],
+偏移 0x003ff9 (   16377):         "modified": [],
+偏移 0x004011 (   16401):         "renamed": [],
+偏移 0x004028 (   16424):         "not in cache": [],
+偏移 0x004044 (   16452):     }
+偏移 0x00404b (   16459):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x004096 (   16534):     for raw_path in all_paths:
+偏移 0x0040b5 (   16565):         old = old_entries.get(raw_path)
+偏移 0x0040dd (   16605):         new = new_entries.get(raw_path)
+偏移 0x004106 (   16646):         # Skip directory entries without hash
+偏移 0x004134 (   16692):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x004171 (   16753):             continue
+偏移 0x004186 (   16774):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x0041c3 (   16835):             continue
+偏移 0x0041d9 (   16857):         if old is None and new is not None:
+偏移 0x004205 (   16901):             ret["added"].append({
+偏移 0x004227 (   16935):                 "path": entry_path(new),
+偏移 0x004250 (   16976):                 "hash": entry_hash(new),
+偏移 0x004279 (   17017):             })
+偏移 0x004288 (   17032):         elif old is not None and new is None:
+偏移 0x0042b6 (   17078):             ret["deleted"].append({
+偏移 0x0042da (   17114):                 "path": entry_path(old),
+偏移 0x004303 (   17155):                 "hash": entry_hash(old),
+偏移 0x00432c (   17196):             })
+偏移 0x00433b (   17211):         elif old is not None and new is not None:
+偏移 0x00436d (   17261):             old_hash = entry_hash(old)
+偏移 0x004394 (   17300):             new_hash = entry_hash(new)
+偏移 0x0043bb (   17339):             old_isdir = old.get("isdir", False)
+偏移 0x0043eb (   17387):             new_isdir = new.get("isdir", False)
+偏移 0x00441c (   17436):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x00445b (   17499):                 ret["modified"].append({
+偏移 0x004484 (   17540):                     "path": entry_path(old),
+偏移 0x0044b1 (   17585):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x0044f1 (   17649):                 })
+偏移 0x004505 (   17669):         # Check for missing cache entries only when with_missing is True
+偏移 0x00454e (   17742):         if with_missing and old is not None:
+偏移 0x00457b (   17787):             old_hash = entry_hash(old)
+偏移 0x0045a2 (   17826):             if old_hash and old_hash not in cache_exists:
+偏移 0x0045dc (   17884):                 ret["not in cache"].append({
+偏移 0x004609 (   17929):                     "path": entry_path(old),
+偏移 0x004636 (   17974):                     "hash": old_hash,
+偏移 0x00465c (   18012):                 })
+偏移 0x004670 (   18032):     # Return empty dict if all fields are empty
+偏移 0x0046a0 (   18080):     if not any(ret.values()):
+偏移 0x0046be (   18110):         return {}
+偏移 0x0046d1 (   18129):     return ret
+偏移 0x0046e1 (   18145): if __name__ == "__main__":
+偏移 0x0046fc (   18172):     try:
+偏移 0x004705 (   18181):         test_input = input()
+偏移 0x004722 (   18210):         result = correct_function(test_input)
+偏移 0x004750 (   18256):         print(json.dumps(result, indent=2))
+偏移 0x00477c (   18300):     except json.JSONDecodeError:
+偏移 0x00479d (   18333):         print("{}")
+偏移 0x0047b1 (   18353):     except Exception:
+偏移 0x0047c7 (   18375):         print("{}")
+偏移 0x0047f4 (   18420): import json
+偏移 0x004801 (   18433): def correct_function(test_input):
+偏移 0x004823 (   18467):     data = json.loads(test_input)
+偏移 0x004846 (   18502):     old_entries = data.get("old", {})
+偏移 0x00486c (   18540):     new_entries = data.get("new", {})
+偏移 0x004892 (   18578):     with_missing = data.get("with_missing", False)
+偏移 0x0048c5 (   18629):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x0048fb (   18683):     def normalize_path(path, isdir):
+偏移 0x004920 (   18720):         if isdir:
+偏移 0x004932 (   18738):             return path.rstrip("/") + "/"
+偏移 0x00495c (   18780):         return path.rstrip("/")
+偏移 0x00497d (   18813):     def entry_path(entry):
+偏移 0x004998 (   18840):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x0049e1 (   18913):     def entry_hash(entry):
+偏移 0x0049fc (   18940):         return entry.get("hash")
+偏移 0x004a1e (   18974):     ret = {
+偏移 0x004a2a (   18986):         "added": [],
+偏移 0x004a3f (   19007):         "deleted": [],
+偏移 0x004a56 (   19030):         "modified": [],
+偏移 0x004a6e (   19054):         "renamed": [],
+偏移 0x004a85 (   19077):         "not in cache": [],
+偏移 0x004aa1 (   19105):     }
+偏移 0x004aa8 (   19112):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x004af3 (   19187):     for raw_path in all_paths:
+偏移 0x004b12 (   19218):         old = old_entries.get(raw_path)
+偏移 0x004b3a (   19258):         new = new_entries.get(raw_path)
+偏移 0x004b63 (   19299):         # Skip directory entries without hash
+偏移 0x004b91 (   19345):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x004bce (   19406):             continue
+偏移 0x004be3 (   19427):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x004c20 (   19488):             continue
+偏移 0x004c36 (   19510):         if old is None and new is not None:
+偏移 0x004c62 (   19554):             ret["added"].append({
+偏移 0x004c84 (   19588):                 "path": entry_path(new),
+偏移 0x004cad (   19629):                 "hash": entry_hash(new),
+偏移 0x004cd6 (   19670):             })
+偏移 0x004ce5 (   19685):         elif old is not None and new is None:
+偏移 0x004d13 (   19731):             ret["deleted"].append({
+偏移 0x004d37 (   19767):                 "path": entry_path(old),
+偏移 0x004d60 (   19808):                 "hash": entry_hash(old),
+偏移 0x004d89 (   19849):             })
+偏移 0x004d98 (   19864):         elif old is not None and new is not None:
+偏移 0x004dca (   19914):             old_hash = entry_hash(old)
+偏移 0x004df1 (   19953):             new_hash = entry_hash(new)
+偏移 0x004e18 (   19992):             old_isdir = old.get("isdir", False)
+偏移 0x004e48 (   20040):             new_isdir = new.get("isdir", False)
+偏移 0x004e79 (   20089):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x004eb8 (   20152):                 ret["modified"].append({
+偏移 0x004ee1 (   20193):                     "path": entry_path(old),
+偏移 0x004f0e (   20238):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x004f4e (   20302):                 })
+偏移 0x004f62 (   20322):         # Check for missing cache entries
+偏移 0x004f8c (   20364):         if with_missing and old is not None:
+偏移 0x004fb9 (   20409):             old_hash = entry_hash(old)
+偏移 0x004fe0 (   20448):             if old_hash and old_hash not in cache_exists:
+偏移 0x00501a (   20506):                 ret["not in cache"].append({
+偏移 0x005047 (   20551):                     "path": entry_path(old),
+偏移 0x005074 (   20596):                     "hash": old_hash,
+偏移 0x00509a (   20634):                 })
+偏移 0x0050ae (   20654):     # Remove empty fields if the result is empty
+偏移 0x0050df (   20703):     if not any(ret.values()):
+偏移 0x0050fd (   20733):         return {}
+偏移 0x005110 (   20752):     return ret
+偏移 0x005120 (   20768): if __name__ == "__main__":
+偏移 0x00513b (   20795):     test_input = input()
+偏移 0x005154 (   20820):     result = correct_function(test_input)
+偏移 0x00517e (   20862):     print(json.dumps(result, indent=2))
+偏移 0x0051bf (   20927): import json
+偏移 0x0051cc (   20940): def main():
+偏移 0x0051d8 (   20952):     # Read input from stdin
+偏移 0x0051f4 (   20980):     test_input = input().strip()
+偏移 0x005215 (   21013):     
+偏移 0x00521a (   21018):     # Parse the input JSON
+偏移 0x005235 (   21045):     data = json.loads(test_input)
+偏移 0x005257 (   21079):     
+偏移 0x00525c (   21084):     old_entries = data.get("old", {})
+偏移 0x005282 (   21122):     new_entries = data.get("new", {})
+偏移 0x0052a8 (   21160):     with_missing = data.get("with_missing", False)
+偏移 0x0052db (   21211):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x005311 (   21265):     def normalize_path(path, isdir):
+偏移 0x005336 (   21302):         if isdir:
+偏移 0x005348 (   21320):             return path.rstrip("/") + "/"
+偏移 0x005372 (   21362):         return path.rstrip("/")
+偏移 0x005393 (   21395):     def entry_path(entry):
+偏移 0x0053ae (   21422):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x0053f7 (   21495):     def entry_hash(entry):
+偏移 0x005412 (   21522):         return entry.get("hash")
+偏移 0x005434 (   21556):     result = {
+偏移 0x005443 (   21571):         "added": [],
+偏移 0x005458 (   21592):         "deleted": [],
+偏移 0x00546f (   21615):         "modified": [],
+偏移 0x005487 (   21639):         "renamed": [],
+偏移 0x00549e (   21662):         "not in cache": [],
+偏移 0x0054ba (   21690):     }
+偏移 0x0054c1 (   21697):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x00550c (   21772):     for raw_path in all_paths:
+偏移 0x00552b (   21803):         old = old_entries.get(raw_path)
+偏移 0x005553 (   21843):         new = new_entries.get(raw_path)
+偏移 0x00557c (   21884):         # Skip directory entries without hash
+偏移 0x0055aa (   21930):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x0055e7 (   21991):             continue
+偏移 0x0055fc (   22012):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x005639 (   22073):             continue
+偏移 0x00564f (   22095):         if old is None and new is not None:
+偏移 0x00567b (   22139):             result["added"].append({
+偏移 0x0056a0 (   22176):                 "path": entry_path(new),
+偏移 0x0056c9 (   22217):                 "hash": entry_hash(new),
+偏移 0x0056f2 (   22258):             })
+偏移 0x005701 (   22273):         elif old is not None and new is None:
+偏移 0x00572f (   22319):             result["deleted"].append({
+偏移 0x005756 (   22358):                 "path": entry_path(old),
+偏移 0x00577f (   22399):                 "hash": entry_hash(old),
+偏移 0x0057a8 (   22440):             })
+偏移 0x0057b7 (   22455):         elif old is not None and new is not None:
+偏移 0x0057e9 (   22505):             old_hash = entry_hash(old)
+偏移 0x005810 (   22544):             new_hash = entry_hash(new)
+偏移 0x005837 (   22583):             old_isdir = old.get("isdir", False)
+偏移 0x005867 (   22631):             new_isdir = new.get("isdir", False)
+偏移 0x005898 (   22680):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x0058d7 (   22743):                 result["modified"].append({
+偏移 0x005903 (   22787):                     "path": entry_path(old),
+偏移 0x005930 (   22832):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x005970 (   22896):                 })
+偏移 0x005984 (   22916):         # Check for missing cache entries only when with_missing is True
+偏移 0x0059cd (   22989):         if with_missing and old is not None:
+偏移 0x0059fa (   23034):             hash_value = entry_hash(old)
+偏移 0x005a23 (   23075):             if hash_value and hash_value not in cache_exists:
+偏移 0x005a61 (   23137):                 result["not in cache"].append({
+偏移 0x005a91 (   23185):                     "path": entry_path(old),
+偏移 0x005abe (   23230):                     "hash": hash_value,
+偏移 0x005ae6 (   23270):                 })
+偏移 0x005afa (   23290):     # Remove empty fields if the result is empty
+偏移 0x005b2b (   23339):     if not any(result.values()):
+偏移 0x005b4c (   23372):         result = {}
+偏移 0x005b61 (   23393):     # Output the result as JSON
+偏移 0x005b81 (   23425):     print(json.dumps(result))
+偏移 0x005ba0 (   23456): if __name__ == "__main__":
+偏移 0x005bbb (   23483):     main()
+偏移 0x005bdf (   23519): import json
+偏移 0x005bec (   23532): def correct_function(test_input):
+偏移 0x005c0e (   23566):     data = json.loads(test_input)
+偏移 0x005c31 (   23601):     old_entries = data.get("old", {})
+偏移 0x005c57 (   23639):     new_entries = data.get("new", {})
+偏移 0x005c7d (   23677):     with_missing = data.get("with_missing", False)
+偏移 0x005cb0 (   23728):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x005ce6 (   23782):     def normalize_path(path, isdir):
+偏移 0x005d0b (   23819):         if isdir:
+偏移 0x005d1d (   23837):             return path.rstrip("/") + "/"
+偏移 0x005d47 (   23879):         return path.rstrip("/")
+偏移 0x005d68 (   23912):     def entry_path(entry):
+偏移 0x005d83 (   23939):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x005dcc (   24012):     def entry_hash(entry):
+偏移 0x005de7 (   24039):         return entry.get("hash")
+偏移 0x005e09 (   24073):     ret = {
+偏移 0x005e15 (   24085):         "added": [],
+偏移 0x005e2a (   24106):         "deleted": [],
+偏移 0x005e41 (   24129):         "modified": [],
+偏移 0x005e59 (   24153):         "renamed": [],
+偏移 0x005e70 (   24176):         "not in cache": [],
+偏移 0x005e8c (   24204):     }
+偏移 0x005e93 (   24211):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x005ede (   24286):     for raw_path in all_paths:
+偏移 0x005efd (   24317):         old = old_entries.get(raw_path)
+偏移 0x005f25 (   24357):         new = new_entries.get(raw_path)
+偏移 0x005f4e (   24398):         # Skip directory entries without hash
+偏移 0x005f7c (   24444):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x005fb9 (   24505):             continue
+偏移 0x005fce (   24526):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x00600b (   24587):             continue
+偏移 0x006021 (   24609):         if old is None and new is not None:
+偏移 0x00604d (   24653):             ret["added"].append({
+偏移 0x00606f (   24687):                 "path": entry_path(new),
+偏移 0x006098 (   24728):                 "hash": entry_hash(new),
+偏移 0x0060c1 (   24769):             })
+偏移 0x0060d0 (   24784):         elif old is not None and new is None:
+偏移 0x0060fe (   24830):             ret["deleted"].append({
+偏移 0x006122 (   24866):                 "path": entry_path(old),
+偏移 0x00614b (   24907):                 "hash": entry_hash(old),
+偏移 0x006174 (   24948):             })
+偏移 0x006183 (   24963):         elif old is not None and new is not None:
+偏移 0x0061b5 (   25013):             old_hash = entry_hash(old)
+偏移 0x0061dc (   25052):             new_hash = entry_hash(new)
+偏移 0x006203 (   25091):             old_isdir = old.get("isdir", False)
+偏移 0x006233 (   25139):             new_isdir = new.get("isdir", False)
+偏移 0x006264 (   25188):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x0062a3 (   25251):                 ret["modified"].append({
+偏移 0x0062cc (   25292):                     "path": entry_path(old),
+偏移 0x0062f9 (   25337):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x006339 (   25401):                 })
+偏移 0x00634d (   25421):         # Check for missing cache entries
+偏移 0x006377 (   25463):         if with_missing and old is not None:
+偏移 0x0063a4 (   25508):             old_hash = entry_hash(old)
+偏移 0x0063cb (   25547):             if old_hash and old_hash not in cache_exists:
+偏移 0x006405 (   25605):                 ret["not in cache"].append({
+偏移 0x006432 (   25650):                     "path": entry_path(old),
+偏移 0x00645f (   25695):                     "hash": old_hash,
+偏移 0x006485 (   25733):                 })
+偏移 0x006499 (   25753):     # Remove empty fields if the result is empty
+偏移 0x0064ca (   25802):     if not any(ret.values()):
+偏移 0x0064e8 (   25832):         return {}
+偏移 0x0064fb (   25851):     return ret
+偏移 0x00650b (   25867): if __name__ == "__main__":
+偏移 0x006526 (   25894):     test_input = input()
+偏移 0x00653f (   25919):     result = correct_function(test_input)
+偏移 0x006569 (   25961):     print(json.dumps(result, indent=2))
+偏移 0x0065aa (   26026): import json
+偏移 0x0065b7 (   26039): def correct_function(test_input):
+偏移 0x0065d9 (   26073):     data = json.loads(test_input)
+偏移 0x0065fc (   26108):     old_entries = data.get("old", {})
+偏移 0x006622 (   26146):     new_entries = data.get("new", {})
+偏移 0x006648 (   26184):     with_missing = data.get("with_missing", False)
+偏移 0x00667b (   26235):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x0066b1 (   26289):     def normalize_path(path, isdir):
+偏移 0x0066d6 (   26326):         if isdir:
+偏移 0x0066e8 (   26344):             return path.rstrip("/") + "/"
+偏移 0x006712 (   26386):         return path.rstrip("/")
+偏移 0x006733 (   26419):     def entry_path(entry):
+偏移 0x00674e (   26446):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x006797 (   26519):     def entry_hash(entry):
+偏移 0x0067b2 (   26546):         return entry.get("hash")
+偏移 0x0067d4 (   26580):     ret = {
+偏移 0x0067e0 (   26592):         "added": [],
+偏移 0x0067f5 (   26613):         "deleted": [],
+偏移 0x00680c (   26636):         "modified": [],
+偏移 0x006824 (   26660):         "renamed": [],
+偏移 0x00683b (   26683):         "not in cache": [],
+偏移 0x006857 (   26711):     }
+偏移 0x00685e (   26718):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x0068a9 (   26793):     for raw_path in all_paths:
+偏移 0x0068c8 (   26824):         old = old_entries.get(raw_path)
+偏移 0x0068f0 (   26864):         new = new_entries.get(raw_path)
+偏移 0x006919 (   26905):         # Skip directory entries without hash
+偏移 0x006947 (   26951):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x006984 (   27012):             continue
+偏移 0x006999 (   27033):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x0069d6 (   27094):             continue
+偏移 0x0069ec (   27116):         if old is None and new is not None:
+偏移 0x006a18 (   27160):             ret["added"].append({
+偏移 0x006a3a (   27194):                 "path": entry_path(new),
+偏移 0x006a63 (   27235):                 "hash": entry_hash(new),
+偏移 0x006a8c (   27276):             })
+偏移 0x006a9b (   27291):         elif old is not None and new is None:
+偏移 0x006ac9 (   27337):             ret["deleted"].append({
+偏移 0x006aed (   27373):                 "path": entry_path(old),
+偏移 0x006b16 (   27414):                 "hash": entry_hash(old),
+偏移 0x006b3f (   27455):             })
+偏移 0x006b4e (   27470):         elif old is not None and new is not None:
+偏移 0x006b80 (   27520):             old_hash = entry_hash(old)
+偏移 0x006ba7 (   27559):             new_hash = entry_hash(new)
+偏移 0x006bce (   27598):             old_isdir = old.get("isdir", False)
+偏移 0x006bfe (   27646):             new_isdir = new.get("isdir", False)
+偏移 0x006c2f (   27695):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x006c6e (   27758):                 ret["modified"].append({
+偏移 0x006c97 (   27799):                     "path": entry_path(old),
+偏移 0x006cc4 (   27844):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x006d04 (   27908):                 })
+偏移 0x006d18 (   27928):         # Check for missing cache entries only when with_missing is True
+偏移 0x006d61 (   28001):         if with_missing and old is not None:
+偏移 0x006d8e (   28046):             old_hash = entry_hash(old)
+偏移 0x006db5 (   28085):             if old_hash and old_hash not in cache_exists:
+偏移 0x006def (   28143):                 ret["not in cache"].append({
+偏移 0x006e1c (   28188):                     "path": entry_path(old),
+偏移 0x006e49 (   28233):                     "hash": old_hash,
+偏移 0x006e6f (   28271):                 })
+偏移 0x006e83 (   28291):     # Return empty dict if all fields are empty
+偏移 0x006eb3 (   28339):     if not any(ret.values()):
+偏移 0x006ed1 (   28369):         return {}
+偏移 0x006ee4 (   28388):     return ret
+偏移 0x006ef4 (   28404): if __name__ == "__main__":
+偏移 0x006f0f (   28431):     test_input = input()
+偏移 0x006f28 (   28456):     result = correct_function(test_input)
+偏移 0x006f52 (   28498):     print(json.dumps(result, indent=2))
+偏移 0x006f93 (   28563): import json
+偏移 0x006f9f (   28575): import os
+偏移 0x006faa (   28586): def correct_function(test_input):
+偏移 0x006fcc (   28620):     data = json.loads(test_input)
+偏移 0x006fef (   28655):     old_entries = data.get("old", {})
+偏移 0x007015 (   28693):     new_entries = data.get("new", {})
+偏移 0x00703b (   28731):     with_missing = data.get("with_missing", False)
+偏移 0x00706e (   28782):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x0070a4 (   28836):     def normalize_path(path, isdir):
+偏移 0x0070c9 (   28873):         if isdir:
+偏移 0x0070db (   28891):             return os.path.join(path, "")
+偏移 0x007105 (   28933):         return path
+偏移 0x00711a (   28954):     def entry_path(entry):
+偏移 0x007135 (   28981):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x00717e (   29054):     def entry_hash(entry):
+偏移 0x007199 (   29081):         return entry.get("hash")
+偏移 0x0071bb (   29115):     ret = {
+偏移 0x0071c7 (   29127):         "added": [],
+偏移 0x0071dc (   29148):         "deleted": [],
+偏移 0x0071f3 (   29171):         "modified": [],
+偏移 0x00720b (   29195):         "renamed": [],
+偏移 0x007222 (   29218):         "not in cache": [],
+偏移 0x00723e (   29246):     }
+偏移 0x007245 (   29253):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x007290 (   29328):     for raw_path in all_paths:
+偏移 0x0072af (   29359):         old = old_entries.get(raw_path)
+偏移 0x0072d7 (   29399):         new = new_entries.get(raw_path)
+偏移 0x007300 (   29440):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x00733d (   29501):             continue
+偏移 0x007352 (   29522):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x00738f (   29583):             continue
+偏移 0x0073a5 (   29605):         if old is None and new is not None:
+偏移 0x0073d1 (   29649):             ret["added"].append({
+偏移 0x0073f3 (   29683):                 "path": entry_path(new),
+偏移 0x00741c (   29724):                 "hash": entry_hash(new),
+偏移 0x007445 (   29765):             })
+偏移 0x007454 (   29780):         elif old is not None and new is None:
+偏移 0x007482 (   29826):             ret["deleted"].append({
+偏移 0x0074a6 (   29862):                 "path": entry_path(old),
+偏移 0x0074cf (   29903):                 "hash": entry_hash(old),
+偏移 0x0074f8 (   29944):             })
+偏移 0x007507 (   29959):         elif old is not None and new is not None:
+偏移 0x007539 (   30009):             old_hash = entry_hash(old)
+偏移 0x007560 (   30048):             new_hash = entry_hash(new)
+偏移 0x007587 (   30087):             old_isdir = old.get("isdir", False)
+偏移 0x0075b7 (   30135):             new_isdir = new.get("isdir", False)
+偏移 0x0075e8 (   30184):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x007627 (   30247):                 ret["modified"].append({
+偏移 0x007650 (   30288):                     "path": entry_path(old),
+偏移 0x00767d (   30333):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x0076bd (   30397):                 })
+偏移 0x0076d1 (   30417):         if with_missing and old is not None and entry_hash(old):
+偏移 0x007712 (   30482):             if entry_hash(old) not in cache_exists:
+偏移 0x007746 (   30534):                 ret["not in cache"].append({
+偏移 0x007773 (   30579):                     "path": entry_path(old),
+偏移 0x0077a0 (   30624):                     "hash": entry_hash(old),
+偏移 0x0077cd (   30669):                 })
+偏移 0x0077e1 (   30689):     if not any(ret.values()):
+偏移 0x0077ff (   30719):         return {}
+偏移 0x007812 (   30738):     return ret
+偏移 0x007822 (   30754): if __name__ == "__main__":
+偏移 0x00783d (   30781):     test_input = input()
+偏移 0x007856 (   30806):     result = correct_function(test_input)
+偏移 0x007880 (   30848):     print(json.dumps(result, indent=2))
+偏移 0x0078ba (   30906): h#Xv
+偏移 0x0078c1 (   30913): import json
+偏移 0x0078ce (   30926): def correct_function(test_input):
+偏移 0x0078f0 (   30960):     data = json.loads(test_input)
+偏移 0x007913 (   30995):     old_entries = data.get("old", {})
+偏移 0x007939 (   31033):     new_entries = data.get("new", {})
+偏移 0x00795f (   31071):     with_missing = data.get("with_missing", False)
+偏移 0x007992 (   31122):     cache_exists = set(data.get("cache_exists", []))
+偏移 0x0079c8 (   31176):     def normalize_path(path, isdir):
+偏移 0x0079ed (   31213):         if isdir:
+偏移 0x0079ff (   31231):             return path.rstrip("/") + "/"
+偏移 0x007a29 (   31273):         return path.rstrip("/")
+偏移 0x007a4a (   31306):     def entry_path(entry):
+偏移 0x007a65 (   31333):         return normalize_path(entry["path"], entry.get("isdir", False))
+偏移 0x007aae (   31406):     def entry_hash(entry):
+偏移 0x007ac9 (   31433):         return entry.get("hash")
+偏移 0x007aeb (   31467):     ret = {
+偏移 0x007af7 (   31479):         "added": [],
+偏移 0x007b0c (   31500):         "deleted": [],
+偏移 0x007b23 (   31523):         "modified": [],
+偏移 0x007b3b (   31547):         "renamed": [],
+偏移 0x007b52 (   31570):         "not in cache": [],
+偏移 0x007b6e (   31598):     }
+偏移 0x007b75 (   31605):     all_paths = sorted(set(old_entries.keys()) | set(new_entries.keys()))
+偏移 0x007bc0 (   31680):     for raw_path in all_paths:
+偏移 0x007bdf (   31711):         old = old_entries.get(raw_path)
+偏移 0x007c07 (   31751):         new = new_entries.get(raw_path)
+偏移 0x007c30 (   31792):         # Skip directory entries without hash
+偏移 0x007c5e (   31838):         if old and old.get("isdir") and not old.get("hash"):
+偏移 0x007c9b (   31899):             continue
+偏移 0x007cb0 (   31920):         if new and new.get("isdir") and not new.get("hash"):
+偏移 0x007ced (   31981):             continue
+偏移 0x007d03 (   32003):         if old is None and new is not None:
+偏移 0x007d2f (   32047):             ret["added"].append({
+偏移 0x007d51 (   32081):                 "path": entry_path(new),
+偏移 0x007d7a (   32122):                 "hash": entry_hash(new),
+偏移 0x007da3 (   32163):             })
+偏移 0x007db2 (   32178):         elif old is not None and new is None:
+偏移 0x007de0 (   32224):             ret["deleted"].append({
+偏移 0x007e04 (   32260):                 "path": entry_path(old),
+偏移 0x007e2d (   32301):                 "hash": entry_hash(old),
+偏移 0x007e56 (   32342):             })
+偏移 0x007e65 (   32357):         elif old is not None and new is not None:
+偏移 0x007e97 (   32407):             old_hash = entry_hash(old)
+偏移 0x007ebe (   32446):             new_hash = entry_hash(new)
+偏移 0x007ee5 (   32485):             old_isdir = old.get("isdir", False)
+偏移 0x007f15 (   32533):             new_isdir = new.get("isdir", False)
+偏移 0x007f46 (   32582):             if old_hash != new_hash or old_isdir != new_isdir:
+偏移 0x007f85 (   32645):                 ret["modified"].append({
+偏移 0x007fae (   32686):                     "path": entry_path(old),
+偏移 0x007fdb (   32731):                     "hash": {"old": old_hash, "new": new_hash},
+偏移 0x00801b (   32795):                 })
+偏移 0x00802f (   32815):         # Check for missing cache entries
+偏移 0x008059 (   32857):         if with_missing and old is not None:
+偏移 0x008086 (   32902):             old_hash = entry_hash(old)
+偏移 0x0080ad (   32941):             if old_hash and old_hash not in cache_exists:
+偏移 0x0080e7 (   32999):                 ret["not in cache"].append({
+偏移 0x008114 (   33044):                     "path": entry_path(old),
+偏移 0x008141 (   33089):                     "hash": old_hash,
+偏移 0x008167 (   33127):                 })
+偏移 0x00817b (   33147):     if not any(ret.values()):
+偏移 0x008199 (   33177):         return {}
+偏移 0x0081ac (   33196):     return ret
+偏移 0x0081bc (   33212): if __name__ == "__main__":
+偏移 0x0081d7 (   33239):     test_input = input()
+偏移 0x0081f0 (   33264):     result = correct_function(test_input)
+偏移 0x00821a (   33306):     print(json.dumps(result))
+偏移 0x00823c (   33340): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 9 个字符串
+  长度   5: 15 个字符串
+  长度   7: 3 个字符串
+  长度   8: 3 个字符串
+  长度   9: 7 个字符串
+  长度  10: 4 个字符串
+  长度  11: 25 个字符串
+  长度  13: 6 个字符串
+  长度  14: 35 个字符串
+  长度  16: 2 个字符串
+  长度  17: 23 个字符串
+  长度  18: 28 个字符串
+  长度  19: 5 个字符串
+  长度  20: 35 个字符串
+  长度  21: 3 个字符串
+  长度  22: 28 个字符串
+  长度  23: 12 个字符串
+  长度  24: 8 个字符串
+  长度  26: 35 个字符串
+  长度  27: 15 个字符串
+  长度  28: 6 个字符串
+  长度  29: 20 个字符串
+  长度  30: 12 个字符串
+  长度  31: 12 个字符串
+  长度  32: 19 个字符串
+  长度  33: 34 个字符串
+  长度  34: 5 个字符串
+  长度  35: 11 个字符串
+  长度  36: 16 个字符串
+  长度  37: 30 个字符串
+  长度  38: 30 个字符串
+  长度  39: 31 个字符串
+  长度  40: 56 个字符串
+  长度  41: 21 个字符串
+  长度  43: 15 个字符串
+  长度  44: 44 个字符串
+  长度  45: 19 个字符串
+  长度  47: 29 个字符串
+  长度  48: 4 个字符串
+  长度  49: 12 个字符串
+  长度  50: 12 个字符串
+  长度  51: 4 个字符串
+  长度  52: 11 个字符串
+  长度  54: 1 个字符串
+  长度  57: 7 个字符串
+  长度  58: 2 个字符串
+  长度  59: 1 个字符串
+  长度  60: 23 个字符串
+  长度  61: 2 个字符串
+  长度  62: 11 个字符串
+  长度  63: 11 个字符串
+  长度  64: 3 个字符串
+  长度  66: 2 个字符串
+  长度  67: 1 个字符串
+  长度  71: 11 个字符串
+  长度  72: 5 个字符串
+  长度  73: 11 个字符串
+  长度  76: 2 个字符串
+  长度  77: 1 个字符串
+  长度  82: 1 个字符串
+  长度  87: 1 个字符串
+  长度  95: 1 个字符串
+  长度 106: 1 个字符串
+  长度 112: 1 个字符串
+  长度 119: 1 个字符串
+  长度 136: 1 个字符串
+  长度 142: 2 个字符串
+  长度 145: 1 个字符串
+  长度 146: 1 个字符串
+  长度 215: 1 个字符串
+  长度 216: 1 个字符串
+  长度 221: 1 个字符串
+  长度 222: 1 个字符串
+  长度 253: 1 个字符串
+  长度 259: 1 个字符串
+
+最长字符串 (长度 259):
+  偏移: 0x001c1e
+  内容:     # {"old":{"dir":{"path":"dir","isdir":true,"hash":"61d9c7f006e1ae7138fec5e574676ee2.dir"}},"new":{"dir":{"path":"dir","isdir":true,"hash":"f0f7a307d223921557c929f944bf5303.dir"}},"with_missing":tr...
+
+包含关键词的字符串:
+
+  关键词 'main' (13 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    ... 还有 3 个
+
+  关键词 'func' (23 个):
+    difftrust.core.function
+    Function
+    To be independent of project dependencies, the following correct_function():
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    def correct_function(test_input):
+        result = correct_function(test_input)
+    def correct_function(test_input):
+        print(json.dumps(correct_function(test_input)))
+    def correct_function(test_input):
+    ... 还有 13 个
+
+  关键词 'error' (1 个):
+        except json.JSONDecodeError:
+
+  关键词 'string' (1 个):
+    Accepts a JSON string as input
+
+  关键词 'data' (55 个):
+        data = json.loads(test_input)
+        old_entries = data.get("old", {})
+        new_entries = data.get("new", {})
+        with_missing = data.get("with_missing", False)
+        cache_exists = set(data.get("cache_exists", []))
+        data = json.loads(test_input)
+        old_entries = data.get("old", {})
+        new_entries = data.get("new", {})
+        with_missing = data.get("with_missing", False)
+        cache_exists = set(data.get("cache_exists", []))
+    ... 还有 45 个
+
+  关键词 'code' (3 个):
+    Original test code semantics summary
+    code
+        except json.JSONDecodeError:
+
+  关键词 'file' (3 个):
+    tmp_dir.dvc_gen({"dir": {"file": "file content"}}, commit="first") 
+    tmp_dir.dvc_gen({"dir": {"file": "modified file content"}}, commit="second") 
+    (tmp_dir / "dir" / "file").unlink() 
+
+  关键词 'task' (2 个):
+    task_id
+    Task_097

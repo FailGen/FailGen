@@ -1,0 +1,102 @@
+Requirements Document:
+
+Background
+This requirement stems from a merged fix in Keras: More robust MHA errors for mismatched shapes.
+
+The goal is to enable MultiHeadAttention to throw clearer and more robust errors earlier when the input query/value/key shapes do not match, rather than waiting until the underlying computation stage to report obscure errors.
+
+Requirement Objective: Perform pre-validation on the input shape of `MultiHeadAttention.build(query_shape, value_shape, key_shape=None)`, requiring:
+
+When `key_shape` is None, the default is `key_shape = value_shape`.
+
+`query_shape[-1]` and `value_shape[-1]` must be equal; otherwise, throw a `ValueError`.
+
+`value_shape[1:-1]` and `key_shape[1:-1]` must be equal; otherwise, throw a `ValueError`.
+
+The error message should clearly indicate which part of the shape is inconsistent and include the received shape content.
+
+Shape Constraints:
+
+`query_shape`: Query tensor shape
+
+`value_shape`: Value tensor shape
+
+`key_shape`: Key tensor shape, optional
+
+Constraint 1: The last dimension of `query_shape` and `value_shape` must be equal.
+
+Example:
+
+`query_shape=(2,4,8), value_shape=(2,2,8)` is valid.
+
+`query_shape=(2,4,8), value_shape=(2,2,7)` Illegal
+
+Constraint 2: Except for the last dimension, all other non-batch dimensions of `value_shape` and `key_shape` must be equal, i.e., compare `shape[1:-1]`.
+
+For example:
+
+`value_shape=(2,2,8)`, `key_shape=(2,2,7)` is valid.
+
+`value_shape=(2,1,1,5,8)`, `key_shape=(2,1,15,5,2)` is invalid because `(1,1,5) != (1,15,5)`.
+
+Reference Test Requirements
+
+From the test code, the following tests are directly related to this fix:
+
+`@parameterized.named_parameters(
+
+("query_value_dim_mismatch", (2, 4, 8), (2, 2, 7), 2),
+
+("key_value_dim_mismatch", (2, 4, 8), (2, 2, 8), (2, 1, 7)),
+
+(` "key_value_dim_mismatch_high_dim", 
+(2, 4, 2, 3, 8), 
+(2, 1, 1, 5, 8), 
+(2, 1, 15, 5, 2), 
+),
+)
+def test_shape_mismatch_error(self, query_shape, value_shape, key_shape): 
+"""Test dimension mismatches""" 
+layer = layers.MultiHeadAttention( 
+num_heads=4, 
+key_dim=2, 
+value_dim=2, 
+) 
+with self.assertRaisesRegex(ValueError, r"must be equal"): 
+layer.compute_output_shape(query_shape, value_shape, key_shape) 
+with self.assertRaisesRegex(ValueError, r"must be equal"): 
+layer( 
+np.ones(query_shape), np.ones(value_shape), `np.ones(key_shape)`
+
+) Locally Runnable Simplified Explanation
+
+For ease of manual debugging, this implementation does not rely on the following from the Keras project:
+
+`EinsumDense`
+
+`_build_proj_equation`
+
+`_get_output_shape`
+
+`_make_output_dense`
+
+`_build_attention`
+
+Only the truly critical logic for this requirement is retained: input shape validation.
+
+In other words, the `correct_function` below is a "standalone runnable version" of the MHA build shape checker.
+
+Acceptable Input Format
+
+For ease of direct execution, input should be in Python dictionary string format, for example:
+
+{"query_shape": [2,4,8], "value_shape": [2,2,8], "key_shape": [2,2,8]}
+
+{"query_shape": [2,4,8], "value_shape": [2,2,7]}
+
+{"query_shape": [2,4,2,3,8], "value_shape": [2,1,1,5,8], "key_shape": [2,1,15,5,2]}
+Expected Behavior
+
+If validation passes, return a success message and the normalized shape.
+
+If validation fails, return the corresponding error message.

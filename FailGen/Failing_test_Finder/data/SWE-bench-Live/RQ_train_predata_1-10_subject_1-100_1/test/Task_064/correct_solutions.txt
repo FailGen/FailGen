@@ -1,0 +1,147 @@
+def correct_function(test_input=None):
+    """
+    独立可运行函数，模拟 conan list 的核心逻辑。
+    必须保留：
+        args.pattern = "*"  # All packages
+    """
+
+    import shlex
+
+    class Args:
+        def __init__(self):
+            self.pattern = None
+            self.package_query = None
+            self.filter_profile = []
+            self.filter_settings = []
+            self.filter_options = []
+            self.remote = []
+            self.cache = False
+            self.graph = None
+            self.graph_binaries = []
+            self.graph_recipes = []
+            self.lru = None
+
+    args = Args()
+
+    cmd = (test_input or "").strip()
+    tokens = shlex.split(cmd)
+
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+
+        if not t.startswith("-") and args.pattern is None:
+            args.pattern = t
+
+        elif t in ("-p", "--package-query"):
+            if i + 1 < len(tokens):
+                args.package_query = tokens[i + 1]
+                i += 1
+
+        elif t in ("-fp", "--filter-profile"):
+            if i + 1 < len(tokens):
+                args.filter_profile.append(tokens[i + 1])
+                i += 1
+
+        elif t in ("-fs", "--filter-settings"):
+            if i + 1 < len(tokens):
+                args.filter_settings.append(tokens[i + 1])
+                i += 1
+
+        elif t in ("-fo", "--filter-options"):
+            if i + 1 < len(tokens):
+                args.filter_options.append(tokens[i + 1])
+                i += 1
+
+        elif t in ("-r", "--remote"):
+            if i + 1 < len(tokens):
+                args.remote.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-r=") or t.startswith("--remote="):
+            args.remote.append(t.split("=", 1)[1])
+
+        elif t in ("-c", "--cache"):
+            args.cache = True
+
+        elif t in ("-g", "--graph"):
+            if i + 1 < len(tokens):
+                args.graph = tokens[i + 1]
+                i += 1
+        elif t.startswith("-g=") or t.startswith("--graph="):
+            args.graph = t.split("=", 1)[1]
+
+        elif t in ("-gb", "--graph-binaries"):
+            if i + 1 < len(tokens):
+                args.graph_binaries.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gb=") or t.startswith("--graph-binaries="):
+            args.graph_binaries.append(t.split("=", 1)[1])
+
+        elif t in ("-gr", "--graph-recipes"):
+            if i + 1 < len(tokens):
+                args.graph_recipes.append(tokens[i + 1])
+                i += 1
+        elif t.startswith("-gr=") or t.startswith("--graph-recipes="):
+            args.graph_recipes.append(t.split("=", 1)[1])
+
+        elif t == "--lru":
+            if i + 1 < len(tokens):
+                args.lru = tokens[i + 1]
+                i += 1
+        elif t.startswith("--lru="):
+            args.lru = t.split("=", 1)[1]
+
+        i += 1
+
+    # 这段逻辑不能丢
+    if args.pattern is None and args.graph is None:
+        args.pattern = "*"  # All packages
+
+    if args.graph:
+        if args.pattern:
+            return "ERROR: Cannot define both the pattern and the graph json file"
+        if args.lru:
+            return "ERROR: Cannot define lru when loading a graph json file"
+        if args.filter_profile or args.filter_settings or args.filter_options:
+            return "ERROR: Filtering binaries cannot be done when loading a graph json file"
+
+    if (args.graph_recipes or args.graph_binaries) and not args.graph:
+        return "ERROR: --graph-recipes and --graph-binaries require a --graph input"
+
+    if args.remote and args.lru:
+        return "ERROR: '--lru' cannot be used in remotes, only in cache"
+
+    is_binary_pattern = args.pattern is not None and ":*" in args.pattern
+    if not is_binary_pattern and (args.package_query or args.filter_profile or
+                                  args.filter_settings or args.filter_options):
+        return ("ERROR: --package-query and --filter-xxx can only be done for binaries, "
+                "a 'pkgname/version:*' pattern is necessary")
+
+    if args.remote:
+        if args.remote == ["*"]:
+            return "ERROR: Remotes for pattern '*' can't be found"
+        return "ERROR: Remote '{}' can't be found or is disabled".format(args.remote[0])
+
+    return "Found 0 pkg/version matching pattern '{}'".format(args.pattern)
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+    # 可手工调试输入：
+    # 1) 直接回车
+    #
+    # 2) -c
+    #
+    # 3) -r="*"
+    #
+    # 4) --remote remote1 --cache
+    #
+    # 5) * --graph=myjson
+    #
+    # 6) * --graph-binaries=x
+    #
+    # 7) * --graph-recipes=x
+    #
+    # 8) * -p os=Linux

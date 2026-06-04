@@ -1,0 +1,87 @@
+Requirements Document:
+
+Background
+
+AsyncResult registers subscriptions/references in the backend's `_pending_results`.
+
+The documentation requires users to call `get()` or `forget()` to release resources.
+
+However, the original problem was that calling only `forget()` did not clean up pending results in `_pending_results`, leading to a memory leak.
+
+Corresponding fix PR: Fix pending_result memory leak #9806.
+
+Requirement Goal
+
+When calling `forget()`, in addition to clearing the cache, recursively processing the parent task, and calling `backend.forget(task_id)`, it is also necessary to call:
+
+`backend.remove_pending_result(self)`. This releases the pending result subscriptions and references stored in the backend, preventing memory leaks.
+
+Correct Logic
+
+The original, corrected logic is:
+
+def forget(self):
+
+""Forget the result of this task and its parents."""
+
+self._cache = None
+
+if self.parent:
+
+self.parent.forget()
+
+self.backend.remove_pending_result(self)
+
+self.backend.forget(self.id)
+
+Testing Objectives
+
+Unit Test Objective: Verify that after calling forget(), backend.remove_pending_result(self) is called once.
+
+Integration Test Objective: Verify that after executing a complex workflow, backend._pending_results, which was initially not empty, becomes empty after calling forget().
+
+Reference test code arrangement
+Unit testing ideas:
+
+def test_forget_remove_pending_result(self): 
+with patch('celery.result.AsyncResult.backend') as backend: 
+result = self.app.AsyncResult(self.task1['id']) 
+result.backend = backend 
+result_clone = copy.copy(result) 
+result.forget() 
+backend.remove_pending_result.assert_called_once_with( 
+result_clone 
+) 
+
+result = self.app.AsyncResult(self.task1['id']) 
+result.backend = None 
+del result
+Integration testing ideas:
+
+def test_pending_tasks_released_on_forget(self, celery_setup: CeleryTestSetup): 
+sig = add.si(1, 1) | group( 
+add.s(1) | group(add.si(1, 1), add.si(2, 2)) | add.si(2, 2),
+
+add.s(1) | group(add.si(1, 1), add.si(2, 2)) | add.si(2, 2)
+
+) | add.si(1, 1)
+
+res = sig.apply_async(queue=celery_setup.worker.worker_queue)
+
+assert not all(len(mapping) == 0 for mapping in res.backend._pending_results)
+
+res.forget()
+
+assert all(len(mapping) == 0 for mapping in res.backend._pending_results)
+
+This compilation requires:
+
+Extracting the correct code into an independent, runnable function.
+
+It should not depend on other classes or functions in the project.
+
+Providing test input that can be manually debugged directly in __main__.
+
+Keep input simple for easy validation: No parent node scenario
+Recursive forgetting scenario with parent node
+Pending_results cleanup scenario

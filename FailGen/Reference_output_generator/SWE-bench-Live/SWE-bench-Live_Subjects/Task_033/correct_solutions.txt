@@ -1,0 +1,134 @@
+def correct_function(test_input=None):
+    class SubFigureGrid:
+        def __init__(self, data):
+            self.data = data
+
+        def __getitem__(self, key):
+            if isinstance(key, tuple):
+                r, c = key
+                return self.data[r][c]
+            return self.data[key]
+
+        def __repr__(self):
+            return repr(self.data)
+
+    def _stale_figure_callback(subfig, val):
+        if val:
+            root = subfig
+            while getattr(root, "parent", None) is not None:
+                root = root.parent
+            root._stale = True
+
+    class Figure:
+        def __init__(self, parent=None, subplotspec=None):
+            self.parent = parent
+            self.subplotspec = subplotspec
+            self.subfigs = []
+            self._stale = True
+            self.stale_callback = None
+            self._remove_method = None
+
+        @property
+        def stale(self):
+            return self._stale
+
+        @stale.setter
+        def stale(self, val):
+            self._stale = bool(val)
+            if self.stale_callback is not None:
+                self.stale_callback(self, self._stale)
+
+        def draw_without_rendering(self):
+            self._stale = False
+            for sf in list(self.subfigs):
+                sf.draw_without_rendering()
+
+        def add_subfigure(self, subplotspec=None, **kwargs):
+            sf = SubFigure(self, subplotspec, **kwargs)
+            self.subfigs += [sf]
+            sf._remove_method = self.subfigs.remove
+            sf.stale_callback = _stale_figure_callback
+            self.stale = True
+            return sf
+
+        def subfigures(self, nrows=1, ncols=1, **kwargs):
+            if nrows == 1 and ncols == 1:
+                return self.add_subfigure(subplotspec=(0, 0), **kwargs)
+
+            grid = []
+            for r in range(nrows):
+                row = []
+                for c in range(ncols):
+                    row.append(self.add_subfigure(subplotspec=(r, c), **kwargs))
+                grid.append(row)
+            return SubFigureGrid(grid)
+
+    class SubFigure(Figure):
+        def remove(self):
+            if self._remove_method is not None:
+                self._remove_method(self)
+                self._remove_method = None
+                root = self
+                while getattr(root, "parent", None) is not None:
+                    root = root.parent
+                root._stale = True
+
+    results = []
+
+    if test_input == "stale":
+        fig = Figure()
+
+        fig.draw_without_rendering()
+        results.append(("after_draw_fig_not_stale", fig.stale is False))
+
+        sfig1 = fig.subfigures()
+        results.append(("after_add_sfig1_fig_stale", fig.stale is True))
+
+        fig.draw_without_rendering()
+        results.append(("after_draw_fig_not_stale_again", fig.stale is False))
+        results.append(("after_draw_sfig1_not_stale", sfig1.stale is False))
+
+        sfig2 = sfig1.subfigures()
+        results.append(("after_add_sfig2_fig_stale", fig.stale is True))
+
+        fig.draw_without_rendering()
+        results.append(("after_draw_fig_not_stale_third", fig.stale is False))
+        results.append(("after_draw_sfig2_not_stale", sfig2.stale is False))
+
+        sfig2.stale = True
+        results.append(("after_sfig2_set_stale_fig_stale", fig.stale is True))
+
+        return results
+
+    if test_input == "remove":
+        fig = Figure()
+        sfs = fig.subfigures(2, 2)
+        sfs[1, 1].remove()
+        return {
+            "remaining_subfigs": len(fig.subfigs),
+            "test_passed": len(fig.subfigs) == 3
+        }
+
+    if test_input == "demo":
+        fig = Figure()
+        sfs = fig.subfigures(2, 2)
+        before = len(fig.subfigs)
+        sfs[0, 0].stale = True
+        stale_after_child = fig.stale
+        sfs[1, 1].remove()
+        after = len(fig.subfigs)
+        return {
+            "before_remove": before,
+            "root_stale_after_child_stale": stale_after_child,
+            "after_remove": after
+        }
+
+    return {
+        "message": "unsupported test_input",
+        "supported": ["stale", "remove", "demo"]
+    }
+
+
+if __name__ == "__main__":
+    test_input = input().strip()  # 可输入: stale / remove / demo
+    print(correct_function(test_input))

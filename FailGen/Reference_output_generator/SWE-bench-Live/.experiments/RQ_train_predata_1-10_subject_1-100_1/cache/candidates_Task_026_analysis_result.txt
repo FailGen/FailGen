@@ -1,0 +1,3300 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_026
+文件大小: 58879 字节
+提取的字符串数量: 1557
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+cibuildwheel/options.py
+signature
+None
+description
+Requirements Document:
+Background and Goals
+Issue Fix: When CIBW_ARCHS is an empty string, it should not be treated as an explicit configuration value.
+Correct Behavior: When the environment variable CIBW_ARCHS="", the empty value should be ignored, and the default architecture (auto_archs(platform)) should be reverted.
+Related PR: fix: ignore empty CIBW_ARCHS #2541 Related Historical Changes: Ensure that empty values ​​are allowed, Customize merge behavior depending on option. Fix #1803 #1984, indicating that the configuration merge logic needs to support "allowing empty values" and "merging according to rules".
+are allowed, Customize merge behavior depending on option. Fix #1803 #1984, indicating that the configuration merge logic needs to support "allowing empty values" and "merging according to rules".
+Core Requirements
+When reading the archs configuration, if the value is an empty string, it should be considered "not provided".
+In this case, the platform's default architecture should be used instead of passing an empty string to the parsing logic.
+If the command-line argument args.archs is not empty, the command-line argument should be used first.
+If args.archs is empty, then the archs in the configuration/environment should be read.
+When reading configuration, enable the `ignore_empty=True` semantics: an empty string will return the default value instead of an empty configuration.
+Example of target behavior
+Input: platform=linux, CIBW_ARCHS=""
+Output: architectures = auto_archs("linux"), for example ["x86_64", "i686"]
+Related test cases
+Test 1: Empty CIBW_ARCHS should be ignored
+def test_empty_archs_platform(platform, intercepted_build_args, monkeypatch):
+monkeypatch.setenv("CIBW_ARCHS", "")
+main()
+options = intercepted_build_args.args[0]
+assert options.globals.architectures == Architecture.auto_archs(platform)
+Test 2: String-level unions should retain base, override overwrite keys with the same name
+def test_resolve_cascade_merge_strings():
+answer = _resolve_cascade(
+("value=a1 base=b1", InheritRule.NONE),
+("value=override", (InheritRule.APPEND),
+option_format=ShlexTableFormat(),
+assert answer == "value=override base=b1"
+Simplified Implementation Explanation
+To facilitate independent execution, the original project code is organized into a single-file executable function.
+It does not depend on the Architecture, ListFormat, reader, args, etc. objects in the project, but uses a local simplified implementation to simulate the same behavior.
+Key verification points:
+Ignore null values ​​and return the platform's default architecture when archs=""
+and return the platform's default architecture when archs=""
+Correctly parse non-empty archs
+Support a simplified version of _resolve_cascade, satisfying the given test cases
+canonical_solution
+def correct_function(test_input):
+    import json
+    import shlex
+    # -----------------------------
+    # 简化版工具函数与数据结构
+    # -----------------------------
+    def auto_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686"],
+            "windows": ["AMD64", "x86"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def all_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+            "windows": ["AMD64", "x86", "ARM64"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def parse_arch_config(archs_config_str, platform):
+        # 修复点：空字符串或 None 都视为未提供，返回 auto_archs
+ None 
+ auto_archs
+        if archs_config_str is None or str(archs_config_str).strip() == "":
+            return auto_archs(platform)
+        s = str(archs_config_str).strip()
+        if s == "auto":
+            return auto_archs(platform)
+        if s == "all":
+            return all_archs(platform)
+        return s.split()
+    def reader_get_archs(config_value, ignore_empty=False):
+        if config_value is None:
+            return None
+        if ignore_empty and str(config_value).strip() == "":
+            return None
+        return config_value
+    def resolve_cascade(base_pair, override_pair):
+        """
+        简化版 _resolve_cascade，只实现题目给的测试场景：
+ _resolve_cascade
+        base:     "value=a1 base=b1"
+        override: "value=override"
+        结果:     "value=override base=b1"
+:     "value=override base=b1"
+        """
+        base_value, _base_rule = base_pair
+        override_value, _override_rule = override_pair
+        def parse_kv_string(s):
+            result = {}
+            if not s:
+                return result
+            for token in shlex.split(s):
+                if "=" in token:
+                    k, v = token.split("=", 1)
+                    result[k] = v
+            return result
+        base_dict = parse_kv_string(base_value)
+        override_dict = parse_kv_string(override_value)
+        merged = dict(base_dict)
+        merged.update(override_dict)
+        ordered_keys = []
+        for k in list(base_dict.keys()) + list(override_dict.keys()):
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+        return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+    # -----------------------------
+    # 解析输入
+    # 约定输入为 JSON，示例见 main 中 test_input 注释
+ JSON
+ main 
+ test_input 
+    # -----------------------------
+    data = json.loads(test_input)
+    platform = data.get("platform", "linux")
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    # -----------------------------
+    # 单独整理后的核心函数
+    # 对应原 correct code 中 globals 的关键逻辑
+ correct code 
+ globals 
+    # -----------------------------
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+        # 关键修复点：ignore_empty=True
+ignore_empty=True
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True,
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+    # -----------------------------
+    # 执行不同测试场景
+    # -----------------------------
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        return {
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        return {
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }
+    return compute_global_options()
+if __name__ == "__main__":
+    # 这里请你给出几个测试输入方便我手工调试
+    test_input = input()
+    print(correct_function(test_input))
+    # 可参考以下输入手工测试：
+    #
+    # 1. 验证空 CIBW_ARCHS 被忽略，回退到 auto_archs(platform)
+ CIBW_ARCHS 
+ auto_archs(platform)
+    # {"platform":"linux","env":{"CIBW_ARCHS":""},"args":{},"reader":{},"run_test":"test_empty_archs_platform"}
+    #
+    # 2. 直接查看 globals 计算结果
+ globals 
+    # {"platform":"linux","env":{"CIBW_ARCHS":""},"args":{"package_dir":".","output_dir":"wheelhouse"},"reader":{},"run_test":"globals"}
+    #
+    # 3. 指定非空 CIBW_ARCHS，应按配置解析
+ CIBW_ARCHS
+    # {"platform":"linux","env":{"CIBW_ARCHS":"aarch64 x86_64"},"args":{},"reader":{},"run_test":"globals"}
+    #
+    # 4. 命令行 args.archs 优先于环境变量
+ args.archs 
+    # {"platform":"linux","env":{"CIBW_ARCHS":"aarch64"},"args":{"archs":"x86_64 i686"},"reader":{},"run_test":"globals"}
+    #
+    # 5. 测试字符串级联合并
+    # {"run_test":"test_resolve_cascade_merge_strings"}
+task_id
+Task_026
+test_cases
+i{"platform":"linux","env":{"CIBW_ARCHS":""},"args":{},"reader":{},"run_test":"test_empty_archs_platform"}
+{"platform":"linux","env":{"CIBW_ARCHS":""},"args":{"package_dir":".","output_dir":"wheelhouse"},"reader":{},"run_test":"globals"}
+s{"platform":"linux","env":{"CIBW_ARCHS":"aarch64"},"args":{"archs":"x86_64 i686"},"reader":{},"run_test":"globals"}
+e{"platform":"linux","env":{"CIBW_ARCHS":"aarch64 x86_64"},"args":{},"reader":{},"run_test":"globals"}
+1{"run_test":"test_resolve_cascade_merge_strings"}
+imports
+constraints
+additional_information
+code
+import json
+import shlex
+def main():
+    input_data = input()
+    data = json.loads(input_data)
+    
+    # Helper functions
+    def auto_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686"],
+            "windows": ["AMD64", "x86"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    
+    def all_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+            "windows": ["AMD64", "x86", "ARM64"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    
+    def parse_arch_config(archs_config_str, platform):
+        if archs_config_str is None or str(archs_config_str).strip() == "":
+            return auto_archs(platform)
+        
+        s = str(archs_config_str).strip()
+        if s == "auto":
+            return auto_archs(platform)
+        if s == "all":
+            return all_archs(platform)
+        
+        return s.split()
+    
+    def reader_get_archs(config_value, ignore_empty=False):
+        if config_value is None:
+            return None
+        if ignore_empty and str(config_value).strip() == "":
+            return None
+        return config_value
+    
+    def resolve_cascade(base_pair, override_pair):
+        base_value, _ = base_pair
+        override_value, _ = override_pair
+        
+        def parse_kv_string(s):
+            result = {}
+            if not s:
+                return result
+            for token in shlex.split(s):
+                if "=" in token:
+                    k, v = token.split("=", 1)
+                    result[k] = v
+            return result
+        
+        base_dict = parse_kv_string(base_value)
+        override_dict = parse_kv_string(override_value)
+        
+        merged = dict(base_dict)
+        merged.update(override_dict)
+        
+        ordered_keys = []
+        for k in list(base_dict.keys()) + list(override_dict.keys()):
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+        
+        return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+    
+    # Extract input data
+    platform = data.get("platform", "linux")
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    
+    # Test cases
+    if run_test == "test_empty_archs_platform":
+        archs_config_str = env.get("CIBW_ARCHS", "")
+        architectures = parse_arch_config(archs_config_str, platform)
+        expected = auto_archs(platform)
+        result = {
+            "test": "test_empty_archs_platform",
+            "actual": architectures,
+            "expected": expected,
+            "pass": architectures == expected
+        }
+        print(json.dumps(result))
+        return
+    
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        result = {
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected
+        }
+        print(json.dumps(result))
+        return
+    
+    # Main logic
+    args_archs = args.get("archs")
+    args_only = args.get("only")
+    args_enable = args.get("enable", [])
+    args_allow_empty = bool(args.get("allow_empty", False))
+    
+    build_config = reader.get("build") or "*"
+    skip_config = reader.get("skip") or ""
+    test_skip = reader.get("test-skip") or ""
+    
+    allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+    
+    enable_groups = reader.get("enable") or ""
+    enable = set(enable_groups.split()) if enable_groups else set()
+    enable.update(args_enable)
+    
+    # Key fix: ignore_empty=True
+    archs_config_str = args_archs or reader_get_archs(
+        env.get("CIBW_ARCHS", reader.get("archs")),
+        ignore_empty=True
+    )
+    architectures = parse_arch_config(archs_config_str, platform=platform)
+    
+    if args_only:
+        build_config = args_only
+        skip_config = ""
+        architectures = all_archs(platform)
+        enable.add("all")
+    
+    result = {
+        "package_dir": args.get("package_dir", "."),
+        "output_dir": args.get("output_dir", "wheelhouse"),
+        "build_config": build_config,
+        "skip_config": skip_config,
+        "test_skip": test_skip,
+        "architectures": architectures,
+        "allow_empty": allow_empty,
+        "enable": sorted(enable),
+    }
+    
+    print(json.dumps(result))
+if __name__ == "__main__":
+    main()
+h%X%
+import json
+import shlex
+def auto_archs(platform):
+    mapping = {
+        "linux": ["x86_64", "i686"],
+        "windows": ["AMD64", "x86"],
+        "macos": ["x86_64", "arm64"],
+    }
+    return mapping.get(platform, ["x86_64"])
+def all_archs(platform):
+    mapping = {
+        "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+        "windows": ["AMD64", "x86", "ARM64"],
+        "macos": ["x86_64", "arm64"],
+    }
+    return mapping.get(platform, ["x86_64"])
+def parse_arch_config(archs_config_str, platform):
+    if archs_config_str is None or str(archs_config_str).strip() == "":
+        return auto_archs(platform)
+    s = str(archs_config_str).strip()
+    if s == "auto":
+        return auto_archs(platform)
+    if s == "all":
+        return all_archs(platform)
+    return s.split()
+def reader_get_archs(config_value, ignore_empty=False):
+    if config_value is None:
+        return None
+    if ignore_empty and str(config_value).strip() == "":
+        return None
+    return config_value
+def resolve_cascade(base_pair, override_pair):
+    base_value, _base_rule = base_pair
+    override_value, _override_rule = override_pair
+    def parse_kv_string(s):
+        result = {}
+        if not s:
+            return result
+        for token in shlex.split(s):
+            if "=" in token:
+                k, v = token.split("=", 1)
+                result[k] = v
+        return result
+    base_dict = parse_kv_string(base_value)
+    override_dict = parse_kv_string(override_value)
+    merged = dict(base_dict)
+    merged.update(override_dict)
+    ordered_keys = []
+    for k in list(base_dict.keys()) + list(override_dict.keys()):
+        if k not in ordered_keys:
+            ordered_keys.append(k)
+    return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+def main():
+    test_input = input()
+    data = json.loads(test_input)
+    platform = data.get("platform", "linux")
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        print(json.dumps({
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }))
+        return
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        print(json.dumps({
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }))
+        return
+    print(json.dumps(compute_global_options()))
+if __name__ == "__main__":
+    main()
+h%X%
+import json
+import shlex
+def auto_archs(platform):
+    mapping = {
+        "linux": ["x86_64", "i686"],
+        "windows": ["AMD64", "x86"],
+        "macos": ["x86_64", "arm64"],
+    }
+    return mapping.get(platform, ["x86_64"])
+def all_archs(platform):
+    mapping = {
+        "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+        "windows": ["AMD64", "x86", "ARM64"],
+        "macos": ["x86_64", "arm64"],
+    }
+    return mapping.get(platform, ["x86_64"])
+def parse_arch_config(archs_config_str, platform):
+    if archs_config_str is None or str(archs_config_str).strip() == "":
+        return auto_archs(platform)
+    s = str(archs_config_str).strip()
+    if s == "auto":
+        return auto_archs(platform)
+    if s == "all":
+        return all_archs(platform)
+    return s.split()
+def reader_get_archs(config_value, ignore_empty=False):
+    if config_value is None:
+        return None
+    if ignore_empty and str(config_value).strip() == "":
+        return None
+    return config_value
+def resolve_cascade(base_pair, override_pair):
+    base_value, _base_rule = base_pair
+    override_value, _override_rule = override_pair
+    def parse_kv_string(s):
+        result = {}
+        if not s:
+            return result
+        for token in shlex.split(s):
+            if "=" in token:
+                k, v = token.split("=", 1)
+                result[k] = v
+        return result
+    base_dict = parse_kv_string(base_value)
+    override_dict = parse_kv_string(override_value)
+    merged = dict(base_dict)
+    merged.update(override_dict)
+    ordered_keys = []
+    for k in list(base_dict.keys()) + list(override_dict.keys()):
+        if k not in ordered_keys:
+            ordered_keys.append(k)
+    return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+def main():
+    test_input = input()
+    data = json.loads(test_input)
+    platform = data.get("platform", "linux")
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        print(json.dumps({
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }))
+        return
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        print(json.dumps({
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }))
+        return
+    print(json.dumps(compute_global_options()))
+if __name__ == "__main__":
+    main()
+import json
+import shlex
+def main():
+    input_data = input()
+    data = json.loads(input_data)
+    platform = data.get("platform", "linux")
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    def auto_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686"],
+            "windows": ["AMD64", "x86"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def all_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+            "windows": ["AMD64", "x86", "ARM64"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def parse_arch_config(archs_config_str, platform):
+        if archs_config_str is None or str(archs_config_str).strip() == "":
+            return auto_archs(platform)
+        
+        s = str(archs_config_str).strip()
+        if s == "auto":
+            return auto_archs(platform)
+        if s == "all":
+            return all_archs(platform)
+        
+        return s.split()
+    def reader_get_archs(config_value, ignore_empty=False):
+        if config_value is None:
+            return None
+        if ignore_empty and str(config_value).strip() == "":
+            return None
+        return config_value
+    def resolve_cascade(base_pair, override_pair):
+        base_value, _ = base_pair
+        override_value, _ = override_pair
+        def parse_kv_string(s):
+            result = {}
+            if not s:
+                return result
+            for token in shlex.split(s):
+                if "=" in token:
+                    k, v = token.split("=", 1)
+                    result[k] = v
+            return result
+        base_dict = parse_kv_string(base_value)
+        override_dict = parse_kv_string(override_value)
+        merged = dict(base_dict)
+        merged.update(override_dict)
+        ordered_keys = []
+        for k in list(base_dict.keys()) + list(override_dict.keys()):
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+        return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        output = {
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }
+        print(json.dumps(output))
+        return
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        output = {
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }
+        print(json.dumps(output))
+        return
+    print(json.dumps(compute_global_options()))
+if __name__ == "__main__":
+    main()
+import json
+import shlex
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # -----------------------------
+    # 简化版工具函数与数据结构
+    # -----------------------------
+    def auto_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686"],
+            "windows": ["AMD64", "x86"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def all_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+            "windows": ["AMD64", "x86", "ARM64"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def parse_arch_config(archs_config_str, platform):
+        # 修复点：空字符串或 None 都视为未提供，返回 auto_archs
+ None 
+ auto_archs
+        if archs_config_str is None or str(archs_config_str).strip() == "":
+            return auto_archs(platform)
+        s = str(archs_config_str).strip()
+        if s == "auto":
+            return auto_archs(platform)
+        if s == "all":
+            return all_archs(platform)
+        return s.split()
+    def reader_get_archs(config_value, ignore_empty=False):
+        if config_value is None:
+            return None
+        if ignore_empty and str(config_value).strip() == "":
+            return None
+        return config_value
+    def resolve_cascade(base_pair, override_pair):
+        """
+        简化版 _resolve_cascade，只实现题目给的测试场景：
+ _resolve_cascade
+        base:     "value=a1 base=b1"
+        override: "value=override"
+        结果:     "value=override base=b1"
+:     "value=override base=b1"
+        """
+        base_value, _base_rule = base_pair
+        override_value, _override_rule = override_pair
+        def parse_kv_string(s):
+            result = {}
+            if not s:
+                return result
+            for token in shlex.split(s):
+                if "=" in token:
+                    k, v = token.split("=", 1)
+                    result[k] = v
+            return result
+        base_dict = parse_kv_string(base_value)
+        override_dict = parse_kv_string(override_value)
+        merged = dict(base_dict)
+        merged.update(override_dict)
+        ordered_keys = []
+        for k in list(base_dict.keys()) + list(override_dict.keys()):
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+        return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+    # -----------------------------
+    # 解析输入
+    # 约定输入为 JSON，示例见 main 中 test_input 注释
+ JSON
+ main 
+ test_input 
+    # -----------------------------
+    data = json.loads(test_input)
+    platform = data.get("platform", "linux")
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    # -----------------------------
+    # 单独整理后的核心函数
+    # 对应原 correct code 中 globals 的关键逻辑
+ correct code 
+ globals 
+    # -----------------------------
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+        # 关键修复点：ignore_empty=True
+ignore_empty=True
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+    # -----------------------------
+    # 执行不同测试场景
+    # -----------------------------
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        output = {
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }
+        print(json.dumps(output))
+        return
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        output = {
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }
+        print(json.dumps(output))
+        return
+    output = compute_global_options()
+    print(json.dumps(output))
+if __name__ == "__main__":
+    main()
+import json
+import shlex
+def main():
+    # Read input from stdin
+    test_input = input().strip()
+    
+    # Parse the input JSON
+    data = json.loads(test_input)
+    platform = data.get("platform", "linux")
+    
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    # Helper functions
+    def auto_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686"],
+            "windows": ["AMD64", "x86"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def all_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+            "windows": ["AMD64", "x86", "ARM64"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def parse_arch_config(archs_config_str, platform):
+        if archs_config_str is None or str(archs_config_str).strip() == "":
+            return auto_archs(platform)
+        
+        s = str(archs_config_str).strip()
+        if s == "auto":
+            return auto_archs(platform)
+        if s == "all":
+            return all_archs(platform)
+        
+        return s.split()
+    def reader_get_archs(config_value, ignore_empty=False):
+        if config_value is None:
+            return None
+        if ignore_empty and str(config_value).strip() == "":
+            return None
+        return config_value
+    def resolve_cascade(base_pair, override_pair):
+        base_value, _base_rule = base_pair
+        override_value, _override_rule = override_pair
+        def parse_kv_string(s):
+            result = {}
+            if not s:
+                return result
+            for token in shlex.split(s):
+                if "=" in token:
+                    k, v = token.split("=", 1)
+                    result[k] = v
+            return result
+        base_dict = parse_kv_string(base_value)
+        override_dict = parse_kv_string(override_value)
+        merged = dict(base_dict)
+        merged.update(override_dict)
+        ordered_keys = []
+        for k in list(base_dict.keys()) + list(override_dict.keys()):
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+        return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+        # Key fix: ignore_empty=True
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+    # Execute different test scenarios
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        output = {
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }
+        print(json.dumps(output))
+        return
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        output = {
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }
+        print(json.dumps(output))
+        return
+    # Default case: return computed global options
+    print(json.dumps(compute_global_options()))
+if __name__ == "__main__":
+    main()
+import json
+import shlex
+def main():
+    test_input = input().strip()
+    data = json.loads(test_input)
+    
+    # -----------------------------
+    # Helper functions
+    # -----------------------------
+    def auto_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686"],
+            "windows": ["AMD64", "x86"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def all_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+            "windows": ["AMD64", "x86", "ARM64"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def parse_arch_config(archs_config_str, platform):
+        if archs_config_str is None or str(archs_config_str).strip() == "":
+            return auto_archs(platform)
+        
+        s = str(archs_config_str).strip()
+        if s == "auto":
+            return auto_archs(platform)
+        if s == "all":
+            return all_archs(platform)
+        
+        return s.split()
+    def reader_get_archs(config_value, ignore_empty=False):
+        if config_value is None:
+            return None
+        if ignore_empty and str(config_value).strip() == "":
+            return None
+        return config_value
+    def resolve_cascade(base_pair, override_pair):
+        base_value, _ = base_pair
+        override_value, _ = override_pair
+        def parse_kv_string(s):
+            result = {}
+            if not s:
+                return result
+            for token in shlex.split(s):
+                if "=" in token:
+                    k, v = token.split("=", 1)
+                    result[k] = v
+            return result
+        base_dict = parse_kv_string(base_value)
+        override_dict = parse_kv_string(override_value)
+        merged = dict(base_dict)
+        merged.update(override_dict)
+        ordered_keys = []
+        for k in list(base_dict.keys()) + list(override_dict.keys()):
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+        return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+    # -----------------------------
+    # Main logic
+    # -----------------------------
+    platform = data.get("platform", "linux")
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+        # Key fix: ignore_empty=True for archs
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+    # -----------------------------
+    # Test cases
+    # -----------------------------
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        output = {
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }
+        print(json.dumps(output))
+        return
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        output = {
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }
+        print(json.dumps(output))
+        return
+    # Default case: return globals
+    print(json.dumps(compute_global_options()))
+if __name__ == "__main__":
+    main()
+h%X1
+import json
+import shlex
+def main():
+    # -----------------------------
+    # Simplified helper functions and data structures
+    # -----------------------------
+    def auto_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686"],
+            "windows": ["AMD64", "x86"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def all_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+            "windows": ["AMD64", "x86", "ARM64"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def parse_arch_config(archs_config_str, platform):
+        # Fix point: empty string or None should be treated as not provided
+        if archs_config_str is None or str(archs_config_str).strip() == "":
+            return auto_archs(platform)
+        s = str(archs_config_str).strip()
+        if s == "auto":
+            return auto_archs(platform)
+        if s == "all":
+            return all_archs(platform)
+        return s.split()
+    def reader_get_archs(config_value, ignore_empty=False):
+        if config_value is None:
+            return None
+        if ignore_empty and str(config_value).strip() == "":
+            return None
+        return config_value
+    def resolve_cascade(base_pair, override_pair):
+        """
+        Simplified _resolve_cascade, only implements the test scenario given:
+        base:     "value=a1 base=b1"
+        override: "value=override"
+        result:   "value=override base=b1"
+        """
+        base_value, _base_rule = base_pair
+        override_value, _override_rule = override_pair
+        def parse_kv_string(s):
+            result = {}
+            if not s:
+                return result
+            for token in shlex.split(s):
+                if "=" in token:
+                    k, v = token.split("=", 1)
+                    result[k] = v
+            return result
+        base_dict = parse_kv_string(base_value)
+        override_dict = parse_kv_string(override_value)
+        merged = dict(base_dict)
+        merged.update(override_dict)
+        ordered_keys = []
+        for k in list(base_dict.keys()) + list(override_dict.keys()):
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+        return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+    # -----------------------------
+    # Parse input
+    # Input is expected to be JSON (see examples in main)
+    # -----------------------------
+    test_input = input()
+    data = json.loads(test_input)
+    platform = data.get("platform", "linux")
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    # -----------------------------
+    # Core function for computing global options
+    # -----------------------------
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+        # Key fix: ignore_empty=True
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+    # -----------------------------
+    # Execute different test scenarios
+    # -----------------------------
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        print(json.dumps({
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }))
+        return
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        print(json.dumps({
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }))
+        return
+    print(json.dumps(compute_global_options()))
+if __name__ == "__main__":
+    main()
+h%X)
+import json
+import shlex
+def main():
+    # -----------------------------
+    # Simplified helper functions and data structures
+    # -----------------------------
+    def auto_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686"],
+            "windows": ["AMD64", "x86"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def all_archs(platform):
+        mapping = {
+            "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+            "windows": ["AMD64", "x86", "ARM64"],
+            "macos": ["x86_64", "arm64"],
+        }
+        return mapping.get(platform, ["x86_64"])
+    def parse_arch_config(archs_config_str, platform):
+        # Fix point: empty string or None should be treated as not provided, return auto_archs
+        if archs_config_str is None or str(archs_config_str).strip() == "":
+            return auto_archs(platform)
+        s = str(archs_config_str).strip()
+        if s == "auto":
+            return auto_archs(platform)
+        if s == "all":
+            return all_archs(platform)
+        return s.split()
+    def reader_get_archs(config_value, ignore_empty=False):
+        if config_value is None:
+            return None
+        if ignore_empty and str(config_value).strip() == "":
+            return None
+        return config_value
+    def resolve_cascade(base_pair, override_pair):
+        """
+        Simplified _resolve_cascade, only implementing the test scenario:
+        base:     "value=a1 base=b1"
+        override: "value=override"
+        result:   "value=override base=b1"
+        """
+        base_value, _base_rule = base_pair
+        override_value, _override_rule = override_pair
+        def parse_kv_string(s):
+            result = {}
+            if not s:
+                return result
+            for token in shlex.split(s):
+                if "=" in token:
+                    k, v = token.split("=", 1)
+                    result[k] = v
+            return result
+        base_dict = parse_kv_string(base_value)
+        override_dict = parse_kv_string(override_value)
+        merged = dict(base_dict)
+        merged.update(override_dict)
+        ordered_keys = []
+        for k in list(base_dict.keys()) + list(override_dict.keys()):
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+        return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+    # -----------------------------
+    # Parse input
+    # Input is expected to be JSON
+    # -----------------------------
+    test_input = input()
+    data = json.loads(test_input)
+    platform = data.get("platform", "linux")
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    # -----------------------------
+    # Core function for computing global options
+    # -----------------------------
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+        # Key fix: ignore_empty=True
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+    # -----------------------------
+    # Execute different test scenarios
+    # -----------------------------
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        print(json.dumps({
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }))
+        return
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        print(json.dumps({
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }))
+        return
+    print(json.dumps(compute_global_options()))
+if __name__ == "__main__":
+    main()
+h%X%
+import json
+import shlex
+def auto_archs(platform):
+    mapping = {
+        "linux": ["x86_64", "i686"],
+        "windows": ["AMD64", "x86"],
+        "macos": ["x86_64", "arm64"],
+    }
+    return mapping.get(platform, ["x86_64"])
+def all_archs(platform):
+    mapping = {
+        "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+        "windows": ["AMD64", "x86", "ARM64"],
+        "macos": ["x86_64", "arm64"],
+    }
+    return mapping.get(platform, ["x86_64"])
+def parse_arch_config(archs_config_str, platform):
+    if archs_config_str is None or str(archs_config_str).strip() == "":
+        return auto_archs(platform)
+    s = str(archs_config_str).strip()
+    if s == "auto":
+        return auto_archs(platform)
+    if s == "all":
+        return all_archs(platform)
+    return s.split()
+def reader_get_archs(config_value, ignore_empty=False):
+    if config_value is None:
+        return None
+    if ignore_empty and str(config_value).strip() == "":
+        return None
+    return config_value
+def resolve_cascade(base_pair, override_pair):
+    base_value, _base_rule = base_pair
+    override_value, _override_rule = override_pair
+    def parse_kv_string(s):
+        result = {}
+        if not s:
+            return result
+        for token in shlex.split(s):
+            if "=" in token:
+                k, v = token.split("=", 1)
+                result[k] = v
+        return result
+    base_dict = parse_kv_string(base_value)
+    override_dict = parse_kv_string(override_value)
+    merged = dict(base_dict)
+    merged.update(override_dict)
+    ordered_keys = []
+    for k in list(base_dict.keys()) + list(override_dict.keys()):
+        if k not in ordered_keys:
+            ordered_keys.append(k)
+    return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+def main():
+    test_input = input()
+    data = json.loads(test_input)
+    platform = data.get("platform", "linux")
+    args = data.get("args", {})
+    env = data.get("env", {})
+    reader = data.get("reader", {})
+    run_test = data.get("run_test", "globals")
+    def compute_global_options():
+        args_archs = args.get("archs")
+        args_only = args.get("only")
+        args_enable = args.get("enable", [])
+        args_allow_empty = bool(args.get("allow_empty", False))
+        build_config = reader.get("build") or "*"
+        skip_config = reader.get("skip") or ""
+        test_skip = reader.get("test-skip") or ""
+        allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+        enable_groups = reader.get("enable") or ""
+        enable = set(enable_groups.split()) if enable_groups else set()
+        enable.update(args_enable)
+        archs_config_str = args_archs or reader_get_archs(
+            env.get("CIBW_ARCHS", reader.get("archs")),
+            ignore_empty=True
+        )
+        architectures = parse_arch_config(archs_config_str, platform=platform)
+        if args_only:
+            build_config = args_only
+            skip_config = ""
+            architectures = all_archs(platform)
+            enable.add("all")
+        return {
+            "package_dir": args.get("package_dir", "."),
+            "output_dir": args.get("output_dir", "wheelhouse"),
+            "build_config": build_config,
+            "skip_config": skip_config,
+            "test_skip": test_skip,
+            "architectures": architectures,
+            "allow_empty": allow_empty,
+            "enable": sorted(enable),
+        }
+    if run_test == "test_empty_archs_platform":
+        result = compute_global_options()
+        expected = auto_archs(platform)
+        print(json.dumps({
+            "test": "test_empty_archs_platform",
+            "actual": result["architectures"],
+            "expected": expected,
+            "pass": result["architectures"] == expected,
+        }))
+        return
+    if run_test == "test_resolve_cascade_merge_strings":
+        answer = resolve_cascade(
+            ("value=a1 base=b1", "NONE"),
+            ("value=override", "APPEND"),
+        )
+        expected = "value=override base=b1"
+        print(json.dumps({
+            "test": "test_resolve_cascade_merge_strings",
+            "actual": answer,
+            "expected": expected,
+            "pass": answer == expected,
+        }))
+        return
+    print(json.dumps(compute_global_options()))
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): cibuildwheel/options.py
+偏移 0x00009c (     156): signature
+偏移 0x0000a8 (     168): None
+偏移 0x0000af (     175): description
+偏移 0x0000c0 (     192): Requirements Document:
+偏移 0x0000d8 (     216): Background and Goals
+偏移 0x0000ee (     238): Issue Fix: When CIBW_ARCHS is an empty string, it should not be treated as an explicit configuration value.
+偏移 0x00015b (     347): Correct Behavior: When the environment variable CIBW_ARCHS="", the empty value should be ignored, and the default architecture (auto_archs(platform)) should be reverted.
+偏移 0x000206 (     518): Related PR: fix: ignore empty CIBW_ARCHS #2541 Related Historical Changes: Ensure that empty values ​​are allowed, Customize merge behavior depending on option. Fix #1803 #1984, indicating that the configuration merge logic needs to support "allowing empty values" and "merging according to rules".
+偏移 0x000270 (     624): are allowed, Customize merge behavior depending on option. Fix #1803 #1984, indicating that the configuration merge logic needs to support "allowing empty values" and "merging according to rules".
+偏移 0x000336 (     822): Core Requirements
+偏移 0x000349 (     841): When reading the archs configuration, if the value is an empty string, it should be considered "not provided".
+偏移 0x0003b9 (     953): In this case, the platform's default architecture should be used instead of passing an empty string to the parsing logic.
+偏移 0x000434 (    1076): If the command-line argument args.archs is not empty, the command-line argument should be used first.
+偏移 0x00049b (    1179): If args.archs is empty, then the archs in the configuration/environment should be read.
+偏移 0x0004f4 (    1268): When reading configuration, enable the `ignore_empty=True` semantics: an empty string will return the default value instead of an empty configuration.
+偏移 0x00058c (    1420): Example of target behavior
+偏移 0x0005a8 (    1448): Input: platform=linux, CIBW_ARCHS=""
+偏移 0x0005cd (    1485): Output: architectures = auto_archs("linux"), for example ["x86_64", "i686"]
+偏移 0x000619 (    1561): Related test cases
+偏移 0x00062d (    1581): Test 1: Empty CIBW_ARCHS should be ignored
+偏移 0x000658 (    1624): def test_empty_archs_platform(platform, intercepted_build_args, monkeypatch):
+偏移 0x0006a7 (    1703): monkeypatch.setenv("CIBW_ARCHS", "")
+偏移 0x0006cd (    1741): main()
+偏移 0x0006d5 (    1749): options = intercepted_build_args.args[0]
+偏移 0x0006ff (    1791): assert options.globals.architectures == Architecture.auto_archs(platform)
+偏移 0x00074a (    1866): Test 2: String-level unions should retain base, override overwrite keys with the same name
+偏移 0x0007a6 (    1958): def test_resolve_cascade_merge_strings():
+偏移 0x0007d1 (    2001): answer = _resolve_cascade(
+偏移 0x0007ed (    2029): ("value=a1 base=b1", InheritRule.NONE),
+偏移 0x000816 (    2070): ("value=override", (InheritRule.APPEND),
+偏移 0x000840 (    2112): option_format=ShlexTableFormat(),
+偏移 0x000865 (    2149): assert answer == "value=override base=b1"
+偏移 0x00088f (    2191): Simplified Implementation Explanation
+偏移 0x0008b6 (    2230): To facilitate independent execution, the original project code is organized into a single-file executable function.
+偏移 0x00092b (    2347): It does not depend on the Architecture, ListFormat, reader, args, etc. objects in the project, but uses a local simplified implementation to simulate the same behavior.
+偏移 0x0009d5 (    2517): Key verification points:
+偏移 0x0009ef (    2543): Ignore null values ​​and return the platform's default architecture when archs=""
+偏移 0x000a08 (    2568): and return the platform's default architecture when archs=""
+偏移 0x000a46 (    2630): Correctly parse non-empty archs
+偏移 0x000a67 (    2663): Support a simplified version of _resolve_cascade, satisfying the given test cases
+偏移 0x000abb (    2747): canonical_solution
+偏移 0x000ad3 (    2771): def correct_function(test_input):
+偏移 0x000af5 (    2805):     import json
+偏移 0x000b05 (    2821):     import shlex
+偏移 0x000b17 (    2839):     # -----------------------------
+偏移 0x000b3b (    2875):     # 简化版工具函数与数据结构
+偏移 0x000b66 (    2918):     # -----------------------------
+偏移 0x000b8a (    2954):     def auto_archs(platform):
+偏移 0x000ba8 (    2984):         mapping = {
+偏移 0x000bbc (    3004):             "linux": ["x86_64", "i686"],
+偏移 0x000be5 (    3045):             "windows": ["AMD64", "x86"],
+偏移 0x000c0e (    3086):             "macos": ["x86_64", "arm64"],
+偏移 0x000c38 (    3128):         }
+偏移 0x000c42 (    3138):         return mapping.get(platform, ["x86_64"])
+偏移 0x000c74 (    3188):     def all_archs(platform):
+偏移 0x000c91 (    3217):         mapping = {
+偏移 0x000ca5 (    3237):             "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x000ced (    3309):             "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x000d1f (    3359):             "macos": ["x86_64", "arm64"],
+偏移 0x000d49 (    3401):         }
+偏移 0x000d53 (    3411):         return mapping.get(platform, ["x86_64"])
+偏移 0x000d85 (    3461):     def parse_arch_config(archs_config_str, platform):
+偏移 0x000dbc (    3516):         # 修复点：空字符串或 None 都视为未提供，返回 auto_archs
+偏移 0x000de1 (    3553):  None 
+偏移 0x000e02 (    3586):  auto_archs
+偏移 0x000e0e (    3598):         if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x000e5a (    3674):             return auto_archs(platform)
+偏移 0x000e83 (    3715):         s = str(archs_config_str).strip()
+偏移 0x000ead (    3757):         if s == "auto":
+偏移 0x000ec5 (    3781):             return auto_archs(platform)
+偏移 0x000eed (    3821):         if s == "all":
+偏移 0x000f04 (    3844):             return all_archs(platform)
+偏移 0x000f2c (    3884):         return s.split()
+偏移 0x000f46 (    3910):     def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x000f82 (    3970):         if config_value is None:
+偏移 0x000fa3 (    4003):             return None
+偏移 0x000fbb (    4027):         if ignore_empty and str(config_value).strip() == "":
+偏移 0x000ff8 (    4088):             return None
+偏移 0x001010 (    4112):         return config_value
+偏移 0x00102d (    4141):     def resolve_cascade(base_pair, override_pair):
+偏移 0x001060 (    4192):         """
+偏移 0x00106c (    4204):         简化版 _resolve_cascade，只实现题目给的测试场景：
+偏移 0x00107d (    4221):  _resolve_cascade
+偏移 0x0010b6 (    4278):         base:     "value=a1 base=b1"
+偏移 0x0010db (    4315):         override: "value=override"
+偏移 0x0010fe (    4350):         结果:     "value=override base=b1"
+偏移 0x00110c (    4364): :     "value=override base=b1"
+偏移 0x00112b (    4395):         """
+偏移 0x001137 (    4407):         base_value, _base_rule = base_pair
+偏移 0x001162 (    4450):         override_value, _override_rule = override_pair
+偏移 0x00119a (    4506):         def parse_kv_string(s):
+偏移 0x0011ba (    4538):             result = {}
+偏移 0x0011d2 (    4562):             if not s:
+偏移 0x0011e8 (    4584):                 return result
+偏移 0x001206 (    4614):             for token in shlex.split(s):
+偏移 0x00122f (    4655):                 if "=" in token:
+偏移 0x001250 (    4688):                     k, v = token.split("=", 1)
+偏移 0x00127f (    4735):                     result[k] = v
+偏移 0x0012a1 (    4769):             return result
+偏移 0x0012bc (    4796):         base_dict = parse_kv_string(base_value)
+偏移 0x0012ec (    4844):         override_dict = parse_kv_string(override_value)
+偏移 0x001325 (    4901):         merged = dict(base_dict)
+偏移 0x001346 (    4934):         merged.update(override_dict)
+偏移 0x00136c (    4972):         ordered_keys = []
+偏移 0x001386 (    4998):         for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x0013cc (    5068):             if k not in ordered_keys:
+偏移 0x0013f2 (    5106):                 ordered_keys.append(k)
+偏移 0x00141a (    5146):         return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x00146c (    5228):     # -----------------------------
+偏移 0x001490 (    5264):     # 解析输入
+偏移 0x0014a3 (    5283):     # 约定输入为 JSON，示例见 main 中 test_input 注释
+偏移 0x0014b8 (    5304):  JSON
+偏移 0x0014c9 (    5321):  main 
+偏移 0x0014d2 (    5330):  test_input 
+偏移 0x0014e5 (    5349):     # -----------------------------
+偏移 0x001509 (    5385):     data = json.loads(test_input)
+偏移 0x00152b (    5419):     platform = data.get("platform", "linux")
+偏移 0x001559 (    5465):     args = data.get("args", {})
+偏移 0x001579 (    5497):     env = data.get("env", {})
+偏移 0x001597 (    5527):     reader = data.get("reader", {})
+偏移 0x0015bb (    5563):     run_test = data.get("run_test", "globals")
+偏移 0x0015eb (    5611):     # -----------------------------
+偏移 0x00160f (    5647):     # 单独整理后的核心函数
+偏移 0x001634 (    5684):     # 对应原 correct code 中 globals 的关键逻辑
+偏移 0x001643 (    5699):  correct code 
+偏移 0x001654 (    5716):  globals 
+偏移 0x00166d (    5741):     # -----------------------------
+偏移 0x001691 (    5777):     def compute_global_options():
+偏移 0x0016b3 (    5811):         args_archs = args.get("archs")
+偏移 0x0016da (    5850):         args_only = args.get("only")
+偏移 0x0016ff (    5887):         args_enable = args.get("enable", [])
+偏移 0x00172c (    5932):         args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x00176d (    5997):         build_config = reader.get("build") or "*"
+偏移 0x00179f (    6047):         skip_config = reader.get("skip") or ""
+偏移 0x0017ce (    6094):         test_skip = reader.get("test-skip") or ""
+偏移 0x001801 (    6145):         allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x001866 (    6246):         enable_groups = reader.get("enable") or ""
+偏移 0x001899 (    6297):         enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x0018e1 (    6369):         enable.update(args_enable)
+偏移 0x001905 (    6405):         # 关键修复点：ignore_empty=True
+偏移 0x001921 (    6433): ignore_empty=True
+偏移 0x001933 (    6451):         archs_config_str = args_archs or reader_get_archs(
+偏移 0x00196e (    6510):             env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x0019a6 (    6566):             ignore_empty=True,
+偏移 0x0019c5 (    6597):         )
+偏移 0x0019cf (    6607):         architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x001a1f (    6687):         if args_only:
+偏移 0x001a35 (    6709):             build_config = args_only
+偏移 0x001a5a (    6746):             skip_config = ""
+偏移 0x001a77 (    6775):             architectures = all_archs(platform)
+偏移 0x001aa7 (    6823):             enable.add("all")
+偏移 0x001ac6 (    6854):         return {
+偏移 0x001ad7 (    6871):             "package_dir": args.get("package_dir", "."),
+偏移 0x001b10 (    6928):             "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x001b50 (    6992):             "build_config": build_config,
+偏移 0x001b7a (    7034):             "skip_config": skip_config,
+偏移 0x001ba2 (    7074):             "test_skip": test_skip,
+偏移 0x001bc6 (    7110):             "architectures": architectures,
+偏移 0x001bf2 (    7154):             "allow_empty": allow_empty,
+偏移 0x001c1a (    7194):             "enable": sorted(enable),
+偏移 0x001c40 (    7232):         }
+偏移 0x001c4b (    7243):     # -----------------------------
+偏移 0x001c6f (    7279):     # 执行不同测试场景
+偏移 0x001c8e (    7310):     # -----------------------------
+偏移 0x001cb2 (    7346):     if run_test == "test_empty_archs_platform":
+偏移 0x001ce2 (    7394):         result = compute_global_options()
+偏移 0x001d0c (    7436):         expected = auto_archs(platform)
+偏移 0x001d34 (    7476):         return {
+偏移 0x001d45 (    7493):             "test": "test_empty_archs_platform",
+偏移 0x001d76 (    7542):             "actual": result["architectures"],
+偏移 0x001da5 (    7589):             "expected": expected,
+偏移 0x001dc7 (    7623):             "pass": result["architectures"] == expected,
+偏移 0x001e00 (    7680):         }
+偏移 0x001e0b (    7691):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x001e44 (    7748):         answer = resolve_cascade(
+偏移 0x001e66 (    7782):             ("value=a1 base=b1", "NONE"),
+偏移 0x001e90 (    7824):             ("value=override", "APPEND"),
+偏移 0x001eba (    7866):         )
+偏移 0x001ec4 (    7876):         expected = "value=override base=b1"
+偏移 0x001ef0 (    7920):         return {
+偏移 0x001f01 (    7937):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x001f3b (    7995):             "actual": answer,
+偏移 0x001f59 (    8025):             "expected": expected,
+偏移 0x001f7b (    8059):             "pass": answer == expected,
+偏移 0x001fa3 (    8099):         }
+偏移 0x001fae (    8110):     return compute_global_options()
+偏移 0x001fd4 (    8148): if __name__ == "__main__":
+偏移 0x001fef (    8175):     # 这里请你给出几个测试输入方便我手工调试
+偏移 0x00202f (    8239):     test_input = input()
+偏移 0x002048 (    8264):     print(correct_function(test_input))
+偏移 0x002071 (    8305):     # 可参考以下输入手工测试：
+偏移 0x00209c (    8348):     #
+偏移 0x0020a2 (    8354):     # 1. 验证空 CIBW_ARCHS 被忽略，回退到 auto_archs(platform)
+偏移 0x0020b4 (    8372):  CIBW_ARCHS 
+偏移 0x0020d5 (    8405):  auto_archs(platform)
+偏移 0x0020eb (    8427):     # {"platform":"linux","env":{"CIBW_ARCHS":""},"args":{},"reader":{},"run_test":"test_empty_archs_platform"}
+偏移 0x00215b (    8539):     #
+偏移 0x002161 (    8545):     # 2. 直接查看 globals 计算结果
+偏移 0x002176 (    8566):  globals 
+偏移 0x00218c (    8588):     # {"platform":"linux","env":{"CIBW_ARCHS":""},"args":{"package_dir":".","output_dir":"wheelhouse"},"reader":{},"run_test":"globals"}
+偏移 0x002215 (    8725):     #
+偏移 0x00221b (    8731):     # 3. 指定非空 CIBW_ARCHS，应按配置解析
+偏移 0x002230 (    8752):  CIBW_ARCHS
+偏移 0x002251 (    8785):     # {"platform":"linux","env":{"CIBW_ARCHS":"aarch64 x86_64"},"args":{},"reader":{},"run_test":"globals"}
+偏移 0x0022bd (    8893):     #
+偏移 0x0022c3 (    8899):     # 4. 命令行 args.archs 优先于环境变量
+偏移 0x0022d5 (    8917):  args.archs 
+偏移 0x0022f7 (    8951):     # {"platform":"linux","env":{"CIBW_ARCHS":"aarch64"},"args":{"archs":"x86_64 i686"},"reader":{},"run_test":"globals"}
+偏移 0x002371 (    9073):     #
+偏移 0x002377 (    9079):     # 5. 测试字符串级联合并
+偏移 0x00239c (    9116):     # {"run_test":"test_resolve_cascade_merge_strings"}
+偏移 0x0023d6 (    9174): task_id
+偏移 0x0023e0 (    9184): Task_026
+偏移 0x0023eb (    9195): test_cases
+偏移 0x0023fc (    9212): i{"platform":"linux","env":{"CIBW_ARCHS":""},"args":{},"reader":{},"run_test":"test_empty_archs_platform"}
+偏移 0x00246c (    9324): {"platform":"linux","env":{"CIBW_ARCHS":""},"args":{"package_dir":".","output_dir":"wheelhouse"},"reader":{},"run_test":"globals"}
+偏移 0x0024f3 (    9459): s{"platform":"linux","env":{"CIBW_ARCHS":"aarch64"},"args":{"archs":"x86_64 i686"},"reader":{},"run_test":"globals"}
+偏移 0x00256c (    9580): e{"platform":"linux","env":{"CIBW_ARCHS":"aarch64 x86_64"},"args":{},"reader":{},"run_test":"globals"}
+偏移 0x0025d7 (    9687): 1{"run_test":"test_resolve_cascade_merge_strings"}
+偏移 0x00260e (    9742): imports
+偏移 0x002619 (    9753): constraints
+偏移 0x002628 (    9768): additional_information
+偏移 0x002644 (    9796): code
+偏移 0x00264e (    9806): import json
+偏移 0x00265a (    9818): import shlex
+偏移 0x002668 (    9832): def main():
+偏移 0x002674 (    9844):     input_data = input()
+偏移 0x00268d (    9869):     data = json.loads(input_data)
+偏移 0x0026af (    9903):     
+偏移 0x0026b4 (    9908):     # Helper functions
+偏移 0x0026cb (    9931):     def auto_archs(platform):
+偏移 0x0026e9 (    9961):         mapping = {
+偏移 0x0026fd (    9981):             "linux": ["x86_64", "i686"],
+偏移 0x002726 (   10022):             "windows": ["AMD64", "x86"],
+偏移 0x00274f (   10063):             "macos": ["x86_64", "arm64"],
+偏移 0x002779 (   10105):         }
+偏移 0x002783 (   10115):         return mapping.get(platform, ["x86_64"])
+偏移 0x0027b4 (   10164):     
+偏移 0x0027b9 (   10169):     def all_archs(platform):
+偏移 0x0027d6 (   10198):         mapping = {
+偏移 0x0027ea (   10218):             "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x002832 (   10290):             "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x002864 (   10340):             "macos": ["x86_64", "arm64"],
+偏移 0x00288e (   10382):         }
+偏移 0x002898 (   10392):         return mapping.get(platform, ["x86_64"])
+偏移 0x0028c9 (   10441):     
+偏移 0x0028ce (   10446):     def parse_arch_config(archs_config_str, platform):
+偏移 0x002905 (   10501):         if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x002951 (   10577):             return auto_archs(platform)
+偏移 0x002979 (   10617):         
+偏移 0x002982 (   10626):         s = str(archs_config_str).strip()
+偏移 0x0029ac (   10668):         if s == "auto":
+偏移 0x0029c4 (   10692):             return auto_archs(platform)
+偏移 0x0029ec (   10732):         if s == "all":
+偏移 0x002a03 (   10755):             return all_archs(platform)
+偏移 0x002a2a (   10794):         
+偏移 0x002a33 (   10803):         return s.split()
+偏移 0x002a4c (   10828):     
+偏移 0x002a51 (   10833):     def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x002a8d (   10893):         if config_value is None:
+偏移 0x002aae (   10926):             return None
+偏移 0x002ac6 (   10950):         if ignore_empty and str(config_value).strip() == "":
+偏移 0x002b03 (   11011):             return None
+偏移 0x002b1b (   11035):         return config_value
+偏移 0x002b37 (   11063):     
+偏移 0x002b3c (   11068):     def resolve_cascade(base_pair, override_pair):
+偏移 0x002b6f (   11119):         base_value, _ = base_pair
+偏移 0x002b91 (   11153):         override_value, _ = override_pair
+偏移 0x002bbb (   11195):         
+偏移 0x002bc4 (   11204):         def parse_kv_string(s):
+偏移 0x002be4 (   11236):             result = {}
+偏移 0x002bfc (   11260):             if not s:
+偏移 0x002c12 (   11282):                 return result
+偏移 0x002c30 (   11312):             for token in shlex.split(s):
+偏移 0x002c59 (   11353):                 if "=" in token:
+偏移 0x002c7a (   11386):                     k, v = token.split("=", 1)
+偏移 0x002ca9 (   11433):                     result[k] = v
+偏移 0x002ccb (   11467):             return result
+偏移 0x002ce5 (   11493):         
+偏移 0x002cee (   11502):         base_dict = parse_kv_string(base_value)
+偏移 0x002d1e (   11550):         override_dict = parse_kv_string(override_value)
+偏移 0x002d56 (   11606):         
+偏移 0x002d5f (   11615):         merged = dict(base_dict)
+偏移 0x002d80 (   11648):         merged.update(override_dict)
+偏移 0x002da5 (   11685):         
+偏移 0x002dae (   11694):         ordered_keys = []
+偏移 0x002dc8 (   11720):         for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x002e0e (   11790):             if k not in ordered_keys:
+偏移 0x002e34 (   11828):                 ordered_keys.append(k)
+偏移 0x002e5b (   11867):         
+偏移 0x002e64 (   11876):         return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x002eb5 (   11957):     
+偏移 0x002eba (   11962):     # Extract input data
+偏移 0x002ed3 (   11987):     platform = data.get("platform", "linux")
+偏移 0x002f00 (   12032):     args = data.get("args", {})
+偏移 0x002f20 (   12064):     env = data.get("env", {})
+偏移 0x002f3e (   12094):     reader = data.get("reader", {})
+偏移 0x002f62 (   12130):     run_test = data.get("run_test", "globals")
+偏移 0x002f91 (   12177):     
+偏移 0x002f96 (   12182):     # Test cases
+偏移 0x002fa7 (   12199):     if run_test == "test_empty_archs_platform":
+偏移 0x002fd7 (   12247):         archs_config_str = env.get("CIBW_ARCHS", "")
+偏移 0x00300c (   12300):         architectures = parse_arch_config(archs_config_str, platform)
+偏移 0x003052 (   12370):         expected = auto_archs(platform)
+偏移 0x00307a (   12410):         result = {
+偏移 0x00308d (   12429):             "test": "test_empty_archs_platform",
+偏移 0x0030be (   12478):             "actual": architectures,
+偏移 0x0030e3 (   12515):             "expected": expected,
+偏移 0x003105 (   12549):             "pass": architectures == expected
+偏移 0x003133 (   12595):         }
+偏移 0x00313d (   12605):         print(json.dumps(result))
+偏移 0x00315f (   12639):         return
+偏移 0x00316e (   12654):     
+偏移 0x003173 (   12659):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x0031ac (   12716):         answer = resolve_cascade(
+偏移 0x0031ce (   12750):             ("value=a1 base=b1", "NONE"),
+偏移 0x0031f8 (   12792):             ("value=override", "APPEND"),
+偏移 0x003222 (   12834):         )
+偏移 0x00322c (   12844):         expected = "value=override base=b1"
+偏移 0x003258 (   12888):         result = {
+偏移 0x00326b (   12907):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x0032a5 (   12965):             "actual": answer,
+偏移 0x0032c3 (   12995):             "expected": expected,
+偏移 0x0032e5 (   13029):             "pass": answer == expected
+偏移 0x00330c (   13068):         }
+偏移 0x003316 (   13078):         print(json.dumps(result))
+偏移 0x003338 (   13112):         return
+偏移 0x003347 (   13127):     
+偏移 0x00334c (   13132):     # Main logic
+偏移 0x00335d (   13149):     args_archs = args.get("archs")
+偏移 0x003380 (   13184):     args_only = args.get("only")
+偏移 0x0033a1 (   13217):     args_enable = args.get("enable", [])
+偏移 0x0033ca (   13258):     args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x003406 (   13318):     
+偏移 0x00340b (   13323):     build_config = reader.get("build") or "*"
+偏移 0x003439 (   13369):     skip_config = reader.get("skip") or ""
+偏移 0x003464 (   13412):     test_skip = reader.get("test-skip") or ""
+偏移 0x003492 (   13458):     
+偏移 0x003497 (   13463):     allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x0034f7 (   13559):     
+偏移 0x0034fc (   13564):     enable_groups = reader.get("enable") or ""
+偏移 0x00352b (   13611):     enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x00356f (   13679):     enable.update(args_enable)
+偏移 0x00358e (   13710):     
+偏移 0x003593 (   13715):     # Key fix: ignore_empty=True
+偏移 0x0035b4 (   13748):     archs_config_str = args_archs or reader_get_archs(
+偏移 0x0035eb (   13803):         env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x00361f (   13855):         ignore_empty=True
+偏移 0x003639 (   13881):     )
+偏移 0x00363f (   13887):     architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x00368a (   13962):     
+偏移 0x00368f (   13967):     if args_only:
+偏移 0x0036a1 (   13985):         build_config = args_only
+偏移 0x0036c2 (   14018):         skip_config = ""
+偏移 0x0036db (   14043):         architectures = all_archs(platform)
+偏移 0x003707 (   14087):         enable.add("all")
+偏移 0x003721 (   14113):     
+偏移 0x003726 (   14118):     result = {
+偏移 0x003735 (   14133):         "package_dir": args.get("package_dir", "."),
+偏移 0x00376a (   14186):         "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x0037a6 (   14246):         "build_config": build_config,
+偏移 0x0037cc (   14284):         "skip_config": skip_config,
+偏移 0x0037f0 (   14320):         "test_skip": test_skip,
+偏移 0x003810 (   14352):         "architectures": architectures,
+偏移 0x003838 (   14392):         "allow_empty": allow_empty,
+偏移 0x00385c (   14428):         "enable": sorted(enable),
+偏移 0x00387e (   14462):     }
+偏移 0x003884 (   14468):     
+偏移 0x003889 (   14473):     print(json.dumps(result))
+偏移 0x0038a8 (   14504): if __name__ == "__main__":
+偏移 0x0038c3 (   14531):     main()
+偏移 0x0038e0 (   14560): h%X%
+偏移 0x0038e7 (   14567): import json
+偏移 0x0038f3 (   14579): import shlex
+偏移 0x003901 (   14593): def auto_archs(platform):
+偏移 0x00391b (   14619):     mapping = {
+偏移 0x00392b (   14635):         "linux": ["x86_64", "i686"],
+偏移 0x003950 (   14672):         "windows": ["AMD64", "x86"],
+偏移 0x003975 (   14709):         "macos": ["x86_64", "arm64"],
+偏移 0x00399b (   14747):     }
+偏移 0x0039a1 (   14753):     return mapping.get(platform, ["x86_64"])
+偏移 0x0039cf (   14799): def all_archs(platform):
+偏移 0x0039e8 (   14824):     mapping = {
+偏移 0x0039f8 (   14840):         "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x003a3c (   14908):         "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x003a6a (   14954):         "macos": ["x86_64", "arm64"],
+偏移 0x003a90 (   14992):     }
+偏移 0x003a96 (   14998):     return mapping.get(platform, ["x86_64"])
+偏移 0x003ac4 (   15044): def parse_arch_config(archs_config_str, platform):
+偏移 0x003af7 (   15095):     if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x003b3f (   15167):         return auto_archs(platform)
+偏移 0x003b64 (   15204):     s = str(archs_config_str).strip()
+偏移 0x003b8a (   15242):     if s == "auto":
+偏移 0x003b9e (   15262):         return auto_archs(platform)
+偏移 0x003bc2 (   15298):     if s == "all":
+偏移 0x003bd5 (   15317):         return all_archs(platform)
+偏移 0x003bf9 (   15353):     return s.split()
+偏移 0x003c0f (   15375): def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x003c47 (   15431):     if config_value is None:
+偏移 0x003c64 (   15460):         return None
+偏移 0x003c78 (   15480):     if ignore_empty and str(config_value).strip() == "":
+偏移 0x003cb1 (   15537):         return None
+偏移 0x003cc5 (   15557):     return config_value
+偏移 0x003cde (   15582): def resolve_cascade(base_pair, override_pair):
+偏移 0x003d0d (   15629):     base_value, _base_rule = base_pair
+偏移 0x003d34 (   15668):     override_value, _override_rule = override_pair
+偏移 0x003d68 (   15720):     def parse_kv_string(s):
+偏移 0x003d84 (   15748):         result = {}
+偏移 0x003d98 (   15768):         if not s:
+偏移 0x003daa (   15786):             return result
+偏移 0x003dc4 (   15812):         for token in shlex.split(s):
+偏移 0x003de9 (   15849):             if "=" in token:
+偏移 0x003e06 (   15878):                 k, v = token.split("=", 1)
+偏移 0x003e31 (   15921):                 result[k] = v
+偏移 0x003e4f (   15951):         return result
+偏移 0x003e66 (   15974):     base_dict = parse_kv_string(base_value)
+偏移 0x003e92 (   16018):     override_dict = parse_kv_string(override_value)
+偏移 0x003ec7 (   16071):     merged = dict(base_dict)
+偏移 0x003ee4 (   16100):     merged.update(override_dict)
+偏移 0x003f06 (   16134):     ordered_keys = []
+偏移 0x003f1c (   16156):     for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x003f5e (   16222):         if k not in ordered_keys:
+偏移 0x003f80 (   16256):             ordered_keys.append(k)
+偏移 0x003fa4 (   16292):     return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x003ff2 (   16370): def main():
+偏移 0x003ffe (   16382):     test_input = input()
+偏移 0x004017 (   16407):     data = json.loads(test_input)
+偏移 0x004039 (   16441):     platform = data.get("platform", "linux")
+偏移 0x004067 (   16487):     args = data.get("args", {})
+偏移 0x004087 (   16519):     env = data.get("env", {})
+偏移 0x0040a5 (   16549):     reader = data.get("reader", {})
+偏移 0x0040c9 (   16585):     run_test = data.get("run_test", "globals")
+偏移 0x0040f9 (   16633):     def compute_global_options():
+偏移 0x00411b (   16667):         args_archs = args.get("archs")
+偏移 0x004142 (   16706):         args_only = args.get("only")
+偏移 0x004167 (   16743):         args_enable = args.get("enable", [])
+偏移 0x004194 (   16788):         args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x0041d5 (   16853):         build_config = reader.get("build") or "*"
+偏移 0x004207 (   16903):         skip_config = reader.get("skip") or ""
+偏移 0x004236 (   16950):         test_skip = reader.get("test-skip") or ""
+偏移 0x004269 (   17001):         allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x0042ce (   17102):         enable_groups = reader.get("enable") or ""
+偏移 0x004301 (   17153):         enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x004349 (   17225):         enable.update(args_enable)
+偏移 0x00436d (   17261):         archs_config_str = args_archs or reader_get_archs(
+偏移 0x0043a8 (   17320):             env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x0043e0 (   17376):             ignore_empty=True
+偏移 0x0043fe (   17406):         )
+偏移 0x004408 (   17416):         architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x004458 (   17496):         if args_only:
+偏移 0x00446e (   17518):             build_config = args_only
+偏移 0x004493 (   17555):             skip_config = ""
+偏移 0x0044b0 (   17584):             architectures = all_archs(platform)
+偏移 0x0044e0 (   17632):             enable.add("all")
+偏移 0x0044ff (   17663):         return {
+偏移 0x004510 (   17680):             "package_dir": args.get("package_dir", "."),
+偏移 0x004549 (   17737):             "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x004589 (   17801):             "build_config": build_config,
+偏移 0x0045b3 (   17843):             "skip_config": skip_config,
+偏移 0x0045db (   17883):             "test_skip": test_skip,
+偏移 0x0045ff (   17919):             "architectures": architectures,
+偏移 0x00462b (   17963):             "allow_empty": allow_empty,
+偏移 0x004653 (   18003):             "enable": sorted(enable),
+偏移 0x004679 (   18041):         }
+偏移 0x004684 (   18052):     if run_test == "test_empty_archs_platform":
+偏移 0x0046b4 (   18100):         result = compute_global_options()
+偏移 0x0046de (   18142):         expected = auto_archs(platform)
+偏移 0x004706 (   18182):         print(json.dumps({
+偏移 0x004721 (   18209):             "test": "test_empty_archs_platform",
+偏移 0x004752 (   18258):             "actual": result["architectures"],
+偏移 0x004781 (   18305):             "expected": expected,
+偏移 0x0047a3 (   18339):             "pass": result["architectures"] == expected,
+偏移 0x0047dc (   18396):         }))
+偏移 0x0047e8 (   18408):         return
+偏移 0x0047f8 (   18424):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x004831 (   18481):         answer = resolve_cascade(
+偏移 0x004853 (   18515):             ("value=a1 base=b1", "NONE"),
+偏移 0x00487d (   18557):             ("value=override", "APPEND"),
+偏移 0x0048a7 (   18599):         )
+偏移 0x0048b1 (   18609):         expected = "value=override base=b1"
+偏移 0x0048dd (   18653):         print(json.dumps({
+偏移 0x0048f8 (   18680):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x004932 (   18738):             "actual": answer,
+偏移 0x004950 (   18768):             "expected": expected,
+偏移 0x004972 (   18802):             "pass": answer == expected,
+偏移 0x00499a (   18842):         }))
+偏移 0x0049a6 (   18854):         return
+偏移 0x0049b6 (   18870):     print(json.dumps(compute_global_options()))
+偏移 0x0049e7 (   18919): if __name__ == "__main__":
+偏移 0x004a02 (   18946):     main()
+偏移 0x004a1f (   18975): h%X%
+偏移 0x004a26 (   18982): import json
+偏移 0x004a32 (   18994): import shlex
+偏移 0x004a40 (   19008): def auto_archs(platform):
+偏移 0x004a5a (   19034):     mapping = {
+偏移 0x004a6a (   19050):         "linux": ["x86_64", "i686"],
+偏移 0x004a8f (   19087):         "windows": ["AMD64", "x86"],
+偏移 0x004ab4 (   19124):         "macos": ["x86_64", "arm64"],
+偏移 0x004ada (   19162):     }
+偏移 0x004ae0 (   19168):     return mapping.get(platform, ["x86_64"])
+偏移 0x004b0e (   19214): def all_archs(platform):
+偏移 0x004b27 (   19239):     mapping = {
+偏移 0x004b37 (   19255):         "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x004b7b (   19323):         "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x004ba9 (   19369):         "macos": ["x86_64", "arm64"],
+偏移 0x004bcf (   19407):     }
+偏移 0x004bd5 (   19413):     return mapping.get(platform, ["x86_64"])
+偏移 0x004c03 (   19459): def parse_arch_config(archs_config_str, platform):
+偏移 0x004c36 (   19510):     if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x004c7e (   19582):         return auto_archs(platform)
+偏移 0x004ca3 (   19619):     s = str(archs_config_str).strip()
+偏移 0x004cc9 (   19657):     if s == "auto":
+偏移 0x004cdd (   19677):         return auto_archs(platform)
+偏移 0x004d01 (   19713):     if s == "all":
+偏移 0x004d14 (   19732):         return all_archs(platform)
+偏移 0x004d38 (   19768):     return s.split()
+偏移 0x004d4e (   19790): def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x004d86 (   19846):     if config_value is None:
+偏移 0x004da3 (   19875):         return None
+偏移 0x004db7 (   19895):     if ignore_empty and str(config_value).strip() == "":
+偏移 0x004df0 (   19952):         return None
+偏移 0x004e04 (   19972):     return config_value
+偏移 0x004e1d (   19997): def resolve_cascade(base_pair, override_pair):
+偏移 0x004e4c (   20044):     base_value, _base_rule = base_pair
+偏移 0x004e73 (   20083):     override_value, _override_rule = override_pair
+偏移 0x004ea7 (   20135):     def parse_kv_string(s):
+偏移 0x004ec3 (   20163):         result = {}
+偏移 0x004ed7 (   20183):         if not s:
+偏移 0x004ee9 (   20201):             return result
+偏移 0x004f03 (   20227):         for token in shlex.split(s):
+偏移 0x004f28 (   20264):             if "=" in token:
+偏移 0x004f45 (   20293):                 k, v = token.split("=", 1)
+偏移 0x004f70 (   20336):                 result[k] = v
+偏移 0x004f8e (   20366):         return result
+偏移 0x004fa5 (   20389):     base_dict = parse_kv_string(base_value)
+偏移 0x004fd1 (   20433):     override_dict = parse_kv_string(override_value)
+偏移 0x005006 (   20486):     merged = dict(base_dict)
+偏移 0x005023 (   20515):     merged.update(override_dict)
+偏移 0x005045 (   20549):     ordered_keys = []
+偏移 0x00505b (   20571):     for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x00509d (   20637):         if k not in ordered_keys:
+偏移 0x0050bf (   20671):             ordered_keys.append(k)
+偏移 0x0050e3 (   20707):     return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x005131 (   20785): def main():
+偏移 0x00513d (   20797):     test_input = input()
+偏移 0x005156 (   20822):     data = json.loads(test_input)
+偏移 0x005178 (   20856):     platform = data.get("platform", "linux")
+偏移 0x0051a6 (   20902):     args = data.get("args", {})
+偏移 0x0051c6 (   20934):     env = data.get("env", {})
+偏移 0x0051e4 (   20964):     reader = data.get("reader", {})
+偏移 0x005208 (   21000):     run_test = data.get("run_test", "globals")
+偏移 0x005238 (   21048):     def compute_global_options():
+偏移 0x00525a (   21082):         args_archs = args.get("archs")
+偏移 0x005281 (   21121):         args_only = args.get("only")
+偏移 0x0052a6 (   21158):         args_enable = args.get("enable", [])
+偏移 0x0052d3 (   21203):         args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x005314 (   21268):         build_config = reader.get("build") or "*"
+偏移 0x005346 (   21318):         skip_config = reader.get("skip") or ""
+偏移 0x005375 (   21365):         test_skip = reader.get("test-skip") or ""
+偏移 0x0053a8 (   21416):         allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x00540d (   21517):         enable_groups = reader.get("enable") or ""
+偏移 0x005440 (   21568):         enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x005488 (   21640):         enable.update(args_enable)
+偏移 0x0054ac (   21676):         archs_config_str = args_archs or reader_get_archs(
+偏移 0x0054e7 (   21735):             env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x00551f (   21791):             ignore_empty=True
+偏移 0x00553d (   21821):         )
+偏移 0x005547 (   21831):         architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x005597 (   21911):         if args_only:
+偏移 0x0055ad (   21933):             build_config = args_only
+偏移 0x0055d2 (   21970):             skip_config = ""
+偏移 0x0055ef (   21999):             architectures = all_archs(platform)
+偏移 0x00561f (   22047):             enable.add("all")
+偏移 0x00563e (   22078):         return {
+偏移 0x00564f (   22095):             "package_dir": args.get("package_dir", "."),
+偏移 0x005688 (   22152):             "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x0056c8 (   22216):             "build_config": build_config,
+偏移 0x0056f2 (   22258):             "skip_config": skip_config,
+偏移 0x00571a (   22298):             "test_skip": test_skip,
+偏移 0x00573e (   22334):             "architectures": architectures,
+偏移 0x00576a (   22378):             "allow_empty": allow_empty,
+偏移 0x005792 (   22418):             "enable": sorted(enable),
+偏移 0x0057b8 (   22456):         }
+偏移 0x0057c3 (   22467):     if run_test == "test_empty_archs_platform":
+偏移 0x0057f3 (   22515):         result = compute_global_options()
+偏移 0x00581d (   22557):         expected = auto_archs(platform)
+偏移 0x005845 (   22597):         print(json.dumps({
+偏移 0x005860 (   22624):             "test": "test_empty_archs_platform",
+偏移 0x005891 (   22673):             "actual": result["architectures"],
+偏移 0x0058c0 (   22720):             "expected": expected,
+偏移 0x0058e2 (   22754):             "pass": result["architectures"] == expected,
+偏移 0x00591b (   22811):         }))
+偏移 0x005927 (   22823):         return
+偏移 0x005937 (   22839):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x005970 (   22896):         answer = resolve_cascade(
+偏移 0x005992 (   22930):             ("value=a1 base=b1", "NONE"),
+偏移 0x0059bc (   22972):             ("value=override", "APPEND"),
+偏移 0x0059e6 (   23014):         )
+偏移 0x0059f0 (   23024):         expected = "value=override base=b1"
+偏移 0x005a1c (   23068):         print(json.dumps({
+偏移 0x005a37 (   23095):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x005a71 (   23153):             "actual": answer,
+偏移 0x005a8f (   23183):             "expected": expected,
+偏移 0x005ab1 (   23217):             "pass": answer == expected,
+偏移 0x005ad9 (   23257):         }))
+偏移 0x005ae5 (   23269):         return
+偏移 0x005af5 (   23285):     print(json.dumps(compute_global_options()))
+偏移 0x005b26 (   23334): if __name__ == "__main__":
+偏移 0x005b41 (   23361):     main()
+偏移 0x005b65 (   23397): import json
+偏移 0x005b71 (   23409): import shlex
+偏移 0x005b7f (   23423): def main():
+偏移 0x005b8b (   23435):     input_data = input()
+偏移 0x005ba4 (   23460):     data = json.loads(input_data)
+偏移 0x005bc6 (   23494):     platform = data.get("platform", "linux")
+偏移 0x005bf4 (   23540):     args = data.get("args", {})
+偏移 0x005c14 (   23572):     env = data.get("env", {})
+偏移 0x005c32 (   23602):     reader = data.get("reader", {})
+偏移 0x005c56 (   23638):     run_test = data.get("run_test", "globals")
+偏移 0x005c86 (   23686):     def auto_archs(platform):
+偏移 0x005ca4 (   23716):         mapping = {
+偏移 0x005cb8 (   23736):             "linux": ["x86_64", "i686"],
+偏移 0x005ce1 (   23777):             "windows": ["AMD64", "x86"],
+偏移 0x005d0a (   23818):             "macos": ["x86_64", "arm64"],
+偏移 0x005d34 (   23860):         }
+偏移 0x005d3e (   23870):         return mapping.get(platform, ["x86_64"])
+偏移 0x005d70 (   23920):     def all_archs(platform):
+偏移 0x005d8d (   23949):         mapping = {
+偏移 0x005da1 (   23969):             "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x005de9 (   24041):             "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x005e1b (   24091):             "macos": ["x86_64", "arm64"],
+偏移 0x005e45 (   24133):         }
+偏移 0x005e4f (   24143):         return mapping.get(platform, ["x86_64"])
+偏移 0x005e81 (   24193):     def parse_arch_config(archs_config_str, platform):
+偏移 0x005eb8 (   24248):         if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x005f04 (   24324):             return auto_archs(platform)
+偏移 0x005f2c (   24364):         
+偏移 0x005f35 (   24373):         s = str(archs_config_str).strip()
+偏移 0x005f5f (   24415):         if s == "auto":
+偏移 0x005f77 (   24439):             return auto_archs(platform)
+偏移 0x005f9f (   24479):         if s == "all":
+偏移 0x005fb6 (   24502):             return all_archs(platform)
+偏移 0x005fdd (   24541):         
+偏移 0x005fe6 (   24550):         return s.split()
+偏移 0x006000 (   24576):     def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x00603c (   24636):         if config_value is None:
+偏移 0x00605d (   24669):             return None
+偏移 0x006075 (   24693):         if ignore_empty and str(config_value).strip() == "":
+偏移 0x0060b2 (   24754):             return None
+偏移 0x0060ca (   24778):         return config_value
+偏移 0x0060e7 (   24807):     def resolve_cascade(base_pair, override_pair):
+偏移 0x00611a (   24858):         base_value, _ = base_pair
+偏移 0x00613c (   24892):         override_value, _ = override_pair
+偏移 0x006167 (   24935):         def parse_kv_string(s):
+偏移 0x006187 (   24967):             result = {}
+偏移 0x00619f (   24991):             if not s:
+偏移 0x0061b5 (   25013):                 return result
+偏移 0x0061d3 (   25043):             for token in shlex.split(s):
+偏移 0x0061fc (   25084):                 if "=" in token:
+偏移 0x00621d (   25117):                     k, v = token.split("=", 1)
+偏移 0x00624c (   25164):                     result[k] = v
+偏移 0x00626e (   25198):             return result
+偏移 0x006289 (   25225):         base_dict = parse_kv_string(base_value)
+偏移 0x0062b9 (   25273):         override_dict = parse_kv_string(override_value)
+偏移 0x0062f2 (   25330):         merged = dict(base_dict)
+偏移 0x006313 (   25363):         merged.update(override_dict)
+偏移 0x006339 (   25401):         ordered_keys = []
+偏移 0x006353 (   25427):         for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x006399 (   25497):             if k not in ordered_keys:
+偏移 0x0063bf (   25535):                 ordered_keys.append(k)
+偏移 0x0063e7 (   25575):         return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x006439 (   25657):     def compute_global_options():
+偏移 0x00645b (   25691):         args_archs = args.get("archs")
+偏移 0x006482 (   25730):         args_only = args.get("only")
+偏移 0x0064a7 (   25767):         args_enable = args.get("enable", [])
+偏移 0x0064d4 (   25812):         args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x006515 (   25877):         build_config = reader.get("build") or "*"
+偏移 0x006547 (   25927):         skip_config = reader.get("skip") or ""
+偏移 0x006576 (   25974):         test_skip = reader.get("test-skip") or ""
+偏移 0x0065a9 (   26025):         allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x00660e (   26126):         enable_groups = reader.get("enable") or ""
+偏移 0x006641 (   26177):         enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x006689 (   26249):         enable.update(args_enable)
+偏移 0x0066ad (   26285):         archs_config_str = args_archs or reader_get_archs(
+偏移 0x0066e8 (   26344):             env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x006720 (   26400):             ignore_empty=True
+偏移 0x00673e (   26430):         )
+偏移 0x006748 (   26440):         architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x006798 (   26520):         if args_only:
+偏移 0x0067ae (   26542):             build_config = args_only
+偏移 0x0067d3 (   26579):             skip_config = ""
+偏移 0x0067f0 (   26608):             architectures = all_archs(platform)
+偏移 0x006820 (   26656):             enable.add("all")
+偏移 0x00683f (   26687):         return {
+偏移 0x006850 (   26704):             "package_dir": args.get("package_dir", "."),
+偏移 0x006889 (   26761):             "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x0068c9 (   26825):             "build_config": build_config,
+偏移 0x0068f3 (   26867):             "skip_config": skip_config,
+偏移 0x00691b (   26907):             "test_skip": test_skip,
+偏移 0x00693f (   26943):             "architectures": architectures,
+偏移 0x00696b (   26987):             "allow_empty": allow_empty,
+偏移 0x006993 (   27027):             "enable": sorted(enable),
+偏移 0x0069b9 (   27065):         }
+偏移 0x0069c4 (   27076):     if run_test == "test_empty_archs_platform":
+偏移 0x0069f4 (   27124):         result = compute_global_options()
+偏移 0x006a1e (   27166):         expected = auto_archs(platform)
+偏移 0x006a46 (   27206):         output = {
+偏移 0x006a59 (   27225):             "test": "test_empty_archs_platform",
+偏移 0x006a8a (   27274):             "actual": result["architectures"],
+偏移 0x006ab9 (   27321):             "expected": expected,
+偏移 0x006adb (   27355):             "pass": result["architectures"] == expected,
+偏移 0x006b14 (   27412):         }
+偏移 0x006b1e (   27422):         print(json.dumps(output))
+偏移 0x006b40 (   27456):         return
+偏移 0x006b50 (   27472):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x006b89 (   27529):         answer = resolve_cascade(
+偏移 0x006bab (   27563):             ("value=a1 base=b1", "NONE"),
+偏移 0x006bd5 (   27605):             ("value=override", "APPEND"),
+偏移 0x006bff (   27647):         )
+偏移 0x006c09 (   27657):         expected = "value=override base=b1"
+偏移 0x006c35 (   27701):         output = {
+偏移 0x006c48 (   27720):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x006c82 (   27778):             "actual": answer,
+偏移 0x006ca0 (   27808):             "expected": expected,
+偏移 0x006cc2 (   27842):             "pass": answer == expected,
+偏移 0x006cea (   27882):         }
+偏移 0x006cf4 (   27892):         print(json.dumps(output))
+偏移 0x006d16 (   27926):         return
+偏移 0x006d26 (   27942):     print(json.dumps(compute_global_options()))
+偏移 0x006d57 (   27991): if __name__ == "__main__":
+偏移 0x006d72 (   28018):     main()
+偏移 0x006d96 (   28054): import json
+偏移 0x006da2 (   28066): import shlex
+偏移 0x006db0 (   28080): def main():
+偏移 0x006dbc (   28092):     # Read input from stdin
+偏移 0x006dd8 (   28120):     test_input = input().strip()
+偏移 0x006df9 (   28153):     
+偏移 0x006dfe (   28158):     # -----------------------------
+偏移 0x006e22 (   28194):     # 简化版工具函数与数据结构
+偏移 0x006e4d (   28237):     # -----------------------------
+偏移 0x006e71 (   28273):     def auto_archs(platform):
+偏移 0x006e8f (   28303):         mapping = {
+偏移 0x006ea3 (   28323):             "linux": ["x86_64", "i686"],
+偏移 0x006ecc (   28364):             "windows": ["AMD64", "x86"],
+偏移 0x006ef5 (   28405):             "macos": ["x86_64", "arm64"],
+偏移 0x006f1f (   28447):         }
+偏移 0x006f29 (   28457):         return mapping.get(platform, ["x86_64"])
+偏移 0x006f5b (   28507):     def all_archs(platform):
+偏移 0x006f78 (   28536):         mapping = {
+偏移 0x006f8c (   28556):             "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x006fd4 (   28628):             "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x007006 (   28678):             "macos": ["x86_64", "arm64"],
+偏移 0x007030 (   28720):         }
+偏移 0x00703a (   28730):         return mapping.get(platform, ["x86_64"])
+偏移 0x00706c (   28780):     def parse_arch_config(archs_config_str, platform):
+偏移 0x0070a3 (   28835):         # 修复点：空字符串或 None 都视为未提供，返回 auto_archs
+偏移 0x0070c8 (   28872):  None 
+偏移 0x0070e9 (   28905):  auto_archs
+偏移 0x0070f5 (   28917):         if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x007141 (   28993):             return auto_archs(platform)
+偏移 0x00716a (   29034):         s = str(archs_config_str).strip()
+偏移 0x007194 (   29076):         if s == "auto":
+偏移 0x0071ac (   29100):             return auto_archs(platform)
+偏移 0x0071d4 (   29140):         if s == "all":
+偏移 0x0071eb (   29163):             return all_archs(platform)
+偏移 0x007213 (   29203):         return s.split()
+偏移 0x00722d (   29229):     def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x007269 (   29289):         if config_value is None:
+偏移 0x00728a (   29322):             return None
+偏移 0x0072a2 (   29346):         if ignore_empty and str(config_value).strip() == "":
+偏移 0x0072df (   29407):             return None
+偏移 0x0072f7 (   29431):         return config_value
+偏移 0x007314 (   29460):     def resolve_cascade(base_pair, override_pair):
+偏移 0x007347 (   29511):         """
+偏移 0x007353 (   29523):         简化版 _resolve_cascade，只实现题目给的测试场景：
+偏移 0x007364 (   29540):  _resolve_cascade
+偏移 0x00739d (   29597):         base:     "value=a1 base=b1"
+偏移 0x0073c2 (   29634):         override: "value=override"
+偏移 0x0073e5 (   29669):         结果:     "value=override base=b1"
+偏移 0x0073f3 (   29683): :     "value=override base=b1"
+偏移 0x007412 (   29714):         """
+偏移 0x00741e (   29726):         base_value, _base_rule = base_pair
+偏移 0x007449 (   29769):         override_value, _override_rule = override_pair
+偏移 0x007481 (   29825):         def parse_kv_string(s):
+偏移 0x0074a1 (   29857):             result = {}
+偏移 0x0074b9 (   29881):             if not s:
+偏移 0x0074cf (   29903):                 return result
+偏移 0x0074ed (   29933):             for token in shlex.split(s):
+偏移 0x007516 (   29974):                 if "=" in token:
+偏移 0x007537 (   30007):                     k, v = token.split("=", 1)
+偏移 0x007566 (   30054):                     result[k] = v
+偏移 0x007588 (   30088):             return result
+偏移 0x0075a3 (   30115):         base_dict = parse_kv_string(base_value)
+偏移 0x0075d3 (   30163):         override_dict = parse_kv_string(override_value)
+偏移 0x00760c (   30220):         merged = dict(base_dict)
+偏移 0x00762d (   30253):         merged.update(override_dict)
+偏移 0x007653 (   30291):         ordered_keys = []
+偏移 0x00766d (   30317):         for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x0076b3 (   30387):             if k not in ordered_keys:
+偏移 0x0076d9 (   30425):                 ordered_keys.append(k)
+偏移 0x007701 (   30465):         return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x007753 (   30547):     # -----------------------------
+偏移 0x007777 (   30583):     # 解析输入
+偏移 0x00778a (   30602):     # 约定输入为 JSON，示例见 main 中 test_input 注释
+偏移 0x00779f (   30623):  JSON
+偏移 0x0077b0 (   30640):  main 
+偏移 0x0077b9 (   30649):  test_input 
+偏移 0x0077cc (   30668):     # -----------------------------
+偏移 0x0077f0 (   30704):     data = json.loads(test_input)
+偏移 0x007812 (   30738):     platform = data.get("platform", "linux")
+偏移 0x007840 (   30784):     args = data.get("args", {})
+偏移 0x007860 (   30816):     env = data.get("env", {})
+偏移 0x00787e (   30846):     reader = data.get("reader", {})
+偏移 0x0078a2 (   30882):     run_test = data.get("run_test", "globals")
+偏移 0x0078d2 (   30930):     # -----------------------------
+偏移 0x0078f6 (   30966):     # 单独整理后的核心函数
+偏移 0x00791b (   31003):     # 对应原 correct code 中 globals 的关键逻辑
+偏移 0x00792a (   31018):  correct code 
+偏移 0x00793b (   31035):  globals 
+偏移 0x007954 (   31060):     # -----------------------------
+偏移 0x007978 (   31096):     def compute_global_options():
+偏移 0x00799a (   31130):         args_archs = args.get("archs")
+偏移 0x0079c1 (   31169):         args_only = args.get("only")
+偏移 0x0079e6 (   31206):         args_enable = args.get("enable", [])
+偏移 0x007a13 (   31251):         args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x007a54 (   31316):         build_config = reader.get("build") or "*"
+偏移 0x007a86 (   31366):         skip_config = reader.get("skip") or ""
+偏移 0x007ab5 (   31413):         test_skip = reader.get("test-skip") or ""
+偏移 0x007ae8 (   31464):         allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x007b4d (   31565):         enable_groups = reader.get("enable") or ""
+偏移 0x007b80 (   31616):         enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x007bc8 (   31688):         enable.update(args_enable)
+偏移 0x007bec (   31724):         # 关键修复点：ignore_empty=True
+偏移 0x007c08 (   31752): ignore_empty=True
+偏移 0x007c1a (   31770):         archs_config_str = args_archs or reader_get_archs(
+偏移 0x007c55 (   31829):             env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x007c8d (   31885):             ignore_empty=True
+偏移 0x007cab (   31915):         )
+偏移 0x007cb5 (   31925):         architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x007d05 (   32005):         if args_only:
+偏移 0x007d1b (   32027):             build_config = args_only
+偏移 0x007d40 (   32064):             skip_config = ""
+偏移 0x007d5d (   32093):             architectures = all_archs(platform)
+偏移 0x007d8d (   32141):             enable.add("all")
+偏移 0x007dac (   32172):         return {
+偏移 0x007dbd (   32189):             "package_dir": args.get("package_dir", "."),
+偏移 0x007df6 (   32246):             "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x007e36 (   32310):             "build_config": build_config,
+偏移 0x007e60 (   32352):             "skip_config": skip_config,
+偏移 0x007e88 (   32392):             "test_skip": test_skip,
+偏移 0x007eac (   32428):             "architectures": architectures,
+偏移 0x007ed8 (   32472):             "allow_empty": allow_empty,
+偏移 0x007f00 (   32512):             "enable": sorted(enable),
+偏移 0x007f26 (   32550):         }
+偏移 0x007f31 (   32561):     # -----------------------------
+偏移 0x007f55 (   32597):     # 执行不同测试场景
+偏移 0x007f74 (   32628):     # -----------------------------
+偏移 0x007f98 (   32664):     if run_test == "test_empty_archs_platform":
+偏移 0x007fc8 (   32712):         result = compute_global_options()
+偏移 0x007ff2 (   32754):         expected = auto_archs(platform)
+偏移 0x00801a (   32794):         output = {
+偏移 0x00802d (   32813):             "test": "test_empty_archs_platform",
+偏移 0x00805e (   32862):             "actual": result["architectures"],
+偏移 0x00808d (   32909):             "expected": expected,
+偏移 0x0080af (   32943):             "pass": result["architectures"] == expected,
+偏移 0x0080e8 (   33000):         }
+偏移 0x0080f2 (   33010):         print(json.dumps(output))
+偏移 0x008114 (   33044):         return
+偏移 0x008124 (   33060):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x00815d (   33117):         answer = resolve_cascade(
+偏移 0x00817f (   33151):             ("value=a1 base=b1", "NONE"),
+偏移 0x0081a9 (   33193):             ("value=override", "APPEND"),
+偏移 0x0081d3 (   33235):         )
+偏移 0x0081dd (   33245):         expected = "value=override base=b1"
+偏移 0x008209 (   33289):         output = {
+偏移 0x00821c (   33308):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x008256 (   33366):             "actual": answer,
+偏移 0x008274 (   33396):             "expected": expected,
+偏移 0x008296 (   33430):             "pass": answer == expected,
+偏移 0x0082be (   33470):         }
+偏移 0x0082c8 (   33480):         print(json.dumps(output))
+偏移 0x0082ea (   33514):         return
+偏移 0x0082fa (   33530):     output = compute_global_options()
+偏移 0x008320 (   33568):     print(json.dumps(output))
+偏移 0x00833f (   33599): if __name__ == "__main__":
+偏移 0x00835a (   33626):     main()
+偏移 0x00837e (   33662): import json
+偏移 0x00838a (   33674): import shlex
+偏移 0x008398 (   33688): def main():
+偏移 0x0083a4 (   33700):     # Read input from stdin
+偏移 0x0083c0 (   33728):     test_input = input().strip()
+偏移 0x0083e1 (   33761):     
+偏移 0x0083e6 (   33766):     # Parse the input JSON
+偏移 0x008401 (   33793):     data = json.loads(test_input)
+偏移 0x008423 (   33827):     platform = data.get("platform", "linux")
+偏移 0x008450 (   33872):     
+偏移 0x008455 (   33877):     args = data.get("args", {})
+偏移 0x008475 (   33909):     env = data.get("env", {})
+偏移 0x008493 (   33939):     reader = data.get("reader", {})
+偏移 0x0084b7 (   33975):     run_test = data.get("run_test", "globals")
+偏移 0x0084e7 (   34023):     # Helper functions
+偏移 0x0084fe (   34046):     def auto_archs(platform):
+偏移 0x00851c (   34076):         mapping = {
+偏移 0x008530 (   34096):             "linux": ["x86_64", "i686"],
+偏移 0x008559 (   34137):             "windows": ["AMD64", "x86"],
+偏移 0x008582 (   34178):             "macos": ["x86_64", "arm64"],
+偏移 0x0085ac (   34220):         }
+偏移 0x0085b6 (   34230):         return mapping.get(platform, ["x86_64"])
+偏移 0x0085e8 (   34280):     def all_archs(platform):
+偏移 0x008605 (   34309):         mapping = {
+偏移 0x008619 (   34329):             "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x008661 (   34401):             "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x008693 (   34451):             "macos": ["x86_64", "arm64"],
+偏移 0x0086bd (   34493):         }
+偏移 0x0086c7 (   34503):         return mapping.get(platform, ["x86_64"])
+偏移 0x0086f9 (   34553):     def parse_arch_config(archs_config_str, platform):
+偏移 0x008730 (   34608):         if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x00877c (   34684):             return auto_archs(platform)
+偏移 0x0087a4 (   34724):         
+偏移 0x0087ad (   34733):         s = str(archs_config_str).strip()
+偏移 0x0087d7 (   34775):         if s == "auto":
+偏移 0x0087ef (   34799):             return auto_archs(platform)
+偏移 0x008817 (   34839):         if s == "all":
+偏移 0x00882e (   34862):             return all_archs(platform)
+偏移 0x008855 (   34901):         
+偏移 0x00885e (   34910):         return s.split()
+偏移 0x008878 (   34936):     def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x0088b4 (   34996):         if config_value is None:
+偏移 0x0088d5 (   35029):             return None
+偏移 0x0088ed (   35053):         if ignore_empty and str(config_value).strip() == "":
+偏移 0x00892a (   35114):             return None
+偏移 0x008942 (   35138):         return config_value
+偏移 0x00895f (   35167):     def resolve_cascade(base_pair, override_pair):
+偏移 0x008992 (   35218):         base_value, _base_rule = base_pair
+偏移 0x0089bd (   35261):         override_value, _override_rule = override_pair
+偏移 0x0089f5 (   35317):         def parse_kv_string(s):
+偏移 0x008a15 (   35349):             result = {}
+偏移 0x008a2d (   35373):             if not s:
+偏移 0x008a43 (   35395):                 return result
+偏移 0x008a61 (   35425):             for token in shlex.split(s):
+偏移 0x008a8a (   35466):                 if "=" in token:
+偏移 0x008aab (   35499):                     k, v = token.split("=", 1)
+偏移 0x008ada (   35546):                     result[k] = v
+偏移 0x008afc (   35580):             return result
+偏移 0x008b17 (   35607):         base_dict = parse_kv_string(base_value)
+偏移 0x008b47 (   35655):         override_dict = parse_kv_string(override_value)
+偏移 0x008b80 (   35712):         merged = dict(base_dict)
+偏移 0x008ba1 (   35745):         merged.update(override_dict)
+偏移 0x008bc7 (   35783):         ordered_keys = []
+偏移 0x008be1 (   35809):         for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x008c27 (   35879):             if k not in ordered_keys:
+偏移 0x008c4d (   35917):                 ordered_keys.append(k)
+偏移 0x008c75 (   35957):         return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x008cc7 (   36039):     def compute_global_options():
+偏移 0x008ce9 (   36073):         args_archs = args.get("archs")
+偏移 0x008d10 (   36112):         args_only = args.get("only")
+偏移 0x008d35 (   36149):         args_enable = args.get("enable", [])
+偏移 0x008d62 (   36194):         args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x008da3 (   36259):         build_config = reader.get("build") or "*"
+偏移 0x008dd5 (   36309):         skip_config = reader.get("skip") or ""
+偏移 0x008e04 (   36356):         test_skip = reader.get("test-skip") or ""
+偏移 0x008e37 (   36407):         allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x008e9c (   36508):         enable_groups = reader.get("enable") or ""
+偏移 0x008ecf (   36559):         enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x008f17 (   36631):         enable.update(args_enable)
+偏移 0x008f3b (   36667):         # Key fix: ignore_empty=True
+偏移 0x008f60 (   36704):         archs_config_str = args_archs or reader_get_archs(
+偏移 0x008f9b (   36763):             env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x008fd3 (   36819):             ignore_empty=True
+偏移 0x008ff1 (   36849):         )
+偏移 0x008ffb (   36859):         architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x00904b (   36939):         if args_only:
+偏移 0x009061 (   36961):             build_config = args_only
+偏移 0x009086 (   36998):             skip_config = ""
+偏移 0x0090a3 (   37027):             architectures = all_archs(platform)
+偏移 0x0090d3 (   37075):             enable.add("all")
+偏移 0x0090f2 (   37106):         return {
+偏移 0x009103 (   37123):             "package_dir": args.get("package_dir", "."),
+偏移 0x00913c (   37180):             "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x00917c (   37244):             "build_config": build_config,
+偏移 0x0091a6 (   37286):             "skip_config": skip_config,
+偏移 0x0091ce (   37326):             "test_skip": test_skip,
+偏移 0x0091f2 (   37362):             "architectures": architectures,
+偏移 0x00921e (   37406):             "allow_empty": allow_empty,
+偏移 0x009246 (   37446):             "enable": sorted(enable),
+偏移 0x00926c (   37484):         }
+偏移 0x009277 (   37495):     # Execute different test scenarios
+偏移 0x00929e (   37534):     if run_test == "test_empty_archs_platform":
+偏移 0x0092ce (   37582):         result = compute_global_options()
+偏移 0x0092f8 (   37624):         expected = auto_archs(platform)
+偏移 0x009320 (   37664):         output = {
+偏移 0x009333 (   37683):             "test": "test_empty_archs_platform",
+偏移 0x009364 (   37732):             "actual": result["architectures"],
+偏移 0x009393 (   37779):             "expected": expected,
+偏移 0x0093b5 (   37813):             "pass": result["architectures"] == expected,
+偏移 0x0093ee (   37870):         }
+偏移 0x0093f8 (   37880):         print(json.dumps(output))
+偏移 0x00941a (   37914):         return
+偏移 0x00942a (   37930):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x009463 (   37987):         answer = resolve_cascade(
+偏移 0x009485 (   38021):             ("value=a1 base=b1", "NONE"),
+偏移 0x0094af (   38063):             ("value=override", "APPEND"),
+偏移 0x0094d9 (   38105):         )
+偏移 0x0094e3 (   38115):         expected = "value=override base=b1"
+偏移 0x00950f (   38159):         output = {
+偏移 0x009522 (   38178):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x00955c (   38236):             "actual": answer,
+偏移 0x00957a (   38266):             "expected": expected,
+偏移 0x00959c (   38300):             "pass": answer == expected,
+偏移 0x0095c4 (   38340):         }
+偏移 0x0095ce (   38350):         print(json.dumps(output))
+偏移 0x0095f0 (   38384):         return
+偏移 0x009600 (   38400):     # Default case: return computed global options
+偏移 0x009633 (   38451):     print(json.dumps(compute_global_options()))
+偏移 0x009664 (   38500): if __name__ == "__main__":
+偏移 0x00967f (   38527):     main()
+偏移 0x0096a3 (   38563): import json
+偏移 0x0096af (   38575): import shlex
+偏移 0x0096bd (   38589): def main():
+偏移 0x0096c9 (   38601):     test_input = input().strip()
+偏移 0x0096ea (   38634):     data = json.loads(test_input)
+偏移 0x00970c (   38668):     
+偏移 0x009711 (   38673):     # -----------------------------
+偏移 0x009735 (   38709):     # Helper functions
+偏移 0x00974c (   38732):     # -----------------------------
+偏移 0x009770 (   38768):     def auto_archs(platform):
+偏移 0x00978e (   38798):         mapping = {
+偏移 0x0097a2 (   38818):             "linux": ["x86_64", "i686"],
+偏移 0x0097cb (   38859):             "windows": ["AMD64", "x86"],
+偏移 0x0097f4 (   38900):             "macos": ["x86_64", "arm64"],
+偏移 0x00981e (   38942):         }
+偏移 0x009828 (   38952):         return mapping.get(platform, ["x86_64"])
+偏移 0x00985a (   39002):     def all_archs(platform):
+偏移 0x009877 (   39031):         mapping = {
+偏移 0x00988b (   39051):             "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x0098d3 (   39123):             "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x009905 (   39173):             "macos": ["x86_64", "arm64"],
+偏移 0x00992f (   39215):         }
+偏移 0x009939 (   39225):         return mapping.get(platform, ["x86_64"])
+偏移 0x00996b (   39275):     def parse_arch_config(archs_config_str, platform):
+偏移 0x0099a2 (   39330):         if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x0099ee (   39406):             return auto_archs(platform)
+偏移 0x009a16 (   39446):         
+偏移 0x009a1f (   39455):         s = str(archs_config_str).strip()
+偏移 0x009a49 (   39497):         if s == "auto":
+偏移 0x009a61 (   39521):             return auto_archs(platform)
+偏移 0x009a89 (   39561):         if s == "all":
+偏移 0x009aa0 (   39584):             return all_archs(platform)
+偏移 0x009ac7 (   39623):         
+偏移 0x009ad0 (   39632):         return s.split()
+偏移 0x009aea (   39658):     def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x009b26 (   39718):         if config_value is None:
+偏移 0x009b47 (   39751):             return None
+偏移 0x009b5f (   39775):         if ignore_empty and str(config_value).strip() == "":
+偏移 0x009b9c (   39836):             return None
+偏移 0x009bb4 (   39860):         return config_value
+偏移 0x009bd1 (   39889):     def resolve_cascade(base_pair, override_pair):
+偏移 0x009c04 (   39940):         base_value, _ = base_pair
+偏移 0x009c26 (   39974):         override_value, _ = override_pair
+偏移 0x009c51 (   40017):         def parse_kv_string(s):
+偏移 0x009c71 (   40049):             result = {}
+偏移 0x009c89 (   40073):             if not s:
+偏移 0x009c9f (   40095):                 return result
+偏移 0x009cbd (   40125):             for token in shlex.split(s):
+偏移 0x009ce6 (   40166):                 if "=" in token:
+偏移 0x009d07 (   40199):                     k, v = token.split("=", 1)
+偏移 0x009d36 (   40246):                     result[k] = v
+偏移 0x009d58 (   40280):             return result
+偏移 0x009d73 (   40307):         base_dict = parse_kv_string(base_value)
+偏移 0x009da3 (   40355):         override_dict = parse_kv_string(override_value)
+偏移 0x009ddc (   40412):         merged = dict(base_dict)
+偏移 0x009dfd (   40445):         merged.update(override_dict)
+偏移 0x009e23 (   40483):         ordered_keys = []
+偏移 0x009e3d (   40509):         for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x009e83 (   40579):             if k not in ordered_keys:
+偏移 0x009ea9 (   40617):                 ordered_keys.append(k)
+偏移 0x009ed1 (   40657):         return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x009f23 (   40739):     # -----------------------------
+偏移 0x009f47 (   40775):     # Main logic
+偏移 0x009f58 (   40792):     # -----------------------------
+偏移 0x009f7c (   40828):     platform = data.get("platform", "linux")
+偏移 0x009fa9 (   40873):     args = data.get("args", {})
+偏移 0x009fc9 (   40905):     env = data.get("env", {})
+偏移 0x009fe7 (   40935):     reader = data.get("reader", {})
+偏移 0x00a00b (   40971):     run_test = data.get("run_test", "globals")
+偏移 0x00a03b (   41019):     def compute_global_options():
+偏移 0x00a05d (   41053):         args_archs = args.get("archs")
+偏移 0x00a084 (   41092):         args_only = args.get("only")
+偏移 0x00a0a9 (   41129):         args_enable = args.get("enable", [])
+偏移 0x00a0d6 (   41174):         args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x00a117 (   41239):         build_config = reader.get("build") or "*"
+偏移 0x00a149 (   41289):         skip_config = reader.get("skip") or ""
+偏移 0x00a178 (   41336):         test_skip = reader.get("test-skip") or ""
+偏移 0x00a1ab (   41387):         allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x00a210 (   41488):         enable_groups = reader.get("enable") or ""
+偏移 0x00a243 (   41539):         enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x00a28b (   41611):         enable.update(args_enable)
+偏移 0x00a2af (   41647):         # Key fix: ignore_empty=True for archs
+偏移 0x00a2de (   41694):         archs_config_str = args_archs or reader_get_archs(
+偏移 0x00a319 (   41753):             env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x00a351 (   41809):             ignore_empty=True
+偏移 0x00a36f (   41839):         )
+偏移 0x00a379 (   41849):         architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x00a3c9 (   41929):         if args_only:
+偏移 0x00a3df (   41951):             build_config = args_only
+偏移 0x00a404 (   41988):             skip_config = ""
+偏移 0x00a421 (   42017):             architectures = all_archs(platform)
+偏移 0x00a451 (   42065):             enable.add("all")
+偏移 0x00a470 (   42096):         return {
+偏移 0x00a481 (   42113):             "package_dir": args.get("package_dir", "."),
+偏移 0x00a4ba (   42170):             "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x00a4fa (   42234):             "build_config": build_config,
+偏移 0x00a524 (   42276):             "skip_config": skip_config,
+偏移 0x00a54c (   42316):             "test_skip": test_skip,
+偏移 0x00a570 (   42352):             "architectures": architectures,
+偏移 0x00a59c (   42396):             "allow_empty": allow_empty,
+偏移 0x00a5c4 (   42436):             "enable": sorted(enable),
+偏移 0x00a5ea (   42474):         }
+偏移 0x00a5f5 (   42485):     # -----------------------------
+偏移 0x00a619 (   42521):     # Test cases
+偏移 0x00a62a (   42538):     # -----------------------------
+偏移 0x00a64e (   42574):     if run_test == "test_empty_archs_platform":
+偏移 0x00a67e (   42622):         result = compute_global_options()
+偏移 0x00a6a8 (   42664):         expected = auto_archs(platform)
+偏移 0x00a6d0 (   42704):         output = {
+偏移 0x00a6e3 (   42723):             "test": "test_empty_archs_platform",
+偏移 0x00a714 (   42772):             "actual": result["architectures"],
+偏移 0x00a743 (   42819):             "expected": expected,
+偏移 0x00a765 (   42853):             "pass": result["architectures"] == expected,
+偏移 0x00a79e (   42910):         }
+偏移 0x00a7a8 (   42920):         print(json.dumps(output))
+偏移 0x00a7ca (   42954):         return
+偏移 0x00a7da (   42970):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x00a813 (   43027):         answer = resolve_cascade(
+偏移 0x00a835 (   43061):             ("value=a1 base=b1", "NONE"),
+偏移 0x00a85f (   43103):             ("value=override", "APPEND"),
+偏移 0x00a889 (   43145):         )
+偏移 0x00a893 (   43155):         expected = "value=override base=b1"
+偏移 0x00a8bf (   43199):         output = {
+偏移 0x00a8d2 (   43218):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x00a90c (   43276):             "actual": answer,
+偏移 0x00a92a (   43306):             "expected": expected,
+偏移 0x00a94c (   43340):             "pass": answer == expected,
+偏移 0x00a974 (   43380):         }
+偏移 0x00a97e (   43390):         print(json.dumps(output))
+偏移 0x00a9a0 (   43424):         return
+偏移 0x00a9b0 (   43440):     # Default case: return globals
+偏移 0x00a9d3 (   43475):     print(json.dumps(compute_global_options()))
+偏移 0x00aa04 (   43524): if __name__ == "__main__":
+偏移 0x00aa1f (   43551):     main()
+偏移 0x00aa3c (   43580): h%X1
+偏移 0x00aa43 (   43587): import json
+偏移 0x00aa4f (   43599): import shlex
+偏移 0x00aa5d (   43613): def main():
+偏移 0x00aa69 (   43625):     # -----------------------------
+偏移 0x00aa8d (   43661):     # Simplified helper functions and data structures
+偏移 0x00aac3 (   43715):     # -----------------------------
+偏移 0x00aae7 (   43751):     def auto_archs(platform):
+偏移 0x00ab05 (   43781):         mapping = {
+偏移 0x00ab19 (   43801):             "linux": ["x86_64", "i686"],
+偏移 0x00ab42 (   43842):             "windows": ["AMD64", "x86"],
+偏移 0x00ab6b (   43883):             "macos": ["x86_64", "arm64"],
+偏移 0x00ab95 (   43925):         }
+偏移 0x00ab9f (   43935):         return mapping.get(platform, ["x86_64"])
+偏移 0x00abd1 (   43985):     def all_archs(platform):
+偏移 0x00abee (   44014):         mapping = {
+偏移 0x00ac02 (   44034):             "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x00ac4a (   44106):             "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x00ac7c (   44156):             "macos": ["x86_64", "arm64"],
+偏移 0x00aca6 (   44198):         }
+偏移 0x00acb0 (   44208):         return mapping.get(platform, ["x86_64"])
+偏移 0x00ace2 (   44258):     def parse_arch_config(archs_config_str, platform):
+偏移 0x00ad19 (   44313):         # Fix point: empty string or None should be treated as not provided
+偏移 0x00ad65 (   44389):         if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x00adb1 (   44465):             return auto_archs(platform)
+偏移 0x00adda (   44506):         s = str(archs_config_str).strip()
+偏移 0x00ae04 (   44548):         if s == "auto":
+偏移 0x00ae1c (   44572):             return auto_archs(platform)
+偏移 0x00ae44 (   44612):         if s == "all":
+偏移 0x00ae5b (   44635):             return all_archs(platform)
+偏移 0x00ae83 (   44675):         return s.split()
+偏移 0x00ae9d (   44701):     def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x00aed9 (   44761):         if config_value is None:
+偏移 0x00aefa (   44794):             return None
+偏移 0x00af12 (   44818):         if ignore_empty and str(config_value).strip() == "":
+偏移 0x00af4f (   44879):             return None
+偏移 0x00af67 (   44903):         return config_value
+偏移 0x00af84 (   44932):     def resolve_cascade(base_pair, override_pair):
+偏移 0x00afb7 (   44983):         """
+偏移 0x00afc3 (   44995):         Simplified _resolve_cascade, only implements the test scenario given:
+偏移 0x00b011 (   45073):         base:     "value=a1 base=b1"
+偏移 0x00b036 (   45110):         override: "value=override"
+偏移 0x00b059 (   45145):         result:   "value=override base=b1"
+偏移 0x00b084 (   45188):         """
+偏移 0x00b090 (   45200):         base_value, _base_rule = base_pair
+偏移 0x00b0bb (   45243):         override_value, _override_rule = override_pair
+偏移 0x00b0f3 (   45299):         def parse_kv_string(s):
+偏移 0x00b113 (   45331):             result = {}
+偏移 0x00b12b (   45355):             if not s:
+偏移 0x00b141 (   45377):                 return result
+偏移 0x00b15f (   45407):             for token in shlex.split(s):
+偏移 0x00b188 (   45448):                 if "=" in token:
+偏移 0x00b1a9 (   45481):                     k, v = token.split("=", 1)
+偏移 0x00b1d8 (   45528):                     result[k] = v
+偏移 0x00b1fa (   45562):             return result
+偏移 0x00b215 (   45589):         base_dict = parse_kv_string(base_value)
+偏移 0x00b245 (   45637):         override_dict = parse_kv_string(override_value)
+偏移 0x00b27e (   45694):         merged = dict(base_dict)
+偏移 0x00b29f (   45727):         merged.update(override_dict)
+偏移 0x00b2c5 (   45765):         ordered_keys = []
+偏移 0x00b2df (   45791):         for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x00b325 (   45861):             if k not in ordered_keys:
+偏移 0x00b34b (   45899):                 ordered_keys.append(k)
+偏移 0x00b373 (   45939):         return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x00b3c5 (   46021):     # -----------------------------
+偏移 0x00b3e9 (   46057):     # Parse input
+偏移 0x00b3fb (   46075):     # Input is expected to be JSON (see examples in main)
+偏移 0x00b435 (   46133):     # -----------------------------
+偏移 0x00b459 (   46169):     test_input = input()
+偏移 0x00b472 (   46194):     data = json.loads(test_input)
+偏移 0x00b494 (   46228):     platform = data.get("platform", "linux")
+偏移 0x00b4c2 (   46274):     args = data.get("args", {})
+偏移 0x00b4e2 (   46306):     env = data.get("env", {})
+偏移 0x00b500 (   46336):     reader = data.get("reader", {})
+偏移 0x00b524 (   46372):     run_test = data.get("run_test", "globals")
+偏移 0x00b554 (   46420):     # -----------------------------
+偏移 0x00b578 (   46456):     # Core function for computing global options
+偏移 0x00b5a9 (   46505):     # -----------------------------
+偏移 0x00b5cd (   46541):     def compute_global_options():
+偏移 0x00b5ef (   46575):         args_archs = args.get("archs")
+偏移 0x00b616 (   46614):         args_only = args.get("only")
+偏移 0x00b63b (   46651):         args_enable = args.get("enable", [])
+偏移 0x00b668 (   46696):         args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x00b6a9 (   46761):         build_config = reader.get("build") or "*"
+偏移 0x00b6db (   46811):         skip_config = reader.get("skip") or ""
+偏移 0x00b70a (   46858):         test_skip = reader.get("test-skip") or ""
+偏移 0x00b73d (   46909):         allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x00b7a2 (   47010):         enable_groups = reader.get("enable") or ""
+偏移 0x00b7d5 (   47061):         enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x00b81d (   47133):         enable.update(args_enable)
+偏移 0x00b841 (   47169):         # Key fix: ignore_empty=True
+偏移 0x00b866 (   47206):         archs_config_str = args_archs or reader_get_archs(
+偏移 0x00b8a1 (   47265):             env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x00b8d9 (   47321):             ignore_empty=True
+偏移 0x00b8f7 (   47351):         )
+偏移 0x00b901 (   47361):         architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x00b951 (   47441):         if args_only:
+偏移 0x00b967 (   47463):             build_config = args_only
+偏移 0x00b98c (   47500):             skip_config = ""
+偏移 0x00b9a9 (   47529):             architectures = all_archs(platform)
+偏移 0x00b9d9 (   47577):             enable.add("all")
+偏移 0x00b9f8 (   47608):         return {
+偏移 0x00ba09 (   47625):             "package_dir": args.get("package_dir", "."),
+偏移 0x00ba42 (   47682):             "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x00ba82 (   47746):             "build_config": build_config,
+偏移 0x00baac (   47788):             "skip_config": skip_config,
+偏移 0x00bad4 (   47828):             "test_skip": test_skip,
+偏移 0x00baf8 (   47864):             "architectures": architectures,
+偏移 0x00bb24 (   47908):             "allow_empty": allow_empty,
+偏移 0x00bb4c (   47948):             "enable": sorted(enable),
+偏移 0x00bb72 (   47986):         }
+偏移 0x00bb7d (   47997):     # -----------------------------
+偏移 0x00bba1 (   48033):     # Execute different test scenarios
+偏移 0x00bbc8 (   48072):     # -----------------------------
+偏移 0x00bbec (   48108):     if run_test == "test_empty_archs_platform":
+偏移 0x00bc1c (   48156):         result = compute_global_options()
+偏移 0x00bc46 (   48198):         expected = auto_archs(platform)
+偏移 0x00bc6e (   48238):         print(json.dumps({
+偏移 0x00bc89 (   48265):             "test": "test_empty_archs_platform",
+偏移 0x00bcba (   48314):             "actual": result["architectures"],
+偏移 0x00bce9 (   48361):             "expected": expected,
+偏移 0x00bd0b (   48395):             "pass": result["architectures"] == expected,
+偏移 0x00bd44 (   48452):         }))
+偏移 0x00bd50 (   48464):         return
+偏移 0x00bd60 (   48480):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x00bd99 (   48537):         answer = resolve_cascade(
+偏移 0x00bdbb (   48571):             ("value=a1 base=b1", "NONE"),
+偏移 0x00bde5 (   48613):             ("value=override", "APPEND"),
+偏移 0x00be0f (   48655):         )
+偏移 0x00be19 (   48665):         expected = "value=override base=b1"
+偏移 0x00be45 (   48709):         print(json.dumps({
+偏移 0x00be60 (   48736):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x00be9a (   48794):             "actual": answer,
+偏移 0x00beb8 (   48824):             "expected": expected,
+偏移 0x00beda (   48858):             "pass": answer == expected,
+偏移 0x00bf02 (   48898):         }))
+偏移 0x00bf0e (   48910):         return
+偏移 0x00bf1e (   48926):     print(json.dumps(compute_global_options()))
+偏移 0x00bf4f (   48975): if __name__ == "__main__":
+偏移 0x00bf6a (   49002):     main()
+偏移 0x00bf87 (   49031): h%X)
+偏移 0x00bf8e (   49038): import json
+偏移 0x00bf9a (   49050): import shlex
+偏移 0x00bfa8 (   49064): def main():
+偏移 0x00bfb4 (   49076):     # -----------------------------
+偏移 0x00bfd8 (   49112):     # Simplified helper functions and data structures
+偏移 0x00c00e (   49166):     # -----------------------------
+偏移 0x00c032 (   49202):     def auto_archs(platform):
+偏移 0x00c050 (   49232):         mapping = {
+偏移 0x00c064 (   49252):             "linux": ["x86_64", "i686"],
+偏移 0x00c08d (   49293):             "windows": ["AMD64", "x86"],
+偏移 0x00c0b6 (   49334):             "macos": ["x86_64", "arm64"],
+偏移 0x00c0e0 (   49376):         }
+偏移 0x00c0ea (   49386):         return mapping.get(platform, ["x86_64"])
+偏移 0x00c11c (   49436):     def all_archs(platform):
+偏移 0x00c139 (   49465):         mapping = {
+偏移 0x00c14d (   49485):             "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x00c195 (   49557):             "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x00c1c7 (   49607):             "macos": ["x86_64", "arm64"],
+偏移 0x00c1f1 (   49649):         }
+偏移 0x00c1fb (   49659):         return mapping.get(platform, ["x86_64"])
+偏移 0x00c22d (   49709):     def parse_arch_config(archs_config_str, platform):
+偏移 0x00c264 (   49764):         # Fix point: empty string or None should be treated as not provided, return auto_archs
+偏移 0x00c2c3 (   49859):         if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x00c30f (   49935):             return auto_archs(platform)
+偏移 0x00c338 (   49976):         s = str(archs_config_str).strip()
+偏移 0x00c362 (   50018):         if s == "auto":
+偏移 0x00c37a (   50042):             return auto_archs(platform)
+偏移 0x00c3a2 (   50082):         if s == "all":
+偏移 0x00c3b9 (   50105):             return all_archs(platform)
+偏移 0x00c3e1 (   50145):         return s.split()
+偏移 0x00c3fb (   50171):     def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x00c437 (   50231):         if config_value is None:
+偏移 0x00c458 (   50264):             return None
+偏移 0x00c470 (   50288):         if ignore_empty and str(config_value).strip() == "":
+偏移 0x00c4ad (   50349):             return None
+偏移 0x00c4c5 (   50373):         return config_value
+偏移 0x00c4e2 (   50402):     def resolve_cascade(base_pair, override_pair):
+偏移 0x00c515 (   50453):         """
+偏移 0x00c521 (   50465):         Simplified _resolve_cascade, only implementing the test scenario:
+偏移 0x00c56b (   50539):         base:     "value=a1 base=b1"
+偏移 0x00c590 (   50576):         override: "value=override"
+偏移 0x00c5b3 (   50611):         result:   "value=override base=b1"
+偏移 0x00c5de (   50654):         """
+偏移 0x00c5ea (   50666):         base_value, _base_rule = base_pair
+偏移 0x00c615 (   50709):         override_value, _override_rule = override_pair
+偏移 0x00c64d (   50765):         def parse_kv_string(s):
+偏移 0x00c66d (   50797):             result = {}
+偏移 0x00c685 (   50821):             if not s:
+偏移 0x00c69b (   50843):                 return result
+偏移 0x00c6b9 (   50873):             for token in shlex.split(s):
+偏移 0x00c6e2 (   50914):                 if "=" in token:
+偏移 0x00c703 (   50947):                     k, v = token.split("=", 1)
+偏移 0x00c732 (   50994):                     result[k] = v
+偏移 0x00c754 (   51028):             return result
+偏移 0x00c76f (   51055):         base_dict = parse_kv_string(base_value)
+偏移 0x00c79f (   51103):         override_dict = parse_kv_string(override_value)
+偏移 0x00c7d8 (   51160):         merged = dict(base_dict)
+偏移 0x00c7f9 (   51193):         merged.update(override_dict)
+偏移 0x00c81f (   51231):         ordered_keys = []
+偏移 0x00c839 (   51257):         for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x00c87f (   51327):             if k not in ordered_keys:
+偏移 0x00c8a5 (   51365):                 ordered_keys.append(k)
+偏移 0x00c8cd (   51405):         return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x00c91f (   51487):     # -----------------------------
+偏移 0x00c943 (   51523):     # Parse input
+偏移 0x00c955 (   51541):     # Input is expected to be JSON
+偏移 0x00c978 (   51576):     # -----------------------------
+偏移 0x00c99c (   51612):     test_input = input()
+偏移 0x00c9b5 (   51637):     data = json.loads(test_input)
+偏移 0x00c9d7 (   51671):     platform = data.get("platform", "linux")
+偏移 0x00ca05 (   51717):     args = data.get("args", {})
+偏移 0x00ca25 (   51749):     env = data.get("env", {})
+偏移 0x00ca43 (   51779):     reader = data.get("reader", {})
+偏移 0x00ca67 (   51815):     run_test = data.get("run_test", "globals")
+偏移 0x00ca97 (   51863):     # -----------------------------
+偏移 0x00cabb (   51899):     # Core function for computing global options
+偏移 0x00caec (   51948):     # -----------------------------
+偏移 0x00cb10 (   51984):     def compute_global_options():
+偏移 0x00cb32 (   52018):         args_archs = args.get("archs")
+偏移 0x00cb59 (   52057):         args_only = args.get("only")
+偏移 0x00cb7e (   52094):         args_enable = args.get("enable", [])
+偏移 0x00cbab (   52139):         args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x00cbec (   52204):         build_config = reader.get("build") or "*"
+偏移 0x00cc1e (   52254):         skip_config = reader.get("skip") or ""
+偏移 0x00cc4d (   52301):         test_skip = reader.get("test-skip") or ""
+偏移 0x00cc80 (   52352):         allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x00cce5 (   52453):         enable_groups = reader.get("enable") or ""
+偏移 0x00cd18 (   52504):         enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x00cd60 (   52576):         enable.update(args_enable)
+偏移 0x00cd84 (   52612):         # Key fix: ignore_empty=True
+偏移 0x00cda9 (   52649):         archs_config_str = args_archs or reader_get_archs(
+偏移 0x00cde4 (   52708):             env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x00ce1c (   52764):             ignore_empty=True
+偏移 0x00ce3a (   52794):         )
+偏移 0x00ce44 (   52804):         architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x00ce94 (   52884):         if args_only:
+偏移 0x00ceaa (   52906):             build_config = args_only
+偏移 0x00cecf (   52943):             skip_config = ""
+偏移 0x00ceec (   52972):             architectures = all_archs(platform)
+偏移 0x00cf1c (   53020):             enable.add("all")
+偏移 0x00cf3b (   53051):         return {
+偏移 0x00cf4c (   53068):             "package_dir": args.get("package_dir", "."),
+偏移 0x00cf85 (   53125):             "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x00cfc5 (   53189):             "build_config": build_config,
+偏移 0x00cfef (   53231):             "skip_config": skip_config,
+偏移 0x00d017 (   53271):             "test_skip": test_skip,
+偏移 0x00d03b (   53307):             "architectures": architectures,
+偏移 0x00d067 (   53351):             "allow_empty": allow_empty,
+偏移 0x00d08f (   53391):             "enable": sorted(enable),
+偏移 0x00d0b5 (   53429):         }
+偏移 0x00d0c0 (   53440):     # -----------------------------
+偏移 0x00d0e4 (   53476):     # Execute different test scenarios
+偏移 0x00d10b (   53515):     # -----------------------------
+偏移 0x00d12f (   53551):     if run_test == "test_empty_archs_platform":
+偏移 0x00d15f (   53599):         result = compute_global_options()
+偏移 0x00d189 (   53641):         expected = auto_archs(platform)
+偏移 0x00d1b1 (   53681):         print(json.dumps({
+偏移 0x00d1cc (   53708):             "test": "test_empty_archs_platform",
+偏移 0x00d1fd (   53757):             "actual": result["architectures"],
+偏移 0x00d22c (   53804):             "expected": expected,
+偏移 0x00d24e (   53838):             "pass": result["architectures"] == expected,
+偏移 0x00d287 (   53895):         }))
+偏移 0x00d293 (   53907):         return
+偏移 0x00d2a3 (   53923):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x00d2dc (   53980):         answer = resolve_cascade(
+偏移 0x00d2fe (   54014):             ("value=a1 base=b1", "NONE"),
+偏移 0x00d328 (   54056):             ("value=override", "APPEND"),
+偏移 0x00d352 (   54098):         )
+偏移 0x00d35c (   54108):         expected = "value=override base=b1"
+偏移 0x00d388 (   54152):         print(json.dumps({
+偏移 0x00d3a3 (   54179):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x00d3dd (   54237):             "actual": answer,
+偏移 0x00d3fb (   54267):             "expected": expected,
+偏移 0x00d41d (   54301):             "pass": answer == expected,
+偏移 0x00d445 (   54341):         }))
+偏移 0x00d451 (   54353):         return
+偏移 0x00d461 (   54369):     print(json.dumps(compute_global_options()))
+偏移 0x00d492 (   54418): if __name__ == "__main__":
+偏移 0x00d4ad (   54445):     main()
+偏移 0x00d4ca (   54474): h%X%
+偏移 0x00d4d1 (   54481): import json
+偏移 0x00d4dd (   54493): import shlex
+偏移 0x00d4eb (   54507): def auto_archs(platform):
+偏移 0x00d505 (   54533):     mapping = {
+偏移 0x00d515 (   54549):         "linux": ["x86_64", "i686"],
+偏移 0x00d53a (   54586):         "windows": ["AMD64", "x86"],
+偏移 0x00d55f (   54623):         "macos": ["x86_64", "arm64"],
+偏移 0x00d585 (   54661):     }
+偏移 0x00d58b (   54667):     return mapping.get(platform, ["x86_64"])
+偏移 0x00d5b9 (   54713): def all_archs(platform):
+偏移 0x00d5d2 (   54738):     mapping = {
+偏移 0x00d5e2 (   54754):         "linux": ["x86_64", "i686", "aarch64", "ppc64le", "s390x"],
+偏移 0x00d626 (   54822):         "windows": ["AMD64", "x86", "ARM64"],
+偏移 0x00d654 (   54868):         "macos": ["x86_64", "arm64"],
+偏移 0x00d67a (   54906):     }
+偏移 0x00d680 (   54912):     return mapping.get(platform, ["x86_64"])
+偏移 0x00d6ae (   54958): def parse_arch_config(archs_config_str, platform):
+偏移 0x00d6e1 (   55009):     if archs_config_str is None or str(archs_config_str).strip() == "":
+偏移 0x00d729 (   55081):         return auto_archs(platform)
+偏移 0x00d74e (   55118):     s = str(archs_config_str).strip()
+偏移 0x00d774 (   55156):     if s == "auto":
+偏移 0x00d788 (   55176):         return auto_archs(platform)
+偏移 0x00d7ac (   55212):     if s == "all":
+偏移 0x00d7bf (   55231):         return all_archs(platform)
+偏移 0x00d7e3 (   55267):     return s.split()
+偏移 0x00d7f9 (   55289): def reader_get_archs(config_value, ignore_empty=False):
+偏移 0x00d831 (   55345):     if config_value is None:
+偏移 0x00d84e (   55374):         return None
+偏移 0x00d862 (   55394):     if ignore_empty and str(config_value).strip() == "":
+偏移 0x00d89b (   55451):         return None
+偏移 0x00d8af (   55471):     return config_value
+偏移 0x00d8c8 (   55496): def resolve_cascade(base_pair, override_pair):
+偏移 0x00d8f7 (   55543):     base_value, _base_rule = base_pair
+偏移 0x00d91e (   55582):     override_value, _override_rule = override_pair
+偏移 0x00d952 (   55634):     def parse_kv_string(s):
+偏移 0x00d96e (   55662):         result = {}
+偏移 0x00d982 (   55682):         if not s:
+偏移 0x00d994 (   55700):             return result
+偏移 0x00d9ae (   55726):         for token in shlex.split(s):
+偏移 0x00d9d3 (   55763):             if "=" in token:
+偏移 0x00d9f0 (   55792):                 k, v = token.split("=", 1)
+偏移 0x00da1b (   55835):                 result[k] = v
+偏移 0x00da39 (   55865):         return result
+偏移 0x00da50 (   55888):     base_dict = parse_kv_string(base_value)
+偏移 0x00da7c (   55932):     override_dict = parse_kv_string(override_value)
+偏移 0x00dab1 (   55985):     merged = dict(base_dict)
+偏移 0x00dace (   56014):     merged.update(override_dict)
+偏移 0x00daf0 (   56048):     ordered_keys = []
+偏移 0x00db06 (   56070):     for k in list(base_dict.keys()) + list(override_dict.keys()):
+偏移 0x00db48 (   56136):         if k not in ordered_keys:
+偏移 0x00db6a (   56170):             ordered_keys.append(k)
+偏移 0x00db8e (   56206):     return " ".join(f"{k}={merged[k]}" for k in ordered_keys if k in merged)
+偏移 0x00dbdc (   56284): def main():
+偏移 0x00dbe8 (   56296):     test_input = input()
+偏移 0x00dc01 (   56321):     data = json.loads(test_input)
+偏移 0x00dc23 (   56355):     platform = data.get("platform", "linux")
+偏移 0x00dc51 (   56401):     args = data.get("args", {})
+偏移 0x00dc71 (   56433):     env = data.get("env", {})
+偏移 0x00dc8f (   56463):     reader = data.get("reader", {})
+偏移 0x00dcb3 (   56499):     run_test = data.get("run_test", "globals")
+偏移 0x00dce3 (   56547):     def compute_global_options():
+偏移 0x00dd05 (   56581):         args_archs = args.get("archs")
+偏移 0x00dd2c (   56620):         args_only = args.get("only")
+偏移 0x00dd51 (   56657):         args_enable = args.get("enable", [])
+偏移 0x00dd7e (   56702):         args_allow_empty = bool(args.get("allow_empty", False))
+偏移 0x00ddbf (   56767):         build_config = reader.get("build") or "*"
+偏移 0x00ddf1 (   56817):         skip_config = reader.get("skip") or ""
+偏移 0x00de20 (   56864):         test_skip = reader.get("test-skip") or ""
+偏移 0x00de53 (   56915):         allow_empty = args_allow_empty or env.get("CIBW_ALLOW_EMPTY", "0") in ("1", "true", "True")
+偏移 0x00deb8 (   57016):         enable_groups = reader.get("enable") or ""
+偏移 0x00deeb (   57067):         enable = set(enable_groups.split()) if enable_groups else set()
+偏移 0x00df33 (   57139):         enable.update(args_enable)
+偏移 0x00df57 (   57175):         archs_config_str = args_archs or reader_get_archs(
+偏移 0x00df92 (   57234):             env.get("CIBW_ARCHS", reader.get("archs")),
+偏移 0x00dfca (   57290):             ignore_empty=True
+偏移 0x00dfe8 (   57320):         )
+偏移 0x00dff2 (   57330):         architectures = parse_arch_config(archs_config_str, platform=platform)
+偏移 0x00e042 (   57410):         if args_only:
+偏移 0x00e058 (   57432):             build_config = args_only
+偏移 0x00e07d (   57469):             skip_config = ""
+偏移 0x00e09a (   57498):             architectures = all_archs(platform)
+偏移 0x00e0ca (   57546):             enable.add("all")
+偏移 0x00e0e9 (   57577):         return {
+偏移 0x00e0fa (   57594):             "package_dir": args.get("package_dir", "."),
+偏移 0x00e133 (   57651):             "output_dir": args.get("output_dir", "wheelhouse"),
+偏移 0x00e173 (   57715):             "build_config": build_config,
+偏移 0x00e19d (   57757):             "skip_config": skip_config,
+偏移 0x00e1c5 (   57797):             "test_skip": test_skip,
+偏移 0x00e1e9 (   57833):             "architectures": architectures,
+偏移 0x00e215 (   57877):             "allow_empty": allow_empty,
+偏移 0x00e23d (   57917):             "enable": sorted(enable),
+偏移 0x00e263 (   57955):         }
+偏移 0x00e26e (   57966):     if run_test == "test_empty_archs_platform":
+偏移 0x00e29e (   58014):         result = compute_global_options()
+偏移 0x00e2c8 (   58056):         expected = auto_archs(platform)
+偏移 0x00e2f0 (   58096):         print(json.dumps({
+偏移 0x00e30b (   58123):             "test": "test_empty_archs_platform",
+偏移 0x00e33c (   58172):             "actual": result["architectures"],
+偏移 0x00e36b (   58219):             "expected": expected,
+偏移 0x00e38d (   58253):             "pass": result["architectures"] == expected,
+偏移 0x00e3c6 (   58310):         }))
+偏移 0x00e3d2 (   58322):         return
+偏移 0x00e3e2 (   58338):     if run_test == "test_resolve_cascade_merge_strings":
+偏移 0x00e41b (   58395):         answer = resolve_cascade(
+偏移 0x00e43d (   58429):             ("value=a1 base=b1", "NONE"),
+偏移 0x00e467 (   58471):             ("value=override", "APPEND"),
+偏移 0x00e491 (   58513):         )
+偏移 0x00e49b (   58523):         expected = "value=override base=b1"
+偏移 0x00e4c7 (   58567):         print(json.dumps({
+偏移 0x00e4e2 (   58594):             "test": "test_resolve_cascade_merge_strings",
+偏移 0x00e51c (   58652):             "actual": answer,
+偏移 0x00e53a (   58682):             "expected": expected,
+偏移 0x00e55c (   58716):             "pass": answer == expected,
+偏移 0x00e584 (   58756):         }))
+偏移 0x00e590 (   58768):         return
+偏移 0x00e5a0 (   58784):     print(json.dumps(compute_global_options()))
+偏移 0x00e5d1 (   58833): if __name__ == "__main__":
+偏移 0x00e5ec (   58860):     main()
+偏移 0x00e5fb (   58875): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 30 个字符串
+  长度   5: 15 个字符串
+  长度   6: 5 个字符串
+  长度   7: 2 个字符串
+  长度   8: 15 个字符串
+  长度   9: 63 个字符串
+  长度  10: 13 个字符串
+  长度  11: 43 个字符串
+  长度  12: 14 个字符串
+  长度  13: 1 个字符串
+  长度  14: 25 个字符串
+  长度  15: 7 个字符串
+  长度  16: 19 个字符串
+  长度  17: 11 个字符串
+  长度  18: 19 个字符串
+  长度  19: 28 个字符串
+  长度  20: 4 个字符串
+  长度  21: 25 个字符串
+  长度  22: 13 个字符串
+  长度  23: 37 个字符串
+  长度  24: 22 个字符串
+  长度  25: 25 个字符串
+  长度  26: 25 个字符串
+  长度  27: 13 个字符串
+  长度  28: 28 个字符串
+  长度  29: 62 个字符串
+  长度  30: 4 个字符串
+  长度  31: 23 个字符串
+  长度  32: 33 个字符串
+  长度  33: 83 个字符串
+  长度  34: 23 个字符串
+  长度  35: 68 个字符串
+  长度  36: 47 个字符串
+  长度  37: 30 个字符串
+  长度  38: 35 个字符串
+  长度  39: 60 个字符串
+  长度  40: 29 个字符串
+  长度  41: 75 个字符串
+  长度  42: 12 个字符串
+  长度  43: 25 个字符串
+  长度  44: 27 个字符串
+  长度  45: 8 个字符串
+  长度  46: 44 个字符串
+  长度  47: 37 个字符串
+  长度  48: 29 个字符串
+  长度  49: 28 个字符串
+  长度  50: 26 个字符串
+  长度  51: 4 个字符串
+  长度  52: 3 个字符串
+  长度  53: 2 个字符串
+  长度  54: 14 个字符串
+  长度  55: 22 个字符串
+  长度  56: 34 个字符串
+  长度  57: 12 个字符串
+  长度  58: 10 个字符串
+  长度  59: 10 个字符串
+  长度  60: 9 个字符串
+  长度  63: 20 个字符串
+  长度  65: 3 个字符串
+  长度  67: 4 个字符串
+  长度  69: 9 个字符串
+  长度  71: 21 个字符串
+  长度  73: 2 个字符串
+  长度  74: 1 个字符串
+  长度  75: 10 个字符串
+  长度  76: 3 个字符串
+  长度  77: 2 个字符串
+  长度  78: 10 个字符串
+  长度  80: 8 个字符串
+  长度  81: 2 个字符串
+  长度  87: 1 个字符串
+  长度  90: 1 个字符串
+  长度  94: 1 个字符串
+  长度  95: 1 个字符串
+  长度  99: 10 个字符串
+  长度 101: 1 个字符串
+  长度 102: 1 个字符串
+  长度 106: 1 个字符串
+  长度 107: 2 个字符串
+  长度 110: 1 个字符串
+  长度 111: 1 个字符串
+  长度 115: 1 个字符串
+  长度 116: 1 个字符串
+  长度 121: 2 个字符串
+  长度 130: 1 个字符串
+  长度 136: 1 个字符串
+  长度 150: 1 个字符串
+  长度 168: 1 个字符串
+  长度 169: 1 个字符串
+  长度 196: 1 个字符串
+  长度 298: 1 个字符串
+
+最长字符串 (长度 298):
+  偏移: 0x000206
+  内容: Related PR: fix: ignore empty CIBW_ARCHS #2541 Related Historical Changes: Ensure that empty values ​​are allowed, Customize merge behavior depending on option. Fix #1803 #1984, indicating that the co...
+
+包含关键词的字符串:
+
+  关键词 'main' (39 个):
+    main()
+        # 约定输入为 JSON，示例见 main 中 test_input 注释
+     main 
+    if __name__ == "__main__":
+    def main():
+        # Main logic
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+    ... 还有 29 个
+
+  关键词 'func' (12 个):
+    difftrust.core.function
+    Function
+    To facilitate independent execution, the original project code is organized into a single-file executable function.
+    def correct_function(test_input):
+        print(correct_function(test_input))
+        # Helper functions
+        # Helper functions
+        # Helper functions
+        # Simplified helper functions and data structures
+        # Core function for computing global options
+    ... 还有 2 个
+
+  关键词 'string' (65 个):
+    Issue Fix: When CIBW_ARCHS is an empty string, it should not be treated as an explicit configuration value.
+    When reading the archs configuration, if the value is an empty string, it should be considered "not provided".
+    In this case, the platform's default architecture should be used instead of passing an empty string to the parsing logic.
+    When reading configuration, enable the `ignore_empty=True` semantics: an empty string will return the default value instead of an empty configuration.
+    Test 2: String-level unions should retain base, override overwrite keys with the same name
+    def test_resolve_cascade_merge_strings():
+            def parse_kv_string(s):
+            base_dict = parse_kv_string(base_value)
+            override_dict = parse_kv_string(override_value)
+        if run_test == "test_resolve_cascade_merge_strings":
+    ... 还有 55 个
+
+  关键词 'data' (71 个):
+        data = json.loads(test_input)
+        platform = data.get("platform", "linux")
+        args = data.get("args", {})
+        env = data.get("env", {})
+        reader = data.get("reader", {})
+        run_test = data.get("run_test", "globals")
+        input_data = input()
+        data = json.loads(input_data)
+        # Extract input data
+        platform = data.get("platform", "linux")
+    ... 还有 61 个
+
+  关键词 'code' (6 个):
+    To facilitate independent execution, the original project code is organized into a single-file executable function.
+        # 对应原 correct code 中 globals 的关键逻辑
+     correct code 
+    code
+        # 对应原 correct code 中 globals 的关键逻辑
+     correct code 
+
+  关键词 'file' (1 个):
+    To facilitate independent execution, the original project code is organized into a single-file executable function.
+
+  关键词 'task' (2 个):
+    task_id
+    Task_026

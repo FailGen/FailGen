@@ -1,0 +1,78 @@
+Background Information
+
+Feature Title: Allow conf in exports-sources and export
+
+Goal: Allow recipes to use conf during the export() and export_sources() phases.
+
+Feature Requirements
+Before executing export() and export_sources(), the following must be called:
+
+conanfile.conf = global_conf.get_conanfile_conf(ref, is_consumer=True)
+
+The conf accessed in export() / export_sources() must be the processed result, not the original global_conf.
+
+The test needs to demonstrate that:
+
+`conf` is already available.
+
+`conf` comes from the return value of `get_conanfile_conf(ref, is_consumer=True)`.
+
+It can be used in both the `export()` and `export_sources()` stages.
+
+Test Scenario:
+Prepare a `global_conf` with a `get_conanfile_conf()` method.
+
+It receives:
+
+`ref`
+
+`is_consumer=True`
+
+Returns a processed `conf`, for example:
+
+{
+"ref": "mypkg/1.0",
+
+"is_consumer": True,
+
+"tools.files:download_retry": 3
+
+}
+Simulate download logic in `export()` and `export_sources()`, requiring the download function to depend on this processed `conf` to execute successfully.
+
+Test code intent organization
+Original test code:
+def test_download_export_sources(self): 
+client = TestClient(light=True) 
+file_server = TestFileServer() 
+client.servers["file_server"] = file_server 
+save(os.path.join(file_server.store, "myfile.txt"), "some content") 
+save(os.path.join(file_server.store, "myfile2.txt"), "some content") 
+
+conanfile = textwrap.dedent(f""" 
+import os 
+from conan import ConanFile 
+from conan.tools.files import download 
+
+class Pkg(ConanFile): 
+name = "mypkg" 
+version = "1.0" 
+def export(self): 
+download(self, "{file_server.fake_url}/myfile.txt", "myfile.txt") 
+assert os.path.exists("myfile.txt") 
+def export_sources(self): 
+download(self, "{file_server.fake_url}/myfile2.txt", "myfile2.txt")
+
+assert os.path.exists("myfile2.txt")
+
+"")
+
+client.save({"conanfile.py": conanfile})
+
+client.run("create .")
+
+The actual requirement, after supplementation, is:
+
+It's not simply about making the conf accessible in export/export_sources
+
+but rather about making the conf accessible after it has been calculated using global_conf.get_conanfile_conf(ref, is_consumer=True)

@@ -1,0 +1,238 @@
+import sys
+sys.setrecursionlimit(1 << 25)
+
+INF = 10**18
+
+
+class DSU:
+    def __init__(self, N):
+        self.n = N - 1
+        self.comp = 0
+        self.p = [0] * (self.n + 1)
+        self.siz = [0] * (self.n + 1)
+
+    def create(self, x):
+        self.p[x] = x
+        self.siz[x] = 1
+        self.comp += 1
+
+    def init(self):
+        self.comp = 0
+        for v in range(1, self.n + 1):
+            self.create(v)
+
+    def get(self, x):
+        if self.p[x] != x:
+            self.p[x] = self.get(self.p[x])
+        return self.p[x]
+
+    def unite(self, x, y):
+        x = self.get(x)
+        y = self.get(y)
+        if x == y:
+            return False
+        if self.siz[x] < self.siz[y]:
+            x, y = y, x
+        self.comp -= 1
+        self.siz[x] += self.siz[y]
+        self.p[y] = x
+        return True
+
+
+def get_cycles(p):
+    n = len(p)
+    used = [0] * n
+    cnt = 0
+    for i in range(n):
+        if used[i]:
+            continue
+        j = i
+        while not used[j]:
+            used[j] = 1
+            j = p[j]
+        cnt += 1
+    return cnt
+
+
+def solve_zero(a):
+    n = len(a)
+    N = n + 1
+    g = [[] for _ in range(N + 1)]
+    for i, (u, v, w) in enumerate(a):
+        g[u].append((v, w, i))
+        g[v].append((u, w, i))
+
+    parent = [(0, 0)] * (N + 1)
+    used = [0] * (N + 1)
+    d = [0] * (N + 1)
+    extra_edge = [-1]
+
+    def dfs(v, p):
+        used[v] = 1
+        for to, w, idx in g[v]:
+            if to == p:
+                continue
+            if used[to]:
+                extra_edge[0] = idx
+                continue
+            parent[to] = (v, idx)
+            d[to] = d[v] + 1
+            dfs(to, v)
+
+    dfs(N, 0)
+    dfs(1, 0)
+    assert extra_edge[0] != -1
+    parent[1] = (N, extra_edge[0])
+
+    sign = 1
+    p = [0] * n
+    for v in range(1, n + 1):
+        u, idx = parent[v]
+        p[idx] = v - 1
+        if v > u:
+            sign *= -1
+
+    cnt_cycles = get_cycles(p)
+    if (n - cnt_cycles) & 1:
+        sign = -sign
+
+    ans = INF
+    best_idx = extra_edge[0]
+    if sign == 1:
+        ans = min(ans, a[extra_edge[0]][2])
+
+    v = a[extra_edge[0]][0]
+    u = a[extra_edge[0]][1]
+    if d[v] < d[u]:
+        u, v = v, u
+
+    prev = u
+    while v != u:
+        par, idx = parent[v]
+
+        # Delete (v, par)
+        # Add (v, prev)
+        sign *= -1
+        if v > par:
+            sign *= -1
+        if v > prev:
+            sign *= -1
+
+        if sign == 1:
+            ans = min(ans, a[idx][2])
+
+        if a[idx][2] < a[best_idx][2]:
+            best_idx = idx
+        prev = v
+        v = par
+
+    two_operations = INF
+    for i in range(n):
+        if i != best_idx:
+            two_operations = min(two_operations, a[i][2])
+    two_operations += a[best_idx][2]
+    ans = min(ans, two_operations)
+
+    return ans
+
+
+def get(a):
+    n = len(a)
+    N = n + 1
+
+    a = [edge[:] for edge in a]
+    for e in a:
+        e[1] += 1
+
+    edges = [edge[:] for edge in a]
+    for e in edges:
+        e[0], e[2] = e[2], e[0]   # swap(u, w)
+    edges.sort(reverse=True)
+
+    dsu = DSU(N + 1)
+    dsu.init()
+    ans = 0
+
+    for w, u, v in edges:
+        if not dsu.unite(u, v):
+            ans += w
+
+    if dsu.comp > 1:
+        if dsu.comp > 2:
+            return ans
+        else:
+            cnt_other = 0
+            max_other = 0
+            for v in range(1, N + 1):
+                if dsu.get(N) != dsu.get(v):
+                    cnt_other += 1
+                    max_other = max(max_other, v)
+
+            if cnt_other < max_other:
+                return ans
+            return solve_zero(a)
+
+    g = [[] for _ in range(N + 1)]
+    for i, (u, v, w) in enumerate(a):
+        g[u].append((v, w, i))
+        g[v].append((u, w, i))
+
+    parent = [(0, 0)] * (N + 1)
+    sz = [1] * (N + 1)
+    max_dp = [0] * (N + 1)
+    weight = [0] * (N + 1)
+
+    def dfs(v, p):
+        max_dp[v] = v
+        for to, w, idx in g[v]:
+            if to == p:
+                continue
+            parent[to] = (v, idx)
+            weight[to] = w
+            dfs(to, v)
+            sz[v] += sz[to]
+            max_dp[v] = max(max_dp[v], max_dp[to])
+
+    dfs(N, 0)
+
+    sign = 1
+    p = [0] * n
+    for v in range(1, n + 1):
+        u, idx = parent[v]
+        p[idx] = v - 1
+        if v > u:
+            sign *= -1
+
+    cnt_cycles = get_cycles(p)
+    if (n - cnt_cycles) & 1:
+        sign = -sign
+
+    ans = INF
+    if sign == 1:
+        ans = 0
+    else:
+        edges.reverse()
+        ans = edges[0][0] + edges[1][0]
+        for v in range(1, N):
+            if sz[v] < max_dp[v]:
+                ans = min(ans, weight[v])
+
+    return ans
+
+
+def solve():
+    input = sys.stdin.readline
+    n = int(input())
+    a = [list(map(int, input().split())) for _ in range(n)]
+    print(get(a))
+
+
+def main():
+    input = sys.stdin.readline
+    ttt = int(input())
+    for _ in range(ttt):
+        solve()
+
+
+if __name__ == "__main__":
+    main()

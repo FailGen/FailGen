@@ -1,0 +1,147 @@
+import json
+
+def correct_function(test_input):
+    class ValidationError(Exception):
+        def __init__(self, message):
+            self.message = message
+
+        def __str__(self):
+            return self.message
+
+        def __repr__(self):
+            return f"ValidationError({self.message!r})"
+
+    # 模拟模板中的 Resources
+    resources = {
+        "MyBucket": {"Type": "AWS::S3::Bucket"},
+        "MyVpc": {"Type": "AWS::EC2::VPC"},
+        "MySecurityGroup": {"Type": "AWS::EC2::SecurityGroup"},
+        "MyCustomResource": {"Type": "Custom::CustomResource"},
+        "MySubTemplate": {"Type": "AWS::CloudFormation::Stack"},
+        "MyProvisionedProduct": {
+            "Type": "AWS::ServiceCatalog::CloudFormationProvisionedProduct"
+        },
+    }
+
+    # 模拟各资源属性的 format 定义
+    resource_attr_formats = {
+        "AWS::S3::Bucket": {
+            "Arn": "AWS::S3::Bucket.Arn",
+        },
+        "AWS::EC2::VPC": {
+            "VpcId": "AWS::EC2::VPC.Id",
+        },
+        "AWS::EC2::SecurityGroup": {
+            "GroupId": "AWS::EC2::SecurityGroup.GroupId",
+        },
+        # 下面这些类型即使有属性，也按例外处理，不做 format 校验
+        "Custom::CustomResource": {
+            "ImageId": "AWS::EC2::Image.Id",
+        },
+        "AWS::CloudFormation::Stack": {
+            "Outputs.ImageId": "AWS::EC2::Image.Id",
+        },
+        "AWS::ServiceCatalog::CloudFormationProvisionedProduct": {
+            "Outputs.VpcId": "AWS::EC2::VPC.Id",
+        },
+    }
+
+    exceptions = [
+        "AWS::EC2::SecurityGroup.GroupId",
+        "AWS::EC2::SecurityGroup.GroupIds",
+    ]
+
+    resource_type_exceptions = [
+        "AWS::CloudFormation::CustomResource",
+        "AWS::CloudFormation::Stack",
+        # 为了兼容测试里的 Custom::CustomResource，一并视为自定义资源例外
+        "Custom::CustomResource",
+    ]
+
+    try:
+        data = json.loads(test_input)
+    except Exception:
+        return {
+            "success": False,
+            "error": "输入必须是合法 JSON",
+            "example": {
+                "instance": ["MyVpc", "VpcId"],
+                "schema": {"format": "AWS::EC2::VPC.Id"}
+            }
+        }
+
+    instance = data.get("instance")
+    schema = data.get("schema", {})
+    fmt = schema.get("format")
+
+    if not isinstance(instance, list) or len(instance) < 2:
+        return {
+            "success": False,
+            "error": "instance 必须是至少包含两个元素的列表，例如 ['MyVpc', 'VpcId']"
+        }
+
+    if not fmt or fmt in exceptions:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": "schema.format 为空或属于 format 例外，跳过校验"
+        }
+
+    resource, attr = instance[0], instance[1]
+
+    if resource not in resources:
+        return {
+            "success": False,
+            "error": f"资源 {resource!r} 不存在"
+        }
+
+    resource_type = resources[resource]["Type"]
+
+    if resource_type in resource_type_exceptions:
+        return {
+            "success": True,
+            "errors": [],
+            "reason": f"资源类型 {resource_type!r} 属于例外类型，跳过 GetAtt format 校验"
+        }
+
+    actual_format = resource_attr_formats.get(resource_type, {}).get(attr)
+
+    if actual_format != fmt:
+        err = str(
+            ValidationError(
+                f"{{'Fn::GetAtt': {instance!r}}} that does not match {fmt!r}"
+            )
+        )
+        return {
+            "success": False,
+            "errors": [err]
+        }
+
+    return {
+        "success": True,
+        "errors": []
+    }
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+    # 可手工调试用的测试输入示例：
+    # 1. 正常通过
+    # {"instance": ["MyVpc", "VpcId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+    #
+    # 2. Custom Resource 跳过校验
+    # {"instance": ["MyCustomResource", "ImageId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+    #
+    # 3. CloudFormation Stack 跳过校验
+    # {"instance": ["MySubTemplate", "Outputs.ImageId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+    #
+    # 4. ProvisionedProduct 跳过校验
+    # {"instance": ["MyProvisionedProduct", "Outputs.VpcId"], "schema": {"format": "AWS::EC2::VPC.Id"}}
+    #
+    # 5. format 例外跳过校验
+    # {"instance": ["MyBucket", "Arn"], "schema": {"format": "AWS::EC2::SecurityGroup.GroupId"}}
+    #
+    # 6. 非例外情况格式不匹配，报错
+    # {"instance": ["MyBucket", "Arn"], "schema": {"format": "AWS::EC2::VPC.Id"}}

@@ -1,0 +1,284 @@
+from typing import List, Tuple
+from array import array
+
+def Counting_Is_Fun_The_Finale(test_cases: List[Tuple[int, int, int, str]]) -> List[int]:
+    """
+    Count the number of valid binary strings for each test case.
+    
+    Parameters:
+    test_cases: List of tuples (x, y, k, a) where:
+        - x: number of zeros
+        - y: number of ones  
+        - k: threshold for longest non-decreasing subsequence
+        - a: binary string to compare lexicographically
+        
+    Returns:
+    List of integers representing the count modulo 998244353 for each test case
+    """
+    
+    # Constants
+    MOD = 998244353
+    
+    # Find maximum total length across all test cases for preprocessing
+    max_total_len = 0
+    for x, y, _, _ in test_cases:
+        max_total_len = max(max_total_len, x + y)
+    
+    # Precompute factorials and modular inverses
+    def precompute_factorials(n: int):
+        """Precompute factorials and inverse factorials up to n"""
+        fact = [1] * (n + 1)
+        for i in range(1, n + 1):
+            fact[i] = fact[i - 1] * i % MOD
+            
+        inv_fact = [1] * (n + 1)
+        inv_fact[n] = pow(fact[n], MOD - 2, MOD)
+        for i in range(n, 0, -1):
+            inv_fact[i - 1] = inv_fact[i] * i % MOD
+            
+        return fact, inv_fact
+    
+    # Combination function using precomputed factorials
+    def make_comb_function(fact: List[int], inv_fact: List[int]):
+        """Create a function to compute combinations C(n, k)"""
+        def C(n: int, k: int) -> int:
+            if k < 0 or k > n:
+                return 0
+            return fact[n] * (inv_fact[k] * inv_fact[n - k] % MOD) % MOD
+        return C
+    
+    # Precompute DP prefix sums for given parameters
+    def precompute_dp_prefixes(A: int, B: int, K: int, comb_func):
+        """
+        Precompute DP arrays for given parameters A, B, K.
+        Returns two arrays: nw (direct values) and pw (prefix sums).
+        """
+        W = B + 1  # Width for 1D array representation
+        total_states = (A + 1) * W
+        
+        # Direct DP values
+        nw = array("I", [0]) * total_states
+        # Prefix sums for efficient queries
+        pw = array("I", [0]) * total_states
+        
+        for i in range(A + 1):
+            base_idx = i * W
+            prev_base = (i - 1) * W if i > 0 else 0
+            
+            for j in range(B + 1):
+                total_len = i + j
+                
+                if total_len >= K:
+                    if i >= K or j >= K:
+                        # If we have enough zeros or ones
+                        current_val = comb_func(total_len, i)
+                    else:
+                        # Need to distribute K among zeros and ones
+                        current_val = comb_func(total_len, K)
+                else:
+                    current_val = 0
+                    
+                nw[base_idx + j] = current_val
+                
+                # Compute prefix sum
+                value = current_val
+                if i > 0 and j < B:
+                    # Add value from state with one less zero and one more one
+                    value += pw[prev_base + (j + 1)]
+                    if value >= MOD:
+                        value -= MOD
+                pw[base_idx + j] = value
+                
+        return nw, pw
+    
+    # Main function to count valid strings for a single test case
+    def count_for_test_case(A: int, B: int, K: int, S: str, comb_func, fact, inv_fact):
+        """
+        Count the number of valid binary strings for a single test case.
+        """
+        N = A + B  # Total length of the string
+        W = B + 1  # Width for array representation
+        
+        # Precompute DP arrays for this test case
+        nw, pw = precompute_dp_prefixes(A, B, K, comb_func)
+        
+        result = 0
+        
+        # Track state while processing the string
+        zeros_in_prefix = 0  # Number of zeros in current run
+        ones_in_prefix = 0   # Number of ones in current run
+        zeros_remaining = A  # Zeros left to place
+        ones_remaining = B   # Ones left to place
+        
+        found_k_run = False  # Whether we've found a run of length K
+        
+        # Process each character in the given string
+        for pos in range(N):
+            if S[pos] == '1':
+                # Current character is '1' in the given string
+                ones_in_prefix += 1
+                ones_remaining -= 1
+                
+                # Check if we've completed a run of K ones
+                if ones_in_prefix == K and not found_k_run:
+                    found_k_run = True
+                    ones_in_prefix = 0
+                    zeros_in_prefix = 0
+                    
+                continue
+                
+            # Current character is '0' in the given string
+            # We consider placing '1' here (making string lexicographically larger)
+            ones_in_prefix += 1
+            ones_remaining -= 1
+            
+            if ones_remaining >= 0:
+                if found_k_run:
+                    # We've already found a run of K ones
+                    if (ones_remaining + ones_in_prefix >= K or 
+                        (zeros_remaining if zeros_remaining > ones_remaining else ones_remaining) + zeros_in_prefix >= K):
+                        result += comb_func(zeros_remaining + ones_remaining, zeros_remaining)
+                        if result >= MOD:
+                            result -= MOD
+                    elif zeros_remaining + ones_remaining + zeros_in_prefix >= K:
+                        result += comb_func(zeros_remaining + ones_remaining, K - zeros_in_prefix)
+                        if result >= MOD:
+                            result -= MOD
+                            
+                elif ones_in_prefix == K:
+                    # We just completed a run of K ones
+                    idx = zeros_remaining * W + ones_remaining
+                    result += pw[idx]
+                    if result >= MOD:
+                        result -= MOD
+                        
+                    if zeros_remaining > 0 and ones_remaining < B:
+                        idx2 = (zeros_remaining - 1) * W + (ones_remaining + 1)
+                        result -= pw[idx2]
+                        if result < 0:
+                            result += MOD
+                            
+                else:
+                    # General case - need to consider various possibilities
+                    remaining_len = N - pos
+                    
+                    for left_len in range(1, remaining_len):
+                        right_len = N - pos - left_len - 1
+                        
+                        if left_len + ones_in_prefix < K or right_len < K:
+                            continue
+                            
+                        if left_len + zeros_in_prefix < K:
+                            # Case 1: Left part doesn't have enough zeros
+                            zeros_left = left_len - (K - ones_in_prefix)
+                            ones_left = left_len - zeros_left
+                            zeros_right = zeros_remaining - zeros_left
+                            ones_right = ones_remaining - ones_left
+                            
+                            if (zeros_left >= 0 and zeros_right >= 0 and 
+                                ones_left >= 0 and ones_right >= 0):
+                                left_comb = comb_func(zeros_left + ones_left - 1, zeros_left)
+                                add_val = left_comb * nw[zeros_right * W + ones_right] % MOD
+                                result += add_val
+                                if result >= MOD:
+                                    result -= MOD
+                            continue
+                            
+                        if K - zeros_in_prefix <= left_len - (K - ones_in_prefix):
+                            continue
+                            
+                        # Case 2: Left part has exactly K - zeros_in_prefix zeros
+                        zeros_left = K - zeros_in_prefix
+                        ones_left = left_len - zeros_left
+                        zeros_right = zeros_remaining - zeros_left
+                        ones_right = ones_remaining - ones_left
+                        
+                        if (zeros_left >= 0 and zeros_right >= 0 and 
+                            ones_left >= 0 and ones_right >= 0):
+                            num_left = comb_func(zeros_left + ones_left, zeros_left)
+                            if ones_left:
+                                subtract = (comb_func(zeros_left + ones_left - 1, zeros_left) * 2) % MOD
+                                num_left -= subtract
+                                num_left %= MOD
+                            add_val = num_left * nw[zeros_right * W + ones_right] % MOD
+                            result += add_val
+                            if result >= MOD:
+                                result -= MOD
+                                
+                        # Case 3: Left part has exactly left_len - (K - ones_in_prefix) zeros
+                        zeros_left = left_len - (K - ones_in_prefix)
+                        ones_left = left_len - zeros_left
+                        zeros_right = zeros_remaining - zeros_left
+                        ones_right = ones_remaining - ones_left
+                        
+                        if (zeros_left >= 0 and zeros_right >= 0 and 
+                            ones_left >= 0 and ones_right >= 0):
+                            num_left = comb_func(zeros_left + ones_left - 1, zeros_left)
+                            if max(zeros_left, ones_left - 1) >= K - zeros_in_prefix:
+                                num_left = 0
+                            elif zeros_left + ones_left - 1 >= K - zeros_in_prefix:
+                                num_left -= comb_func(zeros_left + ones_left - 1, K - zeros_in_prefix)
+                                num_left %= MOD
+                            add_val = num_left * nw[zeros_right * W + ones_right] % MOD
+                            result += add_val
+                            if result >= MOD:
+                                result -= MOD
+                                
+                        # Case 4: Range of possible zeros in left part
+                        low_zeros = left_len - (K - ones_in_prefix) + 1
+                        high_zeros = K - zeros_in_prefix - 1
+                        if high_zeros > zeros_remaining:
+                            high_zeros = zeros_remaining
+                            
+                        temp = left_len - ones_remaining
+                        if low_zeros < temp:
+                            low_zeros = temp
+                            
+                        if low_zeros <= high_zeros:
+                            current = comb_func(left_len, K - zeros_in_prefix)
+                            if left_len > K - zeros_in_prefix:
+                                current -= 2 * comb_func(left_len - 1, K - zeros_in_prefix) % MOD
+                                current %= MOD
+                                
+                            idx_start = (zeros_remaining - low_zeros) * W + (right_len - zeros_remaining + low_zeros)
+                            prefix_sum = pw[idx_start]
+                            
+                            if zeros_remaining > high_zeros:
+                                idx_end = (zeros_remaining - high_zeros - 1) * W + (right_len - (zeros_remaining - high_zeros - 1))
+                                prefix_sum -= pw[idx_end]
+                                prefix_sum %= MOD
+                                
+                            result += current * prefix_sum % MOD
+                            if result >= MOD:
+                                result -= MOD
+            
+            # Reset for next iteration (we didn't actually place '1' here)
+            ones_remaining += 1
+            zeros_remaining -= 1
+            
+            if zeros_remaining < 0:
+                break
+                
+            ones_in_prefix -= 1
+            zeros_in_prefix += 1
+            
+            if ones_in_prefix < zeros_in_prefix:
+                ones_in_prefix = zeros_in_prefix
+                
+            if ones_in_prefix == K and not found_k_run:
+                found_k_run = True
+                ones_in_prefix = 0
+                zeros_in_prefix = 0
+                
+        return result % MOD
+    
+    # Main processing
+    fact, inv_fact = precompute_factorials(max_total_len)
+    comb_func = make_comb_function(fact, inv_fact)
+    
+    results = []
+    for x, y, k, a in test_cases:
+        result = count_for_test_case(x, y, k, a, comb_func, fact, inv_fact)
+        results.append(result)
+        
+    return results

@@ -1,0 +1,164 @@
+from typing import List
+import heapq
+from collections import defaultdict
+
+def Arctic_Acquisition(test_cases: List[List[int]]) -> List[int]:
+    """
+    处理多个测试用例，计算每个测试用例的答案
+    
+    参数:
+        test_cases: 包含多个测试用例的列表，每个测试用例是一个整数数组（1到n的排列）
+        
+    返回:
+        每个测试用例的答案列表
+    """
+    
+    # 自定义线段树类
+    class SegmentTree:
+        def __init__(self, n):
+            self.sz = 1
+            while self.sz < n:
+                self.sz *= 2
+            self.mn = [int(1e9)] * (2 * self.sz)
+        
+        def update(self, i, v, p=True):
+            i += self.sz
+            if p:
+                self.mn[i] = min(self.mn[i], v)
+            else:
+                self.mn[i] = v
+            i //= 2
+            while i >= 1:
+                self.mn[i] = min(self.mn[i*2], self.mn[i*2+1])
+                i //= 2
+        
+        def get(self, l, r, L=0, R=None, x=1):
+            if R is None:
+                R = self.sz - 1
+            if l > R or L > r:
+                return int(1e9)
+            if L >= l and r >= R:
+                return self.mn[x]
+            
+            curr = (L + R) // 2
+            left_res = self.get(l, r, L, curr, x*2)
+            right_res = self.get(l, r, curr+1, R, x*2+1)
+            return min(left_res, right_res)
+        
+        def idl(self, l, r, v, L=0, R=None, x=1):
+            if R is None:
+                R = self.sz - 1
+            if L > r or l > R or self.mn[x] >= v:
+                return int(1e9)
+            if L == R:
+                return L
+            
+            curr = (L + R) // 2
+            right_res = self.idl(l, r, v, curr+1, R, x*2+1)
+            if right_res != int(1e9):
+                return right_res
+            return self.idl(l, r, v, L, curr, x*2)
+    
+    # 可删除的最小堆
+    class RemovableMinHeap:
+        def __init__(self):
+            self.heap = []
+            self.to_remove = defaultdict(int)
+            self.size = 0
+        
+        def push(self, val):
+            heapq.heappush(self.heap, val)
+            self.size += 1
+        
+        def remove(self, val):
+            self.to_remove[val] += 1
+            self.size -= 1
+        
+        def get_min(self):
+            while self.heap and self.to_remove.get(self.heap[0], 0) > 0:
+                val = heapq.heappop(self.heap)
+                self.to_remove[val] -= 1
+                if self.to_remove[val] == 0:
+                    del self.to_remove[val]
+            return self.heap[0] if self.heap else int(1e9)
+    
+    def process_test_case(n, arr):
+        # 创建索引数组
+        idx = [0] * (n + 1)
+        for i in range(1, n + 1):
+            idx[arr[i]] = i
+        
+        # 计算每个位置右边第一个更大的元素
+        stack = []
+        bigr = [n + 3] * (n + 5)
+        for i in range(n, 0, -1):
+            while stack and arr[stack[-1]] < arr[i]:
+                stack.pop()
+            if stack:
+                bigr[i] = stack[-1]
+            stack.append(i)
+        
+        # 创建线段树
+        stv = SegmentTree(n + 3)
+        ne = SegmentTree(n + 3)
+        nx = SegmentTree(n + 3)
+        
+        # 初始化nx线段树
+        for i in range(1, n + 3):
+            nx.update(i, i)
+        
+        # 预处理vals
+        vals = [[] for _ in range(n + 2)]
+        for i in range(n, 0, -1):
+            id_pos = idx[i]
+            nxt = bigr[id_pos]
+            if nxt <= n:
+                in_val = stv.idl(0, id_pos, arr[nxt])
+                if in_val != int(1e9):
+                    vals[i].append([in_val, nxt])
+            stv.update(id_pos, i)
+        
+        # 计算takes数组
+        takes = [n + 1] * (n + 2)
+        for i in range(n, 0, -1):
+            id_pos = idx[i]
+            take = nx.get(id_pos + 1, n)
+            if take <= n:
+                oth = ne.get(take + 1, n)
+                takes[id_pos] = min(takes[id_pos], oth)
+            for l, r in vals[i]:
+                ne.update(l, r)
+            nx.update(id_pos, int(1e9), False)
+        
+        # 使用可删除的最小堆计算结果
+        heap = RemovableMinHeap()
+        for i in range(1, n + 1):
+            if takes[i] != n + 1:
+                heap.push(takes[i])
+        
+        ans = 0
+        for i in range(1, n + 1):
+            if heap.size > 0:
+                min_val = heap.get_min()
+                ans += n - min_val + 1
+            if takes[i] != n + 1:
+                heap.remove(takes[i])
+        
+        return ans
+    
+    results = []
+    for test_case in test_cases:
+        # 自动检测格式：如果第一个元素等于数组长度-1，则是新格式
+        if len(test_case) > 0 and test_case[0] == len(test_case) - 1:
+            # 格式: [n, a1, a2, ..., an]
+            n = test_case[0]
+            arr = [0] + test_case[1:]  # 转换为1-indexed
+        else:
+            # 格式: [a1, a2, ..., an]
+            n = len(test_case)
+            arr = [0] + test_case  # 转换为1-indexed
+        
+        result = process_test_case(n, arr)
+        results.append(result)
+    
+    return results

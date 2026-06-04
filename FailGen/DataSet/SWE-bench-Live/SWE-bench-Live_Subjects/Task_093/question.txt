@@ -1,0 +1,77 @@
+Requirements Document:
+
+Requirement Background
+
+From Keras (Merged Fix): Use IndexError instead of ValueError in deserialize_node.
+
+Related Issue: #20307
+Merged PR: #20389
+Core Goal: When deserialize_node accesses _inbound_nodes of a layer during deserialization, if inbound_node_index is out of bounds, an IndexError should be thrown instead of a ValueError.
+
+Requirements Description
+
+In `deserialize_node(node_data, created_layers)`:
+
+If `node_data` is empty, return `([], {})`
+
+If `node_data` is a legacy list:
+
+Iterate through each `input_data`
+
+Parse from it:
+
+`inbound_layer_name`
+
+`inbound_node_index`
+
+`inbound_tensor_index`
+
+`kwargs` (if present)
+
+If the length of `input_data` is invalid, throw a `ValueError`
+
+If the length of `_inbound_nodes` for the layer corresponding to `created_layers[inbound_layer_name]` is insufficient to access `inbound_node_index`, throw an `IndexError`
+
+If `node_data` is a dictionary in the new format:
+
+Parse `args` and `kwargs`
+
+Iterate through the "tensor references"
+
+If the layer referenced in the tensor history exists, but its `_inbound_nodes` length is insufficient to access `inbound_node_index`, throw an `IndexError`
+
+If the layer does not exist, throw a `ValueError("Unknown layer:")` ...) Test Objectives
+
+Verify that the "model containing reused layers" can be deserialized correctly under the correct topology.
+Verify that an IndexError is thrown when the inbound node index goes out of bounds.
+Verify that a ValueError is thrown when the length of the invalid legacy input is invalid.
+Corresponding Test Code Semantics
+
+Original Test Intent:
+
+def test_load_model_containing_reused_layer(self):
+
+# https://github.com/keras-team/keras/issues/20307
+
+inputs = keras.Input((4,))
+
+reused_layer = keras.layers.Dense(4)
+
+x = reused_layer(inputs)
+
+x = keras.layers.Dense(4)(x)
+
+outputs = reused_layer(x)
+
+model = keras.Model(inputs, outputs)
+
+self.assertLen(model.layers, 3) # Input + 2 Dense layers
+
+`self._test_inference_after_instantiation(model)`
+Core test meaning:
+
+The model contains instances where the same layer is called repeatedly (reused layer).
+
+When deserializing nodes, the historical `_inbound_nodes` must be correctly retrieved based on the node index.
+
+If the index does not exist, an `IndexError` should be thrown.

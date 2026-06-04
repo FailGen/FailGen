@@ -1,0 +1,237 @@
+
+# Problem: CF 1687 F - Koishi's Unconscious Permutation
+# Python translation of the given C++ code
+
+import sys
+
+MOD = 998244353
+G = 3
+N = 1 << 19  # enough for this problem
+
+
+def ksm(a, b):
+    res = 1
+    while b:
+        if b & 1:
+            res = res * a % MOD
+        a = a * a % MOD
+        b >>= 1
+    return res
+
+
+# precompute factorials / inverse factorials / inverses
+fac = [1] * N
+ifac = [1] * N
+inv = [0] * N
+for i in range(1, N):
+    fac[i] = fac[i - 1] * i % MOD
+ifac[N - 1] = ksm(fac[N - 1], MOD - 2)
+for i in range(N - 1, 0, -1):
+    ifac[i - 1] = ifac[i] * i % MOD
+    inv[i] = ifac[i] * fac[i - 1] % MOD
+
+
+def C(a, b):
+    if b < 0 or a < b:
+        return 0
+    return fac[a] * ifac[b] % MOD * ifac[a - b] % MOD
+
+
+# precompute roots for NTT
+w = [0] * N
+md = 1
+while md < N:
+    Wn = ksm(G, (MOD - 1) // (md << 1))
+    w[md] = 1
+    for i in range(1, md):
+        w[md + i] = w[md + i - 1] * Wn % MOD
+    md <<= 1
+
+
+rev = []
+lim = 0
+
+
+def calrev(length):
+    global rev, lim
+    L = -1
+    lim = 1
+    while lim <= length:
+        lim <<= 1
+        L += 1
+    rev = [0] * lim
+    for i in range(1, lim):
+        rev[i] = (rev[i >> 1] >> 1) | ((i & 1) << L)
+
+
+def ntt(A, op):
+    global lim, rev
+    for i in range(lim):
+        if i < rev[i]:
+            A[i], A[rev[i]] = A[rev[i]], A[i]
+
+    md = 1
+    while md < lim:
+        step = md << 1
+        for i in range(0, lim, step):
+            for j in range(md):
+                if op and j:
+                    root = MOD - w[step - j]
+                else:
+                    root = w[md + j]
+                y = A[i + md + j] * root % MOD
+                A[i + md + j] = A[i + j] - y
+                if A[i + md + j] < 0:
+                    A[i + md + j] += MOD
+                A[i + j] += y
+                if A[i + j] >= MOD:
+                    A[i + j] -= MOD
+        md <<= 1
+
+    if op:
+        invlim = ksm(lim, MOD - 2)
+        for i in range(lim):
+            A[i] = A[i] * invlim % MOD
+
+
+def poly_add(a, b):
+    m = max(len(a), len(b))
+    res = [0] * m
+    for i in range(m):
+        va = a[i] if i < len(a) else 0
+        vb = b[i] if i < len(b) else 0
+        x = va + vb
+        if x >= MOD:
+            x -= MOD
+        res[i] = x
+    return res
+
+
+def poly_mul(a, b):
+    if not a or not b:
+        return []
+    res_len = len(a) + len(b) - 1
+    if res_len <= 50:
+        res = [0] * res_len
+        for i in range(len(a)):
+            ai = a[i]
+            for j in range(len(b)):
+                res[i + j] = (res[i + j] + ai * b[j]) % MOD
+        return res
+
+    calrev(res_len)
+    A = [0] * lim
+    B = [0] * lim
+    for i in range(len(a)):
+        A[i] = a[i]
+    for i in range(len(b)):
+        B[i] = b[i]
+
+    ntt(A, False)
+    ntt(B, False)
+    for i in range(lim):
+        A[i] = A[i] * B[i] % MOD
+    ntt(A, True)
+    return A[:res_len]
+
+
+def shl(a, k):
+    return [0] * k + a
+
+
+def Stir2(n):
+    a = [0] * (n + 1)
+    b = [0] * (n + 1)
+    for i in range(n + 1):
+        a[i] = ksm(i, n) * ifac[i] % MOD
+        b[i] = (MOD - ifac[i]) if (i & 1) else ifac[i]
+    a = poly_mul(a, b)
+    a = a[:n + 1]
+    for i in range(n + 1):
+        a[i] = a[i] * fac[i] % MOD
+    return a
+
+
+coe = []
+
+
+class Node:
+    __slots__ = ("prd", "sm0", "sm1", "sm2")
+
+    def __init__(self):
+        self.prd = []
+        self.sm0 = []
+        self.sm1 = []
+        self.sm2 = []
+
+
+def work(l, r):
+    if r - l == 1:
+        ans = Node()
+        ans.prd = [0, 0]
+        ans.prd[1] = (MOD - inv[r]) % MOD
+        ans.prd[0] = l * ans.prd[1] % MOD
+
+        ans.sm0 = [0, 0]
+        ans.sm0[1] = coe[r]
+
+        ans.sm1 = ans.prd[:]
+
+        ans.sm2 = [0, 0]
+        ans.sm2[0] = ans.prd[0] * coe[r] % MOD
+        ans.sm2[1] = ans.prd[1] * coe[r] % MOD
+        return ans
+
+    md = (l + r) >> 1
+    ls = work(l, md)
+    rs = work(md, r)
+    res = Node()
+    res.prd = poly_mul(ls.prd, rs.prd)
+    res.sm0 = poly_add(ls.sm0, shl(rs.sm0, md - l))
+    res.sm1 = poly_add(shl(ls.sm1, r - md), poly_mul(rs.sm1, ls.prd))
+    res.sm2 = poly_add(
+        poly_add(ls.sm2, poly_mul(rs.sm2, ls.prd)),
+        poly_mul(ls.sm1, rs.sm0)
+    )
+    return res
+
+
+def solve(n):
+    global coe
+    coe = Stir2(n)
+    allv = work(0, n)
+    ans = poly_add(allv.sm2, allv.sm0)
+    b = [0] * (n + 1)
+    for i in range(n + 1):
+        ans[i] = ans[i] * fac[n - i] % MOD
+        b[i] = (MOD - ifac[i]) if (i & 1) else ifac[i]
+    ans = poly_mul(ans, b)
+    ans = ans[:n + 1]
+    for i in range(n + 1):
+        ans[i] = ans[i] * ifac[n - i] % MOD
+    return ans
+
+
+def main():
+    data = sys.stdin.readline().split()
+    n = int(data[0])
+    s = int(data[1])
+
+    coef = C(n - 1, s)
+    n -= s
+
+    if n == 1:
+        out = ["0"] * s + ["1"]
+        print(" ".join(out))
+        return
+
+    ans = poly_add(solve(n), solve(n - 1))
+
+    out = ["0"] * s
+    for i in range(n - 1, -1, -1):
+        out.append(str(ans[i] * coef % MOD))
+    print(" ".join(out))
+
+
+if __name__ == "__main__":
+    main()

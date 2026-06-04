@@ -1,0 +1,2954 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_056
+文件大小: 54659 字节
+提取的字符串数量: 1381
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+conan/tools/cmake/layout.py
+signature
+None
+description
+Requirements Document:
+Requirement Title: allow self.name/self.version for build_folder_vars
+Allow the use of self.name and self.version in build_folder_vars.
+Feature Requirements:
+Support the following build_folder_vars:
+settings.os
+self.name
+self.version
+When defined in the recipe:
+self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+A directory similar to:
+build/windows-pkg-0.1/Debug
+build/linux-pkg-0.1/Release
+Priority Requirements:
+Under the install command, the CLI-specified:
+tools.cmake.cmake_layout:build_folder_vars
+This takes precedence over self.folders.build_folder_vars in the recipe.
+Under the create command, cache builds should still use the build_folder_vars defined in the recipe; CLI overrides should not change the build directory in the cache.
+Test Requirements
+Install Windows Debug:
+Path should be: build/windows-pkg-0.1/Debug/generators/CMakePresets.json
+Content should include: conan-windows-pkg-0.1-debug
+Install Linux Release:
+Path should be: build/linux-pkg-0.1/Release/generators/CMakePresets.json
+Content should include: conan-linux-pkg-0.1-release or at least the combination of linux-pkg-0.1-release
+Install Linux Release with CLI override set to ["self.name"]:
+Path should be: build/pkg/Release/generators/CMakePresets.json
+Content should include: conan-pkg-release
+Create Windows Debug:
+Path should be: build/windows-pkg-0.1/Debug/generators/CMakePresets.json
+Content should include: conan-windows-pkg-0.1-debug
+Create Windows Debug And the CLI override is ["settings.os"]:
+The cache build path should still be: build/windows-pkg-0.1/Debug/generators/CMakePresets.json, and its content should still include: conan-windows-pkg-0.1-debug. Test code summary: The original test logic is as follows:
+def test_build_folder_vars_self_name_version():
+client = TestClient()
+conanfile = textwrap.dedent("""
+from conan import ConanFile
+from conan.tools.cmake import cmake_layout
+class Conan(ConanFile):
+name = "pkg"
+version = "0.1"
+settings = "os", "build_type"
+generators = "CMakeToolchain"
+def layout(self):
+self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+cmake_layout(self)
+""") client.save({"conanfile.py": conanfile}) 
+client.run("install . -s os=Windows -s build_type=Debug") 
+presets = client.load("build/windows-pkg-0.1/Debug/generators/CMakePresets.json") 
+assert "conan-windows-pkg-0.1-debug" in presets 
+client.run("install . -s os=Linux -s build_type=Release") 
+presets = client.load("build/linux-pkg-0.1/Release/generators/CMakePresets.json") 
+assert "linux-pkg-0.1-release" in presets 
+# CLI override has priority 
+client.run("install . -s os=Linux -s build_type=Release " 
+"-c tools.cmake.cmake_layout:build_folder_vars='[\"self.name\"]'") 
+presets = client.load("build/pkg/Release/generators/CMakePresets.json") 
+assert "conan-pkg-release" in presets 
+# Now we do the build in the cache, the recipe folders are still used 
+client.run("create . -s os=Windows -s build_type=Debug") 
+build_folder = client.created_layout().build() 
+presets = load(os.path.join(build_folder, 
+"build/windows-pkg-0.1/Debug/generators/CMakePresets.json")) 
+assert "conan-windows-pkg-0.1-debug" in presets 
+# If we change the conf ``build_folder_vars``, it doesn't affect the cache build 
+client.run("create . -s os=Windows -s build_type=Debug " 
+"-c tools.cmake.cmake_layout:build_folder_vars='[\"settings.os\"]'") 
+build_folder = client.created_layout().build() 
+presets = load(os.path.join(build_folder, 
+"build/windows-pkg-0.1/Debug/generators/CMakePresets.json")) 
+assert "conan-windows-pkg-0.1-debug" in presets
+canonical_solution
+def correct_function(test_input=None):
+    import json
+    class Settings:
+        def __init__(self, os=None, build_type=None):
+            self.os = os
+            self.build_type = build_type
+    class ConanFileMock:
+        def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+            self.name = name
+            self.version = version
+            self.settings = Settings(os=os_name, build_type=build_type)
+            self.folders = type("Folders", (), {})()
+            self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+    def get_value_from_var(conanfile, expr):
+        parts = expr.split(".", 1)
+        if len(parts) != 2:
+            raise ValueError(f"Invalid build_folder_var: {expr}")
+        group, var = parts
+        if group == "settings":
+            tmp = getattr(conanfile.settings, var, None)
+        elif group == "self":
+            tmp = getattr(conanfile, var, None)
+        else:
+            raise ValueError(f"Unsupported group: {group}")
+        if tmp is None:
+            raise ValueError(f"Cannot resolve variable: {expr}")
+        return str(tmp).lower() if expr == "settings.os" else str(tmp)
+    def parse_input(s):
+        data = {
+            "command": "demo",
+            "os": "Windows",
+            "build_type": "Debug",
+            "cli_vars": None
+        }
+        if not s or not s.strip():
+            return data
+        parts = [p.strip() for p in s.split(",")]
+        for part in parts:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                data[k.strip()] = v.strip()
+        return data
+    def normalize_cli_vars(cli_vars):
+        if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+            return None
+        cli_vars = str(cli_vars).strip()
+        try:
+            return json.loads(cli_vars)
+        except Exception:
+            return [x.strip() for x in cli_vars.split("|") if x.strip()]
+    def simulate_layout(command, os_name, build_type, cli_vars=None):
+        conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+        recipe_vars = conanfile.folders.build_folder_vars
+        if command == "install" and cli_vars:
+            used_vars = cli_vars
+        else:
+            used_vars = recipe_vars
+        folder_tokens = [get_value_from_var(conanfile, v) for v in used_vars]
+        folder_name = "-".join(folder_tokens)
+        build_folder = f"build/{folder_name}/{build_type}"
+        preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+        preset_name = "-".join(preset_tokens)
+        cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+        return {
+            "build_folder": build_folder,
+            "cmake_presets_path": cmake_presets_path,
+            "preset_name": preset_name
+        }
+    def run_demo():
+        outputs = []
+        cases = [
+            ("install", "Windows", "Debug", None),
+            ("install", "Linux", "Release", None),
+            ("install", "Linux", "Release", ["self.name"]),
+            ("create", "Windows", "Debug", None),
+            ("create", "Windows", "Debug", ["settings.os"]),
+        ]
+        for case in cases:
+            command, os_name, build_type, cli_vars = case
+            result = simulate_layout(command, os_name, build_type, cli_vars)
+            outputs.append(
+                f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+            )
+        return "\n".join(outputs)
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+    if command == "demo":
+        return run_demo()
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {e}"
+if __name__ == "__main__":
+    test_input = input()  # 示例输入：
+    # command=demo
+    # command=install,os=Windows,build_type=Debug
+    # command=install,os=Linux,build_type=Release
+    # command=install,os=Linux,build_type=Release,cli_vars=["self.name"]
+    # command=create,os=Windows,build_type=Debug
+    # command=create,os=Windows,build_type=Debug,cli_vars=["settings.os"]
+    print(correct_function(test_input))
+task_id
+Task_056
+test_cases
+command=demo
++command=install,os=Windows,build_type=Debug
++command=install,os=Linux,build_type=Release
+Bcommand=install,os=Linux,build_type=Release,cli_vars=["self.name"]
+*command=create,os=Windows,build_type=Debug
+Ccommand=create,os=Windows,build_type=Debug,cli_vars=["settings.os"]
+imports
+constraints
+additional_information
+code
+import json
+class Settings:
+    def __init__(self, os=None, build_type=None):
+        self.os = os
+        self.build_type = build_type
+class ConanFileMock:
+    def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+        self.name = name
+        self.version = version
+        self.settings = Settings(os=os_name, build_type=build_type)
+        self.folders = type("Folders", (), {})()
+        self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+def get_value_from_var(conanfile, expr):
+    if expr == "self.name":
+        return conanfile.name
+    elif expr == "self.version":
+        return conanfile.version
+    
+    parts = expr.split(".", 1)
+    if len(parts) != 2:
+        raise ValueError(f"Invalid build_folder_var: {expr}")
+    group, var = parts
+    if group == "settings":
+        tmp = getattr(conanfile.settings, var, None)
+    else:
+        raise ValueError(f"Unsupported group: {group}")
+    if tmp is None:
+        raise ValueError(f"Cannot resolve variable: {expr}")
+    return str(tmp).lower() if expr == "settings.os" else str(tmp)
+def parse_input(s):
+    data = {
+        "command": "demo",
+        "os": "Windows",
+        "build_type": "Debug",
+        "cli_vars": None
+    }
+    if not s or not s.strip():
+        return data
+    parts = [p.strip() for p in s.split(",")]
+    for part in parts:
+        if "=" in part:
+            k, v = part.split("=", 1)
+            data[k.strip()] = v.strip()
+    return data
+def normalize_cli_vars(cli_vars):
+    if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+        return None
+    cli_vars = str(cli_vars).strip()
+    try:
+        return json.loads(cli_vars)
+    except Exception:
+        return [x.strip() for x in cli_vars.split("|") if x.strip()]
+def simulate_layout(command, os_name, build_type, cli_vars=None):
+    conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+    recipe_vars = conanfile.folders.build_folder_vars
+    if command == "install" and cli_vars:
+        used_vars = cli_vars
+    else:
+        used_vars = recipe_vars
+    folder_tokens = []
+    for v in used_vars:
+        try:
+            folder_tokens.append(get_value_from_var(conanfile, v))
+        except ValueError:
+            continue  # Skip invalid variables
+            
+    if not folder_tokens:
+        folder_tokens = ["default"]
+    folder_name = "-".join(folder_tokens)
+    build_folder = f"build/{folder_name}/{build_type}"
+    preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+    preset_name = "-".join(preset_tokens)
+    cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+    return {
+        "build_folder": build_folder,
+        "cmake_presets_path": cmake_presets_path,
+        "preset_name": preset_name
+    }
+def run_demo():
+    outputs = []
+    cases = [
+        ("install", "Windows", "Debug", None),
+        ("install", "Linux", "Release", None),
+        ("install", "Linux", "Release", ["self.name"]),
+        ("create", "Windows", "Debug", None),
+        ("create", "Windows", "Debug", ["settings.os"]),
+    ]
+    for case in cases:
+        command, os_name, build_type, cli_vars = case
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        outputs.append(
+            f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+        )
+    return "\n".join(outputs)
+def correct_function(test_input=None):
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+    if command == "demo":
+        return run_demo()
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {e}"
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+import json
+class Settings:
+    def __init__(self, os=None, build_type=None):
+        self.os = os
+        self.build_type = build_type
+class ConanFileMock:
+    def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+        self.name = name
+        self.version = version
+        self.settings = Settings(os=os_name, build_type=build_type)
+        self.folders = type("Folders", (), {})()
+        self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+def get_value_from_var(conanfile, expr):
+    if expr == "self.name":
+        return conanfile.name
+    elif expr == "self.version":
+        return conanfile.version
+    
+    parts = expr.split(".", 1)
+    if len(parts) != 2:
+        raise ValueError(f"Invalid build_folder_var: {expr}")
+    group, var = parts
+    if group == "settings":
+        tmp = getattr(conanfile.settings, var, None)
+    else:
+        raise ValueError(f"Unsupported group: {group}")
+    if tmp is None:
+        raise ValueError(f"Cannot resolve variable: {expr}")
+    return str(tmp).lower() if expr == "settings.os" else str(tmp)
+def parse_input(s):
+    data = {
+        "command": "demo",
+        "os": "Windows",
+        "build_type": "Debug",
+        "cli_vars": None
+    }
+    if not s or not s.strip():
+        return data
+    parts = [p.strip() for p in s.split(",")]
+    for part in parts:
+        if "=" in part:
+            k, v = part.split("=", 1)
+            data[k.strip()] = v.strip()
+    return data
+def normalize_cli_vars(cli_vars):
+    if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+        return None
+    cli_vars = str(cli_vars).strip()
+    try:
+        return json.loads(cli_vars.replace("'", "\""))
+    except Exception:
+        return [x.strip().strip('"').strip("'") for x in cli_vars.strip("[]").split(",") if x.strip()]
+def simulate_layout(command, os_name, build_type, cli_vars=None):
+    conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+    recipe_vars = conanfile.folders.build_folder_vars
+    if command == "install" and cli_vars:
+        used_vars = cli_vars
+    else:
+        used_vars = recipe_vars
+    folder_tokens = []
+    for v in used_vars:
+        try:
+            folder_tokens.append(get_value_from_var(conanfile, v))
+        except ValueError as e:
+            if "Unsupported group" in str(e):
+                continue
+            raise
+    folder_name = "-".join(folder_tokens)
+    build_folder = f"build/{folder_name}/{build_type}"
+    preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+    preset_name = "-".join(preset_tokens)
+    cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+    return {
+        "build_folder": build_folder,
+        "cmake_presets_path": cmake_presets_path,
+        "preset_name": preset_name
+    }
+def run_demo():
+    outputs = []
+    cases = [
+        ("install", "Windows", "Debug", None),
+        ("install", "Linux", "Release", None),
+        ("install", "Linux", "Release", ["self.name"]),
+        ("create", "Windows", "Debug", None),
+        ("create", "Windows", "Debug", ["settings.os"]),
+    ]
+    for case in cases:
+        command, os_name, build_type, cli_vars = case
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        outputs.append(
+            f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+        )
+    return "\n".join(outputs)
+def correct_function(test_input=None):
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+    if command == "demo":
+        return run_demo()
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {e}"
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+import json
+class Settings:
+    def __init__(self, os=None, build_type=None):
+        self.os = os
+        self.build_type = build_type
+class ConanFileMock:
+    def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+        self.name = name
+        self.version = version
+        self.settings = Settings(os=os_name, build_type=build_type)
+        self.folders = type("Folders", (), {})()
+        self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+def get_value_from_var(conanfile, expr):
+    if expr == "self.name":
+        return conanfile.name
+    elif expr == "self.version":
+        return conanfile.version
+    
+    parts = expr.split(".", 1)
+    if len(parts) != 2:
+        raise ValueError(f"Invalid build_folder_var: {expr}")
+    group, var = parts
+    if group == "settings":
+        tmp = getattr(conanfile.settings, var, None)
+    else:
+        raise ValueError(f"Unsupported group: {group}")
+    if tmp is None:
+        raise ValueError(f"Cannot resolve variable: {expr}")
+    return str(tmp).lower() if expr == "settings.os" else str(tmp)
+def parse_input(s):
+    data = {
+        "command": "demo",
+        "os": "Windows",
+        "build_type": "Debug",
+        "cli_vars": None
+    }
+    if not s or not s.strip():
+        return data
+    parts = [p.strip() for p in s.split(",")]
+    for part in parts:
+        if "=" in part:
+            k, v = part.split("=", 1)
+            data[k.strip()] = v.strip()
+    return data
+def normalize_cli_vars(cli_vars):
+    if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+        return None
+    cli_vars = str(cli_vars).strip()
+    try:
+        return json.loads(cli_vars)
+    except Exception:
+        return [x.strip() for x in cli_vars.split("|") if x.strip()]
+def simulate_layout(command, os_name, build_type, cli_vars=None):
+    conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+    recipe_vars = conanfile.folders.build_folder_vars
+    if command == "install" and cli_vars:
+        used_vars = cli_vars
+    else:
+        used_vars = recipe_vars
+    folder_tokens = []
+    for v in used_vars:
+        try:
+            folder_tokens.append(get_value_from_var(conanfile, v))
+        except ValueError as e:
+            if "Unsupported group" in str(e):
+                continue
+            raise
+    folder_name = "-".join(folder_tokens)
+    build_folder = f"build/{folder_name}/{build_type}"
+    preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+    preset_name = "-".join(preset_tokens)
+    cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+    return {
+        "build_folder": build_folder,
+        "cmake_presets_path": cmake_presets_path,
+        "preset_name": preset_name
+    }
+def run_demo():
+    outputs = []
+    cases = [
+        ("install", "Windows", "Debug", None),
+        ("install", "Linux", "Release", None),
+        ("install", "Linux", "Release", ["self.name"]),
+        ("create", "Windows", "Debug", None),
+        ("create", "Windows", "Debug", ["settings.os"]),
+    ]
+    for case in cases:
+        command, os_name, build_type, cli_vars = case
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        outputs.append(
+            f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+        )
+    return "\n".join(outputs)
+def correct_function(test_input=None):
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+    if command == "demo":
+        return run_demo()
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {e}"
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h'X^
+import json
+import os
+def correct_function(test_input=None):
+    class Settings:
+        def __init__(self, os=None, build_type=None):
+            self.os = os
+            self.build_type = build_type
+    class ConanFileMock:
+        def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+            self.name = name
+            self.version = version
+            self.settings = Settings(os=os_name, build_type=build_type)
+            self.folders = type("Folders", (), {})()
+            self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+    def get_value_from_var(conanfile, expr):
+        if expr == "self.name":
+            return conanfile.name
+        elif expr == "self.version":
+            return conanfile.version
+        elif expr.startswith("settings."):
+            parts = expr.split(".")
+            if len(parts) != 2:
+                raise ValueError(f"Invalid build_folder_var: {expr}")
+            var = parts[1]
+            value = getattr(conanfile.settings, var, None)
+            if value is None:
+                raise ValueError(f"Cannot resolve variable: {expr}")
+            return str(value).lower() if var == "os" else str(value)
+        else:
+            raise ValueError(f"Unsupported build_folder_var: {expr}")
+    def parse_input(s):
+        data = {
+            "command": "demo",
+            "os": "Windows",
+            "build_type": "Debug",
+            "cli_vars": None
+        }
+        if not s or not s.strip():
+            return data
+        parts = [p.strip() for p in s.split(",")]
+        for part in parts:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                data[k.strip()] = v.strip()
+        return data
+    def normalize_cli_vars(cli_vars):
+        if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+            return None
+        cli_vars = str(cli_vars).strip()
+        try:
+            return json.loads(cli_vars.replace("'", "\""))
+        except Exception:
+            return [x.strip('"\' ') for x in cli_vars.strip("[]").split(",")]
+    def simulate_layout(command, os_name, build_type, cli_vars=None):
+        conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+        # Determine which variables to use
+        if command == "install" and cli_vars:
+            used_vars = cli_vars
+        else:
+            used_vars = conanfile.folders.build_folder_vars
+        # Build folder path components
+        folder_tokens = []
+        for var in used_vars:
+            try:
+                folder_tokens.append(get_value_from_var(conanfile, var))
+            except ValueError as e:
+                return {"error": str(e)}
+        folder_name = "-".join(folder_tokens)
+        build_folder = os.path.join("build", folder_name, build_type)
+        # CMake presets content
+        preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+        preset_name = "-".join(preset_tokens)
+        cmake_presets_path = os.path.join(build_folder, "generators", "CMakePresets.json")
+        return {
+            "build_folder": build_folder,
+            "cmake_presets_path": cmake_presets_path,
+            "preset_name": preset_name
+        }
+    def run_demo():
+        outputs = []
+        cases = [
+            ("install", "Windows", "Debug", None),
+            ("install", "Linux", "Release", None),
+            ("install", "Linux", "Release", ["self.name"]),
+            ("create", "Windows", "Debug", None),
+            ("create", "Windows", "Debug", ["settings.os"]),
+        ]
+        for case in cases:
+            command, os_name, build_type, cli_vars = case
+            result = simulate_layout(command, os_name, build_type, cli_vars)
+            if "error" in result:
+                outputs.append(f"{case} => ERROR: {result['error']}")
+            else:
+                outputs.append(
+                    f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+                )
+        return "\n".join(outputs)
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+    if command == "demo":
+        return run_demo()
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        if "error" in result:
+            return f"ERROR: {result['error']}"
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {e}"
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h'XK
+import json
+import sys
+def correct_function(test_input=None):
+    class Settings:
+        def __init__(self, os=None, build_type=None):
+            self.os = os
+            self.build_type = build_type
+    class ConanFileMock:
+        def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+            self.name = name
+            self.version = version
+            self.settings = Settings(os=os_name, build_type=build_type)
+            self.folders = type("Folders", (), {})()
+            self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+    def get_value_from_var(conanfile, expr):
+        if expr == "self.name":
+            return conanfile.name
+        elif expr == "self.version":
+            return conanfile.version
+        
+        parts = expr.split(".", 1)
+        if len(parts) != 2:
+            raise ValueError(f"Invalid build_folder_var: {expr}")
+        group, var = parts
+        if group == "settings":
+            tmp = getattr(conanfile.settings, var, None)
+        else:
+            raise ValueError(f"Unsupported group: {group}")
+        if tmp is None:
+            raise ValueError(f"Cannot resolve variable: {expr}")
+        return str(tmp).lower() if expr == "settings.os" else str(tmp)
+    def parse_input(s):
+        data = {
+            "command": "demo",
+            "os": "Windows",
+            "build_type": "Debug",
+            "cli_vars": None
+        }
+        if not s or not s.strip():
+            return data
+        parts = [p.strip() for p in s.split(",")]
+        for part in parts:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                data[k.strip()] = v.strip()
+        return data
+    def normalize_cli_vars(cli_vars):
+        if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+            return None
+        cli_vars = str(cli_vars).strip()
+        try:
+            return json.loads(cli_vars.replace("'", '"'))
+        except Exception:
+            return [x.strip('"\' ') for x in cli_vars.strip("[]").split(",") if x.strip()]
+    def simulate_layout(command, os_name, build_type, cli_vars=None):
+        conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+        recipe_vars = conanfile.folders.build_folder_vars
+        if command == "install" and cli_vars:
+            used_vars = cli_vars
+        else:
+            used_vars = recipe_vars
+        folder_tokens = []
+        for v in used_vars:
+            try:
+                folder_tokens.append(get_value_from_var(conanfile, v))
+            except Exception as e:
+                raise ValueError(f"Error processing variable '{v}': {str(e)}")
+        folder_name = "-".join(folder_tokens)
+        build_folder = f"build/{folder_name}/{build_type}"
+        preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+        preset_name = "-".join(preset_tokens)
+        cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+        return {
+            "build_folder": build_folder,
+            "cmake_presets_path": cmake_presets_path,
+            "preset_name": preset_name
+        }
+    def run_demo():
+        outputs = []
+        cases = [
+            ("install", "Windows", "Debug", None),
+            ("install", "Linux", "Release", None),
+            ("install", "Linux", "Release", ["self.name"]),
+            ("create", "Windows", "Debug", None),
+            ("create", "Windows", "Debug", ["settings.os"]),
+        ]
+        for case in cases:
+            command, os_name, build_type, cli_vars = case
+            result = simulate_layout(command, os_name, build_type, cli_vars)
+            outputs.append(
+                f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+            )
+        return "\n".join(outputs)
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+    if command == "demo":
+        return run_demo()
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {str(e)}"
+if __name__ == "__main__":
+    input_data = sys.stdin.read().strip()
+    print(correct_function(input_data))
+import json
+class Settings:
+    def __init__(self, os=None, build_type=None):
+        self.os = os
+        self.build_type = build_type
+class ConanFileMock:
+    def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+        self.name = name
+        self.version = version
+        self.settings = Settings(os=os_name, build_type=build_type)
+        self.folders = type("Folders", (), {})()
+        self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+def get_value_from_var(conanfile, expr):
+    if expr == "self.name":
+        return conanfile.name
+    elif expr == "self.version":
+        return conanfile.version
+    
+    parts = expr.split(".", 1)
+    if len(parts) != 2:
+        raise ValueError(f"Invalid build_folder_var: {expr}")
+    group, var = parts
+    if group == "settings":
+        tmp = getattr(conanfile.settings, var, None)
+    else:
+        raise ValueError(f"Unsupported group: {group}")
+    if tmp is None:
+        raise ValueError(f"Cannot resolve variable: {expr}")
+    return str(tmp).lower() if expr == "settings.os" else str(tmp)
+def parse_input(s):
+    data = {
+        "command": "demo",
+        "os": "Windows",
+        "build_type": "Debug",
+        "cli_vars": None
+    }
+    if not s or not s.strip():
+        return data
+    parts = [p.strip() for p in s.split(",")]
+    for part in parts:
+        if "=" in part:
+            k, v = part.split("=", 1)
+            data[k.strip()] = v.strip()
+    return data
+def normalize_cli_vars(cli_vars):
+    if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+        return None
+    cli_vars = str(cli_vars).strip()
+    try:
+        return json.loads(cli_vars.replace("'", '"'))
+    except Exception:
+        return [x.strip(' "') for x in cli_vars.strip("[]").split(",") if x.strip()]
+def simulate_layout(command, os_name, build_type, cli_vars=None):
+    conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+    recipe_vars = conanfile.folders.build_folder_vars
+    if command == "install" and cli_vars:
+        used_vars = cli_vars
+    else:
+        used_vars = recipe_vars
+    folder_tokens = []
+    for v in used_vars:
+        try:
+            folder_tokens.append(get_value_from_var(conanfile, v))
+        except ValueError:
+            continue
+    
+    folder_name = "-".join(folder_tokens)
+    build_folder = f"build/{folder_name}/{build_type}"
+    preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+    preset_name = "-".join(preset_tokens)
+    cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+    return {
+        "build_folder": build_folder,
+        "cmake_presets_path": cmake_presets_path,
+        "preset_name": preset_name
+    }
+def run_demo():
+    outputs = []
+    cases = [
+        ("install", "Windows", "Debug", None),
+        ("install", "Linux", "Release", None),
+        ("install", "Linux", "Release", ["self.name"]),
+        ("create", "Windows", "Debug", None),
+        ("create", "Windows", "Debug", ["settings.os"]),
+    ]
+    for case in cases:
+        command, os_name, build_type, cli_vars = case
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        outputs.append(
+            f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+        )
+    return "\n".join(outputs)
+def correct_function(test_input=None):
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+    if command == "demo":
+        return run_demo()
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {e}"
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h'X'
+import json
+import os
+from typing import List, Optional, Dict, Any
+class Settings:
+    def __init__(self, os: str = None, build_type: str = None):
+        self.os = os
+        self.build_type = build_type
+class Folders:
+    def __init__(self):
+        self.build_folder_vars: List[str] = []
+class ConanFile:
+    def __init__(self, name: str = "pkg", version: str = "0.1", 
+                 settings: Settings = None, folders: Folders = None):
+        self.name = name
+        self.version = version
+        self.settings = settings or Settings()
+        self.folders = folders or Folders()
+        self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+def get_value_from_var(conanfile: ConanFile, expr: str) -> str:
+    if expr == "self.name":
+        return conanfile.name
+    elif expr == "self.version":
+        return conanfile.version
+    
+    parts = expr.split(".", 1)
+    if len(parts) != 2:
+        raise ValueError(f"Invalid build_folder_var: {expr}")
+    group, var = parts
+    if group == "settings":
+        value = getattr(conanfile.settings, var, None)
+        if value is None:
+            raise ValueError(f"Could not resolve setting: {expr}")
+        return str(value).lower() if var == "os" else str(value)
+    else:
+        raise ValueError(f"Unsupported group in build_folder_var: {group}")
+def parse_input(input_str: str) -> Dict[str, Any]:
+    data = {
+        "command": "demo",
+        "os": "Windows",
+        "build_type": "Debug",
+        "cli_vars": None
+    }
+    
+    if not input_str or not input_str.strip():
+        return data
+    
+    parts = [p.strip() for p in input_str.split(",")]
+    for part in parts:
+        if "=" in part:
+            key, value = part.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+            
+            if key == "cli_vars":
+                try:
+                    data[key] = json.loads(value)
+                except json.JSONDecodeError:
+                    data[key] = [v.strip().strip('"\'') for v in value.strip("[]").split(",")]
+            else:
+                data[key] = value
+                
+    return data
+def simulate_layout(command: str, os_name: str, build_type: str, 
+                   cli_vars: Optional[List[str]] = None) -> Dict[str, str]:
+    settings = Settings(os=os_name, build_type=build_type)
+    conanfile = ConanFile(settings=settings)
+    
+    # Determine which vars to use based on command and CLI vars
+    if command == "install" and cli_vars:
+        used_vars = cli_vars
+    else:
+        used_vars = conanfile.folders.build_folder_vars
+    
+    # Process each variable to get its value
+    folder_parts = []
+    for var in used_vars:
+        try:
+            value = get_value_from_var(conanfile, var)
+            folder_parts.append(value)
+        except ValueError as e:
+            raise ValueError(f"Error processing build_folder_var '{var}': {str(e)}")
+    
+    folder_name = "-".join(folder_parts)
+    build_folder = os.path.join("build", folder_name, build_type)
+    
+    preset_parts = ["conan"] + folder_parts + [build_type.lower()]
+    preset_name = "-".join(preset_parts)
+    
+    cmake_presets_path = os.path.join(build_folder, "generators", "CMakePresets.json")
+    
+    return {
+        "build_folder": build_folder,
+        "cmake_presets_path": cmake_presets_path,
+        "preset_name": preset_name
+    }
+def run_demo() -> str:
+    test_cases = [
+        ("install", "Windows", "Debug", None),
+        ("install", "Linux", "Release", None),
+        ("install", "Linux", "Release", ["self.name"]),
+        ("create", "Windows", "Debug", None),
+        ("create", "Windows", "Debug", ["settings.os"]),
+    ]
+    
+    results = []
+    for case in test_cases:
+        command, os_name, build_type, cli_vars = case
+        try:
+            result = simulate_layout(command, os_name, build_type, cli_vars)
+            results.append(
+                f"{command},{os_name},{build_type},{cli_vars} => "
+                f"path={result['cmake_presets_path']}, "
+                f"preset={result['preset_name']}"
+            )
+        except Exception as e:
+            results.append(f"Error in case {case}: {str(e)}")
+    
+    return "\n".join(results)
+def main():
+    input_str = input().strip()
+    data = parse_input(input_str)
+    
+    if data["command"] == "demo":
+        print(run_demo())
+    else:
+        try:
+            result = simulate_layout(
+                data["command"],
+                data["os"],
+                data["build_type"],
+                data["cli_vars"]
+            )
+            print(
+                f"build_folder={result['build_folder']}\n"
+                f"cmake_presets_path={result['cmake_presets_path']}\n"
+                f"preset_name={result['preset_name']}"
+            )
+        except Exception as e:
+            print(f"ERROR: {str(e)}")
+if __name__ == "__main__":
+    main()
+import json
+import sys
+def correct_function(test_input=None):
+    class Settings:
+        def __init__(self, os=None, build_type=None):
+            self.os = os
+            self.build_type = build_type
+    class ConanFileMock:
+        def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+            self.name = name
+            self.version = version
+            self.settings = Settings(os=os_name, build_type=build_type)
+            self.folders = type("Folders", (), {})()
+            self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+    def get_value_from_var(conanfile, expr):
+        if expr == "settings.os":
+            return str(conanfile.settings.os).lower()
+        elif expr == "self.name":
+            return conanfile.name
+        elif expr == "self.version":
+            return conanfile.version
+        elif expr.startswith("settings."):
+            var = expr.split(".", 1)[1]
+            return str(getattr(conanfile.settings, var, ""))
+        else:
+            raise ValueError(f"Unsupported variable: {expr}")
+    def parse_input(s):
+        data = {
+            "command": "demo",
+            "os": "Windows",
+            "build_type": "Debug",
+            "cli_vars": None
+        }
+        if not s or not s.strip():
+            return data
+        parts = [p.strip() for p in s.split(",")]
+        for part in parts:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                data[k.strip()] = v.strip()
+        return data
+    def normalize_cli_vars(cli_vars):
+        if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+            return None
+        cli_vars = str(cli_vars).strip()
+        try:
+            return json.loads(cli_vars.replace("'", "\""))
+        except Exception:
+            return [x.strip('"\' ') for x in cli_vars.strip("[]").split(",")]
+    def simulate_layout(command, os_name, build_type, cli_vars=None):
+        conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+        recipe_vars = conanfile.folders.build_folder_vars
+        if command == "install" and cli_vars:
+            used_vars = cli_vars
+        else:
+            used_vars = recipe_vars
+        folder_tokens = []
+        for v in used_vars:
+            try:
+                folder_tokens.append(get_value_from_var(conanfile, v))
+            except Exception as e:
+                raise ValueError(f"Error processing variable '{v}': {str(e)}")
+        folder_name = "-".join(folder_tokens)
+        build_folder = f"build/{folder_name}/{build_type}"
+        preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+        preset_name = "-".join(preset_tokens)
+        cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+        return {
+            "build_folder": build_folder,
+            "cmake_presets_path": cmake_presets_path,
+            "preset_name": preset_name
+        }
+    def run_demo():
+        outputs = []
+        cases = [
+            ("install", "Windows", "Debug", None),
+            ("install", "Linux", "Release", None),
+            ("install", "Linux", "Release", ["self.name"]),
+            ("create", "Windows", "Debug", None),
+            ("create", "Windows", "Debug", ["settings.os"]),
+        ]
+        for case in cases:
+            command, os_name, build_type, cli_vars = case
+            result = simulate_layout(command, os_name, build_type, cli_vars)
+            outputs.append(
+                f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+            )
+        return "\n".join(outputs)
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+    if command == "demo":
+        return run_demo()
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {str(e)}"
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        test_input = " ".join(sys.argv[1:])
+    else:
+        test_input = sys.stdin.read().strip()
+    print(correct_function(test_input))
+import json
+def correct_function(test_input=None):
+    class Settings:
+        def __init__(self, os=None, build_type=None):
+            self.os = os
+            self.build_type = build_type
+    class ConanFileMock:
+        def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+            self.name = name
+            self.version = version
+            self.settings = Settings(os=os_name, build_type=build_type)
+            self.folders = type("Folders", (), {})()
+            self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+    def get_value_from_var(conanfile, expr):
+        if expr == "settings.os":
+            return conanfile.settings.os.lower()
+        elif expr == "self.name":
+            return conanfile.name
+        elif expr == "self.version":
+            return conanfile.version
+        else:
+            parts = expr.split(".", 1)
+            if len(parts) != 2:
+                raise ValueError(f"Invalid build_folder_var: {expr}")
+            group, var = parts
+            if group == "settings":
+                tmp = getattr(conanfile.settings, var, None)
+            elif group == "self":
+                tmp = getattr(conanfile, var, None)
+            else:
+                raise ValueError(f"Unsupported group: {group}")
+            if tmp is None:
+                raise ValueError(f"Cannot resolve variable: {expr}")
+            return str(tmp)
+    def parse_input(s):
+        data = {
+            "command": "demo",
+            "os": "Windows",
+            "build_type": "Debug",
+            "cli_vars": None
+        }
+        if not s or not s.strip():
+            return data
+        parts = [p.strip() for p in s.split(",")]
+        for part in parts:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                data[k.strip()] = v.strip()
+        return data
+    def normalize_cli_vars(cli_vars):
+        if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+            return None
+        cli_vars = str(cli_vars).strip()
+        try:
+            return json.loads(cli_vars.replace("'", '"'))
+        except Exception:
+            return [x.strip(' "') for x in cli_vars.strip("[]").split(",") if x.strip()]
+    def simulate_layout(command, os_name, build_type, cli_vars=None):
+        conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+        recipe_vars = conanfile.folders.build_folder_vars
+        if command == "install" and cli_vars:
+            used_vars = cli_vars
+        else:
+            used_vars = recipe_vars
+        folder_tokens = []
+        for v in used_vars:
+            try:
+                folder_tokens.append(get_value_from_var(conanfile, v))
+            except Exception as e:
+                raise ValueError(f"Error processing variable '{v}': {str(e)}")
+        folder_name = "-".join(folder_tokens)
+        build_folder = f"build/{folder_name}/{build_type}"
+        preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+        preset_name = "-".join(preset_tokens)
+        cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+        return {
+            "build_folder": build_folder,
+            "cmake_presets_path": cmake_presets_path,
+            "preset_name": preset_name
+        }
+    def run_demo():
+        outputs = []
+        cases = [
+            ("install", "Windows", "Debug", None),
+            ("install", "Linux", "Release", None),
+            ("install", "Linux", "Release", ["self.name"]),
+            ("create", "Windows", "Debug", None),
+            ("create", "Windows", "Debug", ["settings.os"]),
+        ]
+        for case in cases:
+            command, os_name, build_type, cli_vars = case
+            result = simulate_layout(command, os_name, build_type, cli_vars)
+            outputs.append(
+                f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+            )
+        return "\n".join(outputs)
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+    if command == "demo":
+        return run_demo()
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {str(e)}"
+if __name__ == "__main__":
+    test_input = input().strip()
+    print(correct_function(test_input))
+import json
+import sys
+def correct_function(test_input=None):
+    class Settings:
+        def __init__(self, os=None, build_type=None):
+            self.os = os
+            self.build_type = build_type
+    class ConanFileMock:
+        def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+            self.name = name
+            self.version = version
+            self.settings = Settings(os=os_name, build_type=build_type)
+            self.folders = type("Folders", (), {})()
+            self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+    def get_value_from_var(conanfile, expr):
+        if expr == "settings.os":
+            return str(conanfile.settings.os).lower()
+        elif expr == "self.name":
+            return conanfile.name
+        elif expr == "self.version":
+            return conanfile.version
+        else:
+            raise ValueError(f"Unsupported build_folder_var: {expr}")
+    def parse_input(s):
+        data = {
+            "command": "demo",
+            "os": "Windows",
+            "build_type": "Debug",
+            "cli_vars": None
+        }
+        if not s or not s.strip():
+            return data
+        parts = [p.strip() for p in s.split(",")]
+        for part in parts:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                data[k.strip()] = v.strip()
+        return data
+    def normalize_cli_vars(cli_vars):
+        if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+            return None
+        cli_vars = str(cli_vars).strip()
+        try:
+            return json.loads(cli_vars.replace("'", '"'))
+        except Exception:
+            return [x.strip('"\' ') for x in cli_vars.strip("[]").split(",")]
+    def simulate_layout(command, os_name, build_type, cli_vars=None):
+        conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+        # Determine which vars to use based on command and CLI vars
+        if command == "install" and cli_vars:
+            used_vars = cli_vars
+        else:
+            used_vars = conanfile.folders.build_folder_vars
+        # Get values for each variable
+        folder_tokens = []
+        for var in used_vars:
+            try:
+                folder_tokens.append(get_value_from_var(conanfile, var))
+            except ValueError as e:
+                return f"ERROR: {e}"
+        folder_name = "-".join(folder_tokens)
+        build_folder = f"build/{folder_name}/{build_type}"
+        preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+        preset_name = "-".join(preset_tokens)
+        cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+        return {
+            "build_folder": build_folder,
+            "cmake_presets_path": cmake_presets_path,
+            "preset_name": preset_name
+        }
+    def run_demo():
+        outputs = []
+        cases = [
+            ("install", "Windows", "Debug", None),
+            ("install", "Linux", "Release", None),
+            ("install", "Linux", "Release", ["self.name"]),
+            ("create", "Windows", "Debug", None),
+            ("create", "Windows", "Debug", ["settings.os"]),
+        ]
+        for case in cases:
+            command, os_name, build_type, cli_vars = case
+            result = simulate_layout(command, os_name, build_type, cli_vars)
+            outputs.append(
+                f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+            )
+        return "\n".join(outputs)
+    if test_input is None or not str(test_input).strip():
+        return run_demo()
+    data = parse_input(test_input)
+    command = data.get("command", "demo")
+    os_name = data.get("os", "Windows")
+    build_type = data.get("build_type", "Debug")
+    cli_vars = normalize_cli_vars(data.get("cli_vars"))
+    if command == "demo":
+        return run_demo()
+    try:
+        result = simulate_layout(command, os_name, build_type, cli_vars)
+        return (
+            f"build_folder={result['build_folder']}\n"
+            f"cmake_presets_path={result['cmake_presets_path']}\n"
+            f"preset_name={result['preset_name']}"
+        )
+    except Exception as e:
+        return f"ERROR: {e}"
+if __name__ == "__main__":
+    test_input = sys.stdin.read().strip()
+    print(correct_function(test_input))
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000082 (     130): conan/tools/cmake/layout.py
+偏移 0x0000a0 (     160): signature
+偏移 0x0000ac (     172): None
+偏移 0x0000b3 (     179): description
+偏移 0x0000c4 (     196): Requirements Document:
+偏移 0x0000dc (     220): Requirement Title: allow self.name/self.version for build_folder_vars
+偏移 0x000122 (     290): Allow the use of self.name and self.version in build_folder_vars.
+偏移 0x000165 (     357): Feature Requirements:
+偏移 0x00017b (     379): Support the following build_folder_vars:
+偏移 0x0001a4 (     420): settings.os
+偏移 0x0001b0 (     432): self.name
+偏移 0x0001ba (     442): self.version
+偏移 0x0001c7 (     455): When defined in the recipe:
+偏移 0x0001e3 (     483): self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x000231 (     561): A directory similar to:
+偏移 0x000249 (     585): build/windows-pkg-0.1/Debug
+偏移 0x000265 (     613): build/linux-pkg-0.1/Release
+偏移 0x000281 (     641): Priority Requirements:
+偏移 0x000298 (     664): Under the install command, the CLI-specified:
+偏移 0x0002c7 (     711): tools.cmake.cmake_layout:build_folder_vars
+偏移 0x0002f2 (     754): This takes precedence over self.folders.build_folder_vars in the recipe.
+偏移 0x00033c (     828): Under the create command, cache builds should still use the build_folder_vars defined in the recipe; CLI overrides should not change the build directory in the cache.
+偏移 0x0003e4 (     996): Test Requirements
+偏移 0x0003f7 (    1015): Install Windows Debug:
+偏移 0x00040f (    1039): Path should be: build/windows-pkg-0.1/Debug/generators/CMakePresets.json
+偏移 0x000458 (    1112): Content should include: conan-windows-pkg-0.1-debug
+偏移 0x00048d (    1165): Install Linux Release:
+偏移 0x0004a5 (    1189): Path should be: build/linux-pkg-0.1/Release/generators/CMakePresets.json
+偏移 0x0004ee (    1262): Content should include: conan-linux-pkg-0.1-release or at least the combination of linux-pkg-0.1-release
+偏移 0x000558 (    1368): Install Linux Release with CLI override set to ["self.name"]:
+偏移 0x000597 (    1431): Path should be: build/pkg/Release/generators/CMakePresets.json
+偏移 0x0005d6 (    1494): Content should include: conan-pkg-release
+偏移 0x000601 (    1537): Create Windows Debug:
+偏移 0x000618 (    1560): Path should be: build/windows-pkg-0.1/Debug/generators/CMakePresets.json
+偏移 0x000661 (    1633): Content should include: conan-windows-pkg-0.1-debug
+偏移 0x000696 (    1686): Create Windows Debug And the CLI override is ["settings.os"]:
+偏移 0x0006d5 (    1749): The cache build path should still be: build/windows-pkg-0.1/Debug/generators/CMakePresets.json, and its content should still include: conan-windows-pkg-0.1-debug. Test code summary: The original test logic is as follows:
+偏移 0x0007b3 (    1971): def test_build_folder_vars_self_name_version():
+偏移 0x0007e4 (    2020): client = TestClient()
+偏移 0x0007fb (    2043): conanfile = textwrap.dedent("""
+偏移 0x00081c (    2076): from conan import ConanFile
+偏移 0x000839 (    2105): from conan.tools.cmake import cmake_layout
+偏移 0x000865 (    2149): class Conan(ConanFile):
+偏移 0x00087e (    2174): name = "pkg"
+偏移 0x00088c (    2188): version = "0.1"
+偏移 0x00089d (    2205): settings = "os", "build_type"
+偏移 0x0008bc (    2236): generators = "CMakeToolchain"
+偏移 0x0008db (    2267): def layout(self):
+偏移 0x0008ee (    2286): self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x00093d (    2365): cmake_layout(self)
+偏移 0x000951 (    2385): """) client.save({"conanfile.py": conanfile}) 
+偏移 0x000980 (    2432): client.run("install . -s os=Windows -s build_type=Debug") 
+偏移 0x0009bb (    2491): presets = client.load("build/windows-pkg-0.1/Debug/generators/CMakePresets.json") 
+偏移 0x000a0e (    2574): assert "conan-windows-pkg-0.1-debug" in presets 
+偏移 0x000a3f (    2623): client.run("install . -s os=Linux -s build_type=Release") 
+偏移 0x000a7a (    2682): presets = client.load("build/linux-pkg-0.1/Release/generators/CMakePresets.json") 
+偏移 0x000acd (    2765): assert "linux-pkg-0.1-release" in presets 
+偏移 0x000af9 (    2809): # CLI override has priority 
+偏移 0x000b16 (    2838): client.run("install . -s os=Linux -s build_type=Release " 
+偏移 0x000b51 (    2897): "-c tools.cmake.cmake_layout:build_folder_vars='[\"self.name\"]'") 
+偏移 0x000b95 (    2965): presets = client.load("build/pkg/Release/generators/CMakePresets.json") 
+偏移 0x000bde (    3038): assert "conan-pkg-release" in presets 
+偏移 0x000c06 (    3078): # Now we do the build in the cache, the recipe folders are still used 
+偏移 0x000c4d (    3149): client.run("create . -s os=Windows -s build_type=Debug") 
+偏移 0x000c87 (    3207): build_folder = client.created_layout().build() 
+偏移 0x000cb7 (    3255): presets = load(os.path.join(build_folder, 
+偏移 0x000ce2 (    3298): "build/windows-pkg-0.1/Debug/generators/CMakePresets.json")) 
+偏移 0x000d20 (    3360): assert "conan-windows-pkg-0.1-debug" in presets 
+偏移 0x000d52 (    3410): # If we change the conf ``build_folder_vars``, it doesn't affect the cache build 
+偏移 0x000da4 (    3492): client.run("create . -s os=Windows -s build_type=Debug " 
+偏移 0x000dde (    3550): "-c tools.cmake.cmake_layout:build_folder_vars='[\"settings.os\"]'") 
+偏移 0x000e24 (    3620): build_folder = client.created_layout().build() 
+偏移 0x000e54 (    3668): presets = load(os.path.join(build_folder, 
+偏移 0x000e7f (    3711): "build/windows-pkg-0.1/Debug/generators/CMakePresets.json")) 
+偏移 0x000ebd (    3773): assert "conan-windows-pkg-0.1-debug" in presets
+偏移 0x000eef (    3823): canonical_solution
+偏移 0x000f07 (    3847): def correct_function(test_input=None):
+偏移 0x000f2e (    3886):     import json
+偏移 0x000f3f (    3903):     class Settings:
+偏移 0x000f53 (    3923):         def __init__(self, os=None, build_type=None):
+偏移 0x000f89 (    3977):             self.os = os
+偏移 0x000fa2 (    4002):             self.build_type = build_type
+偏移 0x000fcc (    4044):     class ConanFileMock:
+偏移 0x000fe5 (    4069):         def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+偏移 0x001043 (    4163):             self.name = name
+偏移 0x001060 (    4192):             self.version = version
+偏移 0x001083 (    4227):             self.settings = Settings(os=os_name, build_type=build_type)
+偏移 0x0010cb (    4299):             self.folders = type("Folders", (), {})()
+偏移 0x001100 (    4352):             self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x00115b (    4443):     def get_value_from_var(conanfile, expr):
+偏移 0x001188 (    4488):         parts = expr.split(".", 1)
+偏移 0x0011ab (    4523):         if len(parts) != 2:
+偏移 0x0011c7 (    4551):             raise ValueError(f"Invalid build_folder_var: {expr}")
+偏移 0x00120a (    4618):         group, var = parts
+偏移 0x001226 (    4646):         if group == "settings":
+偏移 0x001246 (    4678):             tmp = getattr(conanfile.settings, var, None)
+偏移 0x00127f (    4735):         elif group == "self":
+偏移 0x00129d (    4765):             tmp = getattr(conanfile, var, None)
+偏移 0x0012cd (    4813):         else:
+偏移 0x0012db (    4827):             raise ValueError(f"Unsupported group: {group}")
+偏移 0x001318 (    4888):         if tmp is None:
+偏移 0x001330 (    4912):             raise ValueError(f"Cannot resolve variable: {expr}")
+偏移 0x001372 (    4978):         return str(tmp).lower() if expr == "settings.os" else str(tmp)
+偏移 0x0013ba (    5050):     def parse_input(s):
+偏移 0x0013d2 (    5074):         data = {
+偏移 0x0013e3 (    5091):             "command": "demo",
+偏移 0x001402 (    5122):             "os": "Windows",
+偏移 0x00141f (    5151):             "build_type": "Debug",
+偏移 0x001442 (    5186):             "cli_vars": None
+偏移 0x00145f (    5215):         }
+偏移 0x001469 (    5225):         if not s or not s.strip():
+偏移 0x00148c (    5260):             return data
+偏移 0x0014a5 (    5285):         parts = [p.strip() for p in s.split(",")]
+偏移 0x0014d7 (    5335):         for part in parts:
+偏移 0x0014f2 (    5362):             if "=" in part:
+偏移 0x00150e (    5390):                 k, v = part.split("=", 1)
+偏移 0x001538 (    5432):                 data[k.strip()] = v.strip()
+偏移 0x001564 (    5476):         return data
+偏移 0x001579 (    5497):     def normalize_cli_vars(cli_vars):
+偏移 0x00159f (    5535):         if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+偏移 0x0015f1 (    5617):             return None
+偏移 0x001609 (    5641):         cli_vars = str(cli_vars).strip()
+偏移 0x001632 (    5682):         try:
+偏移 0x00163f (    5695):             return json.loads(cli_vars)
+偏移 0x001667 (    5735):         except Exception:
+偏移 0x001681 (    5761):             return [x.strip() for x in cli_vars.split("|") if x.strip()]
+偏移 0x0016cb (    5835):     def simulate_layout(command, os_name, build_type, cli_vars=None):
+偏移 0x001711 (    5905):         conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+偏移 0x001777 (    6007):         recipe_vars = conanfile.folders.build_folder_vars
+偏移 0x0017b2 (    6066):         if command == "install" and cli_vars:
+偏移 0x0017e0 (    6112):             used_vars = cli_vars
+偏移 0x001801 (    6145):         else:
+偏移 0x00180f (    6159):             used_vars = recipe_vars
+偏移 0x001834 (    6196):         folder_tokens = [get_value_from_var(conanfile, v) for v in used_vars]
+偏移 0x001882 (    6274):         folder_name = "-".join(folder_tokens)
+偏移 0x0018b0 (    6320):         build_folder = f"build/{folder_name}/{build_type}"
+偏移 0x0018ec (    6380):         preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+偏移 0x001935 (    6453):         preset_name = "-".join(preset_tokens)
+偏移 0x001964 (    6500):         cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+偏移 0x0019b1 (    6577):         return {
+偏移 0x0019c2 (    6594):             "build_folder": build_folder,
+偏移 0x0019ec (    6636):             "cmake_presets_path": cmake_presets_path,
+偏移 0x001a22 (    6690):             "preset_name": preset_name
+偏移 0x001a49 (    6729):         }
+偏移 0x001a54 (    6740):     def run_demo():
+偏移 0x001a68 (    6760):         outputs = []
+偏移 0x001a7e (    6782):         cases = [
+偏移 0x001a90 (    6800):             ("install", "Windows", "Debug", None),
+偏移 0x001ac3 (    6851):             ("install", "Linux", "Release", None),
+偏移 0x001af6 (    6902):             ("install", "Linux", "Release", ["self.name"]),
+偏移 0x001b32 (    6962):             ("create", "Windows", "Debug", None),
+偏移 0x001b64 (    7012):             ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x001ba1 (    7073):         ]
+偏移 0x001bac (    7084):         for case in cases:
+偏移 0x001bc7 (    7111):             command, os_name, build_type, cli_vars = case
+偏移 0x001c01 (    7169):             result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x001c4e (    7246):             outputs.append(
+偏移 0x001c6a (    7274):                 f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+偏移 0x001ccd (    7373):             )
+偏移 0x001cdc (    7388):         return "\n".join(outputs)
+偏移 0x001cff (    7423):     if test_input is None or not str(test_input).strip():
+偏移 0x001d39 (    7481):         return run_demo()
+偏移 0x001d54 (    7508):     data = parse_input(test_input)
+偏移 0x001d77 (    7543):     command = data.get("command", "demo")
+偏移 0x001da1 (    7585):     os_name = data.get("os", "Windows")
+偏移 0x001dc9 (    7625):     build_type = data.get("build_type", "Debug")
+偏移 0x001dfa (    7674):     cli_vars = normalize_cli_vars(data.get("cli_vars"))
+偏移 0x001e33 (    7731):     if command == "demo":
+偏移 0x001e4d (    7757):         return run_demo()
+偏移 0x001e68 (    7784):     try:
+偏移 0x001e71 (    7793):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x001eba (    7866):         return (
+偏移 0x001ecb (    7883):             f"build_folder={result['build_folder']}\n"
+偏移 0x001f02 (    7938):             f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x001f45 (    8005):             f"preset_name={result['preset_name']}"
+偏移 0x001f78 (    8056):         )
+偏移 0x001f82 (    8066):     except Exception as e:
+偏移 0x001f9d (    8093):         return f"ERROR: {e}"
+偏移 0x001fbc (    8124): if __name__ == "__main__":
+偏移 0x001fd7 (    8151):     test_input = input()  # 示例输入：
+偏移 0x002003 (    8195):     # command=demo
+偏移 0x002016 (    8214):     # command=install,os=Windows,build_type=Debug
+偏移 0x002048 (    8264):     # command=install,os=Linux,build_type=Release
+偏移 0x00207a (    8314):     # command=install,os=Linux,build_type=Release,cli_vars=["self.name"]
+偏移 0x0020c3 (    8387):     # command=create,os=Windows,build_type=Debug
+偏移 0x0020f4 (    8436):     # command=create,os=Windows,build_type=Debug,cli_vars=["settings.os"]
+偏移 0x00213e (    8510):     print(correct_function(test_input))
+偏移 0x002168 (    8552): task_id
+偏移 0x002172 (    8562): Task_056
+偏移 0x00217d (    8573): test_cases
+偏移 0x00218f (    8591): command=demo
+偏移 0x0021a0 (    8608): +command=install,os=Windows,build_type=Debug
+偏移 0x0021d1 (    8657): +command=install,os=Linux,build_type=Release
+偏移 0x002202 (    8706): Bcommand=install,os=Linux,build_type=Release,cli_vars=["self.name"]
+偏移 0x00224a (    8778): *command=create,os=Windows,build_type=Debug
+偏移 0x00227a (    8826): Ccommand=create,os=Windows,build_type=Debug,cli_vars=["settings.os"]
+偏移 0x0022c3 (    8899): imports
+偏移 0x0022ce (    8910): constraints
+偏移 0x0022dd (    8925): additional_information
+偏移 0x0022f9 (    8953): code
+偏移 0x002303 (    8963): import json
+偏移 0x002310 (    8976): class Settings:
+偏移 0x002320 (    8992):     def __init__(self, os=None, build_type=None):
+偏移 0x002352 (    9042):         self.os = os
+偏移 0x002367 (    9063):         self.build_type = build_type
+偏移 0x00238d (    9101): class ConanFileMock:
+偏移 0x0023a2 (    9122):     def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+偏移 0x0023fc (    9212):         self.name = name
+偏移 0x002415 (    9237):         self.version = version
+偏移 0x002434 (    9268):         self.settings = Settings(os=os_name, build_type=build_type)
+偏移 0x002478 (    9336):         self.folders = type("Folders", (), {})()
+偏移 0x0024a9 (    9385):         self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x002500 (    9472): def get_value_from_var(conanfile, expr):
+偏移 0x002529 (    9513):     if expr == "self.name":
+偏移 0x002545 (    9541):         return conanfile.name
+偏移 0x002563 (    9571):     elif expr == "self.version":
+偏移 0x002584 (    9604):         return conanfile.version
+偏移 0x0025a5 (    9637):     
+偏移 0x0025aa (    9642):     parts = expr.split(".", 1)
+偏移 0x0025c9 (    9673):     if len(parts) != 2:
+偏移 0x0025e1 (    9697):         raise ValueError(f"Invalid build_folder_var: {expr}")
+偏移 0x002620 (    9760):     group, var = parts
+偏移 0x002638 (    9784):     if group == "settings":
+偏移 0x002654 (    9812):         tmp = getattr(conanfile.settings, var, None)
+偏移 0x002689 (    9865):     else:
+偏移 0x002693 (    9875):         raise ValueError(f"Unsupported group: {group}")
+偏移 0x0026cc (    9932):     if tmp is None:
+偏移 0x0026e0 (    9952):         raise ValueError(f"Cannot resolve variable: {expr}")
+偏移 0x00271e (   10014):     return str(tmp).lower() if expr == "settings.os" else str(tmp)
+偏移 0x002762 (   10082): def parse_input(s):
+偏移 0x002776 (   10102):     data = {
+偏移 0x002783 (   10115):         "command": "demo",
+偏移 0x00279e (   10142):         "os": "Windows",
+偏移 0x0027b7 (   10167):         "build_type": "Debug",
+偏移 0x0027d6 (   10198):         "cli_vars": None
+偏移 0x0027ef (   10223):     }
+偏移 0x0027f5 (   10229):     if not s or not s.strip():
+偏移 0x002814 (   10260):         return data
+偏移 0x002829 (   10281):     parts = [p.strip() for p in s.split(",")]
+偏移 0x002857 (   10327):     for part in parts:
+偏移 0x00286e (   10350):         if "=" in part:
+偏移 0x002886 (   10374):             k, v = part.split("=", 1)
+偏移 0x0028ac (   10412):             data[k.strip()] = v.strip()
+偏移 0x0028d4 (   10452):     return data
+偏移 0x0028e5 (   10469): def normalize_cli_vars(cli_vars):
+偏移 0x002907 (   10503):     if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+偏移 0x002955 (   10581):         return None
+偏移 0x002969 (   10601):     cli_vars = str(cli_vars).strip()
+偏移 0x00298e (   10638):     try:
+偏移 0x002997 (   10647):         return json.loads(cli_vars)
+偏移 0x0029bb (   10683):     except Exception:
+偏移 0x0029d1 (   10705):         return [x.strip() for x in cli_vars.split("|") if x.strip()]
+偏移 0x002a17 (   10775): def simulate_layout(command, os_name, build_type, cli_vars=None):
+偏移 0x002a59 (   10841):     conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+偏移 0x002abb (   10939):     recipe_vars = conanfile.folders.build_folder_vars
+偏移 0x002af2 (   10994):     if command == "install" and cli_vars:
+偏移 0x002b1c (   11036):         used_vars = cli_vars
+偏移 0x002b39 (   11065):     else:
+偏移 0x002b43 (   11075):         used_vars = recipe_vars
+偏移 0x002b64 (   11108):     folder_tokens = []
+偏移 0x002b7b (   11131):     for v in used_vars:
+偏移 0x002b93 (   11155):         try:
+偏移 0x002ba0 (   11168):             folder_tokens.append(get_value_from_var(conanfile, v))
+偏移 0x002be3 (   11235):         except ValueError:
+偏移 0x002bfe (   11262):             continue  # Skip invalid variables
+偏移 0x002c2d (   11309):             
+偏移 0x002c3a (   11322):     if not folder_tokens:
+偏移 0x002c54 (   11348):         folder_tokens = ["default"]
+偏移 0x002c79 (   11385):     folder_name = "-".join(folder_tokens)
+偏移 0x002ca3 (   11427):     build_folder = f"build/{folder_name}/{build_type}"
+偏移 0x002cdb (   11483):     preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+偏移 0x002d20 (   11552):     preset_name = "-".join(preset_tokens)
+偏移 0x002d4b (   11595):     cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+偏移 0x002d94 (   11668):     return {
+偏移 0x002da1 (   11681):         "build_folder": build_folder,
+偏移 0x002dc7 (   11719):         "cmake_presets_path": cmake_presets_path,
+偏移 0x002df9 (   11769):         "preset_name": preset_name
+偏移 0x002e1c (   11804):     }
+偏移 0x002e23 (   11811): def run_demo():
+偏移 0x002e33 (   11827):     outputs = []
+偏移 0x002e45 (   11845):     cases = [
+偏移 0x002e53 (   11859):         ("install", "Windows", "Debug", None),
+偏移 0x002e82 (   11906):         ("install", "Linux", "Release", None),
+偏移 0x002eb1 (   11953):         ("install", "Linux", "Release", ["self.name"]),
+偏移 0x002ee9 (   12009):         ("create", "Windows", "Debug", None),
+偏移 0x002f17 (   12055):         ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x002f50 (   12112):     ]
+偏移 0x002f57 (   12119):     for case in cases:
+偏移 0x002f6e (   12142):         command, os_name, build_type, cli_vars = case
+偏移 0x002fa4 (   12196):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x002fed (   12269):         outputs.append(
+偏移 0x003005 (   12293):             f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+偏移 0x003064 (   12388):         )
+偏移 0x00306f (   12399):     return "\n".join(outputs)
+偏移 0x00308e (   12430): def correct_function(test_input=None):
+偏移 0x0030b5 (   12469):     if test_input is None or not str(test_input).strip():
+偏移 0x0030ef (   12527):         return run_demo()
+偏移 0x00310a (   12554):     data = parse_input(test_input)
+偏移 0x00312d (   12589):     command = data.get("command", "demo")
+偏移 0x003157 (   12631):     os_name = data.get("os", "Windows")
+偏移 0x00317f (   12671):     build_type = data.get("build_type", "Debug")
+偏移 0x0031b0 (   12720):     cli_vars = normalize_cli_vars(data.get("cli_vars"))
+偏移 0x0031e9 (   12777):     if command == "demo":
+偏移 0x003203 (   12803):         return run_demo()
+偏移 0x00321e (   12830):     try:
+偏移 0x003227 (   12839):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x003270 (   12912):         return (
+偏移 0x003281 (   12929):             f"build_folder={result['build_folder']}\n"
+偏移 0x0032b8 (   12984):             f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x0032fb (   13051):             f"preset_name={result['preset_name']}"
+偏移 0x00332e (   13102):         )
+偏移 0x003338 (   13112):     except Exception as e:
+偏移 0x003353 (   13139):         return f"ERROR: {e}"
+偏移 0x003371 (   13169): if __name__ == "__main__":
+偏移 0x00338c (   13196):     test_input = input()
+偏移 0x0033a5 (   13221):     print(correct_function(test_input))
+偏移 0x0033e6 (   13286): import json
+偏移 0x0033f3 (   13299): class Settings:
+偏移 0x003403 (   13315):     def __init__(self, os=None, build_type=None):
+偏移 0x003435 (   13365):         self.os = os
+偏移 0x00344a (   13386):         self.build_type = build_type
+偏移 0x003470 (   13424): class ConanFileMock:
+偏移 0x003485 (   13445):     def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+偏移 0x0034df (   13535):         self.name = name
+偏移 0x0034f8 (   13560):         self.version = version
+偏移 0x003517 (   13591):         self.settings = Settings(os=os_name, build_type=build_type)
+偏移 0x00355b (   13659):         self.folders = type("Folders", (), {})()
+偏移 0x00358c (   13708):         self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x0035e3 (   13795): def get_value_from_var(conanfile, expr):
+偏移 0x00360c (   13836):     if expr == "self.name":
+偏移 0x003628 (   13864):         return conanfile.name
+偏移 0x003646 (   13894):     elif expr == "self.version":
+偏移 0x003667 (   13927):         return conanfile.version
+偏移 0x003688 (   13960):     
+偏移 0x00368d (   13965):     parts = expr.split(".", 1)
+偏移 0x0036ac (   13996):     if len(parts) != 2:
+偏移 0x0036c4 (   14020):         raise ValueError(f"Invalid build_folder_var: {expr}")
+偏移 0x003703 (   14083):     group, var = parts
+偏移 0x00371b (   14107):     if group == "settings":
+偏移 0x003737 (   14135):         tmp = getattr(conanfile.settings, var, None)
+偏移 0x00376c (   14188):     else:
+偏移 0x003776 (   14198):         raise ValueError(f"Unsupported group: {group}")
+偏移 0x0037af (   14255):     if tmp is None:
+偏移 0x0037c3 (   14275):         raise ValueError(f"Cannot resolve variable: {expr}")
+偏移 0x003801 (   14337):     return str(tmp).lower() if expr == "settings.os" else str(tmp)
+偏移 0x003845 (   14405): def parse_input(s):
+偏移 0x003859 (   14425):     data = {
+偏移 0x003866 (   14438):         "command": "demo",
+偏移 0x003881 (   14465):         "os": "Windows",
+偏移 0x00389a (   14490):         "build_type": "Debug",
+偏移 0x0038b9 (   14521):         "cli_vars": None
+偏移 0x0038d2 (   14546):     }
+偏移 0x0038d8 (   14552):     if not s or not s.strip():
+偏移 0x0038f7 (   14583):         return data
+偏移 0x00390c (   14604):     parts = [p.strip() for p in s.split(",")]
+偏移 0x00393a (   14650):     for part in parts:
+偏移 0x003951 (   14673):         if "=" in part:
+偏移 0x003969 (   14697):             k, v = part.split("=", 1)
+偏移 0x00398f (   14735):             data[k.strip()] = v.strip()
+偏移 0x0039b7 (   14775):     return data
+偏移 0x0039c8 (   14792): def normalize_cli_vars(cli_vars):
+偏移 0x0039ea (   14826):     if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+偏移 0x003a38 (   14904):         return None
+偏移 0x003a4c (   14924):     cli_vars = str(cli_vars).strip()
+偏移 0x003a71 (   14961):     try:
+偏移 0x003a7a (   14970):         return json.loads(cli_vars.replace("'", "\""))
+偏移 0x003ab1 (   15025):     except Exception:
+偏移 0x003ac7 (   15047):         return [x.strip().strip('"').strip("'") for x in cli_vars.strip("[]").split(",") if x.strip()]
+偏移 0x003b2f (   15151): def simulate_layout(command, os_name, build_type, cli_vars=None):
+偏移 0x003b71 (   15217):     conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+偏移 0x003bd3 (   15315):     recipe_vars = conanfile.folders.build_folder_vars
+偏移 0x003c0a (   15370):     if command == "install" and cli_vars:
+偏移 0x003c34 (   15412):         used_vars = cli_vars
+偏移 0x003c51 (   15441):     else:
+偏移 0x003c5b (   15451):         used_vars = recipe_vars
+偏移 0x003c7c (   15484):     folder_tokens = []
+偏移 0x003c93 (   15507):     for v in used_vars:
+偏移 0x003cab (   15531):         try:
+偏移 0x003cb8 (   15544):             folder_tokens.append(get_value_from_var(conanfile, v))
+偏移 0x003cfb (   15611):         except ValueError as e:
+偏移 0x003d1b (   15643):             if "Unsupported group" in str(e):
+偏移 0x003d49 (   15689):                 continue
+偏移 0x003d62 (   15714):             raise
+偏移 0x003d75 (   15733):     folder_name = "-".join(folder_tokens)
+偏移 0x003d9f (   15775):     build_folder = f"build/{folder_name}/{build_type}"
+偏移 0x003dd7 (   15831):     preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+偏移 0x003e1c (   15900):     preset_name = "-".join(preset_tokens)
+偏移 0x003e47 (   15943):     cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+偏移 0x003e90 (   16016):     return {
+偏移 0x003e9d (   16029):         "build_folder": build_folder,
+偏移 0x003ec3 (   16067):         "cmake_presets_path": cmake_presets_path,
+偏移 0x003ef5 (   16117):         "preset_name": preset_name
+偏移 0x003f18 (   16152):     }
+偏移 0x003f1f (   16159): def run_demo():
+偏移 0x003f2f (   16175):     outputs = []
+偏移 0x003f41 (   16193):     cases = [
+偏移 0x003f4f (   16207):         ("install", "Windows", "Debug", None),
+偏移 0x003f7e (   16254):         ("install", "Linux", "Release", None),
+偏移 0x003fad (   16301):         ("install", "Linux", "Release", ["self.name"]),
+偏移 0x003fe5 (   16357):         ("create", "Windows", "Debug", None),
+偏移 0x004013 (   16403):         ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x00404c (   16460):     ]
+偏移 0x004053 (   16467):     for case in cases:
+偏移 0x00406a (   16490):         command, os_name, build_type, cli_vars = case
+偏移 0x0040a0 (   16544):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x0040e9 (   16617):         outputs.append(
+偏移 0x004101 (   16641):             f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+偏移 0x004160 (   16736):         )
+偏移 0x00416b (   16747):     return "\n".join(outputs)
+偏移 0x00418a (   16778): def correct_function(test_input=None):
+偏移 0x0041b1 (   16817):     if test_input is None or not str(test_input).strip():
+偏移 0x0041eb (   16875):         return run_demo()
+偏移 0x004206 (   16902):     data = parse_input(test_input)
+偏移 0x004229 (   16937):     command = data.get("command", "demo")
+偏移 0x004253 (   16979):     os_name = data.get("os", "Windows")
+偏移 0x00427b (   17019):     build_type = data.get("build_type", "Debug")
+偏移 0x0042ac (   17068):     cli_vars = normalize_cli_vars(data.get("cli_vars"))
+偏移 0x0042e5 (   17125):     if command == "demo":
+偏移 0x0042ff (   17151):         return run_demo()
+偏移 0x00431a (   17178):     try:
+偏移 0x004323 (   17187):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x00436c (   17260):         return (
+偏移 0x00437d (   17277):             f"build_folder={result['build_folder']}\n"
+偏移 0x0043b4 (   17332):             f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x0043f7 (   17399):             f"preset_name={result['preset_name']}"
+偏移 0x00442a (   17450):         )
+偏移 0x004434 (   17460):     except Exception as e:
+偏移 0x00444f (   17487):         return f"ERROR: {e}"
+偏移 0x00446d (   17517): if __name__ == "__main__":
+偏移 0x004488 (   17544):     test_input = input()
+偏移 0x0044a1 (   17569):     print(correct_function(test_input))
+偏移 0x0044e2 (   17634): import json
+偏移 0x0044ef (   17647): class Settings:
+偏移 0x0044ff (   17663):     def __init__(self, os=None, build_type=None):
+偏移 0x004531 (   17713):         self.os = os
+偏移 0x004546 (   17734):         self.build_type = build_type
+偏移 0x00456c (   17772): class ConanFileMock:
+偏移 0x004581 (   17793):     def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+偏移 0x0045db (   17883):         self.name = name
+偏移 0x0045f4 (   17908):         self.version = version
+偏移 0x004613 (   17939):         self.settings = Settings(os=os_name, build_type=build_type)
+偏移 0x004657 (   18007):         self.folders = type("Folders", (), {})()
+偏移 0x004688 (   18056):         self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x0046df (   18143): def get_value_from_var(conanfile, expr):
+偏移 0x004708 (   18184):     if expr == "self.name":
+偏移 0x004724 (   18212):         return conanfile.name
+偏移 0x004742 (   18242):     elif expr == "self.version":
+偏移 0x004763 (   18275):         return conanfile.version
+偏移 0x004784 (   18308):     
+偏移 0x004789 (   18313):     parts = expr.split(".", 1)
+偏移 0x0047a8 (   18344):     if len(parts) != 2:
+偏移 0x0047c0 (   18368):         raise ValueError(f"Invalid build_folder_var: {expr}")
+偏移 0x0047ff (   18431):     group, var = parts
+偏移 0x004817 (   18455):     if group == "settings":
+偏移 0x004833 (   18483):         tmp = getattr(conanfile.settings, var, None)
+偏移 0x004868 (   18536):     else:
+偏移 0x004872 (   18546):         raise ValueError(f"Unsupported group: {group}")
+偏移 0x0048ab (   18603):     if tmp is None:
+偏移 0x0048bf (   18623):         raise ValueError(f"Cannot resolve variable: {expr}")
+偏移 0x0048fd (   18685):     return str(tmp).lower() if expr == "settings.os" else str(tmp)
+偏移 0x004941 (   18753): def parse_input(s):
+偏移 0x004955 (   18773):     data = {
+偏移 0x004962 (   18786):         "command": "demo",
+偏移 0x00497d (   18813):         "os": "Windows",
+偏移 0x004996 (   18838):         "build_type": "Debug",
+偏移 0x0049b5 (   18869):         "cli_vars": None
+偏移 0x0049ce (   18894):     }
+偏移 0x0049d4 (   18900):     if not s or not s.strip():
+偏移 0x0049f3 (   18931):         return data
+偏移 0x004a08 (   18952):     parts = [p.strip() for p in s.split(",")]
+偏移 0x004a36 (   18998):     for part in parts:
+偏移 0x004a4d (   19021):         if "=" in part:
+偏移 0x004a65 (   19045):             k, v = part.split("=", 1)
+偏移 0x004a8b (   19083):             data[k.strip()] = v.strip()
+偏移 0x004ab3 (   19123):     return data
+偏移 0x004ac4 (   19140): def normalize_cli_vars(cli_vars):
+偏移 0x004ae6 (   19174):     if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+偏移 0x004b34 (   19252):         return None
+偏移 0x004b48 (   19272):     cli_vars = str(cli_vars).strip()
+偏移 0x004b6d (   19309):     try:
+偏移 0x004b76 (   19318):         return json.loads(cli_vars)
+偏移 0x004b9a (   19354):     except Exception:
+偏移 0x004bb0 (   19376):         return [x.strip() for x in cli_vars.split("|") if x.strip()]
+偏移 0x004bf6 (   19446): def simulate_layout(command, os_name, build_type, cli_vars=None):
+偏移 0x004c38 (   19512):     conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+偏移 0x004c9a (   19610):     recipe_vars = conanfile.folders.build_folder_vars
+偏移 0x004cd1 (   19665):     if command == "install" and cli_vars:
+偏移 0x004cfb (   19707):         used_vars = cli_vars
+偏移 0x004d18 (   19736):     else:
+偏移 0x004d22 (   19746):         used_vars = recipe_vars
+偏移 0x004d43 (   19779):     folder_tokens = []
+偏移 0x004d5a (   19802):     for v in used_vars:
+偏移 0x004d72 (   19826):         try:
+偏移 0x004d7f (   19839):             folder_tokens.append(get_value_from_var(conanfile, v))
+偏移 0x004dc2 (   19906):         except ValueError as e:
+偏移 0x004de2 (   19938):             if "Unsupported group" in str(e):
+偏移 0x004e10 (   19984):                 continue
+偏移 0x004e29 (   20009):             raise
+偏移 0x004e3c (   20028):     folder_name = "-".join(folder_tokens)
+偏移 0x004e66 (   20070):     build_folder = f"build/{folder_name}/{build_type}"
+偏移 0x004e9e (   20126):     preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+偏移 0x004ee3 (   20195):     preset_name = "-".join(preset_tokens)
+偏移 0x004f0e (   20238):     cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+偏移 0x004f57 (   20311):     return {
+偏移 0x004f64 (   20324):         "build_folder": build_folder,
+偏移 0x004f8a (   20362):         "cmake_presets_path": cmake_presets_path,
+偏移 0x004fbc (   20412):         "preset_name": preset_name
+偏移 0x004fdf (   20447):     }
+偏移 0x004fe6 (   20454): def run_demo():
+偏移 0x004ff6 (   20470):     outputs = []
+偏移 0x005008 (   20488):     cases = [
+偏移 0x005016 (   20502):         ("install", "Windows", "Debug", None),
+偏移 0x005045 (   20549):         ("install", "Linux", "Release", None),
+偏移 0x005074 (   20596):         ("install", "Linux", "Release", ["self.name"]),
+偏移 0x0050ac (   20652):         ("create", "Windows", "Debug", None),
+偏移 0x0050da (   20698):         ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x005113 (   20755):     ]
+偏移 0x00511a (   20762):     for case in cases:
+偏移 0x005131 (   20785):         command, os_name, build_type, cli_vars = case
+偏移 0x005167 (   20839):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x0051b0 (   20912):         outputs.append(
+偏移 0x0051c8 (   20936):             f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+偏移 0x005227 (   21031):         )
+偏移 0x005232 (   21042):     return "\n".join(outputs)
+偏移 0x005251 (   21073): def correct_function(test_input=None):
+偏移 0x005278 (   21112):     if test_input is None or not str(test_input).strip():
+偏移 0x0052b2 (   21170):         return run_demo()
+偏移 0x0052cd (   21197):     data = parse_input(test_input)
+偏移 0x0052f0 (   21232):     command = data.get("command", "demo")
+偏移 0x00531a (   21274):     os_name = data.get("os", "Windows")
+偏移 0x005342 (   21314):     build_type = data.get("build_type", "Debug")
+偏移 0x005373 (   21363):     cli_vars = normalize_cli_vars(data.get("cli_vars"))
+偏移 0x0053ac (   21420):     if command == "demo":
+偏移 0x0053c6 (   21446):         return run_demo()
+偏移 0x0053e1 (   21473):     try:
+偏移 0x0053ea (   21482):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x005433 (   21555):         return (
+偏移 0x005444 (   21572):             f"build_folder={result['build_folder']}\n"
+偏移 0x00547b (   21627):             f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x0054be (   21694):             f"preset_name={result['preset_name']}"
+偏移 0x0054f1 (   21745):         )
+偏移 0x0054fb (   21755):     except Exception as e:
+偏移 0x005516 (   21782):         return f"ERROR: {e}"
+偏移 0x005534 (   21812): if __name__ == "__main__":
+偏移 0x00554f (   21839):     test_input = input()
+偏移 0x005568 (   21864):     print(correct_function(test_input))
+偏移 0x0055a2 (   21922): h'X^
+偏移 0x0055a9 (   21929): import json
+偏移 0x0055b5 (   21941): import os
+偏移 0x0055c0 (   21952): def correct_function(test_input=None):
+偏移 0x0055e7 (   21991):     class Settings:
+偏移 0x0055fb (   22011):         def __init__(self, os=None, build_type=None):
+偏移 0x005631 (   22065):             self.os = os
+偏移 0x00564a (   22090):             self.build_type = build_type
+偏移 0x005674 (   22132):     class ConanFileMock:
+偏移 0x00568d (   22157):         def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+偏移 0x0056eb (   22251):             self.name = name
+偏移 0x005708 (   22280):             self.version = version
+偏移 0x00572b (   22315):             self.settings = Settings(os=os_name, build_type=build_type)
+偏移 0x005773 (   22387):             self.folders = type("Folders", (), {})()
+偏移 0x0057a8 (   22440):             self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x005803 (   22531):     def get_value_from_var(conanfile, expr):
+偏移 0x005830 (   22576):         if expr == "self.name":
+偏移 0x005850 (   22608):             return conanfile.name
+偏移 0x005872 (   22642):         elif expr == "self.version":
+偏移 0x005897 (   22679):             return conanfile.version
+偏移 0x0058bc (   22716):         elif expr.startswith("settings."):
+偏移 0x0058e7 (   22759):             parts = expr.split(".")
+偏移 0x00590b (   22795):             if len(parts) != 2:
+偏移 0x00592b (   22827):                 raise ValueError(f"Invalid build_folder_var: {expr}")
+偏移 0x005971 (   22897):             var = parts[1]
+偏移 0x00598c (   22924):             value = getattr(conanfile.settings, var, None)
+偏移 0x0059c7 (   22983):             if value is None:
+偏移 0x0059e5 (   23013):                 raise ValueError(f"Cannot resolve variable: {expr}")
+偏移 0x005a2a (   23082):             return str(value).lower() if var == "os" else str(value)
+偏移 0x005a6f (   23151):         else:
+偏移 0x005a7d (   23165):             raise ValueError(f"Unsupported build_folder_var: {expr}")
+偏移 0x005ac4 (   23236):     def parse_input(s):
+偏移 0x005adc (   23260):         data = {
+偏移 0x005aed (   23277):             "command": "demo",
+偏移 0x005b0c (   23308):             "os": "Windows",
+偏移 0x005b29 (   23337):             "build_type": "Debug",
+偏移 0x005b4c (   23372):             "cli_vars": None
+偏移 0x005b69 (   23401):         }
+偏移 0x005b73 (   23411):         if not s or not s.strip():
+偏移 0x005b96 (   23446):             return data
+偏移 0x005baf (   23471):         parts = [p.strip() for p in s.split(",")]
+偏移 0x005be1 (   23521):         for part in parts:
+偏移 0x005bfc (   23548):             if "=" in part:
+偏移 0x005c18 (   23576):                 k, v = part.split("=", 1)
+偏移 0x005c42 (   23618):                 data[k.strip()] = v.strip()
+偏移 0x005c6e (   23662):         return data
+偏移 0x005c83 (   23683):     def normalize_cli_vars(cli_vars):
+偏移 0x005ca9 (   23721):         if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+偏移 0x005cfb (   23803):             return None
+偏移 0x005d13 (   23827):         cli_vars = str(cli_vars).strip()
+偏移 0x005d3c (   23868):         try:
+偏移 0x005d49 (   23881):             return json.loads(cli_vars.replace("'", "\""))
+偏移 0x005d84 (   23940):         except Exception:
+偏移 0x005d9e (   23966):             return [x.strip('"\' ') for x in cli_vars.strip("[]").split(",")]
+偏移 0x005ded (   24045):     def simulate_layout(command, os_name, build_type, cli_vars=None):
+偏移 0x005e33 (   24115):         conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+偏移 0x005e99 (   24217):         # Determine which variables to use
+偏移 0x005ec4 (   24260):         if command == "install" and cli_vars:
+偏移 0x005ef2 (   24306):             used_vars = cli_vars
+偏移 0x005f13 (   24339):         else:
+偏移 0x005f21 (   24353):             used_vars = conanfile.folders.build_folder_vars
+偏移 0x005f5e (   24414):         # Build folder path components
+偏移 0x005f85 (   24453):         folder_tokens = []
+偏移 0x005fa0 (   24480):         for var in used_vars:
+偏移 0x005fbe (   24510):             try:
+偏移 0x005fcf (   24527):                 folder_tokens.append(get_value_from_var(conanfile, var))
+偏移 0x006018 (   24600):             except ValueError as e:
+偏移 0x00603c (   24636):                 return {"error": str(e)}
+偏移 0x006066 (   24678):         folder_name = "-".join(folder_tokens)
+偏移 0x006094 (   24724):         build_folder = os.path.join("build", folder_name, build_type)
+偏移 0x0060db (   24795):         # CMake presets content
+偏移 0x0060fb (   24827):         preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+偏移 0x006144 (   24900):         preset_name = "-".join(preset_tokens)
+偏移 0x006173 (   24947):         cmake_presets_path = os.path.join(build_folder, "generators", "CMakePresets.json")
+偏移 0x0061cf (   25039):         return {
+偏移 0x0061e0 (   25056):             "build_folder": build_folder,
+偏移 0x00620a (   25098):             "cmake_presets_path": cmake_presets_path,
+偏移 0x006240 (   25152):             "preset_name": preset_name
+偏移 0x006267 (   25191):         }
+偏移 0x006272 (   25202):     def run_demo():
+偏移 0x006286 (   25222):         outputs = []
+偏移 0x00629c (   25244):         cases = [
+偏移 0x0062ae (   25262):             ("install", "Windows", "Debug", None),
+偏移 0x0062e1 (   25313):             ("install", "Linux", "Release", None),
+偏移 0x006314 (   25364):             ("install", "Linux", "Release", ["self.name"]),
+偏移 0x006350 (   25424):             ("create", "Windows", "Debug", None),
+偏移 0x006382 (   25474):             ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x0063bf (   25535):         ]
+偏移 0x0063ca (   25546):         for case in cases:
+偏移 0x0063e5 (   25573):             command, os_name, build_type, cli_vars = case
+偏移 0x00641f (   25631):             result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x00646c (   25708):             if "error" in result:
+偏移 0x00648e (   25742):                 outputs.append(f"{case} => ERROR: {result['error']}")
+偏移 0x0064d4 (   25812):             else:
+偏移 0x0064e6 (   25830):                 outputs.append(
+偏移 0x006506 (   25862):                     f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+偏移 0x00656d (   25965):                 )
+偏移 0x006580 (   25984):         return "\n".join(outputs)
+偏移 0x0065a3 (   26019):     if test_input is None or not str(test_input).strip():
+偏移 0x0065dd (   26077):         return run_demo()
+偏移 0x0065f8 (   26104):     data = parse_input(test_input)
+偏移 0x00661b (   26139):     command = data.get("command", "demo")
+偏移 0x006645 (   26181):     os_name = data.get("os", "Windows")
+偏移 0x00666d (   26221):     build_type = data.get("build_type", "Debug")
+偏移 0x00669e (   26270):     cli_vars = normalize_cli_vars(data.get("cli_vars"))
+偏移 0x0066d7 (   26327):     if command == "demo":
+偏移 0x0066f1 (   26353):         return run_demo()
+偏移 0x00670c (   26380):     try:
+偏移 0x006715 (   26389):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x00675e (   26462):         if "error" in result:
+偏移 0x00677c (   26492):             return f"ERROR: {result['error']}"
+偏移 0x0067ab (   26539):         return (
+偏移 0x0067bc (   26556):             f"build_folder={result['build_folder']}\n"
+偏移 0x0067f3 (   26611):             f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x006836 (   26678):             f"preset_name={result['preset_name']}"
+偏移 0x006869 (   26729):         )
+偏移 0x006873 (   26739):     except Exception as e:
+偏移 0x00688e (   26766):         return f"ERROR: {e}"
+偏移 0x0068ac (   26796): if __name__ == "__main__":
+偏移 0x0068c7 (   26823):     test_input = input()
+偏移 0x0068e0 (   26848):     print(correct_function(test_input))
+偏移 0x00691a (   26906): h'XK
+偏移 0x006921 (   26913): import json
+偏移 0x00692d (   26925): import sys
+偏移 0x006939 (   26937): def correct_function(test_input=None):
+偏移 0x006960 (   26976):     class Settings:
+偏移 0x006974 (   26996):         def __init__(self, os=None, build_type=None):
+偏移 0x0069aa (   27050):             self.os = os
+偏移 0x0069c3 (   27075):             self.build_type = build_type
+偏移 0x0069ed (   27117):     class ConanFileMock:
+偏移 0x006a06 (   27142):         def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+偏移 0x006a64 (   27236):             self.name = name
+偏移 0x006a81 (   27265):             self.version = version
+偏移 0x006aa4 (   27300):             self.settings = Settings(os=os_name, build_type=build_type)
+偏移 0x006aec (   27372):             self.folders = type("Folders", (), {})()
+偏移 0x006b21 (   27425):             self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x006b7c (   27516):     def get_value_from_var(conanfile, expr):
+偏移 0x006ba9 (   27561):         if expr == "self.name":
+偏移 0x006bc9 (   27593):             return conanfile.name
+偏移 0x006beb (   27627):         elif expr == "self.version":
+偏移 0x006c10 (   27664):             return conanfile.version
+偏移 0x006c35 (   27701):         
+偏移 0x006c3e (   27710):         parts = expr.split(".", 1)
+偏移 0x006c61 (   27745):         if len(parts) != 2:
+偏移 0x006c7d (   27773):             raise ValueError(f"Invalid build_folder_var: {expr}")
+偏移 0x006cc0 (   27840):         group, var = parts
+偏移 0x006cdc (   27868):         if group == "settings":
+偏移 0x006cfc (   27900):             tmp = getattr(conanfile.settings, var, None)
+偏移 0x006d35 (   27957):         else:
+偏移 0x006d43 (   27971):             raise ValueError(f"Unsupported group: {group}")
+偏移 0x006d80 (   28032):         if tmp is None:
+偏移 0x006d98 (   28056):             raise ValueError(f"Cannot resolve variable: {expr}")
+偏移 0x006dda (   28122):         return str(tmp).lower() if expr == "settings.os" else str(tmp)
+偏移 0x006e22 (   28194):     def parse_input(s):
+偏移 0x006e3a (   28218):         data = {
+偏移 0x006e4b (   28235):             "command": "demo",
+偏移 0x006e6a (   28266):             "os": "Windows",
+偏移 0x006e87 (   28295):             "build_type": "Debug",
+偏移 0x006eaa (   28330):             "cli_vars": None
+偏移 0x006ec7 (   28359):         }
+偏移 0x006ed1 (   28369):         if not s or not s.strip():
+偏移 0x006ef4 (   28404):             return data
+偏移 0x006f0d (   28429):         parts = [p.strip() for p in s.split(",")]
+偏移 0x006f3f (   28479):         for part in parts:
+偏移 0x006f5a (   28506):             if "=" in part:
+偏移 0x006f76 (   28534):                 k, v = part.split("=", 1)
+偏移 0x006fa0 (   28576):                 data[k.strip()] = v.strip()
+偏移 0x006fcc (   28620):         return data
+偏移 0x006fe1 (   28641):     def normalize_cli_vars(cli_vars):
+偏移 0x007007 (   28679):         if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+偏移 0x007059 (   28761):             return None
+偏移 0x007071 (   28785):         cli_vars = str(cli_vars).strip()
+偏移 0x00709a (   28826):         try:
+偏移 0x0070a7 (   28839):             return json.loads(cli_vars.replace("'", '"'))
+偏移 0x0070e1 (   28897):         except Exception:
+偏移 0x0070fb (   28923):             return [x.strip('"\' ') for x in cli_vars.strip("[]").split(",") if x.strip()]
+偏移 0x007157 (   29015):     def simulate_layout(command, os_name, build_type, cli_vars=None):
+偏移 0x00719d (   29085):         conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+偏移 0x007203 (   29187):         recipe_vars = conanfile.folders.build_folder_vars
+偏移 0x00723e (   29246):         if command == "install" and cli_vars:
+偏移 0x00726c (   29292):             used_vars = cli_vars
+偏移 0x00728d (   29325):         else:
+偏移 0x00729b (   29339):             used_vars = recipe_vars
+偏移 0x0072c0 (   29376):         folder_tokens = []
+偏移 0x0072db (   29403):         for v in used_vars:
+偏移 0x0072f7 (   29431):             try:
+偏移 0x007308 (   29448):                 folder_tokens.append(get_value_from_var(conanfile, v))
+偏移 0x00734f (   29519):             except Exception as e:
+偏移 0x007372 (   29554):                 raise ValueError(f"Error processing variable '{v}': {str(e)}")
+偏移 0x0073c2 (   29634):         folder_name = "-".join(folder_tokens)
+偏移 0x0073f0 (   29680):         build_folder = f"build/{folder_name}/{build_type}"
+偏移 0x00742c (   29740):         preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+偏移 0x007475 (   29813):         preset_name = "-".join(preset_tokens)
+偏移 0x0074a4 (   29860):         cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+偏移 0x0074f1 (   29937):         return {
+偏移 0x007502 (   29954):             "build_folder": build_folder,
+偏移 0x00752c (   29996):             "cmake_presets_path": cmake_presets_path,
+偏移 0x007562 (   30050):             "preset_name": preset_name
+偏移 0x007589 (   30089):         }
+偏移 0x007594 (   30100):     def run_demo():
+偏移 0x0075a8 (   30120):         outputs = []
+偏移 0x0075be (   30142):         cases = [
+偏移 0x0075d0 (   30160):             ("install", "Windows", "Debug", None),
+偏移 0x007603 (   30211):             ("install", "Linux", "Release", None),
+偏移 0x007636 (   30262):             ("install", "Linux", "Release", ["self.name"]),
+偏移 0x007672 (   30322):             ("create", "Windows", "Debug", None),
+偏移 0x0076a4 (   30372):             ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x0076e1 (   30433):         ]
+偏移 0x0076ec (   30444):         for case in cases:
+偏移 0x007707 (   30471):             command, os_name, build_type, cli_vars = case
+偏移 0x007741 (   30529):             result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x00778e (   30606):             outputs.append(
+偏移 0x0077aa (   30634):                 f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+偏移 0x00780d (   30733):             )
+偏移 0x00781c (   30748):         return "\n".join(outputs)
+偏移 0x00783f (   30783):     if test_input is None or not str(test_input).strip():
+偏移 0x007879 (   30841):         return run_demo()
+偏移 0x007894 (   30868):     data = parse_input(test_input)
+偏移 0x0078b7 (   30903):     command = data.get("command", "demo")
+偏移 0x0078e1 (   30945):     os_name = data.get("os", "Windows")
+偏移 0x007909 (   30985):     build_type = data.get("build_type", "Debug")
+偏移 0x00793a (   31034):     cli_vars = normalize_cli_vars(data.get("cli_vars"))
+偏移 0x007973 (   31091):     if command == "demo":
+偏移 0x00798d (   31117):         return run_demo()
+偏移 0x0079a8 (   31144):     try:
+偏移 0x0079b1 (   31153):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x0079fa (   31226):         return (
+偏移 0x007a0b (   31243):             f"build_folder={result['build_folder']}\n"
+偏移 0x007a42 (   31298):             f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x007a85 (   31365):             f"preset_name={result['preset_name']}"
+偏移 0x007ab8 (   31416):         )
+偏移 0x007ac2 (   31426):     except Exception as e:
+偏移 0x007add (   31453):         return f"ERROR: {str(e)}"
+偏移 0x007b00 (   31488): if __name__ == "__main__":
+偏移 0x007b1b (   31515):     input_data = sys.stdin.read().strip()
+偏移 0x007b45 (   31557):     print(correct_function(input_data))
+偏移 0x007b86 (   31622): import json
+偏移 0x007b93 (   31635): class Settings:
+偏移 0x007ba3 (   31651):     def __init__(self, os=None, build_type=None):
+偏移 0x007bd5 (   31701):         self.os = os
+偏移 0x007bea (   31722):         self.build_type = build_type
+偏移 0x007c10 (   31760): class ConanFileMock:
+偏移 0x007c25 (   31781):     def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+偏移 0x007c7f (   31871):         self.name = name
+偏移 0x007c98 (   31896):         self.version = version
+偏移 0x007cb7 (   31927):         self.settings = Settings(os=os_name, build_type=build_type)
+偏移 0x007cfb (   31995):         self.folders = type("Folders", (), {})()
+偏移 0x007d2c (   32044):         self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x007d83 (   32131): def get_value_from_var(conanfile, expr):
+偏移 0x007dac (   32172):     if expr == "self.name":
+偏移 0x007dc8 (   32200):         return conanfile.name
+偏移 0x007de6 (   32230):     elif expr == "self.version":
+偏移 0x007e07 (   32263):         return conanfile.version
+偏移 0x007e28 (   32296):     
+偏移 0x007e2d (   32301):     parts = expr.split(".", 1)
+偏移 0x007e4c (   32332):     if len(parts) != 2:
+偏移 0x007e64 (   32356):         raise ValueError(f"Invalid build_folder_var: {expr}")
+偏移 0x007ea3 (   32419):     group, var = parts
+偏移 0x007ebb (   32443):     if group == "settings":
+偏移 0x007ed7 (   32471):         tmp = getattr(conanfile.settings, var, None)
+偏移 0x007f0c (   32524):     else:
+偏移 0x007f16 (   32534):         raise ValueError(f"Unsupported group: {group}")
+偏移 0x007f4f (   32591):     if tmp is None:
+偏移 0x007f63 (   32611):         raise ValueError(f"Cannot resolve variable: {expr}")
+偏移 0x007fa1 (   32673):     return str(tmp).lower() if expr == "settings.os" else str(tmp)
+偏移 0x007fe5 (   32741): def parse_input(s):
+偏移 0x007ff9 (   32761):     data = {
+偏移 0x008006 (   32774):         "command": "demo",
+偏移 0x008021 (   32801):         "os": "Windows",
+偏移 0x00803a (   32826):         "build_type": "Debug",
+偏移 0x008059 (   32857):         "cli_vars": None
+偏移 0x008072 (   32882):     }
+偏移 0x008078 (   32888):     if not s or not s.strip():
+偏移 0x008097 (   32919):         return data
+偏移 0x0080ac (   32940):     parts = [p.strip() for p in s.split(",")]
+偏移 0x0080da (   32986):     for part in parts:
+偏移 0x0080f1 (   33009):         if "=" in part:
+偏移 0x008109 (   33033):             k, v = part.split("=", 1)
+偏移 0x00812f (   33071):             data[k.strip()] = v.strip()
+偏移 0x008157 (   33111):     return data
+偏移 0x008168 (   33128): def normalize_cli_vars(cli_vars):
+偏移 0x00818a (   33162):     if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+偏移 0x0081d8 (   33240):         return None
+偏移 0x0081ec (   33260):     cli_vars = str(cli_vars).strip()
+偏移 0x008211 (   33297):     try:
+偏移 0x00821a (   33306):         return json.loads(cli_vars.replace("'", '"'))
+偏移 0x008250 (   33360):     except Exception:
+偏移 0x008266 (   33382):         return [x.strip(' "') for x in cli_vars.strip("[]").split(",") if x.strip()]
+偏移 0x0082bc (   33468): def simulate_layout(command, os_name, build_type, cli_vars=None):
+偏移 0x0082fe (   33534):     conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+偏移 0x008360 (   33632):     recipe_vars = conanfile.folders.build_folder_vars
+偏移 0x008397 (   33687):     if command == "install" and cli_vars:
+偏移 0x0083c1 (   33729):         used_vars = cli_vars
+偏移 0x0083de (   33758):     else:
+偏移 0x0083e8 (   33768):         used_vars = recipe_vars
+偏移 0x008409 (   33801):     folder_tokens = []
+偏移 0x008420 (   33824):     for v in used_vars:
+偏移 0x008438 (   33848):         try:
+偏移 0x008445 (   33861):             folder_tokens.append(get_value_from_var(conanfile, v))
+偏移 0x008488 (   33928):         except ValueError:
+偏移 0x0084a3 (   33955):             continue
+偏移 0x0084b8 (   33976):     
+偏移 0x0084bd (   33981):     folder_name = "-".join(folder_tokens)
+偏移 0x0084e7 (   34023):     build_folder = f"build/{folder_name}/{build_type}"
+偏移 0x00851f (   34079):     preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+偏移 0x008564 (   34148):     preset_name = "-".join(preset_tokens)
+偏移 0x00858f (   34191):     cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+偏移 0x0085d8 (   34264):     return {
+偏移 0x0085e5 (   34277):         "build_folder": build_folder,
+偏移 0x00860b (   34315):         "cmake_presets_path": cmake_presets_path,
+偏移 0x00863d (   34365):         "preset_name": preset_name
+偏移 0x008660 (   34400):     }
+偏移 0x008667 (   34407): def run_demo():
+偏移 0x008677 (   34423):     outputs = []
+偏移 0x008689 (   34441):     cases = [
+偏移 0x008697 (   34455):         ("install", "Windows", "Debug", None),
+偏移 0x0086c6 (   34502):         ("install", "Linux", "Release", None),
+偏移 0x0086f5 (   34549):         ("install", "Linux", "Release", ["self.name"]),
+偏移 0x00872d (   34605):         ("create", "Windows", "Debug", None),
+偏移 0x00875b (   34651):         ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x008794 (   34708):     ]
+偏移 0x00879b (   34715):     for case in cases:
+偏移 0x0087b2 (   34738):         command, os_name, build_type, cli_vars = case
+偏移 0x0087e8 (   34792):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x008831 (   34865):         outputs.append(
+偏移 0x008849 (   34889):             f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+偏移 0x0088a8 (   34984):         )
+偏移 0x0088b3 (   34995):     return "\n".join(outputs)
+偏移 0x0088d2 (   35026): def correct_function(test_input=None):
+偏移 0x0088f9 (   35065):     if test_input is None or not str(test_input).strip():
+偏移 0x008933 (   35123):         return run_demo()
+偏移 0x00894e (   35150):     data = parse_input(test_input)
+偏移 0x008971 (   35185):     command = data.get("command", "demo")
+偏移 0x00899b (   35227):     os_name = data.get("os", "Windows")
+偏移 0x0089c3 (   35267):     build_type = data.get("build_type", "Debug")
+偏移 0x0089f4 (   35316):     cli_vars = normalize_cli_vars(data.get("cli_vars"))
+偏移 0x008a2d (   35373):     if command == "demo":
+偏移 0x008a47 (   35399):         return run_demo()
+偏移 0x008a62 (   35426):     try:
+偏移 0x008a6b (   35435):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x008ab4 (   35508):         return (
+偏移 0x008ac5 (   35525):             f"build_folder={result['build_folder']}\n"
+偏移 0x008afc (   35580):             f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x008b3f (   35647):             f"preset_name={result['preset_name']}"
+偏移 0x008b72 (   35698):         )
+偏移 0x008b7c (   35708):     except Exception as e:
+偏移 0x008b97 (   35735):         return f"ERROR: {e}"
+偏移 0x008bb5 (   35765): if __name__ == "__main__":
+偏移 0x008bd0 (   35792):     test_input = input()
+偏移 0x008be9 (   35817):     print(correct_function(test_input))
+偏移 0x008c23 (   35875): h'X'
+偏移 0x008c2a (   35882): import json
+偏移 0x008c36 (   35894): import os
+偏移 0x008c40 (   35904): from typing import List, Optional, Dict, Any
+偏移 0x008c6e (   35950): class Settings:
+偏移 0x008c7e (   35966):     def __init__(self, os: str = None, build_type: str = None):
+偏移 0x008cbe (   36030):         self.os = os
+偏移 0x008cd3 (   36051):         self.build_type = build_type
+偏移 0x008cf9 (   36089): class Folders:
+偏移 0x008d08 (   36104):     def __init__(self):
+偏移 0x008d20 (   36128):         self.build_folder_vars: List[str] = []
+偏移 0x008d50 (   36176): class ConanFile:
+偏移 0x008d61 (   36193):     def __init__(self, name: str = "pkg", version: str = "0.1", 
+偏移 0x008da2 (   36258):                  settings: Settings = None, folders: Folders = None):
+偏移 0x008de8 (   36328):         self.name = name
+偏移 0x008e01 (   36353):         self.version = version
+偏移 0x008e20 (   36384):         self.settings = settings or Settings()
+偏移 0x008e4f (   36431):         self.folders = folders or Folders()
+偏移 0x008e7b (   36475):         self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x008ed2 (   36562): def get_value_from_var(conanfile: ConanFile, expr: str) -> str:
+偏移 0x008f12 (   36626):     if expr == "self.name":
+偏移 0x008f2e (   36654):         return conanfile.name
+偏移 0x008f4c (   36684):     elif expr == "self.version":
+偏移 0x008f6d (   36717):         return conanfile.version
+偏移 0x008f8e (   36750):     
+偏移 0x008f93 (   36755):     parts = expr.split(".", 1)
+偏移 0x008fb2 (   36786):     if len(parts) != 2:
+偏移 0x008fca (   36810):         raise ValueError(f"Invalid build_folder_var: {expr}")
+偏移 0x009009 (   36873):     group, var = parts
+偏移 0x009021 (   36897):     if group == "settings":
+偏移 0x00903d (   36925):         value = getattr(conanfile.settings, var, None)
+偏移 0x009074 (   36980):         if value is None:
+偏移 0x00908e (   37006):             raise ValueError(f"Could not resolve setting: {expr}")
+偏移 0x0090d1 (   37073):         return str(value).lower() if var == "os" else str(value)
+偏移 0x009112 (   37138):     else:
+偏移 0x00911c (   37148):         raise ValueError(f"Unsupported group in build_folder_var: {group}")
+偏移 0x009169 (   37225): def parse_input(input_str: str) -> Dict[str, Any]:
+偏移 0x00919c (   37276):     data = {
+偏移 0x0091a9 (   37289):         "command": "demo",
+偏移 0x0091c4 (   37316):         "os": "Windows",
+偏移 0x0091dd (   37341):         "build_type": "Debug",
+偏移 0x0091fc (   37372):         "cli_vars": None
+偏移 0x009215 (   37397):     }
+偏移 0x00921b (   37403):     
+偏移 0x009220 (   37408):     if not input_str or not input_str.strip():
+偏移 0x00924f (   37455):         return data
+偏移 0x009263 (   37475):     
+偏移 0x009268 (   37480):     parts = [p.strip() for p in input_str.split(",")]
+偏移 0x00929e (   37534):     for part in parts:
+偏移 0x0092b5 (   37557):         if "=" in part:
+偏移 0x0092cd (   37581):             key, value = part.split("=", 1)
+偏移 0x0092f9 (   37625):             key = key.strip()
+偏移 0x009317 (   37655):             value = value.strip()
+偏移 0x009339 (   37689):             
+偏移 0x009346 (   37702):             if key == "cli_vars":
+偏移 0x009368 (   37736):                 try:
+偏移 0x00937d (   37757):                     data[key] = json.loads(value)
+偏移 0x0093af (   37807):                 except json.JSONDecodeError:
+偏移 0x0093dc (   37852):                     data[key] = [v.strip().strip('"\'') for v in value.strip("[]").split(",")]
+偏移 0x00943b (   37947):             else:
+偏移 0x00944d (   37965):                 data[key] = value
+偏移 0x00946f (   37999):                 
+偏移 0x009480 (   38016):     return data
+偏移 0x009491 (   38033): def simulate_layout(command: str, os_name: str, build_type: str, 
+偏移 0x0094d3 (   38099):                    cli_vars: Optional[List[str]] = None) -> Dict[str, str]:
+偏移 0x00951f (   38175):     settings = Settings(os=os_name, build_type=build_type)
+偏移 0x00955a (   38234):     conanfile = ConanFile(settings=settings)
+偏移 0x009587 (   38279):     
+偏移 0x00958c (   38284):     # Determine which vars to use based on command and CLI vars
+偏移 0x0095cc (   38348):     if command == "install" and cli_vars:
+偏移 0x0095f6 (   38390):         used_vars = cli_vars
+偏移 0x009613 (   38419):     else:
+偏移 0x00961d (   38429):         used_vars = conanfile.folders.build_folder_vars
+偏移 0x009655 (   38485):     
+偏移 0x00965a (   38490):     # Process each variable to get its value
+偏移 0x009687 (   38535):     folder_parts = []
+偏移 0x00969d (   38557):     for var in used_vars:
+偏移 0x0096b7 (   38583):         try:
+偏移 0x0096c4 (   38596):             value = get_value_from_var(conanfile, var)
+偏移 0x0096fb (   38651):             folder_parts.append(value)
+偏移 0x009722 (   38690):         except ValueError as e:
+偏移 0x009742 (   38722):             raise ValueError(f"Error processing build_folder_var '{var}': {str(e)}")
+偏移 0x009797 (   38807):     
+偏移 0x00979c (   38812):     folder_name = "-".join(folder_parts)
+偏移 0x0097c5 (   38853):     build_folder = os.path.join("build", folder_name, build_type)
+偏移 0x009807 (   38919):     
+偏移 0x00980c (   38924):     preset_parts = ["conan"] + folder_parts + [build_type.lower()]
+偏移 0x00984f (   38991):     preset_name = "-".join(preset_parts)
+偏移 0x009878 (   39032):     
+偏移 0x00987d (   39037):     cmake_presets_path = os.path.join(build_folder, "generators", "CMakePresets.json")
+偏移 0x0098d4 (   39124):     
+偏移 0x0098d9 (   39129):     return {
+偏移 0x0098e6 (   39142):         "build_folder": build_folder,
+偏移 0x00990c (   39180):         "cmake_presets_path": cmake_presets_path,
+偏移 0x00993e (   39230):         "preset_name": preset_name
+偏移 0x009961 (   39265):     }
+偏移 0x009968 (   39272): def run_demo() -> str:
+偏移 0x00997f (   39295):     test_cases = [
+偏移 0x009992 (   39314):         ("install", "Windows", "Debug", None),
+偏移 0x0099c1 (   39361):         ("install", "Linux", "Release", None),
+偏移 0x0099f0 (   39408):         ("install", "Linux", "Release", ["self.name"]),
+偏移 0x009a28 (   39464):         ("create", "Windows", "Debug", None),
+偏移 0x009a56 (   39510):         ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x009a8f (   39567):     ]
+偏移 0x009a95 (   39573):     
+偏移 0x009a9a (   39578):     results = []
+偏移 0x009aab (   39595):     for case in test_cases:
+偏移 0x009ac7 (   39623):         command, os_name, build_type, cli_vars = case
+偏移 0x009afd (   39677):         try:
+偏移 0x009b0a (   39690):             result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x009b57 (   39767):             results.append(
+偏移 0x009b73 (   39795):                 f"{command},{os_name},{build_type},{cli_vars} => "
+偏移 0x009bb6 (   39862):                 f"path={result['cmake_presets_path']}, "
+偏移 0x009bef (   39919):                 f"preset={result['preset_name']}"
+偏移 0x009c21 (   39969):             )
+偏移 0x009c2f (   39983):         except Exception as e:
+偏移 0x009c4e (   40014):             results.append(f"Error in case {case}: {str(e)}")
+偏移 0x009c8c (   40076):     
+偏移 0x009c91 (   40081):     return "\n".join(results)
+偏移 0x009cb0 (   40112): def main():
+偏移 0x009cbc (   40124):     input_str = input().strip()
+偏移 0x009cdc (   40156):     data = parse_input(input_str)
+偏移 0x009cfe (   40190):     
+偏移 0x009d03 (   40195):     if data["command"] == "demo":
+偏移 0x009d25 (   40229):         print(run_demo())
+偏移 0x009d3f (   40255):     else:
+偏移 0x009d49 (   40265):         try:
+偏移 0x009d56 (   40278):             result = simulate_layout(
+偏移 0x009d7c (   40316):                 data["command"],
+偏移 0x009d9d (   40349):                 data["os"],
+偏移 0x009db9 (   40377):                 data["build_type"],
+偏移 0x009ddd (   40413):                 data["cli_vars"]
+偏移 0x009dfe (   40446):             )
+偏移 0x009e0c (   40460):             print(
+偏移 0x009e1f (   40479):                 f"build_folder={result['build_folder']}\n"
+偏移 0x009e5a (   40538):                 f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x009ea1 (   40609):                 f"preset_name={result['preset_name']}"
+偏移 0x009ed8 (   40664):             )
+偏移 0x009ee6 (   40678):         except Exception as e:
+偏移 0x009f05 (   40709):             print(f"ERROR: {str(e)}")
+偏移 0x009f2c (   40748): if __name__ == "__main__":
+偏移 0x009f47 (   40775):     main()
+偏移 0x009f6b (   40811): import json
+偏移 0x009f77 (   40823): import sys
+偏移 0x009f83 (   40835): def correct_function(test_input=None):
+偏移 0x009faa (   40874):     class Settings:
+偏移 0x009fbe (   40894):         def __init__(self, os=None, build_type=None):
+偏移 0x009ff4 (   40948):             self.os = os
+偏移 0x00a00d (   40973):             self.build_type = build_type
+偏移 0x00a037 (   41015):     class ConanFileMock:
+偏移 0x00a050 (   41040):         def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+偏移 0x00a0ae (   41134):             self.name = name
+偏移 0x00a0cb (   41163):             self.version = version
+偏移 0x00a0ee (   41198):             self.settings = Settings(os=os_name, build_type=build_type)
+偏移 0x00a136 (   41270):             self.folders = type("Folders", (), {})()
+偏移 0x00a16b (   41323):             self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x00a1c6 (   41414):     def get_value_from_var(conanfile, expr):
+偏移 0x00a1f3 (   41459):         if expr == "settings.os":
+偏移 0x00a215 (   41493):             return str(conanfile.settings.os).lower()
+偏移 0x00a24b (   41547):         elif expr == "self.name":
+偏移 0x00a26d (   41581):             return conanfile.name
+偏移 0x00a28f (   41615):         elif expr == "self.version":
+偏移 0x00a2b4 (   41652):             return conanfile.version
+偏移 0x00a2d9 (   41689):         elif expr.startswith("settings."):
+偏移 0x00a304 (   41732):             var = expr.split(".", 1)[1]
+偏移 0x00a32c (   41772):             return str(getattr(conanfile.settings, var, ""))
+偏移 0x00a369 (   41833):         else:
+偏移 0x00a377 (   41847):             raise ValueError(f"Unsupported variable: {expr}")
+偏移 0x00a3b6 (   41910):     def parse_input(s):
+偏移 0x00a3ce (   41934):         data = {
+偏移 0x00a3df (   41951):             "command": "demo",
+偏移 0x00a3fe (   41982):             "os": "Windows",
+偏移 0x00a41b (   42011):             "build_type": "Debug",
+偏移 0x00a43e (   42046):             "cli_vars": None
+偏移 0x00a45b (   42075):         }
+偏移 0x00a465 (   42085):         if not s or not s.strip():
+偏移 0x00a488 (   42120):             return data
+偏移 0x00a4a1 (   42145):         parts = [p.strip() for p in s.split(",")]
+偏移 0x00a4d3 (   42195):         for part in parts:
+偏移 0x00a4ee (   42222):             if "=" in part:
+偏移 0x00a50a (   42250):                 k, v = part.split("=", 1)
+偏移 0x00a534 (   42292):                 data[k.strip()] = v.strip()
+偏移 0x00a560 (   42336):         return data
+偏移 0x00a575 (   42357):     def normalize_cli_vars(cli_vars):
+偏移 0x00a59b (   42395):         if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+偏移 0x00a5ed (   42477):             return None
+偏移 0x00a605 (   42501):         cli_vars = str(cli_vars).strip()
+偏移 0x00a62e (   42542):         try:
+偏移 0x00a63b (   42555):             return json.loads(cli_vars.replace("'", "\""))
+偏移 0x00a676 (   42614):         except Exception:
+偏移 0x00a690 (   42640):             return [x.strip('"\' ') for x in cli_vars.strip("[]").split(",")]
+偏移 0x00a6df (   42719):     def simulate_layout(command, os_name, build_type, cli_vars=None):
+偏移 0x00a725 (   42789):         conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+偏移 0x00a78b (   42891):         recipe_vars = conanfile.folders.build_folder_vars
+偏移 0x00a7c6 (   42950):         if command == "install" and cli_vars:
+偏移 0x00a7f4 (   42996):             used_vars = cli_vars
+偏移 0x00a815 (   43029):         else:
+偏移 0x00a823 (   43043):             used_vars = recipe_vars
+偏移 0x00a848 (   43080):         folder_tokens = []
+偏移 0x00a863 (   43107):         for v in used_vars:
+偏移 0x00a87f (   43135):             try:
+偏移 0x00a890 (   43152):                 folder_tokens.append(get_value_from_var(conanfile, v))
+偏移 0x00a8d7 (   43223):             except Exception as e:
+偏移 0x00a8fa (   43258):                 raise ValueError(f"Error processing variable '{v}': {str(e)}")
+偏移 0x00a94a (   43338):         folder_name = "-".join(folder_tokens)
+偏移 0x00a978 (   43384):         build_folder = f"build/{folder_name}/{build_type}"
+偏移 0x00a9b4 (   43444):         preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+偏移 0x00a9fd (   43517):         preset_name = "-".join(preset_tokens)
+偏移 0x00aa2c (   43564):         cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+偏移 0x00aa79 (   43641):         return {
+偏移 0x00aa8a (   43658):             "build_folder": build_folder,
+偏移 0x00aab4 (   43700):             "cmake_presets_path": cmake_presets_path,
+偏移 0x00aaea (   43754):             "preset_name": preset_name
+偏移 0x00ab11 (   43793):         }
+偏移 0x00ab1c (   43804):     def run_demo():
+偏移 0x00ab30 (   43824):         outputs = []
+偏移 0x00ab46 (   43846):         cases = [
+偏移 0x00ab58 (   43864):             ("install", "Windows", "Debug", None),
+偏移 0x00ab8b (   43915):             ("install", "Linux", "Release", None),
+偏移 0x00abbe (   43966):             ("install", "Linux", "Release", ["self.name"]),
+偏移 0x00abfa (   44026):             ("create", "Windows", "Debug", None),
+偏移 0x00ac2c (   44076):             ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x00ac69 (   44137):         ]
+偏移 0x00ac74 (   44148):         for case in cases:
+偏移 0x00ac8f (   44175):             command, os_name, build_type, cli_vars = case
+偏移 0x00acc9 (   44233):             result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x00ad16 (   44310):             outputs.append(
+偏移 0x00ad32 (   44338):                 f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+偏移 0x00ad95 (   44437):             )
+偏移 0x00ada4 (   44452):         return "\n".join(outputs)
+偏移 0x00adc7 (   44487):     if test_input is None or not str(test_input).strip():
+偏移 0x00ae01 (   44545):         return run_demo()
+偏移 0x00ae1c (   44572):     data = parse_input(test_input)
+偏移 0x00ae3f (   44607):     command = data.get("command", "demo")
+偏移 0x00ae69 (   44649):     os_name = data.get("os", "Windows")
+偏移 0x00ae91 (   44689):     build_type = data.get("build_type", "Debug")
+偏移 0x00aec2 (   44738):     cli_vars = normalize_cli_vars(data.get("cli_vars"))
+偏移 0x00aefb (   44795):     if command == "demo":
+偏移 0x00af15 (   44821):         return run_demo()
+偏移 0x00af30 (   44848):     try:
+偏移 0x00af39 (   44857):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x00af82 (   44930):         return (
+偏移 0x00af93 (   44947):             f"build_folder={result['build_folder']}\n"
+偏移 0x00afca (   45002):             f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x00b00d (   45069):             f"preset_name={result['preset_name']}"
+偏移 0x00b040 (   45120):         )
+偏移 0x00b04a (   45130):     except Exception as e:
+偏移 0x00b065 (   45157):         return f"ERROR: {str(e)}"
+偏移 0x00b088 (   45192): if __name__ == "__main__":
+偏移 0x00b0a3 (   45219):     if len(sys.argv) > 1:
+偏移 0x00b0bd (   45245):         test_input = " ".join(sys.argv[1:])
+偏移 0x00b0e9 (   45289):     else:
+偏移 0x00b0f3 (   45299):         test_input = sys.stdin.read().strip()
+偏移 0x00b121 (   45345):     print(correct_function(test_input))
+偏移 0x00b162 (   45410): import json
+偏移 0x00b16f (   45423): def correct_function(test_input=None):
+偏移 0x00b196 (   45462):     class Settings:
+偏移 0x00b1aa (   45482):         def __init__(self, os=None, build_type=None):
+偏移 0x00b1e0 (   45536):             self.os = os
+偏移 0x00b1f9 (   45561):             self.build_type = build_type
+偏移 0x00b223 (   45603):     class ConanFileMock:
+偏移 0x00b23c (   45628):         def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+偏移 0x00b29a (   45722):             self.name = name
+偏移 0x00b2b7 (   45751):             self.version = version
+偏移 0x00b2da (   45786):             self.settings = Settings(os=os_name, build_type=build_type)
+偏移 0x00b322 (   45858):             self.folders = type("Folders", (), {})()
+偏移 0x00b357 (   45911):             self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x00b3b2 (   46002):     def get_value_from_var(conanfile, expr):
+偏移 0x00b3df (   46047):         if expr == "settings.os":
+偏移 0x00b401 (   46081):             return conanfile.settings.os.lower()
+偏移 0x00b432 (   46130):         elif expr == "self.name":
+偏移 0x00b454 (   46164):             return conanfile.name
+偏移 0x00b476 (   46198):         elif expr == "self.version":
+偏移 0x00b49b (   46235):             return conanfile.version
+偏移 0x00b4c0 (   46272):         else:
+偏移 0x00b4ce (   46286):             parts = expr.split(".", 1)
+偏移 0x00b4f5 (   46325):             if len(parts) != 2:
+偏移 0x00b515 (   46357):                 raise ValueError(f"Invalid build_folder_var: {expr}")
+偏移 0x00b55c (   46428):             group, var = parts
+偏移 0x00b57b (   46459):             if group == "settings":
+偏移 0x00b59f (   46495):                 tmp = getattr(conanfile.settings, var, None)
+偏移 0x00b5dc (   46556):             elif group == "self":
+偏移 0x00b5fe (   46590):                 tmp = getattr(conanfile, var, None)
+偏移 0x00b632 (   46642):             else:
+偏移 0x00b644 (   46660):                 raise ValueError(f"Unsupported group: {group}")
+偏移 0x00b685 (   46725):             if tmp is None:
+偏移 0x00b6a1 (   46753):                 raise ValueError(f"Cannot resolve variable: {expr}")
+偏移 0x00b6e6 (   46822):             return str(tmp)
+偏移 0x00b703 (   46851):     def parse_input(s):
+偏移 0x00b71b (   46875):         data = {
+偏移 0x00b72c (   46892):             "command": "demo",
+偏移 0x00b74b (   46923):             "os": "Windows",
+偏移 0x00b768 (   46952):             "build_type": "Debug",
+偏移 0x00b78b (   46987):             "cli_vars": None
+偏移 0x00b7a8 (   47016):         }
+偏移 0x00b7b2 (   47026):         if not s or not s.strip():
+偏移 0x00b7d5 (   47061):             return data
+偏移 0x00b7ee (   47086):         parts = [p.strip() for p in s.split(",")]
+偏移 0x00b820 (   47136):         for part in parts:
+偏移 0x00b83b (   47163):             if "=" in part:
+偏移 0x00b857 (   47191):                 k, v = part.split("=", 1)
+偏移 0x00b881 (   47233):                 data[k.strip()] = v.strip()
+偏移 0x00b8ad (   47277):         return data
+偏移 0x00b8c2 (   47298):     def normalize_cli_vars(cli_vars):
+偏移 0x00b8e8 (   47336):         if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+偏移 0x00b93a (   47418):             return None
+偏移 0x00b952 (   47442):         cli_vars = str(cli_vars).strip()
+偏移 0x00b97b (   47483):         try:
+偏移 0x00b988 (   47496):             return json.loads(cli_vars.replace("'", '"'))
+偏移 0x00b9c2 (   47554):         except Exception:
+偏移 0x00b9dc (   47580):             return [x.strip(' "') for x in cli_vars.strip("[]").split(",") if x.strip()]
+偏移 0x00ba36 (   47670):     def simulate_layout(command, os_name, build_type, cli_vars=None):
+偏移 0x00ba7c (   47740):         conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+偏移 0x00bae2 (   47842):         recipe_vars = conanfile.folders.build_folder_vars
+偏移 0x00bb1d (   47901):         if command == "install" and cli_vars:
+偏移 0x00bb4b (   47947):             used_vars = cli_vars
+偏移 0x00bb6c (   47980):         else:
+偏移 0x00bb7a (   47994):             used_vars = recipe_vars
+偏移 0x00bb9f (   48031):         folder_tokens = []
+偏移 0x00bbba (   48058):         for v in used_vars:
+偏移 0x00bbd6 (   48086):             try:
+偏移 0x00bbe7 (   48103):                 folder_tokens.append(get_value_from_var(conanfile, v))
+偏移 0x00bc2e (   48174):             except Exception as e:
+偏移 0x00bc51 (   48209):                 raise ValueError(f"Error processing variable '{v}': {str(e)}")
+偏移 0x00bca1 (   48289):         folder_name = "-".join(folder_tokens)
+偏移 0x00bccf (   48335):         build_folder = f"build/{folder_name}/{build_type}"
+偏移 0x00bd0b (   48395):         preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+偏移 0x00bd54 (   48468):         preset_name = "-".join(preset_tokens)
+偏移 0x00bd83 (   48515):         cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+偏移 0x00bdd0 (   48592):         return {
+偏移 0x00bde1 (   48609):             "build_folder": build_folder,
+偏移 0x00be0b (   48651):             "cmake_presets_path": cmake_presets_path,
+偏移 0x00be41 (   48705):             "preset_name": preset_name
+偏移 0x00be68 (   48744):         }
+偏移 0x00be73 (   48755):     def run_demo():
+偏移 0x00be87 (   48775):         outputs = []
+偏移 0x00be9d (   48797):         cases = [
+偏移 0x00beaf (   48815):             ("install", "Windows", "Debug", None),
+偏移 0x00bee2 (   48866):             ("install", "Linux", "Release", None),
+偏移 0x00bf15 (   48917):             ("install", "Linux", "Release", ["self.name"]),
+偏移 0x00bf51 (   48977):             ("create", "Windows", "Debug", None),
+偏移 0x00bf83 (   49027):             ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x00bfc0 (   49088):         ]
+偏移 0x00bfcb (   49099):         for case in cases:
+偏移 0x00bfe6 (   49126):             command, os_name, build_type, cli_vars = case
+偏移 0x00c020 (   49184):             result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x00c06d (   49261):             outputs.append(
+偏移 0x00c089 (   49289):                 f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+偏移 0x00c0ec (   49388):             )
+偏移 0x00c0fb (   49403):         return "\n".join(outputs)
+偏移 0x00c11e (   49438):     if test_input is None or not str(test_input).strip():
+偏移 0x00c158 (   49496):         return run_demo()
+偏移 0x00c173 (   49523):     data = parse_input(test_input)
+偏移 0x00c196 (   49558):     command = data.get("command", "demo")
+偏移 0x00c1c0 (   49600):     os_name = data.get("os", "Windows")
+偏移 0x00c1e8 (   49640):     build_type = data.get("build_type", "Debug")
+偏移 0x00c219 (   49689):     cli_vars = normalize_cli_vars(data.get("cli_vars"))
+偏移 0x00c252 (   49746):     if command == "demo":
+偏移 0x00c26c (   49772):         return run_demo()
+偏移 0x00c287 (   49799):     try:
+偏移 0x00c290 (   49808):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x00c2d9 (   49881):         return (
+偏移 0x00c2ea (   49898):             f"build_folder={result['build_folder']}\n"
+偏移 0x00c321 (   49953):             f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x00c364 (   50020):             f"preset_name={result['preset_name']}"
+偏移 0x00c397 (   50071):         )
+偏移 0x00c3a1 (   50081):     except Exception as e:
+偏移 0x00c3bc (   50108):         return f"ERROR: {str(e)}"
+偏移 0x00c3df (   50143): if __name__ == "__main__":
+偏移 0x00c3fa (   50170):     test_input = input().strip()
+偏移 0x00c41b (   50203):     print(correct_function(test_input))
+偏移 0x00c45c (   50268): import json
+偏移 0x00c468 (   50280): import sys
+偏移 0x00c474 (   50292): def correct_function(test_input=None):
+偏移 0x00c49b (   50331):     class Settings:
+偏移 0x00c4af (   50351):         def __init__(self, os=None, build_type=None):
+偏移 0x00c4e5 (   50405):             self.os = os
+偏移 0x00c4fe (   50430):             self.build_type = build_type
+偏移 0x00c528 (   50472):     class ConanFileMock:
+偏移 0x00c541 (   50497):         def __init__(self, name="pkg", version="0.1", os_name="Windows", build_type="Debug"):
+偏移 0x00c59f (   50591):             self.name = name
+偏移 0x00c5bc (   50620):             self.version = version
+偏移 0x00c5df (   50655):             self.settings = Settings(os=os_name, build_type=build_type)
+偏移 0x00c627 (   50727):             self.folders = type("Folders", (), {})()
+偏移 0x00c65c (   50780):             self.folders.build_folder_vars = ["settings.os", "self.name", "self.version"]
+偏移 0x00c6b7 (   50871):     def get_value_from_var(conanfile, expr):
+偏移 0x00c6e4 (   50916):         if expr == "settings.os":
+偏移 0x00c706 (   50950):             return str(conanfile.settings.os).lower()
+偏移 0x00c73c (   51004):         elif expr == "self.name":
+偏移 0x00c75e (   51038):             return conanfile.name
+偏移 0x00c780 (   51072):         elif expr == "self.version":
+偏移 0x00c7a5 (   51109):             return conanfile.version
+偏移 0x00c7ca (   51146):         else:
+偏移 0x00c7d8 (   51160):             raise ValueError(f"Unsupported build_folder_var: {expr}")
+偏移 0x00c81f (   51231):     def parse_input(s):
+偏移 0x00c837 (   51255):         data = {
+偏移 0x00c848 (   51272):             "command": "demo",
+偏移 0x00c867 (   51303):             "os": "Windows",
+偏移 0x00c884 (   51332):             "build_type": "Debug",
+偏移 0x00c8a7 (   51367):             "cli_vars": None
+偏移 0x00c8c4 (   51396):         }
+偏移 0x00c8ce (   51406):         if not s or not s.strip():
+偏移 0x00c8f1 (   51441):             return data
+偏移 0x00c90a (   51466):         parts = [p.strip() for p in s.split(",")]
+偏移 0x00c93c (   51516):         for part in parts:
+偏移 0x00c957 (   51543):             if "=" in part:
+偏移 0x00c973 (   51571):                 k, v = part.split("=", 1)
+偏移 0x00c99d (   51613):                 data[k.strip()] = v.strip()
+偏移 0x00c9c9 (   51657):         return data
+偏移 0x00c9de (   51678):     def normalize_cli_vars(cli_vars):
+偏移 0x00ca04 (   51716):         if cli_vars is None or cli_vars == "" or str(cli_vars).lower() == "none":
+偏移 0x00ca56 (   51798):             return None
+偏移 0x00ca6e (   51822):         cli_vars = str(cli_vars).strip()
+偏移 0x00ca97 (   51863):         try:
+偏移 0x00caa4 (   51876):             return json.loads(cli_vars.replace("'", '"'))
+偏移 0x00cade (   51934):         except Exception:
+偏移 0x00caf8 (   51960):             return [x.strip('"\' ') for x in cli_vars.strip("[]").split(",")]
+偏移 0x00cb47 (   52039):     def simulate_layout(command, os_name, build_type, cli_vars=None):
+偏移 0x00cb8d (   52109):         conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+偏移 0x00cbf3 (   52211):         # Determine which vars to use based on command and CLI vars
+偏移 0x00cc37 (   52279):         if command == "install" and cli_vars:
+偏移 0x00cc65 (   52325):             used_vars = cli_vars
+偏移 0x00cc86 (   52358):         else:
+偏移 0x00cc94 (   52372):             used_vars = conanfile.folders.build_folder_vars
+偏移 0x00ccd1 (   52433):         # Get values for each variable
+偏移 0x00ccf8 (   52472):         folder_tokens = []
+偏移 0x00cd13 (   52499):         for var in used_vars:
+偏移 0x00cd31 (   52529):             try:
+偏移 0x00cd42 (   52546):                 folder_tokens.append(get_value_from_var(conanfile, var))
+偏移 0x00cd8b (   52619):             except ValueError as e:
+偏移 0x00cdaf (   52655):                 return f"ERROR: {e}"
+偏移 0x00cdd5 (   52693):         folder_name = "-".join(folder_tokens)
+偏移 0x00ce03 (   52739):         build_folder = f"build/{folder_name}/{build_type}"
+偏移 0x00ce3f (   52799):         preset_tokens = ["conan"] + folder_tokens + [build_type.lower()]
+偏移 0x00ce88 (   52872):         preset_name = "-".join(preset_tokens)
+偏移 0x00ceb7 (   52919):         cmake_presets_path = f"{build_folder}/generators/CMakePresets.json"
+偏移 0x00cf04 (   52996):         return {
+偏移 0x00cf15 (   53013):             "build_folder": build_folder,
+偏移 0x00cf3f (   53055):             "cmake_presets_path": cmake_presets_path,
+偏移 0x00cf75 (   53109):             "preset_name": preset_name
+偏移 0x00cf9c (   53148):         }
+偏移 0x00cfa7 (   53159):     def run_demo():
+偏移 0x00cfbb (   53179):         outputs = []
+偏移 0x00cfd1 (   53201):         cases = [
+偏移 0x00cfe3 (   53219):             ("install", "Windows", "Debug", None),
+偏移 0x00d016 (   53270):             ("install", "Linux", "Release", None),
+偏移 0x00d049 (   53321):             ("install", "Linux", "Release", ["self.name"]),
+偏移 0x00d085 (   53381):             ("create", "Windows", "Debug", None),
+偏移 0x00d0b7 (   53431):             ("create", "Windows", "Debug", ["settings.os"]),
+偏移 0x00d0f4 (   53492):         ]
+偏移 0x00d0ff (   53503):         for case in cases:
+偏移 0x00d11a (   53530):             command, os_name, build_type, cli_vars = case
+偏移 0x00d154 (   53588):             result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x00d1a1 (   53665):             outputs.append(
+偏移 0x00d1bd (   53693):                 f"{case} => path={result['cmake_presets_path']} => preset={result['preset_name']}"
+偏移 0x00d220 (   53792):             )
+偏移 0x00d22f (   53807):         return "\n".join(outputs)
+偏移 0x00d252 (   53842):     if test_input is None or not str(test_input).strip():
+偏移 0x00d28c (   53900):         return run_demo()
+偏移 0x00d2a7 (   53927):     data = parse_input(test_input)
+偏移 0x00d2ca (   53962):     command = data.get("command", "demo")
+偏移 0x00d2f4 (   54004):     os_name = data.get("os", "Windows")
+偏移 0x00d31c (   54044):     build_type = data.get("build_type", "Debug")
+偏移 0x00d34d (   54093):     cli_vars = normalize_cli_vars(data.get("cli_vars"))
+偏移 0x00d386 (   54150):     if command == "demo":
+偏移 0x00d3a0 (   54176):         return run_demo()
+偏移 0x00d3bb (   54203):     try:
+偏移 0x00d3c4 (   54212):         result = simulate_layout(command, os_name, build_type, cli_vars)
+偏移 0x00d40d (   54285):         return (
+偏移 0x00d41e (   54302):             f"build_folder={result['build_folder']}\n"
+偏移 0x00d455 (   54357):             f"cmake_presets_path={result['cmake_presets_path']}\n"
+偏移 0x00d498 (   54424):             f"preset_name={result['preset_name']}"
+偏移 0x00d4cb (   54475):         )
+偏移 0x00d4d5 (   54485):     except Exception as e:
+偏移 0x00d4f0 (   54512):         return f"ERROR: {e}"
+偏移 0x00d50e (   54542): if __name__ == "__main__":
+偏移 0x00d529 (   54569):     test_input = sys.stdin.read().strip()
+偏移 0x00d553 (   54611):     print(correct_function(test_input))
+偏移 0x00d57f (   54655): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 25 个字符串
+  长度   5: 15 个字符串
+  长度   7: 2 个字符串
+  长度   8: 17 个字符串
+  长度   9: 48 个字符串
+  长度  10: 5 个字符串
+  长度  11: 14 个字符串
+  长度  12: 28 个字符串
+  长度  13: 25 个字符串
+  长度  14: 1 个字符串
+  长度  15: 16 个字符串
+  长度  16: 34 个字符串
+  长度  17: 14 个字符串
+  长度  18: 5 个字符串
+  长度  19: 35 个字符串
+  长度  20: 17 个字符串
+  长度  21: 8 个字符串
+  长度  22: 24 个字符串
+  长度  23: 42 个字符串
+  长度  24: 34 个字符串
+  长度  25: 41 个字符串
+  长度  26: 48 个字符串
+  长度  27: 36 个字符串
+  长度  28: 32 个字符串
+  长度  29: 18 个字符串
+  长度  30: 28 个字符串
+  长度  31: 17 个字符串
+  长度  32: 19 个字符串
+  长度  33: 32 个字符串
+  长度  34: 38 个字符串
+  长度  35: 12 个字符串
+  长度  36: 20 个字符串
+  长度  37: 17 个字符串
+  长度  38: 21 个字符串
+  长度  39: 26 个字符串
+  长度  40: 20 个字符串
+  长度  41: 38 个字符串
+  长度  42: 8 个字符串
+  长度  43: 10 个字符串
+  长度  44: 12 个字符串
+  长度  45: 31 个字符串
+  长度  46: 16 个字符串
+  长度  47: 5 个字符串
+  长度  48: 18 个字符串
+  长度  49: 25 个字符串
+  长度  50: 23 个字符串
+  长度  51: 3 个字符串
+  长度  52: 10 个字符串
+  长度  53: 25 个字符串
+  长度  54: 18 个字符串
+  长度  55: 20 个字符串
+  长度  56: 8 个字符串
+  长度  57: 25 个字符串
+  长度  58: 13 个字符串
+  长度  59: 10 个字符串
+  长度  60: 12 个字符串
+  长度  61: 11 个字符串
+  长度  62: 1 个字符串
+  长度  63: 4 个字符串
+  长度  64: 4 个字符串
+  长度  65: 9 个字符串
+  长度  66: 21 个字符串
+  长度  67: 7 个字符串
+  长度  68: 10 个字符串
+  长度  69: 15 个字符串
+  长度  70: 7 个字符串
+  长度  71: 10 个字符串
+  长度  72: 29 个字符串
+  长度  73: 1 个字符串
+  长度  75: 7 个字符串
+  长度  76: 7 个字符串
+  长度  77: 10 个字符串
+  长度  78: 3 个字符串
+  长度  81: 7 个字符串
+  长度  82: 2 个字符串
+  长度  84: 2 个字符串
+  长度  85: 5 个字符串
+  长度  86: 1 个字符串
+  长度  88: 1 个字符串
+  长度  89: 10 个字符串
+  长度  90: 2 个字符串
+  长度  93: 6 个字符串
+  长度  94: 5 个字符串
+  长度  96: 4 个字符串
+  长度  98: 5 个字符串
+  长度 100: 6 个字符串
+  长度 102: 2 个字符串
+  长度 104: 1 个字符串
+  长度 166: 1 个字符串
+  长度 220: 1 个字符串
+
+最长字符串 (长度 220):
+  偏移: 0x0006d5
+  内容: The cache build path should still be: build/windows-pkg-0.1/Debug/generators/CMakePresets.json, and its content should still include: conan-windows-pkg-0.1-debug. Test code summary: The original test ...
+
+包含关键词的字符串:
+
+  关键词 'main' (13 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    ... 还有 3 个
+
+  关键词 'func' (22 个):
+    difftrust.core.function
+    Function
+    def correct_function(test_input=None):
+        print(correct_function(test_input))
+    def correct_function(test_input=None):
+        print(correct_function(test_input))
+    def correct_function(test_input=None):
+        print(correct_function(test_input))
+    def correct_function(test_input=None):
+        print(correct_function(test_input))
+    ... 还有 12 个
+
+  关键词 'error' (59 个):
+                raise ValueError(f"Invalid build_folder_var: {expr}")
+                raise ValueError(f"Unsupported group: {group}")
+                raise ValueError(f"Cannot resolve variable: {expr}")
+            return f"ERROR: {e}"
+            raise ValueError(f"Invalid build_folder_var: {expr}")
+            raise ValueError(f"Unsupported group: {group}")
+            raise ValueError(f"Cannot resolve variable: {expr}")
+            except ValueError:
+            return f"ERROR: {e}"
+            raise ValueError(f"Invalid build_folder_var: {expr}")
+    ... 还有 49 个
+
+  关键词 'data' (104 个):
+            data = {
+                return data
+                    data[k.strip()] = v.strip()
+            return data
+        data = parse_input(test_input)
+        command = data.get("command", "demo")
+        os_name = data.get("os", "Windows")
+        build_type = data.get("build_type", "Debug")
+        cli_vars = normalize_cli_vars(data.get("cli_vars"))
+        data = {
+    ... 还有 94 个
+
+  关键词 'code' (3 个):
+    The cache build path should still be: build/windows-pkg-0.1/Debug/generators/CMakePresets.json, and its content should still include: conan-windows-pkg-0.1-debug. Test code summary: The original test logic is as follows:
+    code
+                    except json.JSONDecodeError:
+
+  关键词 'file' (94 个):
+    conanfile = textwrap.dedent("""
+    from conan import ConanFile
+    class Conan(ConanFile):
+    """) client.save({"conanfile.py": conanfile}) 
+        class ConanFileMock:
+        def get_value_from_var(conanfile, expr):
+                tmp = getattr(conanfile.settings, var, None)
+                tmp = getattr(conanfile, var, None)
+            conanfile = ConanFileMock(name="pkg", version="0.1", os_name=os_name, build_type=build_type)
+            recipe_vars = conanfile.folders.build_folder_vars
+    ... 还有 84 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_056

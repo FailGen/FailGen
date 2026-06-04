@@ -1,0 +1,2691 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_096
+文件大小: 46324 字节
+提取的字符串数量: 1258
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+'kubernetes/base/config/exec_provider.py
+signature
+None
+description
+Requirements Document:
+Requirement Background
+PR #2340 Fix exec provider fixed a regression issue with ExecProvider in the Kubernetes Python Client.
+This issue, introduced by previous changes, caused authentication to fail when the exec provider was used in kubeconfig and a specific cluster was selected.
+Root Cause
+When constructing the KUBERNETES_EXEC_INFO environment variable, the cluster field was directly stored in the ConfigNode object instead of retrieving its actual value.
+The correct behavior should be:
+kubernetes_exec_info['spec']['cluster'] = self.cluster.value
+instead of directly passing in the wrapper object.
+Fix Objectives:
+Correctly extract the actual value of `cluster` and write it to `KUBERNETES_EXEC_INFO`
+Maintain the normal execution provider authentication process
+Correctly parse and return `status` when the external command returns a valid `ExecCredential` JSON
+Throw an error when the return value is missing a key field, the JSON is invalid, or the exit code is not 0
+Testing Requirements:
+The following scenarios need to be covered:
+Test 1: Normal execution, without `cluster`
+Input a valid configuration
+Simulate an external command outputting valid JSON
+`status` should be returned
+Test 2: Normal execution, with `cluster`
+Input `provideClusterInfo = true`
+`cluster` should be written to `KUBERNETES_EXEC_INFO.spec.cluster`
+And the original value, not a wrapper object, should be written
+Test 3: External command returns a non-zero value
+Throw an error similar to:
+`exec: process returned X`
+Test 4: External command outputs invalid JSON
+Throw an error:
+`exec: failed to decode process output`
+Test 5: Returns a missing `apiVersion/kind/status`
+Throw a malformed response
+canonical_solution
+def correct_function(test_input):
+    import json
+    class ConfigException(Exception):
+        pass
+    class ConfigNode:
+        def __init__(self, value):
+            self.value = value
+        def __contains__(self, key):
+            return key in self.value
+        def __getitem__(self, key):
+            v = self.value[key]
+            if isinstance(v, dict):
+                return ConfigNode(v)
+            elif isinstance(v, list):
+                result = []
+                for item in v:
+                    if isinstance(item, dict):
+                        result.append(ConfigNode(item))
+                    else:
+                        result.append(item)
+                return result
+            return v
+        def safe_get(self, key):
+            if key not in self.value:
+                return None
+            return self.__getitem__(key)
+    def fake_exec_provider(exec_config_dict, cwd=None, cluster=None,
+                           command_result=None, previous_response=None,
+                           is_interactive=False):
+        exec_config = ConfigNode(exec_config_dict)
+        for key in ['command', 'apiVersion']:
+            if key not in exec_config:
+                raise ConfigException(
+                    "exec: malformed request. missing key '%s'" % key
+                )
+        api_version = exec_config['apiVersion']
+        args = [exec_config['command']]
+        if exec_config.safe_get('args'):
+            args.extend(exec_config['args'])
+        env = {}
+        if exec_config.safe_get('env'):
+            additional_vars = {}
+            for item in exec_config['env']:
+                name = item['name']
+                value = item['value']
+                additional_vars[name] = value
+            env.update(additional_vars)
+        if exec_config.safe_get('provideClusterInfo'):
+            cluster_obj = ConfigNode(cluster) if cluster is not None else None
+        else:
+            cluster_obj = None
+        kubernetes_exec_info = {
+            'apiVersion': api_version,
+            'kind': 'ExecCredential',
+            'spec': {
+                'interactive': is_interactive
+            }
+        }
+        if previous_response:
+            kubernetes_exec_info['spec']['response'] = previous_response
+        if cluster_obj:
+            # 修复点：这里必须取 .value
+ .value
+            kubernetes_exec_info['spec']['cluster'] = cluster_obj.value
+        env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+        if command_result is None:
+            command_result = {
+                "exit_code": 0,
+                "stdout": json.dumps({
+                    "apiVersion": api_version,
+                    "kind": "ExecCredential",
+                    "status": {
+                        "token": "default-token"
+                    }
+                }),
+                "stderr": ""
+            }
+        exit_code = command_result.get("exit_code", 0)
+        stdout = command_result.get("stdout", "")
+        stderr = command_result.get("stderr", "")
+        if exit_code != 0:
+            msg = 'exec: process returned %d' % exit_code
+            stderr = stderr.strip()
+            if stderr:
+                msg += '. %s' % stderr
+            raise ConfigException(msg)
+        try:
+            data = json.loads(stdout)
+        except ValueError as de:
+            raise ConfigException(
+                'exec: failed to decode process output: %s' % de
+            )
+        for key in ('apiVersion', 'kind', 'status'):
+            if key not in data:
+                raise ConfigException(
+                    "exec: malformed response. missing key '%s'" % key
+                )
+        if data['apiVersion'] != api_version:
+            raise ConfigException(
+                'exec: plugin api version %s does not match %s' %
+                (data['apiVersion'], api_version)
+            )
+        return {
+            "status": data['status'],
+            "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+            "args": args,
+            "cwd": cwd
+        }
+    try:
+        parsed = json.loads(test_input)
+        result = fake_exec_provider(
+            exec_config_dict=parsed.get("exec_config", {}),
+            cwd=parsed.get("cwd"),
+            cluster=parsed.get("cluster"),
+            command_result=parsed.get("command_result"),
+            previous_response=parsed.get("previous_response"),
+            is_interactive=parsed.get("is_interactive", False)
+        )
+        return json.dumps({"ok": True, "result": result}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+task_id
+Task_096
+test_cases
+]{"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"}}
+{"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1","provideClusterInfo":true},"cluster":{"server":"https://127.0.0.1:6443","name":"demo-cluster"}}
+{"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"},"command_result":{"exit_code":1,"stdout":"","stderr":"permission denied"}}
+{"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"},"command_result":{"exit_code":0,"stdout":"not-json","stderr":""}}
+{"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"},"command_result":{"exit_code":0,"stdout":"{"apiVersion":"client.authentication.k8s.io/v1beta1","kind":"ExecCredential"}","stderr":""}}
+imports
+constraints
+additional_information
+code
+import json
+class ConfigException(Exception):
+    pass
+class ConfigNode:
+    def __init__(self, value):
+        self.value = value
+    def __contains__(self, key):
+        return key in self.value
+    def __getitem__(self, key):
+        v = self.value[key]
+        if isinstance(v, dict):
+            return ConfigNode(v)
+        elif isinstance(v, list):
+            result = []
+            for item in v:
+                if isinstance(item, dict):
+                    result.append(ConfigNode(item))
+                else:
+                    result.append(item)
+            return result
+        return v
+    def safe_get(self, key):
+        if key not in self.value:
+            return None
+        return self.__getitem__(key)
+def exec_provider(exec_config_dict, cwd=None, cluster=None,
+                  command_result=None, previous_response=None,
+                  is_interactive=False):
+    exec_config = ConfigNode(exec_config_dict)
+    for key in ['command', 'apiVersion']:
+        if key not in exec_config:
+            raise ConfigException(
+                "exec: malformed request. missing key '%s'" % key
+            )
+    api_version = exec_config['apiVersion']
+    args = [exec_config['command']]
+    if exec_config.safe_get('args'):
+        args.extend(exec_config['args'])
+    env = {}
+    if exec_config.safe_get('env'):
+        additional_vars = {}
+        for item in exec_config['env']:
+            name = item['name']
+            value = item['value']
+            additional_vars[name] = value
+        env.update(additional_vars)
+    kubernetes_exec_info = {
+        'apiVersion': api_version,
+        'kind': 'ExecCredential',
+        'spec': {
+            'interactive': is_interactive
+        }
+    }
+    if previous_response:
+        kubernetes_exec_info['spec']['response'] = previous_response
+    if exec_config.safe_get('provideClusterInfo') and cluster is not None:
+        cluster_node = ConfigNode(cluster)
+        kubernetes_exec_info['spec']['cluster'] = cluster_node.value
+    env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+    if command_result is None:
+        command_result = {
+            "exit_code": 0,
+            "stdout": json.dumps({
+                "apiVersion": api_version,
+                "kind": "ExecCredential",
+                "status": {
+                    "token": "default-token"
+                }
+            }),
+            "stderr": ""
+        }
+    exit_code = command_result.get("exit_code", 0)
+    stdout = command_result.get("stdout", "")
+    stderr = command_result.get("stderr", "")
+    if exit_code != 0:
+        msg = 'exec: process returned %d' % exit_code
+        stderr = stderr.strip()
+        if stderr:
+            msg += '. %s' % stderr
+        raise ConfigException(msg)
+    try:
+        data = json.loads(stdout)
+    except ValueError as de:
+        raise ConfigException(
+            'exec: failed to decode process output: %s' % de
+        )
+    for key in ('apiVersion', 'kind', 'status'):
+        if key not in data:
+            raise ConfigException(
+                "exec: malformed response. missing key '%s'" % key
+            )
+    if data['apiVersion'] != api_version:
+        raise ConfigException(
+            'exec: plugin api version %s does not match %s' %
+            (data['apiVersion'], api_version)
+        )
+    return {
+        "status": data['status'],
+        "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+        "args": args,
+        "cwd": cwd
+    }
+def main():
+    try:
+        test_input = input()
+        parsed = json.loads(test_input)
+        result = exec_provider(
+            exec_config_dict=parsed.get("exec_config", {}),
+            cwd=parsed.get("cwd"),
+            cluster=parsed.get("cluster"),
+            command_result=parsed.get("command_result"),
+            previous_response=parsed.get("previous_response"),
+            is_interactive=parsed.get("is_interactive", False)
+        )
+        print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+class ConfigException(Exception):
+    pass
+class ConfigNode:
+    def __init__(self, value):
+        self.value = value
+    def __contains__(self, key):
+        return key in self.value
+    def __getitem__(self, key):
+        v = self.value[key]
+        if isinstance(v, dict):
+            return ConfigNode(v)
+        elif isinstance(v, list):
+            result = []
+            for item in v:
+                if isinstance(item, dict):
+                    result.append(ConfigNode(item))
+                else:
+                    result.append(item)
+            return result
+        return v
+    def safe_get(self, key):
+        if key not in self.value:
+            return None
+        return self.__getitem__(key)
+def exec_provider(exec_config_dict, cwd=None, cluster=None,
+                 command_result=None, previous_response=None,
+                 is_interactive=False):
+    exec_config = ConfigNode(exec_config_dict)
+    for key in ['command', 'apiVersion']:
+        if key not in exec_config:
+            raise ConfigException(
+                "exec: malformed request. missing key '%s'" % key
+            )
+    api_version = exec_config['apiVersion']
+    args = [exec_config['command']]
+    if exec_config.safe_get('args'):
+        args.extend(exec_config['args'])
+    env = {}
+    if exec_config.safe_get('env'):
+        additional_vars = {}
+        for item in exec_config['env']:
+            name = item['name']
+            value = item['value']
+            additional_vars[name] = value
+        env.update(additional_vars)
+    kubernetes_exec_info = {
+        'apiVersion': api_version,
+        'kind': 'ExecCredential',
+        'spec': {
+            'interactive': is_interactive
+        }
+    }
+    if previous_response:
+        kubernetes_exec_info['spec']['response'] = previous_response
+    if exec_config.safe_get('provideClusterInfo') and cluster:
+        cluster_node = ConfigNode(cluster)
+        kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual dict
+    env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+    if command_result is None:
+        command_result = {
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+        }
+    exit_code = command_result.get("exit_code", 0)
+    stdout = command_result.get("stdout", "")
+    stderr = command_result.get("stderr", "")
+    if exit_code != 0:
+        msg = 'exec: process returned %d' % exit_code
+        stderr = stderr.strip()
+        if stderr:
+            msg += '. %s' % stderr
+        raise ConfigException(msg)
+    try:
+        data = json.loads(stdout)
+    except ValueError as de:
+        raise ConfigException(
+            'exec: failed to decode process output: %s' % de
+        )
+    for key in ('apiVersion', 'kind', 'status'):
+        if key not in data:
+            raise ConfigException(
+                "exec: malformed response. missing key '%s'" % key
+            )
+    if data['apiVersion'] != api_version:
+        raise ConfigException(
+            'exec: plugin api version %s does not match %s' %
+            (data['apiVersion'], api_version)
+        )
+    return {
+        "status": data['status'],
+        "kubernetes_exec_info": kubernetes_exec_info,
+        "args": args,
+        "cwd": cwd
+    }
+def main():
+    try:
+        test_input = input()
+        parsed = json.loads(test_input)
+        result = exec_provider(
+            exec_config_dict=parsed.get("exec_config", {}),
+            cwd=parsed.get("cwd"),
+            cluster=parsed.get("cluster"),
+            command_result=parsed.get("command_result"),
+            previous_response=parsed.get("previous_response"),
+            is_interactive=parsed.get("is_interactive", False)
+        )
+        print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+h%X2
+import json
+import sys
+class ConfigException(Exception):
+    pass
+class ConfigNode:
+    def __init__(self, value):
+        self.value = value
+    def __contains__(self, key):
+        return key in self.value
+    def __getitem__(self, key):
+        v = self.value[key]
+        if isinstance(v, (dict, list)):
+            return ConfigNode(v)
+        return v
+    def safe_get(self, key):
+        if key not in self.value:
+            return None
+        return self.__getitem__(key)
+def exec_provider(exec_config_dict, cluster=None, command_result=None):
+    exec_config = ConfigNode(exec_config_dict)
+    # Validate required fields
+    for key in ['command', 'apiVersion']:
+        if key not in exec_config:
+            raise ConfigException(f"exec: malformed request. missing key '{key}'")
+    api_version = exec_config['apiVersion']
+    args = [exec_config['command']]
+    if exec_config.safe_get('args'):
+        args.extend(exec_config['args'])
+    env = {}
+    if exec_config.safe_get('env'):
+        for item in exec_config['env']:
+            env[item['name']] = item['value']
+    # Prepare KUBERNETES_EXEC_INFO
+    kubernetes_exec_info = {
+        'apiVersion': api_version,
+        'kind': 'ExecCredential',
+        'spec': {'interactive': False}
+    }
+    if exec_config.safe_get('provideClusterInfo') and cluster:
+        cluster_node = ConfigNode(cluster)
+        kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual dict
+    env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+    # Handle command execution result
+    if command_result is None:
+        command_result = {
+            "exit_code": 0,
+            "stdout": json.dumps({
+                "apiVersion": api_version,
+                "kind": "ExecCredential",
+                "status": {"token": "default-token"}
+            }),
+            "stderr": ""
+        }
+    exit_code = command_result.get("exit_code", 0)
+    stdout = command_result.get("stdout", "")
+    stderr = command_result.get("stderr", "")
+    if exit_code != 0:
+        msg = f'exec: process returned {exit_code}'
+        if stderr.strip():
+            msg += f'. {stderr.strip()}'
+        raise ConfigException(msg)
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError as e:
+        raise ConfigException(f'exec: failed to decode process output: {e}')
+    # Validate response structure
+    for key in ('apiVersion', 'kind', 'status'):
+        if key not in data:
+            raise ConfigException(f"exec: malformed response. missing key '{key}'")
+    if data['apiVersion'] != api_version:
+        raise ConfigException(
+            f'exec: plugin api version {data["apiVersion"]} does not match {api_version}'
+        )
+    return {
+        "status": data['status'],
+        "kubernetes_exec_info": kubernetes_exec_info,
+        "args": args,
+        "env": env
+    }
+def main():
+    try:
+        input_data = json.load(sys.stdin)
+        result = exec_provider(
+            exec_config_dict=input_data.get("exec_config", {}),
+            cluster=input_data.get("cluster"),
+            command_result=input_data.get("command_result")
+        )
+        print(json.dumps({"ok": True, "result": result}, indent=2))
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+class ConfigException(Exception):
+    pass
+class ConfigNode:
+    def __init__(self, value):
+        self.value = value
+    def __contains__(self, key):
+        return key in self.value
+    def __getitem__(self, key):
+        v = self.value[key]
+        if isinstance(v, (dict, list)):
+            return ConfigNode(v)
+        return v
+    def safe_get(self, key):
+        if key not in self.value:
+            return None
+        return self.__getitem__(key)
+def exec_provider(exec_config_dict, cluster=None, command_result=None):
+    exec_config = ConfigNode(exec_config_dict)
+    # Validate required fields
+    for key in ['command', 'apiVersion']:
+        if key not in exec_config:
+            raise ConfigException(f"exec: malformed request. missing key '{key}'")
+    api_version = exec_config['apiVersion']
+    args = [exec_config['command']]
+    if exec_config.safe_get('args'):
+        args.extend(exec_config['args'])
+    env = {}
+    if exec_config.safe_get('env'):
+        for item in exec_config['env']:
+            env[item['name']] = item['value']
+    # Prepare KUBERNETES_EXEC_INFO
+    kubernetes_exec_info = {
+        'apiVersion': api_version,
+        'kind': 'ExecCredential',
+        'spec': {
+            'interactive': False
+        }
+    }
+    # Handle cluster info if provided
+    if exec_config.safe_get('provideClusterInfo') and cluster:
+        cluster_node = ConfigNode(cluster)
+        kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual dict
+    env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+    # Handle command execution result
+    if command_result is None:
+        command_result = {
+            "exit_code": 0,
+            "stdout": json.dumps({
+                "apiVersion": api_version,
+                "kind": "ExecCredential",
+                "status": {"token": "default-token"}
+            }),
+            "stderr": ""
+        }
+    exit_code = command_result.get("exit_code", 0)
+    stdout = command_result.get("stdout", "")
+    stderr = command_result.get("stderr", "")
+    if exit_code != 0:
+        msg = f'exec: process returned {exit_code}'
+        if stderr.strip():
+            msg += f'. {stderr.strip()}'
+        raise ConfigException(msg)
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError as e:
+        raise ConfigException(f'exec: failed to decode process output: {e}')
+    # Validate response structure
+    for key in ('apiVersion', 'kind', 'status'):
+        if key not in data:
+            raise ConfigException(f"exec: malformed response. missing key '{key}'")
+    if data['apiVersion'] != api_version:
+        raise ConfigException(
+            f'exec: plugin api version {data["apiVersion"]} does not match {api_version}'
+        )
+    return {
+        "status": data['status'],
+        "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+        "args": args
+    }
+def main():
+    try:
+        input_data = input()
+        parsed = json.loads(input_data)
+        
+        result = exec_provider(
+            exec_config_dict=parsed.get("exec_config", {}),
+            cluster=parsed.get("cluster"),
+            command_result=parsed.get("command_result")
+        )
+        
+        print(json.dumps({
+            "ok": True,
+            "result": result
+        }, ensure_ascii=False))
+    except Exception as e:
+        print(json.dumps({
+            "ok": False,
+            "error": str(e)
+        }, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+import sys
+class ConfigException(Exception):
+    pass
+class ConfigNode:
+    def __init__(self, value):
+        self.value = value
+    def __contains__(self, key):
+        return key in self.value
+    def __getitem__(self, key):
+        v = self.value[key]
+        if isinstance(v, dict):
+            return ConfigNode(v)
+        elif isinstance(v, list):
+            result = []
+            for item in v:
+                if isinstance(item, dict):
+                    result.append(ConfigNode(item))
+                else:
+                    result.append(item)
+            return result
+        return v
+    def safe_get(self, key):
+        if key not in self.value:
+            return None
+        return self.__getitem__(key)
+def exec_provider(exec_config_dict, cwd=None, cluster=None,
+                 command_result=None, previous_response=None,
+                 is_interactive=False):
+    exec_config = ConfigNode(exec_config_dict)
+    # Validate required fields
+    for key in ['command', 'apiVersion']:
+        if key not in exec_config:
+            raise ConfigException(
+                "exec: malformed request. missing key '%s'" % key
+            )
+    api_version = exec_config['apiVersion']
+    args = [exec_config['command']]
+    if exec_config.safe_get('args'):
+        args.extend(exec_config['args'])
+    env = {}
+    if exec_config.safe_get('env'):
+        additional_vars = {}
+        for item in exec_config['env']:
+            name = item['name']
+            value = item['value']
+            additional_vars[name] = value
+        env.update(additional_vars)
+    # Handle cluster info if requested
+    kubernetes_exec_info = {
+        'apiVersion': api_version,
+        'kind': 'ExecCredential',
+        'spec': {
+            'interactive': is_interactive
+        }
+    }
+    if previous_response:
+        kubernetes_exec_info['spec']['response'] = previous_response
+    if exec_config.safe_get('provideClusterInfo') and cluster:
+        cluster_obj = ConfigNode(cluster)
+        kubernetes_exec_info['spec']['cluster'] = cluster_obj.value  # Use .value to get actual value
+    env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+    # Handle command execution result
+    if command_result is None:
+        command_result = {
+            "exit_code": 0,
+            "stdout": json.dumps({
+                "apiVersion": api_version,
+                "kind": "ExecCredential",
+                "status": {
+                    "token": "default-token"
+                }
+            }),
+            "stderr": ""
+        }
+    exit_code = command_result.get("exit_code", 0)
+    stdout = command_result.get("stdout", "")
+    stderr = command_result.get("stderr", "")
+    if exit_code != 0:
+        msg = 'exec: process returned %d' % exit_code
+        stderr = stderr.strip()
+        if stderr:
+            msg += '. %s' % stderr
+        raise ConfigException(msg)
+    try:
+        data = json.loads(stdout)
+    except ValueError as de:
+        raise ConfigException(
+            'exec: failed to decode process output: %s' % de
+        )
+    # Validate response structure
+    for key in ('apiVersion', 'kind', 'status'):
+        if key not in data:
+            raise ConfigException(
+                "exec: malformed response. missing key '%s'" % key
+            )
+    if data['apiVersion'] != api_version:
+        raise ConfigException(
+            'exec: plugin api version %s does not match %s' %
+            (data['apiVersion'], api_version)
+        )
+    return {
+        "status": data['status'],
+        "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+        "args": args,
+        "cwd": cwd
+    }
+def main():
+    try:
+        test_input = sys.stdin.read()
+        parsed = json.loads(test_input)
+        result = exec_provider(
+            exec_config_dict=parsed.get("exec_config", {}),
+            cwd=parsed.get("cwd"),
+            cluster=parsed.get("cluster"),
+            command_result=parsed.get("command_result"),
+            previous_response=parsed.get("previous_response"),
+            is_interactive=parsed.get("is_interactive", False)
+        )
+        print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+h%X=
+import json
+import sys
+class ConfigException(Exception):
+    pass
+class ConfigNode:
+    def __init__(self, value):
+        self.value = value
+    def __contains__(self, key):
+        return key in self.value
+    def __getitem__(self, key):
+        v = self.value[key]
+        if isinstance(v, (dict, list)):
+            return ConfigNode(v)
+        return v
+    def safe_get(self, key):
+        if key not in self.value:
+            return None
+        return self.__getitem__(key)
+def exec_provider(exec_config_dict, cluster=None, command_result=None):
+    exec_config = ConfigNode(exec_config_dict)
+    # Validate required fields
+    for key in ['command', 'apiVersion']:
+        if key not in exec_config:
+            raise ConfigException(f"exec: malformed request. missing key '{key}'")
+    api_version = exec_config['apiVersion']
+    args = [exec_config['command']]
+    if exec_config.safe_get('args'):
+        args.extend(exec_config['args'])
+    env = {}
+    if exec_config.safe_get('env'):
+        for item in exec_config['env']:
+            env[item['name']] = item['value']
+    # Handle cluster info if needed
+    kubernetes_exec_info = {
+        'apiVersion': api_version,
+        'kind': 'ExecCredential',
+        'spec': {'interactive': False}
+    }
+    if exec_config.safe_get('provideClusterInfo') and cluster:
+        cluster_node = ConfigNode(cluster)
+        kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual value
+    env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+    # Handle command execution result
+    if command_result is None:
+        command_result = {
+            "exit_code": 0,
+            "stdout": json.dumps({
+                "apiVersion": api_version,
+                "kind": "ExecCredential",
+                "status": {"token": "default-token"}
+            }),
+            "stderr": ""
+        }
+    exit_code = command_result.get("exit_code", 0)
+    stdout = command_result.get("stdout", "")
+    stderr = command_result.get("stderr", "")
+    if exit_code != 0:
+        msg = f'exec: process returned {exit_code}'
+        if stderr.strip():
+            msg += f'. {stderr.strip()}'
+        raise ConfigException(msg)
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError:
+        raise ConfigException('exec: failed to decode process output')
+    # Validate response structure
+    for key in ('apiVersion', 'kind', 'status'):
+        if key not in data:
+            raise ConfigException(f"exec: malformed response. missing key '{key}'")
+    if data['apiVersion'] != api_version:
+        raise ConfigException(
+            f'exec: plugin api version {data["apiVersion"]} does not match {api_version}'
+        )
+    return {
+        "status": data['status'],
+        "kubernetes_exec_info": kubernetes_exec_info,
+        "args": args,
+        "env": env
+    }
+def main():
+    try:
+        input_data = json.load(sys.stdin)
+        result = exec_provider(
+            exec_config_dict=input_data.get("exec_config", {}),
+            cluster=input_data.get("cluster"),
+            command_result=input_data.get("command_result")
+        )
+        print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+class ConfigException(Exception):
+    pass
+class ConfigNode:
+    def __init__(self, value):
+        self.value = value
+    def __contains__(self, key):
+        return key in self.value
+    def __getitem__(self, key):
+        v = self.value[key]
+        if isinstance(v, (dict, list)):
+            return ConfigNode(v)
+        return v
+    def safe_get(self, key):
+        if key not in self.value:
+            return None
+        return self.__getitem__(key)
+def exec_provider(exec_config_dict, cluster=None, command_result=None):
+    exec_config = ConfigNode(exec_config_dict)
+    # Validate required fields
+    for key in ['command', 'apiVersion']:
+        if key not in exec_config:
+            raise ConfigException(f"exec: malformed request. missing key '{key}'")
+    api_version = exec_config['apiVersion']
+    args = [exec_config['command']]
+    if exec_config.safe_get('args'):
+        args.extend(exec_config['args'])
+    env = {}
+    if exec_config.safe_get('env'):
+        for item in exec_config['env']:
+            env[item['name']] = item['value']
+    # Handle cluster info
+    kubernetes_exec_info = {
+        'apiVersion': api_version,
+        'kind': 'ExecCredential',
+        'spec': {
+            'interactive': False
+        }
+    }
+    if exec_config.safe_get('provideClusterInfo') and cluster:
+        cluster_node = ConfigNode(cluster)
+        kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual dict
+    env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+    # Handle command execution result
+    if command_result is None:
+        command_result = {
+            "exit_code": 0,
+            "stdout": json.dumps({
+                "apiVersion": api_version,
+                "kind": "ExecCredential",
+                "status": {"token": "default-token"}
+            }),
+            "stderr": ""
+        }
+    exit_code = command_result.get("exit_code", 0)
+    stdout = command_result.get("stdout", "")
+    stderr = command_result.get("stderr", "")
+    if exit_code != 0:
+        msg = f'exec: process returned {exit_code}'
+        if stderr.strip():
+            msg += f'. {stderr.strip()}'
+        raise ConfigException(msg)
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError:
+        raise ConfigException('exec: failed to decode process output')
+    # Validate response structure
+    for key in ('apiVersion', 'kind', 'status'):
+        if key not in data:
+            raise ConfigException(f"exec: malformed response. missing key '{key}'")
+    if data['apiVersion'] != api_version:
+        raise ConfigException(
+            f'exec: plugin api version {data["apiVersion"]} does not match {api_version}'
+        )
+    return {
+        "status": data['status'],
+        "kubernetes_exec_info": kubernetes_exec_info,
+        "args": args,
+        "env": env
+    }
+def main():
+    try:
+        input_data = json.loads(input())
+        exec_config = input_data.get("exec_config", {})
+        cluster = input_data.get("cluster")
+        command_result = input_data.get("command_result")
+        
+        result = exec_provider(
+            exec_config_dict=exec_config,
+            cluster=cluster,
+            command_result=command_result
+        )
+        print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+import json
+class ConfigException(Exception):
+    pass
+class ConfigNode:
+    def __init__(self, value):
+        self.value = value
+    def __contains__(self, key):
+        return key in self.value
+    def __getitem__(self, key):
+        v = self.value[key]
+        if isinstance(v, dict):
+            return ConfigNode(v)
+        elif isinstance(v, list):
+            result = []
+            for item in v:
+                if isinstance(item, dict):
+                    result.append(ConfigNode(item))
+                else:
+                    result.append(item)
+            return result
+        return v
+    def safe_get(self, key):
+        if key not in self.value:
+            return None
+        return self.__getitem__(key)
+def exec_provider(exec_config_dict, cwd=None, cluster=None,
+                 command_result=None, previous_response=None,
+                 is_interactive=False):
+    exec_config = ConfigNode(exec_config_dict)
+    # Validate required fields
+    for key in ['command', 'apiVersion']:
+        if key not in exec_config:
+            raise ConfigException(
+                "exec: malformed request. missing key '%s'" % key
+            )
+    api_version = exec_config['apiVersion']
+    args = [exec_config['command']]
+    if exec_config.safe_get('args'):
+        args.extend(exec_config['args'])
+    env = {}
+    if exec_config.safe_get('env'):
+        additional_vars = {}
+        for item in exec_config['env']:
+            name = item['name']
+            value = item['value']
+            additional_vars[name] = value
+        env.update(additional_vars)
+    # Handle cluster info if needed
+    kubernetes_exec_info = {
+        'apiVersion': api_version,
+        'kind': 'ExecCredential',
+        'spec': {
+            'interactive': is_interactive
+        }
+    }
+    if previous_response:
+        kubernetes_exec_info['spec']['response'] = previous_response
+    if exec_config.safe_get('provideClusterInfo') and cluster is not None:
+        cluster_obj = ConfigNode(cluster)
+        kubernetes_exec_info['spec']['cluster'] = cluster_obj.value  # Use .value to get actual dict
+    env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+    # Handle command execution result
+    if command_result is None:
+        command_result = {
+            "exit_code": 0,
+            "stdout": json.dumps({
+                "apiVersion": api_version,
+                "kind": "ExecCredential",
+                "status": {
+                    "token": "default-token"
+                }
+            }),
+            "stderr": ""
+        }
+    exit_code = command_result.get("exit_code", 0)
+    stdout = command_result.get("stdout", "")
+    stderr = command_result.get("stderr", "")
+    if exit_code != 0:
+        msg = 'exec: process returned %d' % exit_code
+        stderr = stderr.strip()
+        if stderr:
+            msg += '. %s' % stderr
+        raise ConfigException(msg)
+    try:
+        data = json.loads(stdout)
+    except ValueError as de:
+        raise ConfigException(
+            'exec: failed to decode process output: %s' % de
+        )
+    # Validate response structure
+    for key in ('apiVersion', 'kind', 'status'):
+        if key not in data:
+            raise ConfigException(
+                "exec: malformed response. missing key '%s'" % key
+            )
+    if data['apiVersion'] != api_version:
+        raise ConfigException(
+            'exec: plugin api version %s does not match %s' %
+            (data['apiVersion'], api_version)
+        )
+    return {
+        "status": data['status'],
+        "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+        "args": args,
+        "cwd": cwd
+    }
+def main():
+    try:
+        test_input = input()
+        parsed = json.loads(test_input)
+        result = exec_provider(
+            exec_config_dict=parsed.get("exec_config", {}),
+            cwd=parsed.get("cwd"),
+            cluster=parsed.get("cluster"),
+            command_result=parsed.get("command_result"),
+            previous_response=parsed.get("previous_response"),
+            is_interactive=parsed.get("is_interactive", False)
+        )
+        print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+h%XN
+import json
+import sys
+class ConfigException(Exception):
+    pass
+class ConfigNode:
+    def __init__(self, value):
+        self.value = value
+    def __contains__(self, key):
+        return key in self.value
+    def __getitem__(self, key):
+        v = self.value[key]
+        if isinstance(v, (dict, list)):
+            return ConfigNode(v)
+        return v
+    def safe_get(self, key):
+        if key not in self.value:
+            return None
+        return self.__getitem__(key)
+def exec_provider(exec_config_dict, cluster=None, command_result=None):
+    exec_config = ConfigNode(exec_config_dict)
+    # Validate required fields
+    for key in ['command', 'apiVersion']:
+        if key not in exec_config:
+            raise ConfigException(f"exec: malformed request. missing key '{key}'")
+    api_version = exec_config['apiVersion']
+    args = [exec_config['command']]
+    if exec_config.safe_get('args'):
+        args.extend(exec_config['args'])
+    env = {}
+    if exec_config.safe_get('env'):
+        for item in exec_config['env']:
+            env[item['name']] = item['value']
+    # Prepare KUBERNETES_EXEC_INFO
+    kubernetes_exec_info = {
+        'apiVersion': api_version,
+        'kind': 'ExecCredential',
+        'spec': {'interactive': False}
+    }
+    # Handle cluster info if provided
+    if exec_config.safe_get('provideClusterInfo') and cluster:
+        cluster_node = ConfigNode(cluster)
+        kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual value
+    env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+    # Handle command execution result
+    if command_result is None:
+        command_result = {
+            "exit_code": 0,
+            "stdout": json.dumps({
+                "apiVersion": api_version,
+                "kind": "ExecCredential",
+                "status": {"token": "default-token"}
+            }),
+            "stderr": ""
+        }
+    exit_code = command_result.get("exit_code", 0)
+    stdout = command_result.get("stdout", "")
+    stderr = command_result.get("stderr", "")
+    if exit_code != 0:
+        msg = f'exec: process returned {exit_code}'
+        if stderr.strip():
+            msg += f'. {stderr.strip()}'
+        raise ConfigException(msg)
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError:
+        raise ConfigException('exec: failed to decode process output')
+    # Validate response structure
+    for key in ('apiVersion', 'kind', 'status'):
+        if key not in data:
+            raise ConfigException(f"exec: malformed response. missing key '{key}'")
+    if data['apiVersion'] != api_version:
+        raise ConfigException(
+            f'exec: plugin api version {data["apiVersion"]} does not match {api_version}'
+        )
+    return {
+        "status": data['status'],
+        "kubernetes_exec_info": kubernetes_exec_info,
+        "args": args,
+        "env": env
+    }
+def main():
+    try:
+        input_data = json.load(sys.stdin)
+        result = exec_provider(
+            exec_config_dict=input_data.get("exec_config", {}),
+            cluster=input_data.get("cluster"),
+            command_result=input_data.get("command_result")
+        )
+        print(json.dumps({"ok": True, "result": result}, indent=2))
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}, indent=2))
+if __name__ == "__main__":
+    main()
+h%XZ
+import json
+class ConfigException(Exception):
+    pass
+class ConfigNode:
+    def __init__(self, value):
+        self.value = value
+    def __contains__(self, key):
+        return key in self.value
+    def __getitem__(self, key):
+        v = self.value[key]
+        if isinstance(v, dict):
+            return ConfigNode(v)
+        elif isinstance(v, list):
+            result = []
+            for item in v:
+                if isinstance(item, dict):
+                    result.append(ConfigNode(item))
+                else:
+                    result.append(item)
+            return result
+        return v
+    def safe_get(self, key):
+        if key not in self.value:
+            return None
+        return self.__getitem__(key)
+def exec_provider(exec_config_dict, cwd=None, cluster=None,
+                  command_result=None, previous_response=None,
+                  is_interactive=False):
+    exec_config = ConfigNode(exec_config_dict)
+    for key in ['command', 'apiVersion']:
+        if key not in exec_config:
+            raise ConfigException(
+                "exec: malformed request. missing key '%s'" % key
+            )
+    api_version = exec_config['apiVersion']
+    args = [exec_config['command']]
+    if exec_config.safe_get('args'):
+        args.extend(exec_config['args'])
+    env = {}
+    if exec_config.safe_get('env'):
+        additional_vars = {}
+        for item in exec_config['env']:
+            name = item['name']
+            value = item['value']
+            additional_vars[name] = value
+        env.update(additional_vars)
+    kubernetes_exec_info = {
+        'apiVersion': api_version,
+        'kind': 'ExecCredential',
+        'spec': {
+            'interactive': is_interactive
+        }
+    }
+    if previous_response:
+        kubernetes_exec_info['spec']['response'] = previous_response
+    if exec_config.safe_get('provideClusterInfo') and cluster is not None:
+        cluster_node = ConfigNode(cluster)
+        kubernetes_exec_info['spec']['cluster'] = cluster_node.value
+    env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+    if command_result is None:
+        command_result = {
+            "exit_code": 0,
+            "stdout": json.dumps({
+                "apiVersion": api_version,
+                "kind": "ExecCredential",
+                "status": {
+                    "token": "default-token"
+                }
+            }),
+            "stderr": ""
+        }
+    exit_code = command_result.get("exit_code", 0)
+    stdout = command_result.get("stdout", "")
+    stderr = command_result.get("stderr", "")
+    if exit_code != 0:
+        msg = 'exec: process returned %d' % exit_code
+        stderr = stderr.strip()
+        if stderr:
+            msg += '. %s' % stderr
+        raise ConfigException(msg)
+    try:
+        data = json.loads(stdout)
+    except ValueError as de:
+        raise ConfigException(
+            'exec: failed to decode process output: %s' % de
+        )
+    for key in ('apiVersion', 'kind', 'status'):
+        if key not in data:
+            raise ConfigException(
+                "exec: malformed response. missing key '%s'" % key
+            )
+    if data['apiVersion'] != api_version:
+        raise ConfigException(
+            'exec: plugin api version %s does not match %s' %
+            (data['apiVersion'], api_version)
+        )
+    return {
+        "status": data['status'],
+        "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+        "args": args,
+        "cwd": cwd
+    }
+def main():
+    try:
+        test_input = input()
+        parsed = json.loads(test_input)
+        result = exec_provider(
+            exec_config_dict=parsed.get("exec_config", {}),
+            cwd=parsed.get("cwd"),
+            cluster=parsed.get("cluster"),
+            command_result=parsed.get("command_result"),
+            previous_response=parsed.get("previous_response"),
+            is_interactive=parsed.get("is_interactive", False)
+        )
+        print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): 'kubernetes/base/config/exec_provider.py
+偏移 0x0000ac (     172): signature
+偏移 0x0000b8 (     184): None
+偏移 0x0000bf (     191): description
+偏移 0x0000d0 (     208): Requirements Document:
+偏移 0x0000e8 (     232): Requirement Background
+偏移 0x0000ff (     255): PR #2340 Fix exec provider fixed a regression issue with ExecProvider in the Kubernetes Python Client.
+偏移 0x000167 (     359): This issue, introduced by previous changes, caused authentication to fail when the exec provider was used in kubeconfig and a specific cluster was selected.
+偏移 0x000205 (     517): Root Cause
+偏移 0x000210 (     528): When constructing the KUBERNETES_EXEC_INFO environment variable, the cluster field was directly stored in the ConfigNode object instead of retrieving its actual value.
+偏移 0x0002b9 (     697): The correct behavior should be:
+偏移 0x0002da (     730): kubernetes_exec_info['spec']['cluster'] = self.cluster.value
+偏移 0x000317 (     791): instead of directly passing in the wrapper object.
+偏移 0x00034b (     843): Fix Objectives:
+偏移 0x00035c (     860): Correctly extract the actual value of `cluster` and write it to `KUBERNETES_EXEC_INFO`
+偏移 0x0003b4 (     948): Maintain the normal execution provider authentication process
+偏移 0x0003f3 (    1011): Correctly parse and return `status` when the external command returns a valid `ExecCredential` JSON
+偏移 0x000458 (    1112): Throw an error when the return value is missing a key field, the JSON is invalid, or the exit code is not 0
+偏移 0x0004c5 (    1221): Testing Requirements:
+偏移 0x0004dc (    1244): The following scenarios need to be covered:
+偏移 0x000509 (    1289): Test 1: Normal execution, without `cluster`
+偏移 0x000536 (    1334): Input a valid configuration
+偏移 0x000553 (    1363): Simulate an external command outputting valid JSON
+偏移 0x000587 (    1415): `status` should be returned
+偏移 0x0005a4 (    1444): Test 2: Normal execution, with `cluster`
+偏移 0x0005ce (    1486): Input `provideClusterInfo = true`
+偏移 0x0005f1 (    1521): `cluster` should be written to `KUBERNETES_EXEC_INFO.spec.cluster`
+偏移 0x000635 (    1589): And the original value, not a wrapper object, should be written
+偏移 0x000676 (    1654): Test 3: External command returns a non-zero value
+偏移 0x0006a9 (    1705): Throw an error similar to:
+偏移 0x0006c5 (    1733): `exec: process returned X`
+偏移 0x0006e1 (    1761): Test 4: External command outputs invalid JSON
+偏移 0x000710 (    1808): Throw an error:
+偏移 0x000721 (    1825): `exec: failed to decode process output`
+偏移 0x00074a (    1866): Test 5: Returns a missing `apiVersion/kind/status`
+偏移 0x00077e (    1918): Throw a malformed response
+偏移 0x00079b (    1947): canonical_solution
+偏移 0x0007b3 (    1971): def correct_function(test_input):
+偏移 0x0007d5 (    2005):     import json
+偏移 0x0007e6 (    2022):     class ConfigException(Exception):
+偏移 0x00080c (    2060):         pass
+偏移 0x00081a (    2074):     class ConfigNode:
+偏移 0x000830 (    2096):         def __init__(self, value):
+偏移 0x000853 (    2131):             self.value = value
+偏移 0x000873 (    2163):         def __contains__(self, key):
+偏移 0x000898 (    2200):             return key in self.value
+偏移 0x0008be (    2238):         def __getitem__(self, key):
+偏移 0x0008e2 (    2274):             v = self.value[key]
+偏移 0x000902 (    2306):             if isinstance(v, dict):
+偏移 0x000926 (    2342):                 return ConfigNode(v)
+偏移 0x00094b (    2379):             elif isinstance(v, list):
+偏移 0x000971 (    2417):                 result = []
+偏移 0x00098d (    2445):                 for item in v:
+偏移 0x0009ac (    2476):                     if isinstance(item, dict):
+偏移 0x0009db (    2523):                         result.append(ConfigNode(item))
+偏移 0x000a13 (    2579):                     else:
+偏移 0x000a2d (    2605):                         result.append(item)
+偏移 0x000a59 (    2649):                 return result
+偏移 0x000a77 (    2679):             return v
+偏移 0x000a8d (    2701):         def safe_get(self, key):
+偏移 0x000aae (    2734):             if key not in self.value:
+偏移 0x000ad4 (    2772):                 return None
+偏移 0x000af0 (    2800):             return self.__getitem__(key)
+偏移 0x000b1a (    2842):     def fake_exec_provider(exec_config_dict, cwd=None, cluster=None,
+偏移 0x000b5f (    2911):                            command_result=None, previous_response=None,
+偏移 0x000ba7 (    2983):                            is_interactive=False):
+偏移 0x000bd9 (    3033):         exec_config = ConfigNode(exec_config_dict)
+偏移 0x000c0d (    3085):         for key in ['command', 'apiVersion']:
+偏移 0x000c3b (    3131):             if key not in exec_config:
+偏移 0x000c62 (    3170):                 raise ConfigException(
+偏移 0x000c89 (    3209):                     "exec: malformed request. missing key '%s'" % key
+偏移 0x000ccf (    3279):                 )
+偏移 0x000ce2 (    3298):         api_version = exec_config['apiVersion']
+偏移 0x000d12 (    3346):         args = [exec_config['command']]
+偏移 0x000d3a (    3386):         if exec_config.safe_get('args'):
+偏移 0x000d63 (    3427):             args.extend(exec_config['args'])
+偏移 0x000d91 (    3473):         env = {}
+偏移 0x000da2 (    3490):         if exec_config.safe_get('env'):
+偏移 0x000dca (    3530):             additional_vars = {}
+偏移 0x000deb (    3563):             for item in exec_config['env']:
+偏移 0x000e17 (    3607):                 name = item['name']
+偏移 0x000e3b (    3643):                 value = item['value']
+偏移 0x000e61 (    3681):                 additional_vars[name] = value
+偏移 0x000e8f (    3727):             env.update(additional_vars)
+偏移 0x000eb8 (    3768):         if exec_config.safe_get('provideClusterInfo'):
+偏移 0x000eef (    3823):             cluster_obj = ConfigNode(cluster) if cluster is not None else None
+偏移 0x000f3e (    3902):         else:
+偏移 0x000f4c (    3916):             cluster_obj = None
+偏移 0x000f6c (    3948):         kubernetes_exec_info = {
+偏移 0x000f8d (    3981):             'apiVersion': api_version,
+偏移 0x000fb4 (    4020):             'kind': 'ExecCredential',
+偏移 0x000fda (    4058):             'spec': {
+偏移 0x000ff0 (    4080):                 'interactive': is_interactive
+偏移 0x00101e (    4126):             }
+偏移 0x00102c (    4140):         }
+偏移 0x001037 (    4151):         if previous_response:
+偏移 0x001055 (    4181):             kubernetes_exec_info['spec']['response'] = previous_response
+偏移 0x00109f (    4255):         if cluster_obj:
+偏移 0x0010b7 (    4279):             # 修复点：这里必须取 .value
+偏移 0x0010e0 (    4320):  .value
+偏移 0x0010e8 (    4328):             kubernetes_exec_info['spec']['cluster'] = cluster_obj.value
+偏移 0x001131 (    4401):         env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x001179 (    4473):         if command_result is None:
+偏移 0x00119c (    4508):             command_result = {
+偏移 0x0011bb (    4539):                 "exit_code": 0,
+偏移 0x0011db (    4571):                 "stdout": json.dumps({
+偏移 0x001202 (    4610):                     "apiVersion": api_version,
+偏移 0x001231 (    4657):                     "kind": "ExecCredential",
+偏移 0x00125f (    4703):                     "status": {
+偏移 0x00127f (    4735):                         "token": "default-token"
+偏移 0x0012b0 (    4784):                     }
+偏移 0x0012c6 (    4806):                 }),
+偏移 0x0012da (    4826):                 "stderr": ""
+偏移 0x0012f7 (    4855):             }
+偏移 0x001306 (    4870):         exit_code = command_result.get("exit_code", 0)
+偏移 0x00133d (    4925):         stdout = command_result.get("stdout", "")
+偏移 0x00136f (    4975):         stderr = command_result.get("stderr", "")
+偏移 0x0013a2 (    5026):         if exit_code != 0:
+偏移 0x0013bd (    5053):             msg = 'exec: process returned %d' % exit_code
+偏移 0x0013f7 (    5111):             stderr = stderr.strip()
+偏移 0x00141b (    5147):             if stderr:
+偏移 0x001432 (    5170):                 msg += '. %s' % stderr
+偏移 0x001459 (    5209):             raise ConfigException(msg)
+偏移 0x001481 (    5249):         try:
+偏移 0x00148e (    5262):             data = json.loads(stdout)
+偏移 0x0014b4 (    5300):         except ValueError as de:
+偏移 0x0014d5 (    5333):             raise ConfigException(
+偏移 0x0014f8 (    5368):                 'exec: failed to decode process output: %s' % de
+偏移 0x001539 (    5433):             )
+偏移 0x001548 (    5448):         for key in ('apiVersion', 'kind', 'status'):
+偏移 0x00157d (    5501):             if key not in data:
+偏移 0x00159d (    5533):                 raise ConfigException(
+偏移 0x0015c4 (    5572):                     "exec: malformed response. missing key '%s'" % key
+偏移 0x00160b (    5643):                 )
+偏移 0x00161e (    5662):         if data['apiVersion'] != api_version:
+偏移 0x00164c (    5708):             raise ConfigException(
+偏移 0x00166f (    5743):                 'exec: plugin api version %s does not match %s' %
+偏移 0x0016b1 (    5809):                 (data['apiVersion'], api_version)
+偏移 0x0016e3 (    5859):             )
+偏移 0x0016f2 (    5874):         return {
+偏移 0x001703 (    5891):             "status": data['status'],
+偏移 0x001729 (    5929):             "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+偏移 0x001776 (    6006):             "args": args,
+偏移 0x001790 (    6032):             "cwd": cwd
+偏移 0x0017a7 (    6055):         }
+偏移 0x0017b2 (    6066):     try:
+偏移 0x0017bb (    6075):         parsed = json.loads(test_input)
+偏移 0x0017e3 (    6115):         result = fake_exec_provider(
+偏移 0x001808 (    6152):             exec_config_dict=parsed.get("exec_config", {}),
+偏移 0x001844 (    6212):             cwd=parsed.get("cwd"),
+偏移 0x001867 (    6247):             cluster=parsed.get("cluster"),
+偏移 0x001892 (    6290):             command_result=parsed.get("command_result"),
+偏移 0x0018cb (    6347):             previous_response=parsed.get("previous_response"),
+偏移 0x00190a (    6410):             is_interactive=parsed.get("is_interactive", False)
+偏移 0x001949 (    6473):         )
+偏移 0x001953 (    6483):         return json.dumps({"ok": True, "result": result}, ensure_ascii=False)
+偏移 0x0019a1 (    6561):     except Exception as e:
+偏移 0x0019bc (    6588):         return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+偏移 0x001a0c (    6668): if __name__ == "__main__":
+偏移 0x001a27 (    6695):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x001a7d (    6781):     print(correct_function(test_input))
+偏移 0x001aa7 (    6823): task_id
+偏移 0x001ab1 (    6833): Task_096
+偏移 0x001abc (    6844): test_cases
+偏移 0x001acd (    6861): ]{"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"}}
+偏移 0x001b31 (    6961): {"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1","provideClusterInfo":true},"cluster":{"server":"https://127.0.0.1:6443","name":"demo-cluster"}}
+偏移 0x001bf2 (    7154): {"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"},"command_result":{"exit_code":1,"stdout":"","stderr":"permission denied"}}
+偏移 0x001c9f (    7327): {"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"},"command_result":{"exit_code":0,"stdout":"not-json","stderr":""}}
+偏移 0x001d43 (    7491): {"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"},"command_result":{"exit_code":0,"stdout":"{"apiVersion":"client.authentication.k8s.io/v1beta1","kind":"ExecCredential"}","stderr":""}}
+偏移 0x001e2b (    7723): imports
+偏移 0x001e36 (    7734): constraints
+偏移 0x001e45 (    7749): additional_information
+偏移 0x001e61 (    7777): code
+偏移 0x001e6b (    7787): import json
+偏移 0x001e78 (    7800): class ConfigException(Exception):
+偏移 0x001e9a (    7834):     pass
+偏移 0x001ea4 (    7844): class ConfigNode:
+偏移 0x001eb6 (    7862):     def __init__(self, value):
+偏移 0x001ed5 (    7893):         self.value = value
+偏移 0x001ef1 (    7921):     def __contains__(self, key):
+偏移 0x001f12 (    7954):         return key in self.value
+偏移 0x001f34 (    7988):     def __getitem__(self, key):
+偏移 0x001f54 (    8020):         v = self.value[key]
+偏移 0x001f70 (    8048):         if isinstance(v, dict):
+偏移 0x001f90 (    8080):             return ConfigNode(v)
+偏移 0x001fb1 (    8113):         elif isinstance(v, list):
+偏移 0x001fd3 (    8147):             result = []
+偏移 0x001feb (    8171):             for item in v:
+偏移 0x002006 (    8198):                 if isinstance(item, dict):
+偏移 0x002031 (    8241):                     result.append(ConfigNode(item))
+偏移 0x002065 (    8293):                 else:
+偏移 0x00207b (    8315):                     result.append(item)
+偏移 0x0020a3 (    8355):             return result
+偏移 0x0020bd (    8381):         return v
+偏移 0x0020cf (    8399):     def safe_get(self, key):
+偏移 0x0020ec (    8428):         if key not in self.value:
+偏移 0x00210e (    8462):             return None
+偏移 0x002126 (    8486):         return self.__getitem__(key)
+偏移 0x00214c (    8524): def exec_provider(exec_config_dict, cwd=None, cluster=None,
+偏移 0x002188 (    8584):                   command_result=None, previous_response=None,
+偏移 0x0021c7 (    8647):                   is_interactive=False):
+偏移 0x0021f0 (    8688):     exec_config = ConfigNode(exec_config_dict)
+偏移 0x002220 (    8736):     for key in ['command', 'apiVersion']:
+偏移 0x00224a (    8778):         if key not in exec_config:
+偏移 0x00226d (    8813):             raise ConfigException(
+偏移 0x002290 (    8848):                 "exec: malformed request. missing key '%s'" % key
+偏移 0x0022d2 (    8914):             )
+偏移 0x0022e1 (    8929):     api_version = exec_config['apiVersion']
+偏移 0x00230d (    8973):     args = [exec_config['command']]
+偏移 0x002331 (    9009):     if exec_config.safe_get('args'):
+偏移 0x002356 (    9046):         args.extend(exec_config['args'])
+偏移 0x002380 (    9088):     env = {}
+偏移 0x00238d (    9101):     if exec_config.safe_get('env'):
+偏移 0x0023b1 (    9137):         additional_vars = {}
+偏移 0x0023ce (    9166):         for item in exec_config['env']:
+偏移 0x0023f6 (    9206):             name = item['name']
+偏移 0x002416 (    9238):             value = item['value']
+偏移 0x002438 (    9272):             additional_vars[name] = value
+偏移 0x002462 (    9314):         env.update(additional_vars)
+偏移 0x002487 (    9351):     kubernetes_exec_info = {
+偏移 0x0024a4 (    9380):         'apiVersion': api_version,
+偏移 0x0024c7 (    9415):         'kind': 'ExecCredential',
+偏移 0x0024e9 (    9449):         'spec': {
+偏移 0x0024fb (    9467):             'interactive': is_interactive
+偏移 0x002525 (    9509):         }
+偏移 0x00252f (    9519):     }
+偏移 0x002536 (    9526):     if previous_response:
+偏移 0x002550 (    9552):         kubernetes_exec_info['spec']['response'] = previous_response
+偏移 0x002596 (    9622):     if exec_config.safe_get('provideClusterInfo') and cluster is not None:
+偏移 0x0025e1 (    9697):         cluster_node = ConfigNode(cluster)
+偏移 0x00260c (    9740):         kubernetes_exec_info['spec']['cluster'] = cluster_node.value
+偏移 0x002652 (    9810):     env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x002696 (    9878):     if command_result is None:
+偏移 0x0026b5 (    9909):         command_result = {
+偏移 0x0026d0 (    9936):             "exit_code": 0,
+偏移 0x0026ec (    9964):             "stdout": json.dumps({
+偏移 0x00270f (    9999):                 "apiVersion": api_version,
+偏移 0x00273a (   10042):                 "kind": "ExecCredential",
+偏移 0x002764 (   10084):                 "status": {
+偏移 0x002780 (   10112):                     "token": "default-token"
+偏移 0x0027ad (   10157):                 }
+偏移 0x0027bf (   10175):             }),
+偏移 0x0027cf (   10191):             "stderr": ""
+偏移 0x0027e8 (   10216):         }
+偏移 0x0027f3 (   10227):     exit_code = command_result.get("exit_code", 0)
+偏移 0x002826 (   10278):     stdout = command_result.get("stdout", "")
+偏移 0x002854 (   10324):     stderr = command_result.get("stderr", "")
+偏移 0x002883 (   10371):     if exit_code != 0:
+偏移 0x00289a (   10394):         msg = 'exec: process returned %d' % exit_code
+偏移 0x0028d0 (   10448):         stderr = stderr.strip()
+偏移 0x0028f0 (   10480):         if stderr:
+偏移 0x002903 (   10499):             msg += '. %s' % stderr
+偏移 0x002926 (   10534):         raise ConfigException(msg)
+偏移 0x00294a (   10570):     try:
+偏移 0x002953 (   10579):         data = json.loads(stdout)
+偏移 0x002975 (   10613):     except ValueError as de:
+偏移 0x002992 (   10642):         raise ConfigException(
+偏移 0x0029b1 (   10673):             'exec: failed to decode process output: %s' % de
+偏移 0x0029ee (   10734):         )
+偏移 0x0029f9 (   10745):     for key in ('apiVersion', 'kind', 'status'):
+偏移 0x002a2a (   10794):         if key not in data:
+偏移 0x002a46 (   10822):             raise ConfigException(
+偏移 0x002a69 (   10857):                 "exec: malformed response. missing key '%s'" % key
+偏移 0x002aac (   10924):             )
+偏移 0x002abb (   10939):     if data['apiVersion'] != api_version:
+偏移 0x002ae5 (   10981):         raise ConfigException(
+偏移 0x002b04 (   11012):             'exec: plugin api version %s does not match %s' %
+偏移 0x002b42 (   11074):             (data['apiVersion'], api_version)
+偏移 0x002b70 (   11120):         )
+偏移 0x002b7b (   11131):     return {
+偏移 0x002b88 (   11144):         "status": data['status'],
+偏移 0x002baa (   11178):         "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+偏移 0x002bf3 (   11251):         "args": args,
+偏移 0x002c09 (   11273):         "cwd": cwd
+偏移 0x002c1c (   11292):     }
+偏移 0x002c23 (   11299): def main():
+偏移 0x002c2f (   11311):     try:
+偏移 0x002c38 (   11320):         test_input = input()
+偏移 0x002c55 (   11349):         parsed = json.loads(test_input)
+偏移 0x002c7d (   11389):         result = exec_provider(
+偏移 0x002c9d (   11421):             exec_config_dict=parsed.get("exec_config", {}),
+偏移 0x002cd9 (   11481):             cwd=parsed.get("cwd"),
+偏移 0x002cfc (   11516):             cluster=parsed.get("cluster"),
+偏移 0x002d27 (   11559):             command_result=parsed.get("command_result"),
+偏移 0x002d60 (   11616):             previous_response=parsed.get("previous_response"),
+偏移 0x002d9f (   11679):             is_interactive=parsed.get("is_interactive", False)
+偏移 0x002dde (   11742):         )
+偏移 0x002de8 (   11752):         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+偏移 0x002e36 (   11830):     except Exception as e:
+偏移 0x002e51 (   11857):         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+偏移 0x002ea0 (   11936): if __name__ == "__main__":
+偏移 0x002ebb (   11963):     main()
+偏移 0x002edf (   11999): import json
+偏移 0x002eec (   12012): class ConfigException(Exception):
+偏移 0x002f0e (   12046):     pass
+偏移 0x002f18 (   12056): class ConfigNode:
+偏移 0x002f2a (   12074):     def __init__(self, value):
+偏移 0x002f49 (   12105):         self.value = value
+偏移 0x002f65 (   12133):     def __contains__(self, key):
+偏移 0x002f86 (   12166):         return key in self.value
+偏移 0x002fa8 (   12200):     def __getitem__(self, key):
+偏移 0x002fc8 (   12232):         v = self.value[key]
+偏移 0x002fe4 (   12260):         if isinstance(v, dict):
+偏移 0x003004 (   12292):             return ConfigNode(v)
+偏移 0x003025 (   12325):         elif isinstance(v, list):
+偏移 0x003047 (   12359):             result = []
+偏移 0x00305f (   12383):             for item in v:
+偏移 0x00307a (   12410):                 if isinstance(item, dict):
+偏移 0x0030a5 (   12453):                     result.append(ConfigNode(item))
+偏移 0x0030d9 (   12505):                 else:
+偏移 0x0030ef (   12527):                     result.append(item)
+偏移 0x003117 (   12567):             return result
+偏移 0x003131 (   12593):         return v
+偏移 0x003143 (   12611):     def safe_get(self, key):
+偏移 0x003160 (   12640):         if key not in self.value:
+偏移 0x003182 (   12674):             return None
+偏移 0x00319a (   12698):         return self.__getitem__(key)
+偏移 0x0031c0 (   12736): def exec_provider(exec_config_dict, cwd=None, cluster=None,
+偏移 0x0031fc (   12796):                  command_result=None, previous_response=None,
+偏移 0x00323a (   12858):                  is_interactive=False):
+偏移 0x003262 (   12898):     exec_config = ConfigNode(exec_config_dict)
+偏移 0x003292 (   12946):     for key in ['command', 'apiVersion']:
+偏移 0x0032bc (   12988):         if key not in exec_config:
+偏移 0x0032df (   13023):             raise ConfigException(
+偏移 0x003302 (   13058):                 "exec: malformed request. missing key '%s'" % key
+偏移 0x003344 (   13124):             )
+偏移 0x003353 (   13139):     api_version = exec_config['apiVersion']
+偏移 0x00337f (   13183):     args = [exec_config['command']]
+偏移 0x0033a3 (   13219):     if exec_config.safe_get('args'):
+偏移 0x0033c8 (   13256):         args.extend(exec_config['args'])
+偏移 0x0033f2 (   13298):     env = {}
+偏移 0x0033ff (   13311):     if exec_config.safe_get('env'):
+偏移 0x003423 (   13347):         additional_vars = {}
+偏移 0x003440 (   13376):         for item in exec_config['env']:
+偏移 0x003468 (   13416):             name = item['name']
+偏移 0x003488 (   13448):             value = item['value']
+偏移 0x0034aa (   13482):             additional_vars[name] = value
+偏移 0x0034d4 (   13524):         env.update(additional_vars)
+偏移 0x0034f9 (   13561):     kubernetes_exec_info = {
+偏移 0x003516 (   13590):         'apiVersion': api_version,
+偏移 0x003539 (   13625):         'kind': 'ExecCredential',
+偏移 0x00355b (   13659):         'spec': {
+偏移 0x00356d (   13677):             'interactive': is_interactive
+偏移 0x003597 (   13719):         }
+偏移 0x0035a1 (   13729):     }
+偏移 0x0035a8 (   13736):     if previous_response:
+偏移 0x0035c2 (   13762):         kubernetes_exec_info['spec']['response'] = previous_response
+偏移 0x003608 (   13832):     if exec_config.safe_get('provideClusterInfo') and cluster:
+偏移 0x003647 (   13895):         cluster_node = ConfigNode(cluster)
+偏移 0x003672 (   13938):         kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual dict
+偏移 0x0036d9 (   14041):     env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x00371d (   14109):     if command_result is None:
+偏移 0x00373c (   14140):         command_result = {
+偏移 0x003757 (   14167):             "exit_code": 0,
+偏移 0x003773 (   14195):             "stdout": "",
+偏移 0x00378d (   14221):             "stderr": ""
+偏移 0x0037a6 (   14246):         }
+偏移 0x0037b1 (   14257):     exit_code = command_result.get("exit_code", 0)
+偏移 0x0037e4 (   14308):     stdout = command_result.get("stdout", "")
+偏移 0x003812 (   14354):     stderr = command_result.get("stderr", "")
+偏移 0x003841 (   14401):     if exit_code != 0:
+偏移 0x003858 (   14424):         msg = 'exec: process returned %d' % exit_code
+偏移 0x00388e (   14478):         stderr = stderr.strip()
+偏移 0x0038ae (   14510):         if stderr:
+偏移 0x0038c1 (   14529):             msg += '. %s' % stderr
+偏移 0x0038e4 (   14564):         raise ConfigException(msg)
+偏移 0x003908 (   14600):     try:
+偏移 0x003911 (   14609):         data = json.loads(stdout)
+偏移 0x003933 (   14643):     except ValueError as de:
+偏移 0x003950 (   14672):         raise ConfigException(
+偏移 0x00396f (   14703):             'exec: failed to decode process output: %s' % de
+偏移 0x0039ac (   14764):         )
+偏移 0x0039b7 (   14775):     for key in ('apiVersion', 'kind', 'status'):
+偏移 0x0039e8 (   14824):         if key not in data:
+偏移 0x003a04 (   14852):             raise ConfigException(
+偏移 0x003a27 (   14887):                 "exec: malformed response. missing key '%s'" % key
+偏移 0x003a6a (   14954):             )
+偏移 0x003a79 (   14969):     if data['apiVersion'] != api_version:
+偏移 0x003aa3 (   15011):         raise ConfigException(
+偏移 0x003ac2 (   15042):             'exec: plugin api version %s does not match %s' %
+偏移 0x003b00 (   15104):             (data['apiVersion'], api_version)
+偏移 0x003b2e (   15150):         )
+偏移 0x003b39 (   15161):     return {
+偏移 0x003b46 (   15174):         "status": data['status'],
+偏移 0x003b68 (   15208):         "kubernetes_exec_info": kubernetes_exec_info,
+偏移 0x003b9e (   15262):         "args": args,
+偏移 0x003bb4 (   15284):         "cwd": cwd
+偏移 0x003bc7 (   15303):     }
+偏移 0x003bce (   15310): def main():
+偏移 0x003bda (   15322):     try:
+偏移 0x003be3 (   15331):         test_input = input()
+偏移 0x003c00 (   15360):         parsed = json.loads(test_input)
+偏移 0x003c28 (   15400):         result = exec_provider(
+偏移 0x003c48 (   15432):             exec_config_dict=parsed.get("exec_config", {}),
+偏移 0x003c84 (   15492):             cwd=parsed.get("cwd"),
+偏移 0x003ca7 (   15527):             cluster=parsed.get("cluster"),
+偏移 0x003cd2 (   15570):             command_result=parsed.get("command_result"),
+偏移 0x003d0b (   15627):             previous_response=parsed.get("previous_response"),
+偏移 0x003d4a (   15690):             is_interactive=parsed.get("is_interactive", False)
+偏移 0x003d89 (   15753):         )
+偏移 0x003d93 (   15763):         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+偏移 0x003de1 (   15841):     except Exception as e:
+偏移 0x003dfc (   15868):         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+偏移 0x003e4b (   15947): if __name__ == "__main__":
+偏移 0x003e66 (   15974):     main()
+偏移 0x003e83 (   16003): h%X2
+偏移 0x003e8a (   16010): import json
+偏移 0x003e96 (   16022): import sys
+偏移 0x003ea2 (   16034): class ConfigException(Exception):
+偏移 0x003ec4 (   16068):     pass
+偏移 0x003ece (   16078): class ConfigNode:
+偏移 0x003ee0 (   16096):     def __init__(self, value):
+偏移 0x003eff (   16127):         self.value = value
+偏移 0x003f1b (   16155):     def __contains__(self, key):
+偏移 0x003f3c (   16188):         return key in self.value
+偏移 0x003f5e (   16222):     def __getitem__(self, key):
+偏移 0x003f7e (   16254):         v = self.value[key]
+偏移 0x003f9a (   16282):         if isinstance(v, (dict, list)):
+偏移 0x003fc2 (   16322):             return ConfigNode(v)
+偏移 0x003fe3 (   16355):         return v
+偏移 0x003ff5 (   16373):     def safe_get(self, key):
+偏移 0x004012 (   16402):         if key not in self.value:
+偏移 0x004034 (   16436):             return None
+偏移 0x00404c (   16460):         return self.__getitem__(key)
+偏移 0x004072 (   16498): def exec_provider(exec_config_dict, cluster=None, command_result=None):
+偏移 0x0040ba (   16570):     exec_config = ConfigNode(exec_config_dict)
+偏移 0x0040ea (   16618):     # Validate required fields
+偏移 0x004109 (   16649):     for key in ['command', 'apiVersion']:
+偏移 0x004133 (   16691):         if key not in exec_config:
+偏移 0x004156 (   16726):             raise ConfigException(f"exec: malformed request. missing key '{key}'")
+偏移 0x0041aa (   16810):     api_version = exec_config['apiVersion']
+偏移 0x0041d6 (   16854):     args = [exec_config['command']]
+偏移 0x0041fa (   16890):     if exec_config.safe_get('args'):
+偏移 0x00421f (   16927):         args.extend(exec_config['args'])
+偏移 0x004249 (   16969):     env = {}
+偏移 0x004256 (   16982):     if exec_config.safe_get('env'):
+偏移 0x00427a (   17018):         for item in exec_config['env']:
+偏移 0x0042a2 (   17058):             env[item['name']] = item['value']
+偏移 0x0042d1 (   17105):     # Prepare KUBERNETES_EXEC_INFO
+偏移 0x0042f4 (   17140):     kubernetes_exec_info = {
+偏移 0x004311 (   17169):         'apiVersion': api_version,
+偏移 0x004334 (   17204):         'kind': 'ExecCredential',
+偏移 0x004356 (   17238):         'spec': {'interactive': False}
+偏移 0x00437d (   17277):     }
+偏移 0x004384 (   17284):     if exec_config.safe_get('provideClusterInfo') and cluster:
+偏移 0x0043c3 (   17347):         cluster_node = ConfigNode(cluster)
+偏移 0x0043ee (   17390):         kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual dict
+偏移 0x004455 (   17493):     env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x004499 (   17561):     # Handle command execution result
+偏移 0x0044bf (   17599):     if command_result is None:
+偏移 0x0044de (   17630):         command_result = {
+偏移 0x0044f9 (   17657):             "exit_code": 0,
+偏移 0x004515 (   17685):             "stdout": json.dumps({
+偏移 0x004538 (   17720):                 "apiVersion": api_version,
+偏移 0x004563 (   17763):                 "kind": "ExecCredential",
+偏移 0x00458d (   17805):                 "status": {"token": "default-token"}
+偏移 0x0045c2 (   17858):             }),
+偏移 0x0045d2 (   17874):             "stderr": ""
+偏移 0x0045eb (   17899):         }
+偏移 0x0045f6 (   17910):     exit_code = command_result.get("exit_code", 0)
+偏移 0x004629 (   17961):     stdout = command_result.get("stdout", "")
+偏移 0x004657 (   18007):     stderr = command_result.get("stderr", "")
+偏移 0x004686 (   18054):     if exit_code != 0:
+偏移 0x00469d (   18077):         msg = f'exec: process returned {exit_code}'
+偏移 0x0046d1 (   18129):         if stderr.strip():
+偏移 0x0046ec (   18156):             msg += f'. {stderr.strip()}'
+偏移 0x004715 (   18197):         raise ConfigException(msg)
+偏移 0x004739 (   18233):     try:
+偏移 0x004742 (   18242):         data = json.loads(stdout)
+偏移 0x004764 (   18276):     except json.JSONDecodeError as e:
+偏移 0x00478a (   18314):         raise ConfigException(f'exec: failed to decode process output: {e}')
+偏移 0x0047d8 (   18392):     # Validate response structure
+偏移 0x0047fa (   18426):     for key in ('apiVersion', 'kind', 'status'):
+偏移 0x00482b (   18475):         if key not in data:
+偏移 0x004847 (   18503):             raise ConfigException(f"exec: malformed response. missing key '{key}'")
+偏移 0x00489c (   18588):     if data['apiVersion'] != api_version:
+偏移 0x0048c6 (   18630):         raise ConfigException(
+偏移 0x0048e5 (   18661):             f'exec: plugin api version {data["apiVersion"]} does not match {api_version}'
+偏移 0x00493f (   18751):         )
+偏移 0x00494a (   18762):     return {
+偏移 0x004957 (   18775):         "status": data['status'],
+偏移 0x004979 (   18809):         "kubernetes_exec_info": kubernetes_exec_info,
+偏移 0x0049af (   18863):         "args": args,
+偏移 0x0049c5 (   18885):         "env": env
+偏移 0x0049d8 (   18904):     }
+偏移 0x0049df (   18911): def main():
+偏移 0x0049eb (   18923):     try:
+偏移 0x0049f4 (   18932):         input_data = json.load(sys.stdin)
+偏移 0x004a1e (   18974):         result = exec_provider(
+偏移 0x004a3e (   19006):             exec_config_dict=input_data.get("exec_config", {}),
+偏移 0x004a7e (   19070):             cluster=input_data.get("cluster"),
+偏移 0x004aad (   19117):             command_result=input_data.get("command_result")
+偏移 0x004ae9 (   19177):         )
+偏移 0x004af3 (   19187):         print(json.dumps({"ok": True, "result": result}, indent=2))
+偏移 0x004b37 (   19255):     except Exception as e:
+偏移 0x004b52 (   19282):         print(json.dumps({"ok": False, "error": str(e)}, indent=2))
+偏移 0x004b97 (   19351): if __name__ == "__main__":
+偏移 0x004bb2 (   19378):     main()
+偏移 0x004bd6 (   19414): import json
+偏移 0x004be3 (   19427): class ConfigException(Exception):
+偏移 0x004c05 (   19461):     pass
+偏移 0x004c0f (   19471): class ConfigNode:
+偏移 0x004c21 (   19489):     def __init__(self, value):
+偏移 0x004c40 (   19520):         self.value = value
+偏移 0x004c5c (   19548):     def __contains__(self, key):
+偏移 0x004c7d (   19581):         return key in self.value
+偏移 0x004c9f (   19615):     def __getitem__(self, key):
+偏移 0x004cbf (   19647):         v = self.value[key]
+偏移 0x004cdb (   19675):         if isinstance(v, (dict, list)):
+偏移 0x004d03 (   19715):             return ConfigNode(v)
+偏移 0x004d24 (   19748):         return v
+偏移 0x004d36 (   19766):     def safe_get(self, key):
+偏移 0x004d53 (   19795):         if key not in self.value:
+偏移 0x004d75 (   19829):             return None
+偏移 0x004d8d (   19853):         return self.__getitem__(key)
+偏移 0x004db3 (   19891): def exec_provider(exec_config_dict, cluster=None, command_result=None):
+偏移 0x004dfb (   19963):     exec_config = ConfigNode(exec_config_dict)
+偏移 0x004e2b (   20011):     # Validate required fields
+偏移 0x004e4a (   20042):     for key in ['command', 'apiVersion']:
+偏移 0x004e74 (   20084):         if key not in exec_config:
+偏移 0x004e97 (   20119):             raise ConfigException(f"exec: malformed request. missing key '{key}'")
+偏移 0x004eeb (   20203):     api_version = exec_config['apiVersion']
+偏移 0x004f17 (   20247):     args = [exec_config['command']]
+偏移 0x004f3b (   20283):     if exec_config.safe_get('args'):
+偏移 0x004f60 (   20320):         args.extend(exec_config['args'])
+偏移 0x004f8a (   20362):     env = {}
+偏移 0x004f97 (   20375):     if exec_config.safe_get('env'):
+偏移 0x004fbb (   20411):         for item in exec_config['env']:
+偏移 0x004fe3 (   20451):             env[item['name']] = item['value']
+偏移 0x005012 (   20498):     # Prepare KUBERNETES_EXEC_INFO
+偏移 0x005035 (   20533):     kubernetes_exec_info = {
+偏移 0x005052 (   20562):         'apiVersion': api_version,
+偏移 0x005075 (   20597):         'kind': 'ExecCredential',
+偏移 0x005097 (   20631):         'spec': {
+偏移 0x0050a9 (   20649):             'interactive': False
+偏移 0x0050ca (   20682):         }
+偏移 0x0050d4 (   20692):     }
+偏移 0x0050db (   20699):     # Handle cluster info if provided
+偏移 0x005101 (   20737):     if exec_config.safe_get('provideClusterInfo') and cluster:
+偏移 0x005140 (   20800):         cluster_node = ConfigNode(cluster)
+偏移 0x00516b (   20843):         kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual dict
+偏移 0x0051d2 (   20946):     env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x005216 (   21014):     # Handle command execution result
+偏移 0x00523c (   21052):     if command_result is None:
+偏移 0x00525b (   21083):         command_result = {
+偏移 0x005276 (   21110):             "exit_code": 0,
+偏移 0x005292 (   21138):             "stdout": json.dumps({
+偏移 0x0052b5 (   21173):                 "apiVersion": api_version,
+偏移 0x0052e0 (   21216):                 "kind": "ExecCredential",
+偏移 0x00530a (   21258):                 "status": {"token": "default-token"}
+偏移 0x00533f (   21311):             }),
+偏移 0x00534f (   21327):             "stderr": ""
+偏移 0x005368 (   21352):         }
+偏移 0x005373 (   21363):     exit_code = command_result.get("exit_code", 0)
+偏移 0x0053a6 (   21414):     stdout = command_result.get("stdout", "")
+偏移 0x0053d4 (   21460):     stderr = command_result.get("stderr", "")
+偏移 0x005403 (   21507):     if exit_code != 0:
+偏移 0x00541a (   21530):         msg = f'exec: process returned {exit_code}'
+偏移 0x00544e (   21582):         if stderr.strip():
+偏移 0x005469 (   21609):             msg += f'. {stderr.strip()}'
+偏移 0x005492 (   21650):         raise ConfigException(msg)
+偏移 0x0054b6 (   21686):     try:
+偏移 0x0054bf (   21695):         data = json.loads(stdout)
+偏移 0x0054e1 (   21729):     except json.JSONDecodeError as e:
+偏移 0x005507 (   21767):         raise ConfigException(f'exec: failed to decode process output: {e}')
+偏移 0x005555 (   21845):     # Validate response structure
+偏移 0x005577 (   21879):     for key in ('apiVersion', 'kind', 'status'):
+偏移 0x0055a8 (   21928):         if key not in data:
+偏移 0x0055c4 (   21956):             raise ConfigException(f"exec: malformed response. missing key '{key}'")
+偏移 0x005619 (   22041):     if data['apiVersion'] != api_version:
+偏移 0x005643 (   22083):         raise ConfigException(
+偏移 0x005662 (   22114):             f'exec: plugin api version {data["apiVersion"]} does not match {api_version}'
+偏移 0x0056bc (   22204):         )
+偏移 0x0056c7 (   22215):     return {
+偏移 0x0056d4 (   22228):         "status": data['status'],
+偏移 0x0056f6 (   22262):         "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+偏移 0x00573f (   22335):         "args": args
+偏移 0x005754 (   22356):     }
+偏移 0x00575b (   22363): def main():
+偏移 0x005767 (   22375):     try:
+偏移 0x005770 (   22384):         input_data = input()
+偏移 0x00578d (   22413):         parsed = json.loads(input_data)
+偏移 0x0057b5 (   22453):         
+偏移 0x0057be (   22462):         result = exec_provider(
+偏移 0x0057de (   22494):             exec_config_dict=parsed.get("exec_config", {}),
+偏移 0x00581a (   22554):             cluster=parsed.get("cluster"),
+偏移 0x005845 (   22597):             command_result=parsed.get("command_result")
+偏移 0x00587d (   22653):         )
+偏移 0x005887 (   22663):         
+偏移 0x005890 (   22672):         print(json.dumps({
+偏移 0x0058ab (   22699):             "ok": True,
+偏移 0x0058c3 (   22723):             "result": result
+偏移 0x0058e0 (   22752):         }, ensure_ascii=False))
+偏移 0x005900 (   22784):     except Exception as e:
+偏移 0x00591b (   22811):         print(json.dumps({
+偏移 0x005936 (   22838):             "ok": False,
+偏移 0x00594f (   22863):             "error": str(e)
+偏移 0x00596b (   22891):         }, ensure_ascii=False))
+偏移 0x00598c (   22924): if __name__ == "__main__":
+偏移 0x0059a7 (   22951):     main()
+偏移 0x0059cb (   22987): import json
+偏移 0x0059d7 (   22999): import sys
+偏移 0x0059e3 (   23011): class ConfigException(Exception):
+偏移 0x005a05 (   23045):     pass
+偏移 0x005a0f (   23055): class ConfigNode:
+偏移 0x005a21 (   23073):     def __init__(self, value):
+偏移 0x005a40 (   23104):         self.value = value
+偏移 0x005a5c (   23132):     def __contains__(self, key):
+偏移 0x005a7d (   23165):         return key in self.value
+偏移 0x005a9f (   23199):     def __getitem__(self, key):
+偏移 0x005abf (   23231):         v = self.value[key]
+偏移 0x005adb (   23259):         if isinstance(v, dict):
+偏移 0x005afb (   23291):             return ConfigNode(v)
+偏移 0x005b1c (   23324):         elif isinstance(v, list):
+偏移 0x005b3e (   23358):             result = []
+偏移 0x005b56 (   23382):             for item in v:
+偏移 0x005b71 (   23409):                 if isinstance(item, dict):
+偏移 0x005b9c (   23452):                     result.append(ConfigNode(item))
+偏移 0x005bd0 (   23504):                 else:
+偏移 0x005be6 (   23526):                     result.append(item)
+偏移 0x005c0e (   23566):             return result
+偏移 0x005c28 (   23592):         return v
+偏移 0x005c3a (   23610):     def safe_get(self, key):
+偏移 0x005c57 (   23639):         if key not in self.value:
+偏移 0x005c79 (   23673):             return None
+偏移 0x005c91 (   23697):         return self.__getitem__(key)
+偏移 0x005cb7 (   23735): def exec_provider(exec_config_dict, cwd=None, cluster=None,
+偏移 0x005cf3 (   23795):                  command_result=None, previous_response=None,
+偏移 0x005d31 (   23857):                  is_interactive=False):
+偏移 0x005d59 (   23897):     exec_config = ConfigNode(exec_config_dict)
+偏移 0x005d89 (   23945):     # Validate required fields
+偏移 0x005da8 (   23976):     for key in ['command', 'apiVersion']:
+偏移 0x005dd2 (   24018):         if key not in exec_config:
+偏移 0x005df5 (   24053):             raise ConfigException(
+偏移 0x005e18 (   24088):                 "exec: malformed request. missing key '%s'" % key
+偏移 0x005e5a (   24154):             )
+偏移 0x005e69 (   24169):     api_version = exec_config['apiVersion']
+偏移 0x005e95 (   24213):     args = [exec_config['command']]
+偏移 0x005eb9 (   24249):     if exec_config.safe_get('args'):
+偏移 0x005ede (   24286):         args.extend(exec_config['args'])
+偏移 0x005f08 (   24328):     env = {}
+偏移 0x005f15 (   24341):     if exec_config.safe_get('env'):
+偏移 0x005f39 (   24377):         additional_vars = {}
+偏移 0x005f56 (   24406):         for item in exec_config['env']:
+偏移 0x005f7e (   24446):             name = item['name']
+偏移 0x005f9e (   24478):             value = item['value']
+偏移 0x005fc0 (   24512):             additional_vars[name] = value
+偏移 0x005fea (   24554):         env.update(additional_vars)
+偏移 0x00600f (   24591):     # Handle cluster info if requested
+偏移 0x006036 (   24630):     kubernetes_exec_info = {
+偏移 0x006053 (   24659):         'apiVersion': api_version,
+偏移 0x006076 (   24694):         'kind': 'ExecCredential',
+偏移 0x006098 (   24728):         'spec': {
+偏移 0x0060aa (   24746):             'interactive': is_interactive
+偏移 0x0060d4 (   24788):         }
+偏移 0x0060de (   24798):     }
+偏移 0x0060e5 (   24805):     if previous_response:
+偏移 0x0060ff (   24831):         kubernetes_exec_info['spec']['response'] = previous_response
+偏移 0x006145 (   24901):     if exec_config.safe_get('provideClusterInfo') and cluster:
+偏移 0x006184 (   24964):         cluster_obj = ConfigNode(cluster)
+偏移 0x0061ae (   25006):         kubernetes_exec_info['spec']['cluster'] = cluster_obj.value  # Use .value to get actual value
+偏移 0x006215 (   25109):     env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x006259 (   25177):     # Handle command execution result
+偏移 0x00627f (   25215):     if command_result is None:
+偏移 0x00629e (   25246):         command_result = {
+偏移 0x0062b9 (   25273):             "exit_code": 0,
+偏移 0x0062d5 (   25301):             "stdout": json.dumps({
+偏移 0x0062f8 (   25336):                 "apiVersion": api_version,
+偏移 0x006323 (   25379):                 "kind": "ExecCredential",
+偏移 0x00634d (   25421):                 "status": {
+偏移 0x006369 (   25449):                     "token": "default-token"
+偏移 0x006396 (   25494):                 }
+偏移 0x0063a8 (   25512):             }),
+偏移 0x0063b8 (   25528):             "stderr": ""
+偏移 0x0063d1 (   25553):         }
+偏移 0x0063dc (   25564):     exit_code = command_result.get("exit_code", 0)
+偏移 0x00640f (   25615):     stdout = command_result.get("stdout", "")
+偏移 0x00643d (   25661):     stderr = command_result.get("stderr", "")
+偏移 0x00646c (   25708):     if exit_code != 0:
+偏移 0x006483 (   25731):         msg = 'exec: process returned %d' % exit_code
+偏移 0x0064b9 (   25785):         stderr = stderr.strip()
+偏移 0x0064d9 (   25817):         if stderr:
+偏移 0x0064ec (   25836):             msg += '. %s' % stderr
+偏移 0x00650f (   25871):         raise ConfigException(msg)
+偏移 0x006533 (   25907):     try:
+偏移 0x00653c (   25916):         data = json.loads(stdout)
+偏移 0x00655e (   25950):     except ValueError as de:
+偏移 0x00657b (   25979):         raise ConfigException(
+偏移 0x00659a (   26010):             'exec: failed to decode process output: %s' % de
+偏移 0x0065d7 (   26071):         )
+偏移 0x0065e2 (   26082):     # Validate response structure
+偏移 0x006604 (   26116):     for key in ('apiVersion', 'kind', 'status'):
+偏移 0x006635 (   26165):         if key not in data:
+偏移 0x006651 (   26193):             raise ConfigException(
+偏移 0x006674 (   26228):                 "exec: malformed response. missing key '%s'" % key
+偏移 0x0066b7 (   26295):             )
+偏移 0x0066c6 (   26310):     if data['apiVersion'] != api_version:
+偏移 0x0066f0 (   26352):         raise ConfigException(
+偏移 0x00670f (   26383):             'exec: plugin api version %s does not match %s' %
+偏移 0x00674d (   26445):             (data['apiVersion'], api_version)
+偏移 0x00677b (   26491):         )
+偏移 0x006786 (   26502):     return {
+偏移 0x006793 (   26515):         "status": data['status'],
+偏移 0x0067b5 (   26549):         "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+偏移 0x0067fe (   26622):         "args": args,
+偏移 0x006814 (   26644):         "cwd": cwd
+偏移 0x006827 (   26663):     }
+偏移 0x00682e (   26670): def main():
+偏移 0x00683a (   26682):     try:
+偏移 0x006843 (   26691):         test_input = sys.stdin.read()
+偏移 0x006869 (   26729):         parsed = json.loads(test_input)
+偏移 0x006891 (   26769):         result = exec_provider(
+偏移 0x0068b1 (   26801):             exec_config_dict=parsed.get("exec_config", {}),
+偏移 0x0068ed (   26861):             cwd=parsed.get("cwd"),
+偏移 0x006910 (   26896):             cluster=parsed.get("cluster"),
+偏移 0x00693b (   26939):             command_result=parsed.get("command_result"),
+偏移 0x006974 (   26996):             previous_response=parsed.get("previous_response"),
+偏移 0x0069b3 (   27059):             is_interactive=parsed.get("is_interactive", False)
+偏移 0x0069f2 (   27122):         )
+偏移 0x0069fc (   27132):         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+偏移 0x006a4a (   27210):     except Exception as e:
+偏移 0x006a65 (   27237):         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+偏移 0x006ab4 (   27316): if __name__ == "__main__":
+偏移 0x006acf (   27343):     main()
+偏移 0x006aec (   27372): h%X=
+偏移 0x006af3 (   27379): import json
+偏移 0x006aff (   27391): import sys
+偏移 0x006b0b (   27403): class ConfigException(Exception):
+偏移 0x006b2d (   27437):     pass
+偏移 0x006b37 (   27447): class ConfigNode:
+偏移 0x006b49 (   27465):     def __init__(self, value):
+偏移 0x006b68 (   27496):         self.value = value
+偏移 0x006b84 (   27524):     def __contains__(self, key):
+偏移 0x006ba5 (   27557):         return key in self.value
+偏移 0x006bc7 (   27591):     def __getitem__(self, key):
+偏移 0x006be7 (   27623):         v = self.value[key]
+偏移 0x006c03 (   27651):         if isinstance(v, (dict, list)):
+偏移 0x006c2b (   27691):             return ConfigNode(v)
+偏移 0x006c4c (   27724):         return v
+偏移 0x006c5e (   27742):     def safe_get(self, key):
+偏移 0x006c7b (   27771):         if key not in self.value:
+偏移 0x006c9d (   27805):             return None
+偏移 0x006cb5 (   27829):         return self.__getitem__(key)
+偏移 0x006cdb (   27867): def exec_provider(exec_config_dict, cluster=None, command_result=None):
+偏移 0x006d23 (   27939):     exec_config = ConfigNode(exec_config_dict)
+偏移 0x006d53 (   27987):     # Validate required fields
+偏移 0x006d72 (   28018):     for key in ['command', 'apiVersion']:
+偏移 0x006d9c (   28060):         if key not in exec_config:
+偏移 0x006dbf (   28095):             raise ConfigException(f"exec: malformed request. missing key '{key}'")
+偏移 0x006e13 (   28179):     api_version = exec_config['apiVersion']
+偏移 0x006e3f (   28223):     args = [exec_config['command']]
+偏移 0x006e63 (   28259):     if exec_config.safe_get('args'):
+偏移 0x006e88 (   28296):         args.extend(exec_config['args'])
+偏移 0x006eb2 (   28338):     env = {}
+偏移 0x006ebf (   28351):     if exec_config.safe_get('env'):
+偏移 0x006ee3 (   28387):         for item in exec_config['env']:
+偏移 0x006f0b (   28427):             env[item['name']] = item['value']
+偏移 0x006f3a (   28474):     # Handle cluster info if needed
+偏移 0x006f5e (   28510):     kubernetes_exec_info = {
+偏移 0x006f7b (   28539):         'apiVersion': api_version,
+偏移 0x006f9e (   28574):         'kind': 'ExecCredential',
+偏移 0x006fc0 (   28608):         'spec': {'interactive': False}
+偏移 0x006fe7 (   28647):     }
+偏移 0x006fee (   28654):     if exec_config.safe_get('provideClusterInfo') and cluster:
+偏移 0x00702d (   28717):         cluster_node = ConfigNode(cluster)
+偏移 0x007058 (   28760):         kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual value
+偏移 0x0070c0 (   28864):     env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x007104 (   28932):     # Handle command execution result
+偏移 0x00712a (   28970):     if command_result is None:
+偏移 0x007149 (   29001):         command_result = {
+偏移 0x007164 (   29028):             "exit_code": 0,
+偏移 0x007180 (   29056):             "stdout": json.dumps({
+偏移 0x0071a3 (   29091):                 "apiVersion": api_version,
+偏移 0x0071ce (   29134):                 "kind": "ExecCredential",
+偏移 0x0071f8 (   29176):                 "status": {"token": "default-token"}
+偏移 0x00722d (   29229):             }),
+偏移 0x00723d (   29245):             "stderr": ""
+偏移 0x007256 (   29270):         }
+偏移 0x007261 (   29281):     exit_code = command_result.get("exit_code", 0)
+偏移 0x007294 (   29332):     stdout = command_result.get("stdout", "")
+偏移 0x0072c2 (   29378):     stderr = command_result.get("stderr", "")
+偏移 0x0072f1 (   29425):     if exit_code != 0:
+偏移 0x007308 (   29448):         msg = f'exec: process returned {exit_code}'
+偏移 0x00733c (   29500):         if stderr.strip():
+偏移 0x007357 (   29527):             msg += f'. {stderr.strip()}'
+偏移 0x007380 (   29568):         raise ConfigException(msg)
+偏移 0x0073a4 (   29604):     try:
+偏移 0x0073ad (   29613):         data = json.loads(stdout)
+偏移 0x0073cf (   29647):     except json.JSONDecodeError:
+偏移 0x0073f0 (   29680):         raise ConfigException('exec: failed to decode process output')
+偏移 0x007438 (   29752):     # Validate response structure
+偏移 0x00745a (   29786):     for key in ('apiVersion', 'kind', 'status'):
+偏移 0x00748b (   29835):         if key not in data:
+偏移 0x0074a7 (   29863):             raise ConfigException(f"exec: malformed response. missing key '{key}'")
+偏移 0x0074fc (   29948):     if data['apiVersion'] != api_version:
+偏移 0x007526 (   29990):         raise ConfigException(
+偏移 0x007545 (   30021):             f'exec: plugin api version {data["apiVersion"]} does not match {api_version}'
+偏移 0x00759f (   30111):         )
+偏移 0x0075aa (   30122):     return {
+偏移 0x0075b7 (   30135):         "status": data['status'],
+偏移 0x0075d9 (   30169):         "kubernetes_exec_info": kubernetes_exec_info,
+偏移 0x00760f (   30223):         "args": args,
+偏移 0x007625 (   30245):         "env": env
+偏移 0x007638 (   30264):     }
+偏移 0x00763f (   30271): def main():
+偏移 0x00764b (   30283):     try:
+偏移 0x007654 (   30292):         input_data = json.load(sys.stdin)
+偏移 0x00767e (   30334):         result = exec_provider(
+偏移 0x00769e (   30366):             exec_config_dict=input_data.get("exec_config", {}),
+偏移 0x0076de (   30430):             cluster=input_data.get("cluster"),
+偏移 0x00770d (   30477):             command_result=input_data.get("command_result")
+偏移 0x007749 (   30537):         )
+偏移 0x007753 (   30547):         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+偏移 0x0077a1 (   30625):     except Exception as e:
+偏移 0x0077bc (   30652):         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+偏移 0x00780b (   30731): if __name__ == "__main__":
+偏移 0x007826 (   30758):     main()
+偏移 0x00784a (   30794): import json
+偏移 0x007857 (   30807): class ConfigException(Exception):
+偏移 0x007879 (   30841):     pass
+偏移 0x007883 (   30851): class ConfigNode:
+偏移 0x007895 (   30869):     def __init__(self, value):
+偏移 0x0078b4 (   30900):         self.value = value
+偏移 0x0078d0 (   30928):     def __contains__(self, key):
+偏移 0x0078f1 (   30961):         return key in self.value
+偏移 0x007913 (   30995):     def __getitem__(self, key):
+偏移 0x007933 (   31027):         v = self.value[key]
+偏移 0x00794f (   31055):         if isinstance(v, (dict, list)):
+偏移 0x007977 (   31095):             return ConfigNode(v)
+偏移 0x007998 (   31128):         return v
+偏移 0x0079aa (   31146):     def safe_get(self, key):
+偏移 0x0079c7 (   31175):         if key not in self.value:
+偏移 0x0079e9 (   31209):             return None
+偏移 0x007a01 (   31233):         return self.__getitem__(key)
+偏移 0x007a27 (   31271): def exec_provider(exec_config_dict, cluster=None, command_result=None):
+偏移 0x007a6f (   31343):     exec_config = ConfigNode(exec_config_dict)
+偏移 0x007a9f (   31391):     # Validate required fields
+偏移 0x007abe (   31422):     for key in ['command', 'apiVersion']:
+偏移 0x007ae8 (   31464):         if key not in exec_config:
+偏移 0x007b0b (   31499):             raise ConfigException(f"exec: malformed request. missing key '{key}'")
+偏移 0x007b5f (   31583):     api_version = exec_config['apiVersion']
+偏移 0x007b8b (   31627):     args = [exec_config['command']]
+偏移 0x007baf (   31663):     if exec_config.safe_get('args'):
+偏移 0x007bd4 (   31700):         args.extend(exec_config['args'])
+偏移 0x007bfe (   31742):     env = {}
+偏移 0x007c0b (   31755):     if exec_config.safe_get('env'):
+偏移 0x007c2f (   31791):         for item in exec_config['env']:
+偏移 0x007c57 (   31831):             env[item['name']] = item['value']
+偏移 0x007c86 (   31878):     # Handle cluster info
+偏移 0x007ca0 (   31904):     kubernetes_exec_info = {
+偏移 0x007cbd (   31933):         'apiVersion': api_version,
+偏移 0x007ce0 (   31968):         'kind': 'ExecCredential',
+偏移 0x007d02 (   32002):         'spec': {
+偏移 0x007d14 (   32020):             'interactive': False
+偏移 0x007d35 (   32053):         }
+偏移 0x007d3f (   32063):     }
+偏移 0x007d46 (   32070):     if exec_config.safe_get('provideClusterInfo') and cluster:
+偏移 0x007d85 (   32133):         cluster_node = ConfigNode(cluster)
+偏移 0x007db0 (   32176):         kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual dict
+偏移 0x007e17 (   32279):     env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x007e5b (   32347):     # Handle command execution result
+偏移 0x007e81 (   32385):     if command_result is None:
+偏移 0x007ea0 (   32416):         command_result = {
+偏移 0x007ebb (   32443):             "exit_code": 0,
+偏移 0x007ed7 (   32471):             "stdout": json.dumps({
+偏移 0x007efa (   32506):                 "apiVersion": api_version,
+偏移 0x007f25 (   32549):                 "kind": "ExecCredential",
+偏移 0x007f4f (   32591):                 "status": {"token": "default-token"}
+偏移 0x007f84 (   32644):             }),
+偏移 0x007f94 (   32660):             "stderr": ""
+偏移 0x007fad (   32685):         }
+偏移 0x007fb8 (   32696):     exit_code = command_result.get("exit_code", 0)
+偏移 0x007feb (   32747):     stdout = command_result.get("stdout", "")
+偏移 0x008019 (   32793):     stderr = command_result.get("stderr", "")
+偏移 0x008048 (   32840):     if exit_code != 0:
+偏移 0x00805f (   32863):         msg = f'exec: process returned {exit_code}'
+偏移 0x008093 (   32915):         if stderr.strip():
+偏移 0x0080ae (   32942):             msg += f'. {stderr.strip()}'
+偏移 0x0080d7 (   32983):         raise ConfigException(msg)
+偏移 0x0080fb (   33019):     try:
+偏移 0x008104 (   33028):         data = json.loads(stdout)
+偏移 0x008126 (   33062):     except json.JSONDecodeError:
+偏移 0x008147 (   33095):         raise ConfigException('exec: failed to decode process output')
+偏移 0x00818f (   33167):     # Validate response structure
+偏移 0x0081b1 (   33201):     for key in ('apiVersion', 'kind', 'status'):
+偏移 0x0081e2 (   33250):         if key not in data:
+偏移 0x0081fe (   33278):             raise ConfigException(f"exec: malformed response. missing key '{key}'")
+偏移 0x008253 (   33363):     if data['apiVersion'] != api_version:
+偏移 0x00827d (   33405):         raise ConfigException(
+偏移 0x00829c (   33436):             f'exec: plugin api version {data["apiVersion"]} does not match {api_version}'
+偏移 0x0082f6 (   33526):         )
+偏移 0x008301 (   33537):     return {
+偏移 0x00830e (   33550):         "status": data['status'],
+偏移 0x008330 (   33584):         "kubernetes_exec_info": kubernetes_exec_info,
+偏移 0x008366 (   33638):         "args": args,
+偏移 0x00837c (   33660):         "env": env
+偏移 0x00838f (   33679):     }
+偏移 0x008396 (   33686): def main():
+偏移 0x0083a2 (   33698):     try:
+偏移 0x0083ab (   33707):         input_data = json.loads(input())
+偏移 0x0083d4 (   33748):         exec_config = input_data.get("exec_config", {})
+偏移 0x00840c (   33804):         cluster = input_data.get("cluster")
+偏移 0x008438 (   33848):         command_result = input_data.get("command_result")
+偏移 0x008472 (   33906):         
+偏移 0x00847b (   33915):         result = exec_provider(
+偏移 0x00849b (   33947):             exec_config_dict=exec_config,
+偏移 0x0084c5 (   33989):             cluster=cluster,
+偏移 0x0084e2 (   34018):             command_result=command_result
+偏移 0x00850c (   34060):         )
+偏移 0x008516 (   34070):         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+偏移 0x008564 (   34148):     except Exception as e:
+偏移 0x00857f (   34175):         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+偏移 0x0085ce (   34254): if __name__ == "__main__":
+偏移 0x0085e9 (   34281):     main()
+偏移 0x00860d (   34317): import json
+偏移 0x00861a (   34330): class ConfigException(Exception):
+偏移 0x00863c (   34364):     pass
+偏移 0x008646 (   34374): class ConfigNode:
+偏移 0x008658 (   34392):     def __init__(self, value):
+偏移 0x008677 (   34423):         self.value = value
+偏移 0x008693 (   34451):     def __contains__(self, key):
+偏移 0x0086b4 (   34484):         return key in self.value
+偏移 0x0086d6 (   34518):     def __getitem__(self, key):
+偏移 0x0086f6 (   34550):         v = self.value[key]
+偏移 0x008712 (   34578):         if isinstance(v, dict):
+偏移 0x008732 (   34610):             return ConfigNode(v)
+偏移 0x008753 (   34643):         elif isinstance(v, list):
+偏移 0x008775 (   34677):             result = []
+偏移 0x00878d (   34701):             for item in v:
+偏移 0x0087a8 (   34728):                 if isinstance(item, dict):
+偏移 0x0087d3 (   34771):                     result.append(ConfigNode(item))
+偏移 0x008807 (   34823):                 else:
+偏移 0x00881d (   34845):                     result.append(item)
+偏移 0x008845 (   34885):             return result
+偏移 0x00885f (   34911):         return v
+偏移 0x008871 (   34929):     def safe_get(self, key):
+偏移 0x00888e (   34958):         if key not in self.value:
+偏移 0x0088b0 (   34992):             return None
+偏移 0x0088c8 (   35016):         return self.__getitem__(key)
+偏移 0x0088ee (   35054): def exec_provider(exec_config_dict, cwd=None, cluster=None,
+偏移 0x00892a (   35114):                  command_result=None, previous_response=None,
+偏移 0x008968 (   35176):                  is_interactive=False):
+偏移 0x008990 (   35216):     exec_config = ConfigNode(exec_config_dict)
+偏移 0x0089c0 (   35264):     # Validate required fields
+偏移 0x0089df (   35295):     for key in ['command', 'apiVersion']:
+偏移 0x008a09 (   35337):         if key not in exec_config:
+偏移 0x008a2c (   35372):             raise ConfigException(
+偏移 0x008a4f (   35407):                 "exec: malformed request. missing key '%s'" % key
+偏移 0x008a91 (   35473):             )
+偏移 0x008aa0 (   35488):     api_version = exec_config['apiVersion']
+偏移 0x008acc (   35532):     args = [exec_config['command']]
+偏移 0x008af0 (   35568):     if exec_config.safe_get('args'):
+偏移 0x008b15 (   35605):         args.extend(exec_config['args'])
+偏移 0x008b3f (   35647):     env = {}
+偏移 0x008b4c (   35660):     if exec_config.safe_get('env'):
+偏移 0x008b70 (   35696):         additional_vars = {}
+偏移 0x008b8d (   35725):         for item in exec_config['env']:
+偏移 0x008bb5 (   35765):             name = item['name']
+偏移 0x008bd5 (   35797):             value = item['value']
+偏移 0x008bf7 (   35831):             additional_vars[name] = value
+偏移 0x008c21 (   35873):         env.update(additional_vars)
+偏移 0x008c46 (   35910):     # Handle cluster info if needed
+偏移 0x008c6a (   35946):     kubernetes_exec_info = {
+偏移 0x008c87 (   35975):         'apiVersion': api_version,
+偏移 0x008caa (   36010):         'kind': 'ExecCredential',
+偏移 0x008ccc (   36044):         'spec': {
+偏移 0x008cde (   36062):             'interactive': is_interactive
+偏移 0x008d08 (   36104):         }
+偏移 0x008d12 (   36114):     }
+偏移 0x008d19 (   36121):     if previous_response:
+偏移 0x008d33 (   36147):         kubernetes_exec_info['spec']['response'] = previous_response
+偏移 0x008d79 (   36217):     if exec_config.safe_get('provideClusterInfo') and cluster is not None:
+偏移 0x008dc4 (   36292):         cluster_obj = ConfigNode(cluster)
+偏移 0x008dee (   36334):         kubernetes_exec_info['spec']['cluster'] = cluster_obj.value  # Use .value to get actual dict
+偏移 0x008e54 (   36436):     env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x008e98 (   36504):     # Handle command execution result
+偏移 0x008ebe (   36542):     if command_result is None:
+偏移 0x008edd (   36573):         command_result = {
+偏移 0x008ef8 (   36600):             "exit_code": 0,
+偏移 0x008f14 (   36628):             "stdout": json.dumps({
+偏移 0x008f37 (   36663):                 "apiVersion": api_version,
+偏移 0x008f62 (   36706):                 "kind": "ExecCredential",
+偏移 0x008f8c (   36748):                 "status": {
+偏移 0x008fa8 (   36776):                     "token": "default-token"
+偏移 0x008fd5 (   36821):                 }
+偏移 0x008fe7 (   36839):             }),
+偏移 0x008ff7 (   36855):             "stderr": ""
+偏移 0x009010 (   36880):         }
+偏移 0x00901b (   36891):     exit_code = command_result.get("exit_code", 0)
+偏移 0x00904e (   36942):     stdout = command_result.get("stdout", "")
+偏移 0x00907c (   36988):     stderr = command_result.get("stderr", "")
+偏移 0x0090ab (   37035):     if exit_code != 0:
+偏移 0x0090c2 (   37058):         msg = 'exec: process returned %d' % exit_code
+偏移 0x0090f8 (   37112):         stderr = stderr.strip()
+偏移 0x009118 (   37144):         if stderr:
+偏移 0x00912b (   37163):             msg += '. %s' % stderr
+偏移 0x00914e (   37198):         raise ConfigException(msg)
+偏移 0x009172 (   37234):     try:
+偏移 0x00917b (   37243):         data = json.loads(stdout)
+偏移 0x00919d (   37277):     except ValueError as de:
+偏移 0x0091ba (   37306):         raise ConfigException(
+偏移 0x0091d9 (   37337):             'exec: failed to decode process output: %s' % de
+偏移 0x009216 (   37398):         )
+偏移 0x009221 (   37409):     # Validate response structure
+偏移 0x009243 (   37443):     for key in ('apiVersion', 'kind', 'status'):
+偏移 0x009274 (   37492):         if key not in data:
+偏移 0x009290 (   37520):             raise ConfigException(
+偏移 0x0092b3 (   37555):                 "exec: malformed response. missing key '%s'" % key
+偏移 0x0092f6 (   37622):             )
+偏移 0x009305 (   37637):     if data['apiVersion'] != api_version:
+偏移 0x00932f (   37679):         raise ConfigException(
+偏移 0x00934e (   37710):             'exec: plugin api version %s does not match %s' %
+偏移 0x00938c (   37772):             (data['apiVersion'], api_version)
+偏移 0x0093ba (   37818):         )
+偏移 0x0093c5 (   37829):     return {
+偏移 0x0093d2 (   37842):         "status": data['status'],
+偏移 0x0093f4 (   37876):         "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+偏移 0x00943d (   37949):         "args": args,
+偏移 0x009453 (   37971):         "cwd": cwd
+偏移 0x009466 (   37990):     }
+偏移 0x00946d (   37997): def main():
+偏移 0x009479 (   38009):     try:
+偏移 0x009482 (   38018):         test_input = input()
+偏移 0x00949f (   38047):         parsed = json.loads(test_input)
+偏移 0x0094c7 (   38087):         result = exec_provider(
+偏移 0x0094e7 (   38119):             exec_config_dict=parsed.get("exec_config", {}),
+偏移 0x009523 (   38179):             cwd=parsed.get("cwd"),
+偏移 0x009546 (   38214):             cluster=parsed.get("cluster"),
+偏移 0x009571 (   38257):             command_result=parsed.get("command_result"),
+偏移 0x0095aa (   38314):             previous_response=parsed.get("previous_response"),
+偏移 0x0095e9 (   38377):             is_interactive=parsed.get("is_interactive", False)
+偏移 0x009628 (   38440):         )
+偏移 0x009632 (   38450):         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+偏移 0x009680 (   38528):     except Exception as e:
+偏移 0x00969b (   38555):         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+偏移 0x0096ea (   38634): if __name__ == "__main__":
+偏移 0x009705 (   38661):     main()
+偏移 0x009722 (   38690): h%XN
+偏移 0x009729 (   38697): import json
+偏移 0x009735 (   38709): import sys
+偏移 0x009741 (   38721): class ConfigException(Exception):
+偏移 0x009763 (   38755):     pass
+偏移 0x00976d (   38765): class ConfigNode:
+偏移 0x00977f (   38783):     def __init__(self, value):
+偏移 0x00979e (   38814):         self.value = value
+偏移 0x0097ba (   38842):     def __contains__(self, key):
+偏移 0x0097db (   38875):         return key in self.value
+偏移 0x0097fd (   38909):     def __getitem__(self, key):
+偏移 0x00981d (   38941):         v = self.value[key]
+偏移 0x009839 (   38969):         if isinstance(v, (dict, list)):
+偏移 0x009861 (   39009):             return ConfigNode(v)
+偏移 0x009882 (   39042):         return v
+偏移 0x009894 (   39060):     def safe_get(self, key):
+偏移 0x0098b1 (   39089):         if key not in self.value:
+偏移 0x0098d3 (   39123):             return None
+偏移 0x0098eb (   39147):         return self.__getitem__(key)
+偏移 0x009911 (   39185): def exec_provider(exec_config_dict, cluster=None, command_result=None):
+偏移 0x009959 (   39257):     exec_config = ConfigNode(exec_config_dict)
+偏移 0x009989 (   39305):     # Validate required fields
+偏移 0x0099a8 (   39336):     for key in ['command', 'apiVersion']:
+偏移 0x0099d2 (   39378):         if key not in exec_config:
+偏移 0x0099f5 (   39413):             raise ConfigException(f"exec: malformed request. missing key '{key}'")
+偏移 0x009a49 (   39497):     api_version = exec_config['apiVersion']
+偏移 0x009a75 (   39541):     args = [exec_config['command']]
+偏移 0x009a99 (   39577):     if exec_config.safe_get('args'):
+偏移 0x009abe (   39614):         args.extend(exec_config['args'])
+偏移 0x009ae8 (   39656):     env = {}
+偏移 0x009af5 (   39669):     if exec_config.safe_get('env'):
+偏移 0x009b19 (   39705):         for item in exec_config['env']:
+偏移 0x009b41 (   39745):             env[item['name']] = item['value']
+偏移 0x009b70 (   39792):     # Prepare KUBERNETES_EXEC_INFO
+偏移 0x009b93 (   39827):     kubernetes_exec_info = {
+偏移 0x009bb0 (   39856):         'apiVersion': api_version,
+偏移 0x009bd3 (   39891):         'kind': 'ExecCredential',
+偏移 0x009bf5 (   39925):         'spec': {'interactive': False}
+偏移 0x009c1c (   39964):     }
+偏移 0x009c23 (   39971):     # Handle cluster info if provided
+偏移 0x009c49 (   40009):     if exec_config.safe_get('provideClusterInfo') and cluster:
+偏移 0x009c88 (   40072):         cluster_node = ConfigNode(cluster)
+偏移 0x009cb3 (   40115):         kubernetes_exec_info['spec']['cluster'] = cluster_node.value  # Use .value to get actual value
+偏移 0x009d1b (   40219):     env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x009d5f (   40287):     # Handle command execution result
+偏移 0x009d85 (   40325):     if command_result is None:
+偏移 0x009da4 (   40356):         command_result = {
+偏移 0x009dbf (   40383):             "exit_code": 0,
+偏移 0x009ddb (   40411):             "stdout": json.dumps({
+偏移 0x009dfe (   40446):                 "apiVersion": api_version,
+偏移 0x009e29 (   40489):                 "kind": "ExecCredential",
+偏移 0x009e53 (   40531):                 "status": {"token": "default-token"}
+偏移 0x009e88 (   40584):             }),
+偏移 0x009e98 (   40600):             "stderr": ""
+偏移 0x009eb1 (   40625):         }
+偏移 0x009ebc (   40636):     exit_code = command_result.get("exit_code", 0)
+偏移 0x009eef (   40687):     stdout = command_result.get("stdout", "")
+偏移 0x009f1d (   40733):     stderr = command_result.get("stderr", "")
+偏移 0x009f4c (   40780):     if exit_code != 0:
+偏移 0x009f63 (   40803):         msg = f'exec: process returned {exit_code}'
+偏移 0x009f97 (   40855):         if stderr.strip():
+偏移 0x009fb2 (   40882):             msg += f'. {stderr.strip()}'
+偏移 0x009fdb (   40923):         raise ConfigException(msg)
+偏移 0x009fff (   40959):     try:
+偏移 0x00a008 (   40968):         data = json.loads(stdout)
+偏移 0x00a02a (   41002):     except json.JSONDecodeError:
+偏移 0x00a04b (   41035):         raise ConfigException('exec: failed to decode process output')
+偏移 0x00a093 (   41107):     # Validate response structure
+偏移 0x00a0b5 (   41141):     for key in ('apiVersion', 'kind', 'status'):
+偏移 0x00a0e6 (   41190):         if key not in data:
+偏移 0x00a102 (   41218):             raise ConfigException(f"exec: malformed response. missing key '{key}'")
+偏移 0x00a157 (   41303):     if data['apiVersion'] != api_version:
+偏移 0x00a181 (   41345):         raise ConfigException(
+偏移 0x00a1a0 (   41376):             f'exec: plugin api version {data["apiVersion"]} does not match {api_version}'
+偏移 0x00a1fa (   41466):         )
+偏移 0x00a205 (   41477):     return {
+偏移 0x00a212 (   41490):         "status": data['status'],
+偏移 0x00a234 (   41524):         "kubernetes_exec_info": kubernetes_exec_info,
+偏移 0x00a26a (   41578):         "args": args,
+偏移 0x00a280 (   41600):         "env": env
+偏移 0x00a293 (   41619):     }
+偏移 0x00a29a (   41626): def main():
+偏移 0x00a2a6 (   41638):     try:
+偏移 0x00a2af (   41647):         input_data = json.load(sys.stdin)
+偏移 0x00a2d9 (   41689):         result = exec_provider(
+偏移 0x00a2f9 (   41721):             exec_config_dict=input_data.get("exec_config", {}),
+偏移 0x00a339 (   41785):             cluster=input_data.get("cluster"),
+偏移 0x00a368 (   41832):             command_result=input_data.get("command_result")
+偏移 0x00a3a4 (   41892):         )
+偏移 0x00a3ae (   41902):         print(json.dumps({"ok": True, "result": result}, indent=2))
+偏移 0x00a3f2 (   41970):     except Exception as e:
+偏移 0x00a40d (   41997):         print(json.dumps({"ok": False, "error": str(e)}, indent=2))
+偏移 0x00a452 (   42066): if __name__ == "__main__":
+偏移 0x00a46d (   42093):     main()
+偏移 0x00a48a (   42122): h%XZ
+偏移 0x00a491 (   42129): import json
+偏移 0x00a49e (   42142): class ConfigException(Exception):
+偏移 0x00a4c0 (   42176):     pass
+偏移 0x00a4ca (   42186): class ConfigNode:
+偏移 0x00a4dc (   42204):     def __init__(self, value):
+偏移 0x00a4fb (   42235):         self.value = value
+偏移 0x00a517 (   42263):     def __contains__(self, key):
+偏移 0x00a538 (   42296):         return key in self.value
+偏移 0x00a55a (   42330):     def __getitem__(self, key):
+偏移 0x00a57a (   42362):         v = self.value[key]
+偏移 0x00a596 (   42390):         if isinstance(v, dict):
+偏移 0x00a5b6 (   42422):             return ConfigNode(v)
+偏移 0x00a5d7 (   42455):         elif isinstance(v, list):
+偏移 0x00a5f9 (   42489):             result = []
+偏移 0x00a611 (   42513):             for item in v:
+偏移 0x00a62c (   42540):                 if isinstance(item, dict):
+偏移 0x00a657 (   42583):                     result.append(ConfigNode(item))
+偏移 0x00a68b (   42635):                 else:
+偏移 0x00a6a1 (   42657):                     result.append(item)
+偏移 0x00a6c9 (   42697):             return result
+偏移 0x00a6e3 (   42723):         return v
+偏移 0x00a6f5 (   42741):     def safe_get(self, key):
+偏移 0x00a712 (   42770):         if key not in self.value:
+偏移 0x00a734 (   42804):             return None
+偏移 0x00a74c (   42828):         return self.__getitem__(key)
+偏移 0x00a772 (   42866): def exec_provider(exec_config_dict, cwd=None, cluster=None,
+偏移 0x00a7ae (   42926):                   command_result=None, previous_response=None,
+偏移 0x00a7ed (   42989):                   is_interactive=False):
+偏移 0x00a816 (   43030):     exec_config = ConfigNode(exec_config_dict)
+偏移 0x00a846 (   43078):     for key in ['command', 'apiVersion']:
+偏移 0x00a870 (   43120):         if key not in exec_config:
+偏移 0x00a893 (   43155):             raise ConfigException(
+偏移 0x00a8b6 (   43190):                 "exec: malformed request. missing key '%s'" % key
+偏移 0x00a8f8 (   43256):             )
+偏移 0x00a907 (   43271):     api_version = exec_config['apiVersion']
+偏移 0x00a933 (   43315):     args = [exec_config['command']]
+偏移 0x00a957 (   43351):     if exec_config.safe_get('args'):
+偏移 0x00a97c (   43388):         args.extend(exec_config['args'])
+偏移 0x00a9a6 (   43430):     env = {}
+偏移 0x00a9b3 (   43443):     if exec_config.safe_get('env'):
+偏移 0x00a9d7 (   43479):         additional_vars = {}
+偏移 0x00a9f4 (   43508):         for item in exec_config['env']:
+偏移 0x00aa1c (   43548):             name = item['name']
+偏移 0x00aa3c (   43580):             value = item['value']
+偏移 0x00aa5e (   43614):             additional_vars[name] = value
+偏移 0x00aa88 (   43656):         env.update(additional_vars)
+偏移 0x00aaad (   43693):     kubernetes_exec_info = {
+偏移 0x00aaca (   43722):         'apiVersion': api_version,
+偏移 0x00aaed (   43757):         'kind': 'ExecCredential',
+偏移 0x00ab0f (   43791):         'spec': {
+偏移 0x00ab21 (   43809):             'interactive': is_interactive
+偏移 0x00ab4b (   43851):         }
+偏移 0x00ab55 (   43861):     }
+偏移 0x00ab5c (   43868):     if previous_response:
+偏移 0x00ab76 (   43894):         kubernetes_exec_info['spec']['response'] = previous_response
+偏移 0x00abbc (   43964):     if exec_config.safe_get('provideClusterInfo') and cluster is not None:
+偏移 0x00ac07 (   44039):         cluster_node = ConfigNode(cluster)
+偏移 0x00ac32 (   44082):         kubernetes_exec_info['spec']['cluster'] = cluster_node.value
+偏移 0x00ac78 (   44152):     env['KUBERNETES_EXEC_INFO'] = json.dumps(kubernetes_exec_info)
+偏移 0x00acbc (   44220):     if command_result is None:
+偏移 0x00acdb (   44251):         command_result = {
+偏移 0x00acf6 (   44278):             "exit_code": 0,
+偏移 0x00ad12 (   44306):             "stdout": json.dumps({
+偏移 0x00ad35 (   44341):                 "apiVersion": api_version,
+偏移 0x00ad60 (   44384):                 "kind": "ExecCredential",
+偏移 0x00ad8a (   44426):                 "status": {
+偏移 0x00ada6 (   44454):                     "token": "default-token"
+偏移 0x00add3 (   44499):                 }
+偏移 0x00ade5 (   44517):             }),
+偏移 0x00adf5 (   44533):             "stderr": ""
+偏移 0x00ae0e (   44558):         }
+偏移 0x00ae19 (   44569):     exit_code = command_result.get("exit_code", 0)
+偏移 0x00ae4c (   44620):     stdout = command_result.get("stdout", "")
+偏移 0x00ae7a (   44666):     stderr = command_result.get("stderr", "")
+偏移 0x00aea9 (   44713):     if exit_code != 0:
+偏移 0x00aec0 (   44736):         msg = 'exec: process returned %d' % exit_code
+偏移 0x00aef6 (   44790):         stderr = stderr.strip()
+偏移 0x00af16 (   44822):         if stderr:
+偏移 0x00af29 (   44841):             msg += '. %s' % stderr
+偏移 0x00af4c (   44876):         raise ConfigException(msg)
+偏移 0x00af70 (   44912):     try:
+偏移 0x00af79 (   44921):         data = json.loads(stdout)
+偏移 0x00af9b (   44955):     except ValueError as de:
+偏移 0x00afb8 (   44984):         raise ConfigException(
+偏移 0x00afd7 (   45015):             'exec: failed to decode process output: %s' % de
+偏移 0x00b014 (   45076):         )
+偏移 0x00b01f (   45087):     for key in ('apiVersion', 'kind', 'status'):
+偏移 0x00b050 (   45136):         if key not in data:
+偏移 0x00b06c (   45164):             raise ConfigException(
+偏移 0x00b08f (   45199):                 "exec: malformed response. missing key '%s'" % key
+偏移 0x00b0d2 (   45266):             )
+偏移 0x00b0e1 (   45281):     if data['apiVersion'] != api_version:
+偏移 0x00b10b (   45323):         raise ConfigException(
+偏移 0x00b12a (   45354):             'exec: plugin api version %s does not match %s' %
+偏移 0x00b168 (   45416):             (data['apiVersion'], api_version)
+偏移 0x00b196 (   45462):         )
+偏移 0x00b1a1 (   45473):     return {
+偏移 0x00b1ae (   45486):         "status": data['status'],
+偏移 0x00b1d0 (   45520):         "kubernetes_exec_info": json.loads(env['KUBERNETES_EXEC_INFO']),
+偏移 0x00b219 (   45593):         "args": args,
+偏移 0x00b22f (   45615):         "cwd": cwd
+偏移 0x00b242 (   45634):     }
+偏移 0x00b249 (   45641): def main():
+偏移 0x00b255 (   45653):     try:
+偏移 0x00b25e (   45662):         test_input = input()
+偏移 0x00b27b (   45691):         parsed = json.loads(test_input)
+偏移 0x00b2a3 (   45731):         result = exec_provider(
+偏移 0x00b2c3 (   45763):             exec_config_dict=parsed.get("exec_config", {}),
+偏移 0x00b2ff (   45823):             cwd=parsed.get("cwd"),
+偏移 0x00b322 (   45858):             cluster=parsed.get("cluster"),
+偏移 0x00b34d (   45901):             command_result=parsed.get("command_result"),
+偏移 0x00b386 (   45958):             previous_response=parsed.get("previous_response"),
+偏移 0x00b3c5 (   46021):             is_interactive=parsed.get("is_interactive", False)
+偏移 0x00b404 (   46084):         )
+偏移 0x00b40e (   46094):         print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
+偏移 0x00b45c (   46172):     except Exception as e:
+偏移 0x00b477 (   46199):         print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+偏移 0x00b4c6 (   46278): if __name__ == "__main__":
+偏移 0x00b4e1 (   46305):     main()
+偏移 0x00b4f0 (   46320): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 9 个字符串
+  长度   5: 20 个字符串
+  长度   7: 3 个字符串
+  长度   8: 36 个字符串
+  长度   9: 46 个字符串
+  长度  10: 16 个字符串
+  长度  11: 22 个字符串
+  长度  12: 22 个字符串
+  长度  13: 16 个字符串
+  长度  15: 12 个字符串
+  长度  16: 12 个字符串
+  长度  17: 23 个字符串
+  长度  18: 15 个字符串
+  长度  19: 1 个字符串
+  长度  20: 2 个字符串
+  长度  21: 18 个字符串
+  长度  22: 15 个字符串
+  长度  23: 18 个字符串
+  长度  24: 11 个字符串
+  长度  25: 14 个字符串
+  长度  26: 58 个字符串
+  长度  27: 39 个字符串
+  长度  28: 39 个字符串
+  长度  29: 2 个字符串
+  长度  30: 47 个字符串
+  长度  31: 42 个字符串
+  长度  32: 39 个字符串
+  长度  33: 69 个字符串
+  长度  34: 67 个字符串
+  长度  35: 31 个字符串
+  长度  36: 24 个字符串
+  长度  37: 19 个字符串
+  长度  38: 11 个字符串
+  长度  39: 35 个字符串
+  长度  40: 22 个字符串
+  长度  41: 46 个字符串
+  长度  42: 29 个字符串
+  长度  43: 15 个字符串
+  长度  44: 5 个字符串
+  长度  45: 36 个字符串
+  长度  46: 15 个字符串
+  长度  47: 2 个字符串
+  长度  48: 11 个字符串
+  长度  49: 5 个字符串
+  长度  50: 14 个字符串
+  长度  51: 10 个字符串
+  长度  52: 6 个字符串
+  长度  53: 10 个字符串
+  长度  54: 2 个字符串
+  长度  55: 3 个字符串
+  长度  56: 6 个字符串
+  长度  57: 2 个字符串
+  长度  59: 15 个字符串
+  长度  60: 6 个字符串
+  长度  61: 9 个字符串
+  长度  62: 21 个字符串
+  长度  63: 4 个字符串
+  长度  64: 1 个字符串
+  长度  65: 6 个字符串
+  长度  66: 16 个字符串
+  长度  67: 4 个字符串
+  长度  68: 8 个字符串
+  长度  69: 1 个字符串
+  长度  70: 5 个字符串
+  长度  71: 7 个字符串
+  长度  72: 6 个字符串
+  长度  74: 3 个字符串
+  长度  76: 3 个字符串
+  长度  77: 16 个字符串
+  长度  78: 1 个字符串
+  长度  82: 5 个字符串
+  长度  83: 5 个字符串
+  长度  86: 1 个字符串
+  长度  89: 5 个字符串
+  长度  94: 1 个字符串
+  长度  99: 1 个字符串
+  长度 100: 1 个字符串
+  长度 101: 5 个字符串
+  长度 102: 3 个字符串
+  长度 107: 1 个字符串
+  长度 156: 1 个字符串
+  长度 158: 1 个字符串
+  长度 167: 2 个字符串
+  长度 187: 1 个字符串
+  长度 227: 1 个字符串
+
+最长字符串 (长度 227):
+  偏移: 0x001d43
+  内容: {"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"},"command_result":{"exit_code":0,"stdout":"{"apiVersion":"client.authentication.k8s.io/v1beta1","kind":"Exec...
+
+包含关键词的字符串:
+
+  关键词 'main' (32 个):
+    Maintain the normal execution provider authentication process
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+    ... 还有 22 个
+
+  关键词 'func' (4 个):
+    difftrust.core.function
+    Function
+    def correct_function(test_input):
+        print(correct_function(test_input))
+
+  关键词 'error' (25 个):
+    Throw an error when the return value is missing a key field, the JSON is invalid, or the exit code is not 0
+    Throw an error similar to:
+    Throw an error:
+            except ValueError as de:
+            return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+        except ValueError as de:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+        except ValueError as de:
+            print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
+        except json.JSONDecodeError as e:
+    ... 还有 15 个
+
+  关键词 'data' (73 个):
+                data = json.loads(stdout)
+                if key not in data:
+            if data['apiVersion'] != api_version:
+                    (data['apiVersion'], api_version)
+                "status": data['status'],
+            data = json.loads(stdout)
+            if key not in data:
+        if data['apiVersion'] != api_version:
+                (data['apiVersion'], api_version)
+            "status": data['status'],
+    ... 还有 63 个
+
+  关键词 'code' (66 个):
+    Throw an error when the return value is missing a key field, the JSON is invalid, or the exit code is not 0
+    `exec: failed to decode process output`
+                    "exit_code": 0,
+            exit_code = command_result.get("exit_code", 0)
+            if exit_code != 0:
+                msg = 'exec: process returned %d' % exit_code
+                    'exec: failed to decode process output: %s' % de
+    {"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"},"command_result":{"exit_code":1,"stdout":"","stderr":"permission denied"}}
+    {"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"},"command_result":{"exit_code":0,"stdout":"not-json","stderr":""}}
+    {"exec_config":{"command":"fake-plugin","apiVersion":"client.authentication.k8s.io/v1beta1"},"command_result":{"exit_code":0,"stdout":"{"apiVersion":"client.authentication.k8s.io/v1beta1","kind":"ExecCredential"}","stderr":""}}
+    ... 还有 56 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_096

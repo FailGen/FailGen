@@ -1,0 +1,143 @@
+def correct_function(test_input=None):
+    import inspect
+
+    class TargetFS:
+        protocol = "file"
+
+        def __init__(self):
+            self.name = "target_fs"
+
+        def hello(self):
+            return "hello from target"
+
+    class CachedFS:
+        protocol = "filecache"
+        _cache = {}
+        transaction_type = "cached"
+
+        @property
+        def transaction(self):
+            return "transaction_property"
+
+        def __init__(self, fs):
+            self.fs = fs
+            self.local_name = "cached_fs"
+
+        def load_cache(self):
+            return "load_cache_called"
+
+        def open(self):
+            return "open_called"
+
+        def __getattribute__(self, item):
+            if item in {
+                "load_cache",
+                "_open",
+                "save_cache",
+                "close_and_update",
+                "__init__",
+                "__getattribute__",
+                "__reduce__",
+                "_make_local_details",
+                "open",
+                "cat",
+                "cat_file",
+                "_cat_file",
+                "cat_ranges",
+                "_cat_ranges",
+                "get",
+                "read_block",
+                "tail",
+                "head",
+                "info",
+                "ls",
+                "exists",
+                "isfile",
+                "isdir",
+                "_check_file",
+                "_check_cache",
+                "_mkcache",
+                "clear_cache",
+                "clear_expired_cache",
+                "pop_from_cache",
+                "local_file",
+                "_paths_from_path",
+                "get_mapper",
+                "open_many",
+                "commit_many",
+                "hash_name",
+                "__hash__",
+                "__eq__",
+                "to_json",
+                "to_dict",
+                "cache_size",
+                "pipe_file",
+                "pipe",
+                "start_transaction",
+                "end_transaction",
+            }:
+                return lambda *args, **kw: getattr(type(self), item).__get__(self)(
+                    *args, **kw
+                )
+            if item in ["__reduce_ex__"]:
+                raise AttributeError
+            if item in ["transaction"]:
+                return type(self).transaction.__get__(self)
+            if item in {"_cache", "transaction_type", "protocol"}:
+                return getattr(type(self), item)
+            if item == "__class__":
+                return type(self)
+
+            d = object.__getattribute__(self, "__dict__")
+            fs = d.get("fs", None)
+
+            if item in d:
+                return d[item]
+            elif fs is not None:
+                if item in fs.__dict__:
+                    return fs.__dict__[item]
+                cls = type(fs)
+                m = getattr(cls, item)
+                if (inspect.isfunction(m) or inspect.isdatadescriptor(m)) and (
+                    not hasattr(m, "__self__") or m.__self__ is None
+                ):
+                    return m.__get__(fs, cls)
+                return m
+            else:
+                return object.__getattribute__(self, item)
+
+    fs = CachedFS(TargetFS())
+
+    if test_input is None or test_input == "":
+        test_input = "protocol"
+
+    if test_input == "protocol":
+        return fs.protocol                  # 期望: filecache
+    elif test_input == "fs_protocol":
+        return fs.fs.protocol               # 期望: file
+    elif test_input == "local_name":
+        return fs.local_name                # 期望: cached_fs
+    elif test_input == "target_name":
+        return fs.name                      # 期望: target_fs
+    elif test_input == "hello":
+        return fs.hello()                   # 期望: hello from target
+    elif test_input == "transaction":
+        return fs.transaction               # 期望: transaction_property
+    elif test_input == "class_name":
+        return fs.__class__.__name__        # 期望: CachedFS
+    elif test_input == "run_tests":
+        results = {
+            "test_cache_protocol_is_preserved": fs.protocol == "filecache",
+            "target_protocol_still_exists": fs.fs.protocol == "file",
+            "delegated_method": fs.hello() == "hello from target",
+            "instance_attr": fs.local_name == "cached_fs",
+            "delegated_instance_attr": fs.name == "target_fs",
+        }
+        return results
+    else:
+        return f"unknown test input: {test_input}"
+
+
+if __name__ == "__main__":
+    test_input = input().strip()  # 可手工输入: protocol / fs_protocol / hello / run_tests
+    print(correct_function(test_input))

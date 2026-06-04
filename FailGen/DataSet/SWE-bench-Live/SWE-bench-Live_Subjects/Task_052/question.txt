@@ -1,0 +1,158 @@
+Requirements Document:
+
+Objective: Fix CKV_AWS_384's handling of dynamic value scenarios in CloudFormation, especially cases like Fn::Sub, Ref, and ${...}, to prevent dynamic references from being misinterpreted as hard-coded keys.
+
+Inspection Rules
+
+Inspect AWS::SSM::Parameter resources:
+
+If Properties.Name matches:
+
+secret
+api_key
+apikey
+
+Then further inspect Properties.Value
+
+If Value is dynamic, pass
+
+If Value is a test/example value, pass
+
+If Value is obviously hardcoded secret, fail
+
+Otherwise, pass
+Dynamic Value Judgment
+
+The following are considered dynamic values ​​and should pass:
+
+Value is a dictionary, such as:
+
+{"Ref": "SomeParameter"}
+
+{"Fn::Sub": "..."}
+
+Value is a string and matches the following:
+
+${...}
+
+{{...}}
+
+$(...)
+
+!Ref SomeResource
+
+!Sub '...'
+Test Exemption Rules
+
+If Name or Value contains:
+
+test
+example
+Then pass
+Test Code Compilation
+
+import unittest
+
+class TestParameterStoreCredentials(unittest.TestCase):
+
+def test_summary(self):
+
+test_resources = { "AWS::SSM::Parameter.GoodNoKeyword": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "username", 
+"Value": "admin" 
+} 
+}, 
+"AWS::SSM::Parameter.GoodVariable": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "my_secret", 
+"Value": "${MyVar}" 
+} 
+}, 
+"AWS::SSM::Parameter.GoodFnSub": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "api_key", 
+"Value": {"Fn::Sub": "${Prefix}-value"} 
+} 
+}, 
+"AWS::SSM::Parameter.GoodRef": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "secret_token", 
+"Value": {"Ref": "SomeParameter"} 
+} 
+}, 
+"AWS::SSM::Parameter.PassTestName": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "test_secret", 
+"Value": "AKIAIOSFODNN7EXAMPLE" 
+} 
+}, 
+"AWS::SSM::Parameter.PassTestVALUE": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "prod_secret", 
+"Value": "example-value" 
+} 
+}, 
+"AWS::SSM::Parameter.DynamoDbParameter": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "dynamodb_table_name", 
+"Value": "users" 
+} 
+}, "AWS::SSM::Parameter.FailAPIKey": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "api_key", 
+"Value": "1234567890abcdefSECRET" 
+} 
+}, 
+"AWS::SSM::Parameter.Bad1": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "db_secret", 
+"Value": "super-secret-password-123" 
+} 
+}, 
+"AWS::SSM::Parameter.Bad2": { 
+"Type": "AWS::SSM::Parameter", 
+"Properties": { 
+"Name": "myapikey", 
+"Value": "hardcoded-api-key-value" 
+} 
+}, 
+} 
+
+passing_resources = { 
+"AWS::SSM::Parameter.GoodNoKeyword", "AWS::SSM::Parameter.GoodVariable", 
+"AWS::SSM::Parameter.GoodFnSub", 
+"AWS::SSM::Parameter.GoodRef", 
+"AWS::SSM::Parameter.PassTestName", 
+"AWS::SSM::Parameter.PassTestVALUE", 
+"AWS::SSM::Parameter.DynamoDbParameter", 
+} 
+failing_resources = { 
+"AWS::SSM::Parameter.FailAPIKey", 
+"AWS::SSM::Parameter.Bad1", 
+"AWS::SSM::Parameter.Bad2", 
+} 
+
+passed = set() 
+failed = set() 
+
+for resource_id, conf in test_resources.items(): 
+result = correct_function(conf) 
+if result == "PASSED": 
+passed.add(resource_id) 
+else: 
+failed.add(resource_id) 
+
+self.assertEqual(passing_resources, passed) self.assertEqual(failing_resources, failed)
+
+if __name__ == "__main__": 
+unittest.main()

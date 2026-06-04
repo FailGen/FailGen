@@ -1,0 +1,1 @@
+1. The function incorrectly treats the third key's value as the second key, which doesn't exist in the mappings.

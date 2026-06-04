@@ -1,0 +1,2569 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_046
+文件大小: 50959 字节
+提取的字符串数量: 1174
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+5src/cfnlint/rules/resources/HardCodedArnProperties.py
+signature
+None
+description
+Requirements Document:
+Functional Goal: Validate hard-coded ARN attributes in CloudFormation templates to ensure that partition, region, and accountId in the ARN use correct pseudo-parameters or allowed special values.
+This change requires: cloudfront can appear in the accountId field of the ARN, and this special processing logic must not be omitted.
+Key Rules
+Match the ARN in Fn::Sub, checking the first four segments:
+arn:<partition>:<service>:<region>:<accountId>
+Configuration Items
+partition: Default True
+region: Default False
+accountId: Default False
+Validation Rules
+4.1 partition
+When enabled, partition is allowed to contain:
+${variable}
+${AWS::Partition}
+Empty string
+Otherwise, an error will be reported:
+ARN in Resource <LogicalId> contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters
+4.2 region
+When enabled, region is allowed to contain:
+${variable}
+${AWS::Region}
+Empty string
+Otherwise, an error will be reported:
+ARN in Resource <LogicalId> contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters
+4.3 accountId
+When enabled, first validate according to the original logic:
+${variable}
+${AWS::AccountId}
+lambda
+empty string
+If none of these match, additional checks must be performed:
+If candidate[2] not in ["cloudfront"], an error will be reported
+If candidate[2] == "cloudfront", no error will be reported
+Special Notes
+Only check Resources and Globals
+Only check strings appearing in Fn::Sub
+If Transform contains AWS::Serverless-2016-10-31, skip the validation
+Test Target Summary
+Correct template passes by default
+Correct template passes when all configurations are enabled
+Incorrect template triggers the corresponding number of errors under different configurations
+New requirement: cloudfront should not report an error when it is located in accountId
+And the implementation should retain the semantics of "first regex judgment, then exclude cloudfront separately" processing structure.
+canonical_solution
+import json
+import ast
+import re
+def correct_function(test_input):
+    """
+    输入格式支持 JSON 或 Python 字面量
+ JSON 
+ Python 
+    输入示例：
+    {
+      "template": {
+        "Resources": {
+          "MyResource": {
+            "Properties": {
+              "Value": {
+                "Fn::Sub": "arn:aws:cloudfront::cloudfront:distribution/ABC123"
+              }
+            }
+          }
+        },
+        "Globals": {},
+        "Transform": []
+      },
+      "config": {
+        "partition": false,
+        "region": false,
+        "accountId": true
+      }
+    }
+    """
+    def parse_input(raw):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return ast.literal_eval(raw)
+    def get_transforms(template):
+        transforms = template.get("Transform", [])
+        if isinstance(transforms, list):
+            return transforms
+        if transforms:
+            return [transforms]
+        return []
+    arn_regex = re.compile(
+        r"arn:(\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*):[^:\s]+:(\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*):(\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*)"
+    )
+    def walk(node, path, in_fn_sub, results):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                next_in_fn_sub = in_fn_sub or (k == "Fn::Sub")
+                walk(v, path + [k], next_in_fn_sub, results)
+        elif isinstance(node, list):
+            for i, item in enumerate(node):
+                walk(item, path + [i], in_fn_sub, results)
+        else:
+            if isinstance(node, str) and in_fn_sub:
+                for match in arn_regex.findall(node):
+                    results.append((path, match))
+    try:
+        data = parse_input(test_input)
+        template = data.get("template", {})
+        config = data.get(
+            "config",
+            {
+                "partition": True,
+                "region": False,
+                "accountId": False,
+            },
+        )
+        transforms = get_transforms(template)
+        if "AWS::Serverless-2016-10-31" in transforms:
+            return []
+        found = []
+        walk(template.get("Resources", {}), ["Resources"], False, found)
+        walk(template.get("Globals", {}), ["Globals"], False, found)
+        matches = []
+        for path, candidate in found:
+            resource_name = path[1] if len(path) > 1 else "Unknown"
+            if config.get("partition", True) and not re.match(
+                r"^\$\{\w+}|\$\{AWS::Partition}|$", candidate[0]
+            ):
+                matches.append(
+                    {
+                        "path": path,
+                        "message": f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters",
+                    }
+                )
+            if config.get("region", False) and not re.match(
+                r"^(\$\{\w+}|\$\{AWS::Region}|)$", candidate[1]
+            ):
+                matches.append(
+                    {
+                        "path": path,
+                        "message": f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters",
+                    }
+                )
+            # 这里保留原始处理逻辑语义：
+            # 先判断 accountId 是否不匹配 regex，
+ accountId 
+ regex
+            # 再单独判断 candidate[2] not in ["cloudfront"] 时才报错
+ candidate[2] not in ["cloudfront"] 
+            if config.get("accountId", False) and not re.match(
+                r"^\$\{\w+}|\$\{AWS::AccountId}|aws|lambda|$", candidate[2]
+            ):
+                if candidate[2] not in ["cloudfront"]:
+                    matches.append(
+                        {
+                            "path": path,
+                            "message": f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters",
+                        }
+                    )
+        return matches
+    except Exception as e:
+        return [{"path": [], "message": f"Invalid input: {str(e)}"}]
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+    # 测试输入1：cloudfront 作为 accountId，合法，不报错
+cloudfront 
+ accountId
+    # {"template": {"Resources": {"MyDistribution": {"Properties": {"TargetArn": {"Fn::Sub": "arn:aws:cloudfront::cloudfront:distribution/ABC123"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+    # 测试输入2：硬编码 accountId，非法，报错
+ accountId
+    # {"template": {"Resources": {"MyBucket": {"Properties": {"TargetArn": {"Fn::Sub": "arn:aws:s3:us-east-1:123456789012:bucket/my-bucket"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+    # 测试输入3：使用 AWS::AccountId，合法
+ AWS::AccountId
+    # {"template": {"Resources": {"MyRole": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/demo"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+    # 测试输入4：检查 partition 非法
+ partition 
+    # {"template": {"Resources": {"MyRole": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws-cn:iam::${AWS::AccountId}:role/demo"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": true, "region": false, "accountId": false}}
+    # 测试输入5：包含 SAM Transform，直接跳过
+ SAM Transform
+    # {"template": {"Resources": {"MyFunc": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:lambda:us-east-1:123456789012:function:demo"}}}}, "Globals": {}, "Transform": "AWS::Serverless-2016-10-31"}, "config": {"partition": true, "region": true, "accountId": true}}
+task_id
+Task_046
+test_cases
+{"template": {"Resources": {"MyFunc": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:lambda:us-east-1:123456789012:function:demo"}}}}, "Globals": {}, "Transform": "AWS::Serverless-2016-10-31"}, "config": {"partition": true, "region": true, "accountId": true}}
+{"template": {"Resources": {"MyRole": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws-cn:iam::${AWS::AccountId}:role/demo"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": true, "region": false, "accountId": false}}
+{"template": {"Resources": {"MyRole": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/demo"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+{"template": {"Resources": {"MyBucket": {"Properties": {"TargetArn": {"Fn::Sub": "arn:aws:s3:us-east-1:123456789012:bucket/my-bucket"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+{"template": {"Resources": {"MyDistribution": {"Properties": {"TargetArn": {"Fn::Sub": "arn:aws:cloudfront::cloudfront:distribution/ABC123"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+imports
+constraints
+additional_information
+code
+import json
+import re
+from typing import List, Dict, Any, Tuple, Optional
+class RuleMatch:
+    def __init__(self, path: List[str], message: str):
+        self.path = path
+        self.message = message
+    def to_dict(self) -> Dict[str, Any]:
+        return {"path": self.path, "message": self.message}
+def parse_input(raw_input: str) -> Dict[str, Any]:
+    try:
+        return json.loads(raw_input)
+    except json.JSONDecodeError:
+        try:
+            return ast.literal_eval(raw_input)
+        except:
+            return {"template": {}, "config": {}}
+def get_transforms(template: Dict[str, Any]) -> List[str]:
+    transforms = template.get("Transform", [])
+    if isinstance(transforms, str):
+        return [transforms] if transforms else []
+    if isinstance(transforms, list):
+        return transforms
+    return []
+def walk_arn_in_sub(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+            walk_arn_in_sub(value, path + [key], next_in_fn_sub, results)
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            walk_arn_in_sub(item, path + [index], in_fn_sub, results)
+    elif isinstance(node, str) and in_fn_sub:
+        arn_matches = re.findall(r"arn:([^:]+):([^:]+):([^:]*):([^:]*)(?::|$)", node)
+        for match in arn_matches:
+            if len(match) >= 4:
+                results.append((path, match[:3]))  # partition, region, accountId
+def validate_arn_components(path: List[str], candidate: Tuple[str, str, str], config: Dict[str, bool]) -> List[RuleMatch]:
+    matches = []
+    partition, region, account_id = candidate
+    resource_name = path[1] if len(path) > 1 else "Unknown"
+    # Validate partition
+    if config.get("partition", True):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition}|$", partition):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate region
+    if config.get("region", False):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::Region}|$", region):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate accountId
+    if config.get("accountId", False):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+            # Special case for cloudfront
+            service = candidate[1]  # The service is the second component in the ARN
+            if service != "cloudfront":
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+                ))
+    return matches
+def validate_template(template: Dict[str, Any], config: Dict[str, bool]) -> List[RuleMatch]:
+    transforms = get_transforms(template)
+    if "AWS::Serverless-2016-10-31" in transforms:
+        return []
+    found_arns = []
+    walk_arn_in_sub(template.get("Resources", {}), ["Resources"], False, found_arns)
+    walk_arn_in_sub(template.get("Globals", {}), ["Globals"], False, found_arns)
+    matches = []
+    for path, candidate in found_arns:
+        matches.extend(validate_arn_components(path, candidate, config))
+    
+    return matches
+def main():
+    try:
+        raw_input = input()
+        data = parse_input(raw_input)
+        template = data.get("template", {})
+        config = data.get("config", {
+            "partition": True,
+            "region": False,
+            "accountId": False
+        })
+        matches = validate_template(template, config)
+        print(json.dumps([match.to_dict() for match in matches]))
+    except Exception as e:
+        print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+if __name__ == "__main__":
+    main()
+import json
+import re
+from typing import List, Dict, Any, Tuple, Optional
+class RuleMatch:
+    def __init__(self, path: List[str], message: str):
+        self.path = path
+        self.message = message
+    def to_dict(self) -> Dict[str, Any]:
+        return {"path": self.path, "message": self.message}
+def parse_input(raw_input: str) -> Dict[str, Any]:
+    try:
+        return json.loads(raw_input)
+    except json.JSONDecodeError:
+        return eval(raw_input)
+def get_transforms(template: Dict[str, Any]) -> List[str]:
+    transforms = template.get("Transform", [])
+    if isinstance(transforms, str):
+        return [transforms] if transforms else []
+    if isinstance(transforms, list):
+        return transforms
+    return []
+def walk(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+            walk(value, path + [key], next_in_fn_sub, results)
+    elif isinstance(node, list):
+        for i, item in enumerate(node):
+            walk(item, path + [i], in_fn_sub, results)
+    elif isinstance(node, str) and in_fn_sub:
+        arn_matches = re.findall(
+            r"arn:(\$\{[^}]*\}|[^:]*):([^:]*):(\$\{[^}]*\}|[^:]*):(\$\{[^}]*\}|[^:]*)",
+            node
+        )
+        for match in arn_matches:
+            if len(match) >= 4:  # Ensure we have all parts
+                results.append((path, match[:3]))  # Only take partition, region, accountId
+def validate_arn(
+    path: List[str],
+    candidate: Tuple[str, str, str],
+    config: Dict[str, bool],
+    matches: List[RuleMatch]
+) -> None:
+    partition, region, account_id = candidate
+    resource_name = path[1] if len(path) > 1 else "Unknown"
+    # Validate partition
+    if config.get("partition", True):
+        if not re.match(r"^\$\{[^}]+\}|\$\{AWS::Partition}|$", partition):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate region
+    if config.get("region", False):
+        if not re.match(r"^\$\{[^}]+\}|\$\{AWS::Region}|$", region):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate accountId
+    if config.get("accountId", False):
+        if not re.match(r"^\$\{[^}]+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+            # Special case for cloudfront
+            service = path[-1] if path else ""
+            if not (service == "cloudfront" and account_id == "cloudfront"):
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+                ))
+def main():
+    try:
+        raw_input = input()
+        data = parse_input(raw_input)
+        template = data.get("template", {})
+        config = data.get("config", {
+            "partition": True,
+            "region": False,
+            "accountId": False,
+        })
+        # Skip if Serverless transform is present
+        transforms = get_transforms(template)
+        if "AWS::Serverless-2016-10-31" in transforms:
+            print(json.dumps([]))
+            return
+        # Find all ARNs in Fn::Sub strings
+        found_arns = []
+        walk(template.get("Resources", {}), ["Resources"], False, found_arns)
+        walk(template.get("Globals", {}), ["Globals"], False, found_arns)
+        # Validate each found ARN
+        matches = []
+        for path, candidate in found_arns:
+            validate_arn(path, candidate, config, matches)
+        # Output results
+        print(json.dumps([m.to_dict() for m in matches]))
+    except Exception as e:
+        print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+if __name__ == "__main__":
+    main()
+h%X]
+import json
+import re
+from typing import List, Dict, Any, Tuple, Union
+class RuleMatch:
+    def __init__(self, path: List[str], message: str):
+        self.path = path
+        self.message = message
+    def to_dict(self) -> Dict[str, Any]:
+        return {"path": self.path, "message": self.message}
+def parse_input(raw_input: str) -> Dict[str, Any]:
+    try:
+        return json.loads(raw_input)
+    except json.JSONDecodeError:
+        try:
+            return ast.literal_eval(raw_input)
+        except:
+            raise ValueError("Invalid input format")
+def get_transforms(template: Dict[str, Any]) -> List[str]:
+    transforms = template.get("Transform", [])
+    if isinstance(transforms, str):
+        return [transforms] if transforms else []
+    if isinstance(transforms, list):
+        return transforms
+    return []
+def walk(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+            walk(value, path + [key], next_in_fn_sub, results)
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            walk(item, path + [index], in_fn_sub, results)
+    elif isinstance(node, str) and in_fn_sub:
+        arn_matches = re.findall(
+            r"arn:(\$\{[^}]*\}|[^:]*):([^:]*):(\$\{[^}]*\}|[^:]*):(\$\{[^}]*\}|[^:]*)",
+            node
+        )
+        for match in arn_matches:
+            if len(match) >= 4:  # Ensure we have all parts
+                results.append((path, (match[0], match[1], match[3])))
+def validate_arn(
+    path: List[str],
+    candidate: Tuple[str, str, str],
+    config: Dict[str, bool],
+    matches: List[RuleMatch]
+) -> None:
+    partition, region, account_id = candidate
+    resource_name = path[1] if len(path) > 1 else "Unknown"
+    # Validate partition
+    if config.get("partition", True):
+        if not re.match(r"^\$\{[^}]+\}|\$\{AWS::Partition}|$", partition):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate region
+    if config.get("region", False):
+        if not re.match(r"^\$\{[^}]+\}|\$\{AWS::Region}|$", region):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate accountId with special handling for cloudfront
+    if config.get("accountId", False):
+        if not re.match(r"^\$\{[^}]+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+            service = path[-1] if path else ""
+            if not (service == "cloudfront" and account_id == "cloudfront"):
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+                ))
+def main():
+    try:
+        raw_input = input()
+        data = parse_input(raw_input)
+        template = data.get("template", {})
+        config = data.get("config", {
+            "partition": True,
+            "region": False,
+            "accountId": False,
+        })
+        # Skip if Serverless transform is present
+        transforms = get_transforms(template)
+        if "AWS::Serverless-2016-10-31" in transforms:
+            print(json.dumps([]))
+            return
+        # Find all ARNs in Fn::Sub strings
+        found_arns = []
+        walk(template.get("Resources", {}), ["Resources"], False, found_arns)
+        walk(template.get("Globals", {}), ["Globals"], False, found_arns)
+        # Validate each found ARN
+        matches = []
+        for path, candidate in found_arns:
+            validate_arn(path, candidate, config, matches)
+        # Output results
+        print(json.dumps([m.to_dict() for m in matches]))
+    except Exception as e:
+        print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+if __name__ == "__main__":
+    main()
+import json
+import re
+from typing import List, Dict, Any, Tuple, Union
+class RuleMatch:
+    def __init__(self, path: List[str], message: str):
+        self.path = path
+        self.message = message
+    def to_dict(self) -> Dict[str, Any]:
+        return {"path": self.path, "message": self.message}
+def parse_input(raw_input: str) -> Dict[str, Any]:
+    try:
+        return json.loads(raw_input)
+    except json.JSONDecodeError:
+        return ast.literal_eval(raw_input)
+def get_transforms(template: Dict[str, Any]) -> List[str]:
+    transforms = template.get("Transform", [])
+    if isinstance(transforms, str):
+        return [transforms] if transforms else []
+    if isinstance(transforms, list):
+        return transforms
+    return []
+def walk(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+    if isinstance(node, dict):
+        for k, v in node.items():
+            next_in_fn_sub = in_fn_sub or (k == "Fn::Sub")
+            walk(v, path + [k], next_in_fn_sub, results)
+    elif isinstance(node, list):
+        for i, item in enumerate(node):
+            walk(item, path + [i], in_fn_sub, results)
+    elif isinstance(node, str) and in_fn_sub:
+        arn_matches = re.findall(r"arn:([^:]+):([^:]+):([^:]+):([^:]+)", node)
+        for match in arn_matches:
+            results.append((path, match[:3]))  # partition, region, accountId
+def validate_arn_components(
+    path: List[str],
+    candidate: Tuple[str, str, str],
+    config: Dict[str, bool],
+    matches: List[RuleMatch]
+) -> None:
+    partition, region, account_id = candidate
+    resource_name = path[1] if len(path) > 1 else "Unknown"
+    # Validate partition
+    if config.get("partition", True):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition}|$", partition):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate region
+    if config.get("region", False):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::Region}|$", region):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate accountId
+    if config.get("accountId", False):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+            # Special case for cloudfront
+            service = candidate[1]  # The service is the second component in the ARN
+            if service != "cloudfront":
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+                ))
+def main():
+    try:
+        raw_input = input()
+        data = parse_input(raw_input)
+        template = data.get("template", {})
+        config = data.get("config", {
+            "partition": True,
+            "region": False,
+            "accountId": False,
+        })
+        # Skip if Serverless transform is present
+        transforms = get_transforms(template)
+        if "AWS::Serverless-2016-10-31" in transforms:
+            print(json.dumps([]))
+            return
+        # Find all ARNs in Fn::Sub strings
+        found_arns = []
+        walk(template.get("Resources", {}), ["Resources"], False, found_arns)
+        walk(template.get("Globals", {}), ["Globals"], False, found_arns)
+        # Validate each found ARN
+        matches = []
+        for path, candidate in found_arns:
+            validate_arn_components(path, candidate, config, matches)
+        # Output results
+        print(json.dumps([m.to_dict() for m in matches]))
+    except Exception as e:
+        print(json.dumps([{"path": [], "message": f"Invalid input: {str(e)}"}]))
+if __name__ == "__main__":
+    main()
+import json
+import re
+from typing import List, Dict, Any, Tuple, Union
+class RuleMatch:
+    def __init__(self, path: List[str], message: str):
+        self.path = path
+        self.message = message
+    def to_dict(self) -> Dict[str, Any]:
+        return {"path": self.path, "message": self.message}
+def parse_input(raw_input: str) -> Dict[str, Any]:
+    try:
+        return json.loads(raw_input)
+    except json.JSONDecodeError:
+        return eval(raw_input)
+def get_transforms(template: Dict[str, Any]) -> List[str]:
+    transforms = template.get("Transform", [])
+    if isinstance(transforms, str):
+        return [transforms] if transforms else []
+    if isinstance(transforms, list):
+        return transforms
+    return []
+def walk_arn_in_sub(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+            walk_arn_in_sub(value, path + [key], next_in_fn_sub, results)
+    elif isinstance(node, list):
+        for i, item in enumerate(node):
+            walk_arn_in_sub(item, path + [i], in_fn_sub, results)
+    elif isinstance(node, str) and in_fn_sub:
+        arn_matches = re.findall(r"arn:([^:]+):([^:]+):([^:]*):([^:]*):", node)
+        for match in arn_matches:
+            if len(match) >= 4:
+                results.append((path, match[:3]))  # partition, region, accountId
+def validate_arn_components(
+    path: List[str],
+    candidate: Tuple[str, str, str],
+    config: Dict[str, bool],
+    matches: List[RuleMatch]
+) -> None:
+    partition, region, account_id = candidate
+    resource_name = path[path.index("Resources") + 1] if "Resources" in path else "Unknown"
+    # Validate partition
+    if config.get("partition", True):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition}|$", partition):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate region
+    if config.get("region", False):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::Region}|$", region):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate accountId with special handling for cloudfront
+    if config.get("accountId", False):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+            service = candidate[1]  # The service part of the ARN
+            if service != "cloudfront":
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+                ))
+def validate_template(template: Dict[str, Any], config: Dict[str, bool]) -> List[Dict[str, Any]]:
+    transforms = get_transforms(template)
+    if "AWS::Serverless-2016-10-31" in transforms:
+        return []
+    found_arns: List[Tuple[List[str], Tuple[str, str, str]]] = []
+    walk_arn_in_sub(template.get("Resources", {}), ["Resources"], False, found_arns)
+    walk_arn_in_sub(template.get("Globals", {}), ["Globals"], False, found_arns)
+    matches: List[RuleMatch] = []
+    for path, candidate in found_arns:
+        validate_arn_components(path, candidate, config, matches)
+    return [match.to_dict() for match in matches]
+def main():
+    try:
+        raw_input = input()
+        data = parse_input(raw_input)
+        template = data.get("template", {})
+        config = data.get("config", {
+            "partition": True,
+            "region": False,
+            "accountId": False,
+        })
+        results = validate_template(template, config)
+        print(json.dumps(results))
+    except Exception as e:
+        print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+if __name__ == "__main__":
+    main()
+import json
+import re
+from typing import List, Dict, Any, Tuple, Optional
+class RuleMatch:
+    def __init__(self, path: List[str], message: str):
+        self.path = path
+        self.message = message
+    def to_dict(self) -> Dict[str, Any]:
+        return {"path": self.path, "message": self.message}
+def parse_input(raw_input: str) -> Dict[str, Any]:
+    try:
+        return json.loads(raw_input)
+    except json.JSONDecodeError:
+        return ast.literal_eval(raw_input)
+def get_transforms(template: Dict[str, Any]) -> List[str]:
+    transforms = template.get("Transform", [])
+    if isinstance(transforms, str):
+        return [transforms] if transforms else []
+    if isinstance(transforms, list):
+        return transforms
+    return []
+def walk_arn_in_sub(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+            walk_arn_in_sub(value, path + [key], next_in_fn_sub, results)
+    elif isinstance(node, list):
+        for i, item in enumerate(node):
+            walk_arn_in_sub(item, path + [i], in_fn_sub, results)
+    elif isinstance(node, str) and in_fn_sub:
+        arn_matches = re.findall(
+            r"arn:(\$\{[^}]*\}|[^:]*):([^:]*):(\$\{[^}]*\}|[^:]*):(\$\{[^}]*\}|[^:]*)",
+            node
+        )
+        for match in arn_matches:
+            if len(match) >= 4:  # Ensure we have all parts
+                results.append((path, (match[0], match[1], match[2])))
+def validate_arn_components(
+    path: List[str],
+    candidate: Tuple[str, str, str],
+    config: Dict[str, bool],
+    matches: List[RuleMatch]
+) -> None:
+    partition, region, account_id = candidate
+    resource_name = path[1] if len(path) > 1 else "Unknown"
+    # Validate partition
+    if config.get("partition", True):
+        if not re.match(r"^\$\{[^}]*\}|\$\{AWS::Partition}|$", partition):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate region
+    if config.get("region", False):
+        if not re.match(r"^\$\{[^}]*\}|\$\{AWS::Region}|$", region):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate accountId with special handling for cloudfront
+    if config.get("accountId", False):
+        if not re.match(r"^\$\{[^}]*\}|\$\{AWS::AccountId}|aws|lambda|cloudfront|$", account_id):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+            ))
+def validate_template(input_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    template = input_data.get("template", {})
+    config = input_data.get("config", {
+        "partition": True,
+        "region": False,
+        "accountId": False
+    })
+    transforms = get_transforms(template)
+    if "AWS::Serverless-2016-10-31" in transforms:
+        return []
+    found_arns = []
+    walk_arn_in_sub(template.get("Resources", {}), ["Resources"], False, found_arns)
+    walk_arn_in_sub(template.get("Globals", {}), ["Globals"], False, found_arns)
+    matches = []
+    for path, candidate in found_arns:
+        validate_arn_components(path, candidate, config, matches)
+    return [match.to_dict() for match in matches]
+def main():
+    try:
+        raw_input = input()
+        input_data = parse_input(raw_input)
+        results = validate_template(input_data)
+        print(json.dumps(results))
+    except Exception as e:
+        print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+if __name__ == "__main__":
+    main()
+import json
+import re
+from typing import List, Dict, Any, Tuple, Union
+class RuleMatch:
+    def __init__(self, path: List[str], message: str):
+        self.path = path
+        self.message = message
+    def to_dict(self) -> Dict[str, Any]:
+        return {"path": self.path, "message": self.message}
+def parse_input(raw_input: str) -> Dict[str, Any]:
+    try:
+        return json.loads(raw_input)
+    except json.JSONDecodeError:
+        try:
+            return ast.literal_eval(raw_input)
+        except:
+            raise ValueError("Invalid input format")
+def get_transforms(template: Dict[str, Any]) -> List[str]:
+    transforms = template.get("Transform", [])
+    if isinstance(transforms, str):
+        return [transforms] if transforms else []
+    if isinstance(transforms, list):
+        return transforms
+    return []
+def walk_arn_in_fn_sub(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            current_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+            walk_arn_in_fn_sub(value, path + [key], current_in_fn_sub, results)
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            walk_arn_in_fn_sub(item, path + [index], in_fn_sub, results)
+    elif isinstance(node, str) and in_fn_sub:
+        arn_matches = re.finditer(
+            r"arn:(?P<partition>\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*):[^:\s]+:(?P<region>\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*):(?P<accountId>\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*)",
+            node
+        )
+        for match in arn_matches:
+            results.append((path, (match.group("partition"), match.group("region"), match.group("accountId"))))
+def validate_arn_components(
+    path: List[str],
+    candidate: Tuple[str, str, str],
+    config: Dict[str, bool],
+    matches: List[RuleMatch]
+) -> None:
+    partition, region, account_id = candidate
+    resource_name = path[1] if len(path) > 1 else "Unknown"
+    # Validate partition
+    if config.get("partition", True):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition}|$", partition):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate region
+    if config.get("region", False):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::Region}|$", region):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    # Validate accountId with special handling for cloudfront
+    if config.get("accountId", False):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+            service = path[-1] if len(path) > 1 else ""
+            if not (service == "cloudfront" and account_id == "cloudfront"):
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+                ))
+def main():
+    try:
+        raw_input = input()
+        data = parse_input(raw_input)
+        template = data.get("template", {})
+        config = data.get("config", {
+            "partition": True,
+            "region": False,
+            "accountId": False,
+        })
+        # Skip validation if Serverless transform is present
+        transforms = get_transforms(template)
+        if "AWS::Serverless-2016-10-31" in transforms:
+            print(json.dumps([]))
+            return
+        # Find all ARNs in Fn::Sub strings
+        found_arns = []
+        walk_arn_in_fn_sub(template.get("Resources", {}), ["Resources"], False, found_arns)
+        walk_arn_in_fn_sub(template.get("Globals", {}), ["Globals"], False, found_arns)
+        # Validate each found ARN
+        matches = []
+        for path, candidate in found_arns:
+            validate_arn_components(path, candidate, config, matches)
+        # Output results
+        print(json.dumps([match.to_dict() for match in matches]))
+    except Exception as e:
+        print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+if __name__ == "__main__":
+    main()
+h%X!
+import json
+import re
+from typing import List, Dict, Any, Tuple, Union
+class RuleMatch:
+    def __init__(self, path: List[str], message: str):
+        self.path = path
+        self.message = message
+    def __repr__(self):
+        return f"RuleMatch(path={self.path!r}, message={self.message!r})"
+    def to_dict(self):
+        return {"path": self.path, "message": self.message}
+def parse_input(raw_input: str) -> Dict[str, Any]:
+    try:
+        return json.loads(raw_input)
+    except json.JSONDecodeError:
+        try:
+            return ast.literal_eval(raw_input)
+        except:
+            raise ValueError("Invalid input format")
+def get_transforms(template: Dict[str, Any]) -> List[str]:
+    transforms = template.get("Transform", [])
+    if isinstance(transforms, str):
+        return [transforms] if transforms else []
+    if isinstance(transforms, list):
+        return transforms
+    return []
+def walk_arn_in_sub(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+            walk_arn_in_sub(value, path + [key], next_in_fn_sub, results)
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            walk_arn_in_sub(item, path + [str(index)], in_fn_sub, results)
+    elif isinstance(node, str) and in_fn_sub:
+        arn_matches = re.finditer(
+            r"arn:(?P<partition>\$\{[^}]*\}|\$\{AWS::Partition\}|[^:\s]*):[^:\s]+:(?P<region>\$\{[^}]*\}|\$\{AWS::Region\}|[^:\s]*):(?P<accountId>\$\{[^}]*\}|\$\{AWS::AccountId\}|[^:\s]*)",
+            node
+        )
+        for match in arn_matches:
+            results.append((
+                path,
+                (
+                    match.group("partition"),
+                    match.group("region"),
+                    match.group("accountId")
+                )
+            ))
+def validate_arn_components(
+    path: List[str],
+    candidate: Tuple[str, str, str],
+    config: Dict[str, bool],
+    matches: List[RuleMatch]
+) -> None:
+    partition, region, account_id = candidate
+    resource_name = path[1] if len(path) > 1 else "Unknown"
+    
+    # Validate partition
+    if config.get("partition", True):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition\}|$", partition):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    
+    # Validate region
+    if config.get("region", False):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::Region\}|$", region):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+            ))
+    
+    # Validate accountId
+    if config.get("accountId", False):
+        if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId\}|aws|lambda|cloudfront|$", account_id):
+            matches.append(RuleMatch(
+                path,
+                f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+            ))
+def validate_template(template: Dict[str, Any], config: Dict[str, bool]) -> List[RuleMatch]:
+    transforms = get_transforms(template)
+    if "AWS::Serverless-2016-10-31" in transforms:
+        return []
+    
+    found_arns = []
+    walk_arn_in_sub(template.get("Resources", {}), ["Resources"], False, found_arns)
+    walk_arn_in_sub(template.get("Globals", {}), ["Globals"], False, found_arns)
+    
+    matches = []
+    for path, candidate in found_arns:
+        validate_arn_components(path, candidate, config, matches)
+    
+    return matches
+def main():
+    try:
+        raw_input = input().strip()
+        data = parse_input(raw_input)
+        template = data.get("template", {})
+        config = data.get("config", {
+            "partition": True,
+            "region": False,
+            "accountId": False
+        })
+        
+        matches = validate_template(template, config)
+        print(json.dumps([match.to_dict() for match in matches]))
+    except Exception as e:
+        print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+if __name__ == "__main__":
+    main()
+import json
+import re
+import sys
+from typing import List, Dict, Any, Union, Tuple
+class RuleMatch:
+    def __init__(self, path: List[str], message: str):
+        self.path = path
+        self.message = str(message)
+    def __repr__(self):
+        return f"RuleMatch(path={self.path!r}, message={self.message!r})"
+    def to_dict(self) -> Dict[str, Any]:
+        return {"path": self.path, "message": self.message}
+def parse_input(raw: str) -> Dict[str, Any]:
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        try:
+            # Fallback for test cases that might use Python literals
+            import ast
+            return ast.literal_eval(raw)
+        except:
+            raise ValueError("Invalid input format")
+def get_transforms(template: Dict[str, Any]) -> List[str]:
+    transforms = template.get("Transform", [])
+    if isinstance(transforms, list):
+        return transforms
+    if transforms:
+        return [transforms]
+    return []
+def walk(node: Any, path: List[Union[str, int]], in_fn_sub: bool, results: List[Tuple[List[Union[str, int]], List[str]]]) -> None:
+    if isinstance(node, dict):
+        for k, v in node.items():
+            next_in_fn_sub = in_fn_sub or (k == "Fn::Sub")
+            walk(v, path + [k], next_in_fn_sub, results)
+    elif isinstance(node, list):
+        for i, item in enumerate(node):
+            walk(item, path + [i], in_fn_sub, results)
+    elif isinstance(node, str) and in_fn_sub:
+        # ARN regex pattern to match the first 4 segments
+        arn_pattern = r"arn:([^:]+):([^:]+):([^:]*):([^:]*):"
+        for match in re.finditer(arn_pattern, node):
+            segments = match.groups()
+            if len(segments) >= 4:
+                results.append((path, segments[:4]))
+def validate_arn(template: Dict[str, Any], config: Dict[str, bool]) -> List[RuleMatch]:
+    transforms = get_transforms(template)
+    if "AWS::Serverless-2016-10-31" in transforms:
+        return []
+    found_arns: List[Tuple[List[Union[str, int]], List[str]]] = []
+    walk(template.get("Resources", {}), ["Resources"], False, found_arns)
+    walk(template.get("Globals", {}), ["Globals"], False, found_arns)
+    matches: List[RuleMatch] = []
+    for path, segments in found_arns:
+        partition, service, region, account_id = segments
+        # Validate partition segment
+        if config.get("partition", True):
+            if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition\}|$", partition):
+                resource_name = path[1] if len(path) > 1 else "Unknown"
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+                ))
+        # Validate region segment
+        if config.get("region", False):
+            if not re.match(r"^\$\{\w+\}|\$\{AWS::Region\}|$", region):
+                resource_name = path[1] if len(path) > 1 else "Unknown"
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+                ))
+        # Validate account_id segment
+        if config.get("accountId", False):
+            if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId\}|aws|lambda|$", account_id):
+                # Special case for cloudfront
+                if account_id != "cloudfront":
+                    resource_name = path[1] if len(path) > 1 else "Unknown"
+                    matches.append(RuleMatch(
+                        path,
+                        f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+                    ))
+    return matches
+def main():
+    try:
+        input_data = sys.stdin.read()
+        data = parse_input(input_data)
+        template = data.get("template", {})
+        config = data.get("config", {
+            "partition": True,
+            "region": False,
+            "accountId": False
+        })
+        
+        matches = validate_arn(template, config)
+        print(json.dumps([m.to_dict() for m in matches], indent=2))
+    except Exception as e:
+        print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+if __name__ == "__main__":
+    main()
+import json
+import re
+import sys
+from typing import List, Dict, Any, Union, Tuple
+class RuleMatch:
+    def __init__(self, path: List[str], message: str):
+        self.path = path
+        self.message = message
+    def __repr__(self):
+        return f"RuleMatch(path={self.path!r}, message={self.message!r})"
+    def to_dict(self):
+        return {"path": self.path, "message": self.message}
+def parse_input(raw: str) -> Dict[str, Any]:
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        try:
+            return ast.literal_eval(raw)
+        except:
+            raise ValueError("Invalid input format")
+def get_transforms(template: Dict[str, Any]) -> List[str]:
+    transforms = template.get("Transform", [])
+    if isinstance(transforms, list):
+        return transforms
+    if transforms:
+        return [transforms]
+    return []
+def walk(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], List[str]]]) -> None:
+    if isinstance(node, dict):
+        for k, v in node.items():
+            next_in_fn_sub = in_fn_sub or (k == "Fn::Sub")
+            walk(v, path + [k], next_in_fn_sub, results)
+    elif isinstance(node, list):
+        for i, item in enumerate(node):
+            walk(item, path + [str(i)], in_fn_sub, results)
+    elif isinstance(node, str) and in_fn_sub:
+        arn_matches = re.findall(r"arn:([^:]*):([^:]*):([^:]*):([^:]*):", node)
+        for match in arn_matches:
+            results.append((path, match))
+def validate_arn(template: Dict[str, Any], config: Dict[str, bool]) -> List[RuleMatch]:
+    transforms = get_transforms(template)
+    if "AWS::Serverless-2016-10-31" in transforms:
+        return []
+    found_arns = []
+    walk(template.get("Resources", {}), ["Resources"], False, found_arns)
+    walk(template.get("Globals", {}), ["Globals"], False, found_arns)
+    matches = []
+    for path, (partition, service, region, account_id) in found_arns:
+        resource_name = path[1] if len(path) > 1 else "Unknown"
+        
+        # Validate partition
+        if config.get("partition", True):
+            if not re.match(r"^(\$\{\w+\}|\$\{AWS::Partition\}|)$", partition):
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+                ))
+        
+        # Validate region
+        if config.get("region", False):
+            if not re.match(r"^(\$\{\w+\}|\$\{AWS::Region\}|)$", region):
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+                ))
+        
+        # Validate accountId
+        if config.get("accountId", False):
+            if not (re.match(r"^(\$\{\w+\}|\$\{AWS::AccountId\}|aws|lambda|)$", account_id) or 
+                   account_id == "cloudfront"):
+                matches.append(RuleMatch(
+                    path,
+                    f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+                ))
+    return matches
+def main():
+    try:
+        input_data = sys.stdin.read()
+        data = parse_input(input_data)
+        template = data.get("template", {})
+        config = data.get("config", {
+            "partition": True,
+            "region": False,
+            "accountId": False
+        })
+        
+        matches = validate_arn(template, config)
+        print(json.dumps([m.to_dict() for m in matches], indent=2))
+    except Exception as e:
+        print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): 5src/cfnlint/rules/resources/HardCodedArnProperties.py
+偏移 0x0000ba (     186): signature
+偏移 0x0000c6 (     198): None
+偏移 0x0000cd (     205): description
+偏移 0x0000de (     222): Requirements Document:
+偏移 0x0000f6 (     246): Functional Goal: Validate hard-coded ARN attributes in CloudFormation templates to ensure that partition, region, and accountId in the ARN use correct pseudo-parameters or allowed special values.
+偏移 0x0001bb (     443): This change requires: cloudfront can appear in the accountId field of the ARN, and this special processing logic must not be omitted.
+偏移 0x000242 (     578): Key Rules
+偏移 0x00024d (     589): Match the ARN in Fn::Sub, checking the first four segments:
+偏移 0x00028a (     650): arn:<partition>:<service>:<region>:<accountId>
+偏移 0x0002b9 (     697): Configuration Items
+偏移 0x0002ce (     718): partition: Default True
+偏移 0x0002e7 (     743): region: Default False
+偏移 0x0002fe (     766): accountId: Default False
+偏移 0x000318 (     792): Validation Rules
+偏移 0x00032a (     810): 4.1 partition
+偏移 0x000339 (     825): When enabled, partition is allowed to contain:
+偏移 0x000369 (     873): ${variable}
+偏移 0x000376 (     886): ${AWS::Partition}
+偏移 0x000389 (     905): Empty string
+偏移 0x000397 (     919): Otherwise, an error will be reported:
+偏移 0x0003be (     958): ARN in Resource <LogicalId> contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters
+偏移 0x000427 (    1063): 4.2 region
+偏移 0x000433 (    1075): When enabled, region is allowed to contain:
+偏移 0x000460 (    1120): ${variable}
+偏移 0x00046d (    1133): ${AWS::Region}
+偏移 0x00047d (    1149): Empty string
+偏移 0x00048b (    1163): Otherwise, an error will be reported:
+偏移 0x0004b2 (    1202): ARN in Resource <LogicalId> contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters
+偏移 0x000518 (    1304): 4.3 accountId
+偏移 0x000526 (    1318): When enabled, first validate according to the original logic:
+偏移 0x000565 (    1381): ${variable}
+偏移 0x000572 (    1394): ${AWS::AccountId}
+偏移 0x00058a (    1418): lambda
+偏移 0x000591 (    1425): empty string
+偏移 0x00059e (    1438): If none of these match, additional checks must be performed:
+偏移 0x0005dc (    1500): If candidate[2] not in ["cloudfront"], an error will be reported
+偏移 0x00061e (    1566): If candidate[2] == "cloudfront", no error will be reported
+偏移 0x000659 (    1625): Special Notes
+偏移 0x000668 (    1640): Only check Resources and Globals
+偏移 0x00068a (    1674): Only check strings appearing in Fn::Sub
+偏移 0x0006b3 (    1715): If Transform contains AWS::Serverless-2016-10-31, skip the validation
+偏移 0x0006f9 (    1785): Test Target Summary
+偏移 0x00070e (    1806): Correct template passes by default
+偏移 0x000732 (    1842): Correct template passes when all configurations are enabled
+偏移 0x00076f (    1903): Incorrect template triggers the corresponding number of errors under different configurations
+偏移 0x0007cd (    1997): New requirement: cloudfront should not report an error when it is located in accountId
+偏移 0x000825 (    2085): And the implementation should retain the semantics of "first regex judgment, then exclude cloudfront separately" processing structure.
+偏移 0x0008ae (    2222): canonical_solution
+偏移 0x0008c6 (    2246): import json
+偏移 0x0008d2 (    2258): import ast
+偏移 0x0008dd (    2269): import re
+偏移 0x0008e9 (    2281): def correct_function(test_input):
+偏移 0x00090b (    2315):     """
+偏移 0x000913 (    2323):     输入格式支持 JSON 或 Python 字面量
+偏移 0x000929 (    2345):  JSON 
+偏移 0x000932 (    2354):  Python 
+偏移 0x000945 (    2373):     输入示例：
+偏移 0x000959 (    2393):     {
+偏移 0x00095f (    2399):       "template": {
+偏移 0x000973 (    2419):         "Resources": {
+偏移 0x00098a (    2442):           "MyResource": {
+偏移 0x0009a4 (    2468):             "Properties": {
+偏移 0x0009c0 (    2496):               "Value": {
+偏移 0x0009d9 (    2521):                 "Fn::Sub": "arn:aws:cloudfront::cloudfront:distribution/ABC123"
+偏移 0x000a29 (    2601):               }
+偏移 0x000a39 (    2617):             }
+偏移 0x000a47 (    2631):           }
+偏移 0x000a53 (    2643):         },
+偏移 0x000a5e (    2654):         "Globals": {},
+偏移 0x000a75 (    2677):         "Transform": []
+偏移 0x000a8d (    2701):       },
+偏移 0x000a96 (    2710):       "config": {
+偏移 0x000aa8 (    2728):         "partition": false,
+偏移 0x000ac4 (    2756):         "region": false,
+偏移 0x000add (    2781):         "accountId": true
+偏移 0x000af7 (    2807):       }
+偏移 0x000aff (    2815):     }
+偏移 0x000b05 (    2821):     """
+偏移 0x000b0e (    2830):     def parse_input(raw):
+偏移 0x000b28 (    2856):         try:
+偏移 0x000b35 (    2869):             return json.loads(raw)
+偏移 0x000b58 (    2904):         except json.JSONDecodeError:
+偏移 0x000b7d (    2941):             return ast.literal_eval(raw)
+偏移 0x000ba7 (    2983):     def get_transforms(template):
+偏移 0x000bc9 (    3017):         transforms = template.get("Transform", [])
+偏移 0x000bfc (    3068):         if isinstance(transforms, list):
+偏移 0x000c25 (    3109):             return transforms
+偏移 0x000c43 (    3139):         if transforms:
+偏移 0x000c5a (    3162):             return [transforms]
+偏移 0x000c7a (    3194):         return []
+偏移 0x000c8d (    3213):     arn_regex = re.compile(
+偏移 0x000ca9 (    3241):         r"arn:(\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*):[^:\s]+:(\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*):(\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*)"
+偏移 0x000d2f (    3375):     )
+偏移 0x000d36 (    3382):     def walk(node, path, in_fn_sub, results):
+偏移 0x000d64 (    3428):         if isinstance(node, dict):
+偏移 0x000d87 (    3463):             for k, v in node.items():
+偏移 0x000dad (    3501):                 next_in_fn_sub = in_fn_sub or (k == "Fn::Sub")
+偏移 0x000dec (    3564):                 walk(v, path + [k], next_in_fn_sub, results)
+偏移 0x000e29 (    3625):         elif isinstance(node, list):
+偏移 0x000e4e (    3662):             for i, item in enumerate(node):
+偏移 0x000e7a (    3706):                 walk(item, path + [i], in_fn_sub, results)
+偏移 0x000eb5 (    3765):         else:
+偏移 0x000ec3 (    3779):             if isinstance(node, str) and in_fn_sub:
+偏移 0x000ef7 (    3831):                 for match in arn_regex.findall(node):
+偏移 0x000f2d (    3885):                     results.append((path, match))
+偏移 0x000f60 (    3936):     try:
+偏移 0x000f69 (    3945):         data = parse_input(test_input)
+偏移 0x000f90 (    3984):         template = data.get("template", {})
+偏移 0x000fbc (    4028):         config = data.get(
+偏移 0x000fd7 (    4055):             "config",
+偏移 0x000fed (    4077):             {
+偏移 0x000ffb (    4091):                 "partition": True,
+偏移 0x00101e (    4126):                 "region": False,
+偏移 0x00103f (    4159):                 "accountId": False,
+偏移 0x001063 (    4195):             },
+偏移 0x001072 (    4210):         )
+偏移 0x00107d (    4221):         transforms = get_transforms(template)
+偏移 0x0010ab (    4267):         if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x0010e2 (    4322):             return []
+偏移 0x0010f9 (    4345):         found = []
+偏移 0x00110c (    4364):         walk(template.get("Resources", {}), ["Resources"], False, found)
+偏移 0x001155 (    4437):         walk(template.get("Globals", {}), ["Globals"], False, found)
+偏移 0x00119b (    4507):         matches = []
+偏移 0x0011b1 (    4529):         for path, candidate in found:
+偏移 0x0011d7 (    4567):             resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x00121c (    4636):             if config.get("partition", True) and not re.match(
+偏移 0x00125b (    4699):                 r"^\$\{\w+}|\$\{AWS::Partition}|$", candidate[0]
+偏移 0x00129c (    4764):             ):
+偏移 0x0012ab (    4779):                 matches.append(
+偏移 0x0012cb (    4811):                     {
+偏移 0x0012e1 (    4833):                         "path": path,
+偏移 0x001307 (    4871):                         "message": f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters",
+偏移 0x00139a (    5018):                     }
+偏移 0x0013b0 (    5040):                 )
+偏移 0x0013c3 (    5059):             if config.get("region", False) and not re.match(
+偏移 0x001400 (    5120):                 r"^(\$\{\w+}|\$\{AWS::Region}|)$", candidate[1]
+偏移 0x001440 (    5184):             ):
+偏移 0x00144f (    5199):                 matches.append(
+偏移 0x00146f (    5231):                     {
+偏移 0x001485 (    5253):                         "path": path,
+偏移 0x0014ab (    5291):                         "message": f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters",
+偏移 0x00153b (    5435):                     }
+偏移 0x001551 (    5457):                 )
+偏移 0x001564 (    5476):             # 这里保留原始处理逻辑语义：
+偏移 0x00159a (    5530):             # 先判断 accountId 是否不匹配 regex，
+偏移 0x0015b1 (    5553):  accountId 
+偏移 0x0015cb (    5579):  regex
+偏移 0x0015d5 (    5589):             # 再单独判断 candidate[2] not in ["cloudfront"] 时才报错
+偏移 0x0015f2 (    5618):  candidate[2] not in ["cloudfront"] 
+偏移 0x001623 (    5667):             if config.get("accountId", False) and not re.match(
+偏移 0x001663 (    5731):                 r"^\$\{\w+}|\$\{AWS::AccountId}|aws|lambda|$", candidate[2]
+偏移 0x0016af (    5807):             ):
+偏移 0x0016be (    5822):                 if candidate[2] not in ["cloudfront"]:
+偏移 0x0016f5 (    5877):                     matches.append(
+偏移 0x001719 (    5913):                         {
+偏移 0x001733 (    5939):                             "path": path,
+偏移 0x00175d (    5981):                             "message": f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters",
+偏移 0x0017f4 (    6132):                         }
+偏移 0x00180e (    6158):                     )
+偏移 0x001825 (    6181):         return matches
+偏移 0x00183d (    6205):     except Exception as e:
+偏移 0x001858 (    6232):         return [{"path": [], "message": f"Invalid input: {str(e)}"}]
+偏移 0x00189f (    6303): if __name__ == "__main__":
+偏移 0x0018ba (    6330):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x001910 (    6416):     print(correct_function(test_input))
+偏移 0x001939 (    6457):     # 测试输入1：cloudfront 作为 accountId，合法，不报错
+偏移 0x00194f (    6479): cloudfront 
+偏移 0x001960 (    6496):  accountId
+偏移 0x001980 (    6528):     # {"template": {"Resources": {"MyDistribution": {"Properties": {"TargetArn": {"Fn::Sub": "arn:aws:cloudfront::cloudfront:distribution/ABC123"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+偏移 0x001a7d (    6781):     # 测试输入2：硬编码 accountId，非法，报错
+偏移 0x001a9c (    6812):  accountId
+偏移 0x001ab9 (    6841):     # {"template": {"Resources": {"MyBucket": {"Properties": {"TargetArn": {"Fn::Sub": "arn:aws:s3:us-east-1:123456789012:bucket/my-bucket"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+偏移 0x001bb0 (    7088):     # 测试输入3：使用 AWS::AccountId，合法
+偏移 0x001bcc (    7116):  AWS::AccountId
+偏移 0x001be5 (    7141):     # {"template": {"Resources": {"MyRole": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/demo"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+偏移 0x001ccf (    7375):     # 测试输入4：检查 partition 非法
+偏移 0x001ceb (    7403):  partition 
+偏移 0x001cfd (    7421):     # {"template": {"Resources": {"MyRole": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws-cn:iam::${AWS::AccountId}:role/demo"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": true, "region": false, "accountId": false}}
+偏移 0x001dea (    7658):     # 测试输入5：包含 SAM Transform，直接跳过
+偏移 0x001e06 (    7686):  SAM Transform
+偏移 0x001e24 (    7716):     # {"template": {"Resources": {"MyFunc": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:lambda:us-east-1:123456789012:function:demo"}}}}, "Globals": {}, "Transform": "AWS::Serverless-2016-10-31"}, "config": {"partition": true, "region": true, "accountId": true}}
+偏移 0x001f32 (    7986): task_id
+偏移 0x001f3c (    7996): Task_046
+偏移 0x001f47 (    8007): test_cases
+偏移 0x001f5c (    8028): {"template": {"Resources": {"MyFunc": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:lambda:us-east-1:123456789012:function:demo"}}}}, "Globals": {}, "Transform": "AWS::Serverless-2016-10-31"}, "config": {"partition": true, "region": true, "accountId": true}}
+偏移 0x002067 (    8295): {"template": {"Resources": {"MyRole": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws-cn:iam::${AWS::AccountId}:role/demo"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": true, "region": false, "accountId": false}}
+偏移 0x002152 (    8530): {"template": {"Resources": {"MyRole": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/demo"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+偏移 0x00223a (    8762): {"template": {"Resources": {"MyBucket": {"Properties": {"TargetArn": {"Fn::Sub": "arn:aws:s3:us-east-1:123456789012:bucket/my-bucket"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+偏移 0x00232f (    9007): {"template": {"Resources": {"MyDistribution": {"Properties": {"TargetArn": {"Fn::Sub": "arn:aws:cloudfront::cloudfront:distribution/ABC123"}}}}, "Globals": {}, "Transform": []}, "config": {"partition": false, "region": false, "accountId": true}}
+偏移 0x002429 (    9257): imports
+偏移 0x002434 (    9268): constraints
+偏移 0x002443 (    9283): additional_information
+偏移 0x00245f (    9311): code
+偏移 0x002469 (    9321): import json
+偏移 0x002475 (    9333): import re
+偏移 0x00247f (    9343): from typing import List, Dict, Any, Tuple, Optional
+偏移 0x0024b4 (    9396): class RuleMatch:
+偏移 0x0024c5 (    9413):     def __init__(self, path: List[str], message: str):
+偏移 0x0024fc (    9468):         self.path = path
+偏移 0x002515 (    9493):         self.message = message
+偏移 0x002535 (    9525):     def to_dict(self) -> Dict[str, Any]:
+偏移 0x00255e (    9566):         return {"path": self.path, "message": self.message}
+偏移 0x00259b (    9627): def parse_input(raw_input: str) -> Dict[str, Any]:
+偏移 0x0025ce (    9678):     try:
+偏移 0x0025d7 (    9687):         return json.loads(raw_input)
+偏移 0x0025fc (    9724):     except json.JSONDecodeError:
+偏移 0x00261d (    9757):         try:
+偏移 0x00262a (    9770):             return ast.literal_eval(raw_input)
+偏移 0x002659 (    9817):         except:
+偏移 0x002669 (    9833):             return {"template": {}, "config": {}}
+偏移 0x00269c (    9884): def get_transforms(template: Dict[str, Any]) -> List[str]:
+偏移 0x0026d7 (    9943):     transforms = template.get("Transform", [])
+偏移 0x002706 (    9990):     if isinstance(transforms, str):
+偏移 0x00272a (   10026):         return [transforms] if transforms else []
+偏移 0x00275c (   10076):     if isinstance(transforms, list):
+偏移 0x002781 (   10113):         return transforms
+偏移 0x00279b (   10139):     return []
+偏移 0x0027aa (   10154): def walk_arn_in_sub(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+偏移 0x00282b (   10283):     if isinstance(node, dict):
+偏移 0x00284a (   10314):         for key, value in node.items():
+偏移 0x002872 (   10354):             next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+偏移 0x0028af (   10415):             walk_arn_in_sub(value, path + [key], next_in_fn_sub, results)
+偏移 0x0028f9 (   10489):     elif isinstance(node, list):
+偏移 0x00291a (   10522):         for index, item in enumerate(node):
+偏移 0x002946 (   10566):             walk_arn_in_sub(item, path + [index], in_fn_sub, results)
+偏移 0x00298c (   10636):     elif isinstance(node, str) and in_fn_sub:
+偏移 0x0029ba (   10682):         arn_matches = re.findall(r"arn:([^:]+):([^:]+):([^:]*):([^:]*)(?::|$)", node)
+偏移 0x002a10 (   10768):         for match in arn_matches:
+偏移 0x002a32 (   10802):             if len(match) >= 4:
+偏移 0x002a52 (   10834):                 results.append((path, match[:3]))  # partition, region, accountId
+偏移 0x002aa5 (   10917): def validate_arn_components(path: List[str], candidate: Tuple[str, str, str], config: Dict[str, bool]) -> List[RuleMatch]:
+偏移 0x002b20 (   11040):     matches = []
+偏移 0x002b31 (   11057):     partition, region, account_id = candidate
+偏移 0x002b5f (   11103):     resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x002b9c (   11164):     # Validate partition
+偏移 0x002bb5 (   11189):     if config.get("partition", True):
+偏移 0x002bdb (   11227):         if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition}|$", partition):
+偏移 0x002c24 (   11300):             matches.append(RuleMatch(
+偏移 0x002c4a (   11338):                 path,
+偏移 0x002c60 (   11360):                 f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x002cdf (   11487):             ))
+偏移 0x002cef (   11503):     # Validate region
+偏移 0x002d05 (   11525):     if config.get("region", False):
+偏移 0x002d29 (   11561):         if not re.match(r"^\$\{\w+\}|\$\{AWS::Region}|$", region):
+偏移 0x002d6c (   11628):             matches.append(RuleMatch(
+偏移 0x002d92 (   11666):                 path,
+偏移 0x002da8 (   11688):                 f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x002e24 (   11812):             ))
+偏移 0x002e34 (   11828):     # Validate accountId
+偏移 0x002e4d (   11853):     if config.get("accountId", False):
+偏移 0x002e74 (   11892):         if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+偏移 0x002ec9 (   11977):             # Special case for cloudfront
+偏移 0x002ef3 (   12019):             service = candidate[1]  # The service is the second component in the ARN
+偏移 0x002f48 (   12104):             if service != "cloudfront":
+偏移 0x002f70 (   12144):                 matches.append(RuleMatch(
+偏移 0x002f9a (   12186):                     path,
+偏移 0x002fb4 (   12212):                     f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x003037 (   12343):                 ))
+偏移 0x00304b (   12363):     return matches
+偏移 0x00305f (   12383): def validate_template(template: Dict[str, Any], config: Dict[str, bool]) -> List[RuleMatch]:
+偏移 0x0030bc (   12476):     transforms = get_transforms(template)
+偏移 0x0030e6 (   12518):     if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x003119 (   12569):         return []
+偏移 0x00312c (   12588):     found_arns = []
+偏移 0x003140 (   12608):     walk_arn_in_sub(template.get("Resources", {}), ["Resources"], False, found_arns)
+偏移 0x003195 (   12693):     walk_arn_in_sub(template.get("Globals", {}), ["Globals"], False, found_arns)
+偏移 0x0031e7 (   12775):     matches = []
+偏移 0x0031f8 (   12792):     for path, candidate in found_arns:
+偏移 0x00321f (   12831):         matches.extend(validate_arn_components(path, candidate, config))
+偏移 0x003268 (   12904):     
+偏移 0x00326d (   12909):     return matches
+偏移 0x003281 (   12929): def main():
+偏移 0x00328d (   12941):     try:
+偏移 0x003296 (   12950):         raw_input = input()
+偏移 0x0032b2 (   12978):         data = parse_input(raw_input)
+偏移 0x0032d8 (   13016):         template = data.get("template", {})
+偏移 0x003304 (   13060):         config = data.get("config", {
+偏移 0x00332a (   13098):             "partition": True,
+偏移 0x003349 (   13129):             "region": False,
+偏移 0x003366 (   13158):             "accountId": False
+偏移 0x003385 (   13189):         })
+偏移 0x003391 (   13201):         matches = validate_template(template, config)
+偏移 0x0033c7 (   13255):         print(json.dumps([match.to_dict() for match in matches]))
+偏移 0x003409 (   13321):     except Exception as e:
+偏移 0x003424 (   13348):         print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+偏移 0x00347f (   13439): if __name__ == "__main__":
+偏移 0x00349a (   13466):     main()
+偏移 0x0034be (   13502): import json
+偏移 0x0034ca (   13514): import re
+偏移 0x0034d4 (   13524): from typing import List, Dict, Any, Tuple, Optional
+偏移 0x003509 (   13577): class RuleMatch:
+偏移 0x00351a (   13594):     def __init__(self, path: List[str], message: str):
+偏移 0x003551 (   13649):         self.path = path
+偏移 0x00356a (   13674):         self.message = message
+偏移 0x00358a (   13706):     def to_dict(self) -> Dict[str, Any]:
+偏移 0x0035b3 (   13747):         return {"path": self.path, "message": self.message}
+偏移 0x0035f0 (   13808): def parse_input(raw_input: str) -> Dict[str, Any]:
+偏移 0x003623 (   13859):     try:
+偏移 0x00362c (   13868):         return json.loads(raw_input)
+偏移 0x003651 (   13905):     except json.JSONDecodeError:
+偏移 0x003672 (   13938):         return eval(raw_input)
+偏移 0x003692 (   13970): def get_transforms(template: Dict[str, Any]) -> List[str]:
+偏移 0x0036cd (   14029):     transforms = template.get("Transform", [])
+偏移 0x0036fc (   14076):     if isinstance(transforms, str):
+偏移 0x003720 (   14112):         return [transforms] if transforms else []
+偏移 0x003752 (   14162):     if isinstance(transforms, list):
+偏移 0x003777 (   14199):         return transforms
+偏移 0x003791 (   14225):     return []
+偏移 0x0037a0 (   14240): def walk(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+偏移 0x003816 (   14358):     if isinstance(node, dict):
+偏移 0x003835 (   14389):         for key, value in node.items():
+偏移 0x00385d (   14429):             next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+偏移 0x00389a (   14490):             walk(value, path + [key], next_in_fn_sub, results)
+偏移 0x0038d9 (   14553):     elif isinstance(node, list):
+偏移 0x0038fa (   14586):         for i, item in enumerate(node):
+偏移 0x003922 (   14626):             walk(item, path + [i], in_fn_sub, results)
+偏移 0x003959 (   14681):     elif isinstance(node, str) and in_fn_sub:
+偏移 0x003987 (   14727):         arn_matches = re.findall(
+偏移 0x0039a9 (   14761):             r"arn:(\$\{[^}]*\}|[^:]*):([^:]*):(\$\{[^}]*\}|[^:]*):(\$\{[^}]*\}|[^:]*)",
+偏移 0x003a01 (   14849):             node
+偏移 0x003a12 (   14866):         )
+偏移 0x003a1c (   14876):         for match in arn_matches:
+偏移 0x003a3e (   14910):             if len(match) >= 4:  # Ensure we have all parts
+偏移 0x003a7a (   14970):                 results.append((path, match[:3]))  # Only take partition, region, accountId
+偏移 0x003ad7 (   15063): def validate_arn(
+偏移 0x003ae9 (   15081):     path: List[str],
+偏移 0x003afe (   15102):     candidate: Tuple[str, str, str],
+偏移 0x003b23 (   15139):     config: Dict[str, bool],
+偏移 0x003b40 (   15168):     matches: List[RuleMatch]
+偏移 0x003b5d (   15197): ) -> None:
+偏移 0x003b68 (   15208):     partition, region, account_id = candidate
+偏移 0x003b96 (   15254):     resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x003bd3 (   15315):     # Validate partition
+偏移 0x003bec (   15340):     if config.get("partition", True):
+偏移 0x003c12 (   15378):         if not re.match(r"^\$\{[^}]+\}|\$\{AWS::Partition}|$", partition):
+偏移 0x003c5d (   15453):             matches.append(RuleMatch(
+偏移 0x003c83 (   15491):                 path,
+偏移 0x003c99 (   15513):                 f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x003d18 (   15640):             ))
+偏移 0x003d28 (   15656):     # Validate region
+偏移 0x003d3e (   15678):     if config.get("region", False):
+偏移 0x003d62 (   15714):         if not re.match(r"^\$\{[^}]+\}|\$\{AWS::Region}|$", region):
+偏移 0x003da7 (   15783):             matches.append(RuleMatch(
+偏移 0x003dcd (   15821):                 path,
+偏移 0x003de3 (   15843):                 f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x003e5f (   15967):             ))
+偏移 0x003e6f (   15983):     # Validate accountId
+偏移 0x003e88 (   16008):     if config.get("accountId", False):
+偏移 0x003eaf (   16047):         if not re.match(r"^\$\{[^}]+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+偏移 0x003f06 (   16134):             # Special case for cloudfront
+偏移 0x003f30 (   16176):             service = path[-1] if path else ""
+偏移 0x003f5f (   16223):             if not (service == "cloudfront" and account_id == "cloudfront"):
+偏移 0x003fac (   16300):                 matches.append(RuleMatch(
+偏移 0x003fd6 (   16342):                     path,
+偏移 0x003ff0 (   16368):                     f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x004073 (   16499):                 ))
+偏移 0x004087 (   16519): def main():
+偏移 0x004093 (   16531):     try:
+偏移 0x00409c (   16540):         raw_input = input()
+偏移 0x0040b8 (   16568):         data = parse_input(raw_input)
+偏移 0x0040de (   16606):         template = data.get("template", {})
+偏移 0x00410a (   16650):         config = data.get("config", {
+偏移 0x004130 (   16688):             "partition": True,
+偏移 0x00414f (   16719):             "region": False,
+偏移 0x00416c (   16748):             "accountId": False,
+偏移 0x00418c (   16780):         })
+偏移 0x004198 (   16792):         # Skip if Serverless transform is present
+偏移 0x0041ca (   16842):         transforms = get_transforms(template)
+偏移 0x0041f8 (   16888):         if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x00422f (   16943):             print(json.dumps([]))
+偏移 0x004251 (   16977):             return
+偏移 0x004265 (   16997):         # Find all ARNs in Fn::Sub strings
+偏移 0x004290 (   17040):         found_arns = []
+偏移 0x0042a8 (   17064):         walk(template.get("Resources", {}), ["Resources"], False, found_arns)
+偏移 0x0042f6 (   17142):         walk(template.get("Globals", {}), ["Globals"], False, found_arns)
+偏移 0x004341 (   17217):         # Validate each found ARN
+偏移 0x004363 (   17251):         matches = []
+偏移 0x004378 (   17272):         for path, candidate in found_arns:
+偏移 0x0043a3 (   17315):             validate_arn(path, candidate, config, matches)
+偏移 0x0043df (   17375):         # Output results
+偏移 0x0043f8 (   17400):         print(json.dumps([m.to_dict() for m in matches]))
+偏移 0x004433 (   17459):     except Exception as e:
+偏移 0x00444e (   17486):         print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+偏移 0x0044a9 (   17577): if __name__ == "__main__":
+偏移 0x0044c4 (   17604):     main()
+偏移 0x0044e1 (   17633): h%X]
+偏移 0x0044e8 (   17640): import json
+偏移 0x0044f4 (   17652): import re
+偏移 0x0044fe (   17662): from typing import List, Dict, Any, Tuple, Union
+偏移 0x004530 (   17712): class RuleMatch:
+偏移 0x004541 (   17729):     def __init__(self, path: List[str], message: str):
+偏移 0x004578 (   17784):         self.path = path
+偏移 0x004591 (   17809):         self.message = message
+偏移 0x0045b1 (   17841):     def to_dict(self) -> Dict[str, Any]:
+偏移 0x0045da (   17882):         return {"path": self.path, "message": self.message}
+偏移 0x004617 (   17943): def parse_input(raw_input: str) -> Dict[str, Any]:
+偏移 0x00464a (   17994):     try:
+偏移 0x004653 (   18003):         return json.loads(raw_input)
+偏移 0x004678 (   18040):     except json.JSONDecodeError:
+偏移 0x004699 (   18073):         try:
+偏移 0x0046a6 (   18086):             return ast.literal_eval(raw_input)
+偏移 0x0046d5 (   18133):         except:
+偏移 0x0046e5 (   18149):             raise ValueError("Invalid input format")
+偏移 0x00471b (   18203): def get_transforms(template: Dict[str, Any]) -> List[str]:
+偏移 0x004756 (   18262):     transforms = template.get("Transform", [])
+偏移 0x004785 (   18309):     if isinstance(transforms, str):
+偏移 0x0047a9 (   18345):         return [transforms] if transforms else []
+偏移 0x0047db (   18395):     if isinstance(transforms, list):
+偏移 0x004800 (   18432):         return transforms
+偏移 0x00481a (   18458):     return []
+偏移 0x004829 (   18473): def walk(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+偏移 0x00489f (   18591):     if isinstance(node, dict):
+偏移 0x0048be (   18622):         for key, value in node.items():
+偏移 0x0048e6 (   18662):             next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+偏移 0x004923 (   18723):             walk(value, path + [key], next_in_fn_sub, results)
+偏移 0x004962 (   18786):     elif isinstance(node, list):
+偏移 0x004983 (   18819):         for index, item in enumerate(node):
+偏移 0x0049af (   18863):             walk(item, path + [index], in_fn_sub, results)
+偏移 0x0049ea (   18922):     elif isinstance(node, str) and in_fn_sub:
+偏移 0x004a18 (   18968):         arn_matches = re.findall(
+偏移 0x004a3a (   19002):             r"arn:(\$\{[^}]*\}|[^:]*):([^:]*):(\$\{[^}]*\}|[^:]*):(\$\{[^}]*\}|[^:]*)",
+偏移 0x004a92 (   19090):             node
+偏移 0x004aa3 (   19107):         )
+偏移 0x004aad (   19117):         for match in arn_matches:
+偏移 0x004acf (   19151):             if len(match) >= 4:  # Ensure we have all parts
+偏移 0x004b0b (   19211):                 results.append((path, (match[0], match[1], match[3])))
+偏移 0x004b53 (   19283): def validate_arn(
+偏移 0x004b65 (   19301):     path: List[str],
+偏移 0x004b7a (   19322):     candidate: Tuple[str, str, str],
+偏移 0x004b9f (   19359):     config: Dict[str, bool],
+偏移 0x004bbc (   19388):     matches: List[RuleMatch]
+偏移 0x004bd9 (   19417): ) -> None:
+偏移 0x004be4 (   19428):     partition, region, account_id = candidate
+偏移 0x004c12 (   19474):     resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x004c4f (   19535):     # Validate partition
+偏移 0x004c68 (   19560):     if config.get("partition", True):
+偏移 0x004c8e (   19598):         if not re.match(r"^\$\{[^}]+\}|\$\{AWS::Partition}|$", partition):
+偏移 0x004cd9 (   19673):             matches.append(RuleMatch(
+偏移 0x004cff (   19711):                 path,
+偏移 0x004d15 (   19733):                 f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x004d94 (   19860):             ))
+偏移 0x004da4 (   19876):     # Validate region
+偏移 0x004dba (   19898):     if config.get("region", False):
+偏移 0x004dde (   19934):         if not re.match(r"^\$\{[^}]+\}|\$\{AWS::Region}|$", region):
+偏移 0x004e23 (   20003):             matches.append(RuleMatch(
+偏移 0x004e49 (   20041):                 path,
+偏移 0x004e5f (   20063):                 f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x004edb (   20187):             ))
+偏移 0x004eeb (   20203):     # Validate accountId with special handling for cloudfront
+偏移 0x004f29 (   20265):     if config.get("accountId", False):
+偏移 0x004f50 (   20304):         if not re.match(r"^\$\{[^}]+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+偏移 0x004fa7 (   20391):             service = path[-1] if path else ""
+偏移 0x004fd6 (   20438):             if not (service == "cloudfront" and account_id == "cloudfront"):
+偏移 0x005023 (   20515):                 matches.append(RuleMatch(
+偏移 0x00504d (   20557):                     path,
+偏移 0x005067 (   20583):                     f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x0050ea (   20714):                 ))
+偏移 0x0050fe (   20734): def main():
+偏移 0x00510a (   20746):     try:
+偏移 0x005113 (   20755):         raw_input = input()
+偏移 0x00512f (   20783):         data = parse_input(raw_input)
+偏移 0x005155 (   20821):         template = data.get("template", {})
+偏移 0x005181 (   20865):         config = data.get("config", {
+偏移 0x0051a7 (   20903):             "partition": True,
+偏移 0x0051c6 (   20934):             "region": False,
+偏移 0x0051e3 (   20963):             "accountId": False,
+偏移 0x005203 (   20995):         })
+偏移 0x00520f (   21007):         # Skip if Serverless transform is present
+偏移 0x005241 (   21057):         transforms = get_transforms(template)
+偏移 0x00526f (   21103):         if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x0052a6 (   21158):             print(json.dumps([]))
+偏移 0x0052c8 (   21192):             return
+偏移 0x0052dc (   21212):         # Find all ARNs in Fn::Sub strings
+偏移 0x005307 (   21255):         found_arns = []
+偏移 0x00531f (   21279):         walk(template.get("Resources", {}), ["Resources"], False, found_arns)
+偏移 0x00536d (   21357):         walk(template.get("Globals", {}), ["Globals"], False, found_arns)
+偏移 0x0053b8 (   21432):         # Validate each found ARN
+偏移 0x0053da (   21466):         matches = []
+偏移 0x0053ef (   21487):         for path, candidate in found_arns:
+偏移 0x00541a (   21530):             validate_arn(path, candidate, config, matches)
+偏移 0x005456 (   21590):         # Output results
+偏移 0x00546f (   21615):         print(json.dumps([m.to_dict() for m in matches]))
+偏移 0x0054aa (   21674):     except Exception as e:
+偏移 0x0054c5 (   21701):         print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+偏移 0x005520 (   21792): if __name__ == "__main__":
+偏移 0x00553b (   21819):     main()
+偏移 0x00555f (   21855): import json
+偏移 0x00556b (   21867): import re
+偏移 0x005575 (   21877): from typing import List, Dict, Any, Tuple, Union
+偏移 0x0055a7 (   21927): class RuleMatch:
+偏移 0x0055b8 (   21944):     def __init__(self, path: List[str], message: str):
+偏移 0x0055ef (   21999):         self.path = path
+偏移 0x005608 (   22024):         self.message = message
+偏移 0x005628 (   22056):     def to_dict(self) -> Dict[str, Any]:
+偏移 0x005651 (   22097):         return {"path": self.path, "message": self.message}
+偏移 0x00568e (   22158): def parse_input(raw_input: str) -> Dict[str, Any]:
+偏移 0x0056c1 (   22209):     try:
+偏移 0x0056ca (   22218):         return json.loads(raw_input)
+偏移 0x0056ef (   22255):     except json.JSONDecodeError:
+偏移 0x005710 (   22288):         return ast.literal_eval(raw_input)
+偏移 0x00573c (   22332): def get_transforms(template: Dict[str, Any]) -> List[str]:
+偏移 0x005777 (   22391):     transforms = template.get("Transform", [])
+偏移 0x0057a6 (   22438):     if isinstance(transforms, str):
+偏移 0x0057ca (   22474):         return [transforms] if transforms else []
+偏移 0x0057fc (   22524):     if isinstance(transforms, list):
+偏移 0x005821 (   22561):         return transforms
+偏移 0x00583b (   22587):     return []
+偏移 0x00584a (   22602): def walk(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+偏移 0x0058c0 (   22720):     if isinstance(node, dict):
+偏移 0x0058df (   22751):         for k, v in node.items():
+偏移 0x005901 (   22785):             next_in_fn_sub = in_fn_sub or (k == "Fn::Sub")
+偏移 0x00593c (   22844):             walk(v, path + [k], next_in_fn_sub, results)
+偏移 0x005975 (   22901):     elif isinstance(node, list):
+偏移 0x005996 (   22934):         for i, item in enumerate(node):
+偏移 0x0059be (   22974):             walk(item, path + [i], in_fn_sub, results)
+偏移 0x0059f5 (   23029):     elif isinstance(node, str) and in_fn_sub:
+偏移 0x005a23 (   23075):         arn_matches = re.findall(r"arn:([^:]+):([^:]+):([^:]+):([^:]+)", node)
+偏移 0x005a72 (   23154):         for match in arn_matches:
+偏移 0x005a94 (   23188):             results.append((path, match[:3]))  # partition, region, accountId
+偏移 0x005ae3 (   23267): def validate_arn_components(
+偏移 0x005b00 (   23296):     path: List[str],
+偏移 0x005b15 (   23317):     candidate: Tuple[str, str, str],
+偏移 0x005b3a (   23354):     config: Dict[str, bool],
+偏移 0x005b57 (   23383):     matches: List[RuleMatch]
+偏移 0x005b74 (   23412): ) -> None:
+偏移 0x005b7f (   23423):     partition, region, account_id = candidate
+偏移 0x005bad (   23469):     resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x005bea (   23530):     # Validate partition
+偏移 0x005c03 (   23555):     if config.get("partition", True):
+偏移 0x005c29 (   23593):         if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition}|$", partition):
+偏移 0x005c72 (   23666):             matches.append(RuleMatch(
+偏移 0x005c98 (   23704):                 path,
+偏移 0x005cae (   23726):                 f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x005d2d (   23853):             ))
+偏移 0x005d3d (   23869):     # Validate region
+偏移 0x005d53 (   23891):     if config.get("region", False):
+偏移 0x005d77 (   23927):         if not re.match(r"^\$\{\w+\}|\$\{AWS::Region}|$", region):
+偏移 0x005dba (   23994):             matches.append(RuleMatch(
+偏移 0x005de0 (   24032):                 path,
+偏移 0x005df6 (   24054):                 f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x005e72 (   24178):             ))
+偏移 0x005e82 (   24194):     # Validate accountId
+偏移 0x005e9b (   24219):     if config.get("accountId", False):
+偏移 0x005ec2 (   24258):         if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+偏移 0x005f17 (   24343):             # Special case for cloudfront
+偏移 0x005f41 (   24385):             service = candidate[1]  # The service is the second component in the ARN
+偏移 0x005f96 (   24470):             if service != "cloudfront":
+偏移 0x005fbe (   24510):                 matches.append(RuleMatch(
+偏移 0x005fe8 (   24552):                     path,
+偏移 0x006002 (   24578):                     f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x006085 (   24709):                 ))
+偏移 0x006099 (   24729): def main():
+偏移 0x0060a5 (   24741):     try:
+偏移 0x0060ae (   24750):         raw_input = input()
+偏移 0x0060ca (   24778):         data = parse_input(raw_input)
+偏移 0x0060f0 (   24816):         template = data.get("template", {})
+偏移 0x00611c (   24860):         config = data.get("config", {
+偏移 0x006142 (   24898):             "partition": True,
+偏移 0x006161 (   24929):             "region": False,
+偏移 0x00617e (   24958):             "accountId": False,
+偏移 0x00619e (   24990):         })
+偏移 0x0061aa (   25002):         # Skip if Serverless transform is present
+偏移 0x0061dc (   25052):         transforms = get_transforms(template)
+偏移 0x00620a (   25098):         if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x006241 (   25153):             print(json.dumps([]))
+偏移 0x006263 (   25187):             return
+偏移 0x006277 (   25207):         # Find all ARNs in Fn::Sub strings
+偏移 0x0062a2 (   25250):         found_arns = []
+偏移 0x0062ba (   25274):         walk(template.get("Resources", {}), ["Resources"], False, found_arns)
+偏移 0x006308 (   25352):         walk(template.get("Globals", {}), ["Globals"], False, found_arns)
+偏移 0x006353 (   25427):         # Validate each found ARN
+偏移 0x006375 (   25461):         matches = []
+偏移 0x00638a (   25482):         for path, candidate in found_arns:
+偏移 0x0063b5 (   25525):             validate_arn_components(path, candidate, config, matches)
+偏移 0x0063fc (   25596):         # Output results
+偏移 0x006415 (   25621):         print(json.dumps([m.to_dict() for m in matches]))
+偏移 0x006450 (   25680):     except Exception as e:
+偏移 0x00646b (   25707):         print(json.dumps([{"path": [], "message": f"Invalid input: {str(e)}"}]))
+偏移 0x0064bd (   25789): if __name__ == "__main__":
+偏移 0x0064d8 (   25816):     main()
+偏移 0x0064fc (   25852): import json
+偏移 0x006508 (   25864): import re
+偏移 0x006512 (   25874): from typing import List, Dict, Any, Tuple, Union
+偏移 0x006544 (   25924): class RuleMatch:
+偏移 0x006555 (   25941):     def __init__(self, path: List[str], message: str):
+偏移 0x00658c (   25996):         self.path = path
+偏移 0x0065a5 (   26021):         self.message = message
+偏移 0x0065c5 (   26053):     def to_dict(self) -> Dict[str, Any]:
+偏移 0x0065ee (   26094):         return {"path": self.path, "message": self.message}
+偏移 0x00662b (   26155): def parse_input(raw_input: str) -> Dict[str, Any]:
+偏移 0x00665e (   26206):     try:
+偏移 0x006667 (   26215):         return json.loads(raw_input)
+偏移 0x00668c (   26252):     except json.JSONDecodeError:
+偏移 0x0066ad (   26285):         return eval(raw_input)
+偏移 0x0066cd (   26317): def get_transforms(template: Dict[str, Any]) -> List[str]:
+偏移 0x006708 (   26376):     transforms = template.get("Transform", [])
+偏移 0x006737 (   26423):     if isinstance(transforms, str):
+偏移 0x00675b (   26459):         return [transforms] if transforms else []
+偏移 0x00678d (   26509):     if isinstance(transforms, list):
+偏移 0x0067b2 (   26546):         return transforms
+偏移 0x0067cc (   26572):     return []
+偏移 0x0067db (   26587): def walk_arn_in_sub(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+偏移 0x00685c (   26716):     if isinstance(node, dict):
+偏移 0x00687b (   26747):         for key, value in node.items():
+偏移 0x0068a3 (   26787):             next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+偏移 0x0068e0 (   26848):             walk_arn_in_sub(value, path + [key], next_in_fn_sub, results)
+偏移 0x00692a (   26922):     elif isinstance(node, list):
+偏移 0x00694b (   26955):         for i, item in enumerate(node):
+偏移 0x006973 (   26995):             walk_arn_in_sub(item, path + [i], in_fn_sub, results)
+偏移 0x0069b5 (   27061):     elif isinstance(node, str) and in_fn_sub:
+偏移 0x0069e3 (   27107):         arn_matches = re.findall(r"arn:([^:]+):([^:]+):([^:]*):([^:]*):", node)
+偏移 0x006a33 (   27187):         for match in arn_matches:
+偏移 0x006a55 (   27221):             if len(match) >= 4:
+偏移 0x006a75 (   27253):                 results.append((path, match[:3]))  # partition, region, accountId
+偏移 0x006ac8 (   27336): def validate_arn_components(
+偏移 0x006ae5 (   27365):     path: List[str],
+偏移 0x006afa (   27386):     candidate: Tuple[str, str, str],
+偏移 0x006b1f (   27423):     config: Dict[str, bool],
+偏移 0x006b3c (   27452):     matches: List[RuleMatch]
+偏移 0x006b59 (   27481): ) -> None:
+偏移 0x006b64 (   27492):     partition, region, account_id = candidate
+偏移 0x006b92 (   27538):     resource_name = path[path.index("Resources") + 1] if "Resources" in path else "Unknown"
+偏移 0x006bef (   27631):     # Validate partition
+偏移 0x006c08 (   27656):     if config.get("partition", True):
+偏移 0x006c2e (   27694):         if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition}|$", partition):
+偏移 0x006c77 (   27767):             matches.append(RuleMatch(
+偏移 0x006c9d (   27805):                 path,
+偏移 0x006cb3 (   27827):                 f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x006d32 (   27954):             ))
+偏移 0x006d42 (   27970):     # Validate region
+偏移 0x006d58 (   27992):     if config.get("region", False):
+偏移 0x006d7c (   28028):         if not re.match(r"^\$\{\w+\}|\$\{AWS::Region}|$", region):
+偏移 0x006dbf (   28095):             matches.append(RuleMatch(
+偏移 0x006de5 (   28133):                 path,
+偏移 0x006dfb (   28155):                 f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x006e77 (   28279):             ))
+偏移 0x006e87 (   28295):     # Validate accountId with special handling for cloudfront
+偏移 0x006ec5 (   28357):     if config.get("accountId", False):
+偏移 0x006eec (   28396):         if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+偏移 0x006f41 (   28481):             service = candidate[1]  # The service part of the ARN
+偏移 0x006f83 (   28547):             if service != "cloudfront":
+偏移 0x006fab (   28587):                 matches.append(RuleMatch(
+偏移 0x006fd5 (   28629):                     path,
+偏移 0x006fef (   28655):                     f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x007072 (   28786):                 ))
+偏移 0x007086 (   28806): def validate_template(template: Dict[str, Any], config: Dict[str, bool]) -> List[Dict[str, Any]]:
+偏移 0x0070e8 (   28904):     transforms = get_transforms(template)
+偏移 0x007112 (   28946):     if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x007145 (   28997):         return []
+偏移 0x007158 (   29016):     found_arns: List[Tuple[List[str], Tuple[str, str, str]]] = []
+偏移 0x00719a (   29082):     walk_arn_in_sub(template.get("Resources", {}), ["Resources"], False, found_arns)
+偏移 0x0071ef (   29167):     walk_arn_in_sub(template.get("Globals", {}), ["Globals"], False, found_arns)
+偏移 0x007241 (   29249):     matches: List[RuleMatch] = []
+偏移 0x007263 (   29283):     for path, candidate in found_arns:
+偏移 0x00728a (   29322):         validate_arn_components(path, candidate, config, matches)
+偏移 0x0072cd (   29389):     return [match.to_dict() for match in matches]
+偏移 0x007300 (   29440): def main():
+偏移 0x00730c (   29452):     try:
+偏移 0x007315 (   29461):         raw_input = input()
+偏移 0x007331 (   29489):         data = parse_input(raw_input)
+偏移 0x007357 (   29527):         template = data.get("template", {})
+偏移 0x007383 (   29571):         config = data.get("config", {
+偏移 0x0073a9 (   29609):             "partition": True,
+偏移 0x0073c8 (   29640):             "region": False,
+偏移 0x0073e5 (   29669):             "accountId": False,
+偏移 0x007405 (   29701):         })
+偏移 0x007410 (   29712):         results = validate_template(template, config)
+偏移 0x007446 (   29766):         print(json.dumps(results))
+偏移 0x007469 (   29801):     except Exception as e:
+偏移 0x007484 (   29828):         print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+偏移 0x0074df (   29919): if __name__ == "__main__":
+偏移 0x0074fa (   29946):     main()
+偏移 0x00751e (   29982): import json
+偏移 0x00752a (   29994): import re
+偏移 0x007534 (   30004): from typing import List, Dict, Any, Tuple, Optional
+偏移 0x007569 (   30057): class RuleMatch:
+偏移 0x00757a (   30074):     def __init__(self, path: List[str], message: str):
+偏移 0x0075b1 (   30129):         self.path = path
+偏移 0x0075ca (   30154):         self.message = message
+偏移 0x0075ea (   30186):     def to_dict(self) -> Dict[str, Any]:
+偏移 0x007613 (   30227):         return {"path": self.path, "message": self.message}
+偏移 0x007650 (   30288): def parse_input(raw_input: str) -> Dict[str, Any]:
+偏移 0x007683 (   30339):     try:
+偏移 0x00768c (   30348):         return json.loads(raw_input)
+偏移 0x0076b1 (   30385):     except json.JSONDecodeError:
+偏移 0x0076d2 (   30418):         return ast.literal_eval(raw_input)
+偏移 0x0076fe (   30462): def get_transforms(template: Dict[str, Any]) -> List[str]:
+偏移 0x007739 (   30521):     transforms = template.get("Transform", [])
+偏移 0x007768 (   30568):     if isinstance(transforms, str):
+偏移 0x00778c (   30604):         return [transforms] if transforms else []
+偏移 0x0077be (   30654):     if isinstance(transforms, list):
+偏移 0x0077e3 (   30691):         return transforms
+偏移 0x0077fd (   30717):     return []
+偏移 0x00780c (   30732): def walk_arn_in_sub(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+偏移 0x00788d (   30861):     if isinstance(node, dict):
+偏移 0x0078ac (   30892):         for key, value in node.items():
+偏移 0x0078d4 (   30932):             next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+偏移 0x007911 (   30993):             walk_arn_in_sub(value, path + [key], next_in_fn_sub, results)
+偏移 0x00795b (   31067):     elif isinstance(node, list):
+偏移 0x00797c (   31100):         for i, item in enumerate(node):
+偏移 0x0079a4 (   31140):             walk_arn_in_sub(item, path + [i], in_fn_sub, results)
+偏移 0x0079e6 (   31206):     elif isinstance(node, str) and in_fn_sub:
+偏移 0x007a14 (   31252):         arn_matches = re.findall(
+偏移 0x007a36 (   31286):             r"arn:(\$\{[^}]*\}|[^:]*):([^:]*):(\$\{[^}]*\}|[^:]*):(\$\{[^}]*\}|[^:]*)",
+偏移 0x007a8e (   31374):             node
+偏移 0x007a9f (   31391):         )
+偏移 0x007aa9 (   31401):         for match in arn_matches:
+偏移 0x007acb (   31435):             if len(match) >= 4:  # Ensure we have all parts
+偏移 0x007b07 (   31495):                 results.append((path, (match[0], match[1], match[2])))
+偏移 0x007b4f (   31567): def validate_arn_components(
+偏移 0x007b6c (   31596):     path: List[str],
+偏移 0x007b81 (   31617):     candidate: Tuple[str, str, str],
+偏移 0x007ba6 (   31654):     config: Dict[str, bool],
+偏移 0x007bc3 (   31683):     matches: List[RuleMatch]
+偏移 0x007be0 (   31712): ) -> None:
+偏移 0x007beb (   31723):     partition, region, account_id = candidate
+偏移 0x007c19 (   31769):     resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x007c56 (   31830):     # Validate partition
+偏移 0x007c6f (   31855):     if config.get("partition", True):
+偏移 0x007c95 (   31893):         if not re.match(r"^\$\{[^}]*\}|\$\{AWS::Partition}|$", partition):
+偏移 0x007ce0 (   31968):             matches.append(RuleMatch(
+偏移 0x007d06 (   32006):                 path,
+偏移 0x007d1c (   32028):                 f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x007d9b (   32155):             ))
+偏移 0x007dab (   32171):     # Validate region
+偏移 0x007dc1 (   32193):     if config.get("region", False):
+偏移 0x007de5 (   32229):         if not re.match(r"^\$\{[^}]*\}|\$\{AWS::Region}|$", region):
+偏移 0x007e2a (   32298):             matches.append(RuleMatch(
+偏移 0x007e50 (   32336):                 path,
+偏移 0x007e66 (   32358):                 f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x007ee2 (   32482):             ))
+偏移 0x007ef2 (   32498):     # Validate accountId with special handling for cloudfront
+偏移 0x007f30 (   32560):     if config.get("accountId", False):
+偏移 0x007f57 (   32599):         if not re.match(r"^\$\{[^}]*\}|\$\{AWS::AccountId}|aws|lambda|cloudfront|$", account_id):
+偏移 0x007fb9 (   32697):             matches.append(RuleMatch(
+偏移 0x007fdf (   32735):                 path,
+偏移 0x007ff5 (   32757):                 f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x008074 (   32884):             ))
+偏移 0x008084 (   32900): def validate_template(input_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+偏移 0x0080cf (   32975):     template = input_data.get("template", {})
+偏移 0x0080fd (   33021):     config = input_data.get("config", {
+偏移 0x008125 (   33061):         "partition": True,
+偏移 0x008140 (   33088):         "region": False,
+偏移 0x008159 (   33113):         "accountId": False
+偏移 0x008174 (   33140):     })
+偏移 0x00817c (   33148):     transforms = get_transforms(template)
+偏移 0x0081a6 (   33190):     if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x0081d9 (   33241):         return []
+偏移 0x0081ec (   33260):     found_arns = []
+偏移 0x008200 (   33280):     walk_arn_in_sub(template.get("Resources", {}), ["Resources"], False, found_arns)
+偏移 0x008255 (   33365):     walk_arn_in_sub(template.get("Globals", {}), ["Globals"], False, found_arns)
+偏移 0x0082a7 (   33447):     matches = []
+偏移 0x0082b8 (   33464):     for path, candidate in found_arns:
+偏移 0x0082df (   33503):         validate_arn_components(path, candidate, config, matches)
+偏移 0x008322 (   33570):     return [match.to_dict() for match in matches]
+偏移 0x008355 (   33621): def main():
+偏移 0x008361 (   33633):     try:
+偏移 0x00836a (   33642):         raw_input = input()
+偏移 0x008386 (   33670):         input_data = parse_input(raw_input)
+偏移 0x0083b2 (   33714):         results = validate_template(input_data)
+偏移 0x0083e2 (   33762):         print(json.dumps(results))
+偏移 0x008405 (   33797):     except Exception as e:
+偏移 0x008420 (   33824):         print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+偏移 0x00847b (   33915): if __name__ == "__main__":
+偏移 0x008496 (   33942):     main()
+偏移 0x0084ba (   33978): import json
+偏移 0x0084c6 (   33990): import re
+偏移 0x0084d0 (   34000): from typing import List, Dict, Any, Tuple, Union
+偏移 0x008502 (   34050): class RuleMatch:
+偏移 0x008513 (   34067):     def __init__(self, path: List[str], message: str):
+偏移 0x00854a (   34122):         self.path = path
+偏移 0x008563 (   34147):         self.message = message
+偏移 0x008583 (   34179):     def to_dict(self) -> Dict[str, Any]:
+偏移 0x0085ac (   34220):         return {"path": self.path, "message": self.message}
+偏移 0x0085e9 (   34281): def parse_input(raw_input: str) -> Dict[str, Any]:
+偏移 0x00861c (   34332):     try:
+偏移 0x008625 (   34341):         return json.loads(raw_input)
+偏移 0x00864a (   34378):     except json.JSONDecodeError:
+偏移 0x00866b (   34411):         try:
+偏移 0x008678 (   34424):             return ast.literal_eval(raw_input)
+偏移 0x0086a7 (   34471):         except:
+偏移 0x0086b7 (   34487):             raise ValueError("Invalid input format")
+偏移 0x0086ed (   34541): def get_transforms(template: Dict[str, Any]) -> List[str]:
+偏移 0x008728 (   34600):     transforms = template.get("Transform", [])
+偏移 0x008757 (   34647):     if isinstance(transforms, str):
+偏移 0x00877b (   34683):         return [transforms] if transforms else []
+偏移 0x0087ad (   34733):     if isinstance(transforms, list):
+偏移 0x0087d2 (   34770):         return transforms
+偏移 0x0087ec (   34796):     return []
+偏移 0x0087fb (   34811): def walk_arn_in_fn_sub(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+偏移 0x00887f (   34943):     if isinstance(node, dict):
+偏移 0x00889e (   34974):         for key, value in node.items():
+偏移 0x0088c6 (   35014):             current_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+偏移 0x008906 (   35078):             walk_arn_in_fn_sub(value, path + [key], current_in_fn_sub, results)
+偏移 0x008956 (   35158):     elif isinstance(node, list):
+偏移 0x008977 (   35191):         for index, item in enumerate(node):
+偏移 0x0089a3 (   35235):             walk_arn_in_fn_sub(item, path + [index], in_fn_sub, results)
+偏移 0x0089ec (   35308):     elif isinstance(node, str) and in_fn_sub:
+偏移 0x008a1a (   35354):         arn_matches = re.finditer(
+偏移 0x008a3d (   35389):             r"arn:(?P<partition>\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*):[^:\s]+:(?P<region>\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*):(?P<accountId>\$\{[^:\r\n]*::[^:\r\n]*\}|[^:\s]*)",
+偏移 0x008aec (   35564):             node
+偏移 0x008afd (   35581):         )
+偏移 0x008b07 (   35591):         for match in arn_matches:
+偏移 0x008b29 (   35625):             results.append((path, (match.group("partition"), match.group("region"), match.group("accountId"))))
+偏移 0x008b9a (   35738): def validate_arn_components(
+偏移 0x008bb7 (   35767):     path: List[str],
+偏移 0x008bcc (   35788):     candidate: Tuple[str, str, str],
+偏移 0x008bf1 (   35825):     config: Dict[str, bool],
+偏移 0x008c0e (   35854):     matches: List[RuleMatch]
+偏移 0x008c2b (   35883): ) -> None:
+偏移 0x008c36 (   35894):     partition, region, account_id = candidate
+偏移 0x008c64 (   35940):     resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x008ca1 (   36001):     # Validate partition
+偏移 0x008cba (   36026):     if config.get("partition", True):
+偏移 0x008ce0 (   36064):         if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition}|$", partition):
+偏移 0x008d29 (   36137):             matches.append(RuleMatch(
+偏移 0x008d4f (   36175):                 path,
+偏移 0x008d65 (   36197):                 f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x008de4 (   36324):             ))
+偏移 0x008df4 (   36340):     # Validate region
+偏移 0x008e0a (   36362):     if config.get("region", False):
+偏移 0x008e2e (   36398):         if not re.match(r"^\$\{\w+\}|\$\{AWS::Region}|$", region):
+偏移 0x008e71 (   36465):             matches.append(RuleMatch(
+偏移 0x008e97 (   36503):                 path,
+偏移 0x008ead (   36525):                 f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x008f29 (   36649):             ))
+偏移 0x008f39 (   36665):     # Validate accountId with special handling for cloudfront
+偏移 0x008f77 (   36727):     if config.get("accountId", False):
+偏移 0x008f9e (   36766):         if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId}|aws|lambda|$", account_id):
+偏移 0x008ff3 (   36851):             service = path[-1] if len(path) > 1 else ""
+偏移 0x00902b (   36907):             if not (service == "cloudfront" and account_id == "cloudfront"):
+偏移 0x009078 (   36984):                 matches.append(RuleMatch(
+偏移 0x0090a2 (   37026):                     path,
+偏移 0x0090bc (   37052):                     f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x00913f (   37183):                 ))
+偏移 0x009153 (   37203): def main():
+偏移 0x00915f (   37215):     try:
+偏移 0x009168 (   37224):         raw_input = input()
+偏移 0x009184 (   37252):         data = parse_input(raw_input)
+偏移 0x0091aa (   37290):         template = data.get("template", {})
+偏移 0x0091d6 (   37334):         config = data.get("config", {
+偏移 0x0091fc (   37372):             "partition": True,
+偏移 0x00921b (   37403):             "region": False,
+偏移 0x009238 (   37432):             "accountId": False,
+偏移 0x009258 (   37464):         })
+偏移 0x009264 (   37476):         # Skip validation if Serverless transform is present
+偏移 0x0092a1 (   37537):         transforms = get_transforms(template)
+偏移 0x0092cf (   37583):         if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x009306 (   37638):             print(json.dumps([]))
+偏移 0x009328 (   37672):             return
+偏移 0x00933c (   37692):         # Find all ARNs in Fn::Sub strings
+偏移 0x009367 (   37735):         found_arns = []
+偏移 0x00937f (   37759):         walk_arn_in_fn_sub(template.get("Resources", {}), ["Resources"], False, found_arns)
+偏移 0x0093db (   37851):         walk_arn_in_fn_sub(template.get("Globals", {}), ["Globals"], False, found_arns)
+偏移 0x009434 (   37940):         # Validate each found ARN
+偏移 0x009456 (   37974):         matches = []
+偏移 0x00946b (   37995):         for path, candidate in found_arns:
+偏移 0x009496 (   38038):             validate_arn_components(path, candidate, config, matches)
+偏移 0x0094dd (   38109):         # Output results
+偏移 0x0094f6 (   38134):         print(json.dumps([match.to_dict() for match in matches]))
+偏移 0x009539 (   38201):     except Exception as e:
+偏移 0x009554 (   38228):         print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+偏移 0x0095af (   38319): if __name__ == "__main__":
+偏移 0x0095ca (   38346):     main()
+偏移 0x0095e7 (   38375): h%X!
+偏移 0x0095ee (   38382): import json
+偏移 0x0095fa (   38394): import re
+偏移 0x009604 (   38404): from typing import List, Dict, Any, Tuple, Union
+偏移 0x009636 (   38454): class RuleMatch:
+偏移 0x009647 (   38471):     def __init__(self, path: List[str], message: str):
+偏移 0x00967e (   38526):         self.path = path
+偏移 0x009697 (   38551):         self.message = message
+偏移 0x0096b7 (   38583):     def __repr__(self):
+偏移 0x0096cf (   38607):         return f"RuleMatch(path={self.path!r}, message={self.message!r})"
+偏移 0x00971a (   38682):     def to_dict(self):
+偏移 0x009731 (   38705):         return {"path": self.path, "message": self.message}
+偏移 0x00976e (   38766): def parse_input(raw_input: str) -> Dict[str, Any]:
+偏移 0x0097a1 (   38817):     try:
+偏移 0x0097aa (   38826):         return json.loads(raw_input)
+偏移 0x0097cf (   38863):     except json.JSONDecodeError:
+偏移 0x0097f0 (   38896):         try:
+偏移 0x0097fd (   38909):             return ast.literal_eval(raw_input)
+偏移 0x00982c (   38956):         except:
+偏移 0x00983c (   38972):             raise ValueError("Invalid input format")
+偏移 0x009872 (   39026): def get_transforms(template: Dict[str, Any]) -> List[str]:
+偏移 0x0098ad (   39085):     transforms = template.get("Transform", [])
+偏移 0x0098dc (   39132):     if isinstance(transforms, str):
+偏移 0x009900 (   39168):         return [transforms] if transforms else []
+偏移 0x009932 (   39218):     if isinstance(transforms, list):
+偏移 0x009957 (   39255):         return transforms
+偏移 0x009971 (   39281):     return []
+偏移 0x009980 (   39296): def walk_arn_in_sub(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], Tuple[str, str, str]]]) -> None:
+偏移 0x009a01 (   39425):     if isinstance(node, dict):
+偏移 0x009a20 (   39456):         for key, value in node.items():
+偏移 0x009a48 (   39496):             next_in_fn_sub = in_fn_sub or (key == "Fn::Sub")
+偏移 0x009a85 (   39557):             walk_arn_in_sub(value, path + [key], next_in_fn_sub, results)
+偏移 0x009acf (   39631):     elif isinstance(node, list):
+偏移 0x009af0 (   39664):         for index, item in enumerate(node):
+偏移 0x009b1c (   39708):             walk_arn_in_sub(item, path + [str(index)], in_fn_sub, results)
+偏移 0x009b67 (   39783):     elif isinstance(node, str) and in_fn_sub:
+偏移 0x009b95 (   39829):         arn_matches = re.finditer(
+偏移 0x009bb8 (   39864):             r"arn:(?P<partition>\$\{[^}]*\}|\$\{AWS::Partition\}|[^:\s]*):[^:\s]+:(?P<region>\$\{[^}]*\}|\$\{AWS::Region\}|[^:\s]*):(?P<accountId>\$\{[^}]*\}|\$\{AWS::AccountId\}|[^:\s]*)",
+偏移 0x009c76 (   40054):             node
+偏移 0x009c87 (   40071):         )
+偏移 0x009c91 (   40081):         for match in arn_matches:
+偏移 0x009cb3 (   40115):             results.append((
+偏移 0x009cd0 (   40144):                 path,
+偏移 0x009ce6 (   40166):                 (
+偏移 0x009cf8 (   40184):                     match.group("partition"),
+偏移 0x009d26 (   40230):                     match.group("region"),
+偏移 0x009d51 (   40273):                     match.group("accountId")
+偏移 0x009d7e (   40318):                 )
+偏移 0x009d90 (   40336):             ))
+偏移 0x009da0 (   40352): def validate_arn_components(
+偏移 0x009dbd (   40381):     path: List[str],
+偏移 0x009dd2 (   40402):     candidate: Tuple[str, str, str],
+偏移 0x009df7 (   40439):     config: Dict[str, bool],
+偏移 0x009e14 (   40468):     matches: List[RuleMatch]
+偏移 0x009e31 (   40497): ) -> None:
+偏移 0x009e3c (   40508):     partition, region, account_id = candidate
+偏移 0x009e6a (   40554):     resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x009ea6 (   40614):     
+偏移 0x009eab (   40619):     # Validate partition
+偏移 0x009ec4 (   40644):     if config.get("partition", True):
+偏移 0x009eea (   40682):         if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition\}|$", partition):
+偏移 0x009f34 (   40756):             matches.append(RuleMatch(
+偏移 0x009f5a (   40794):                 path,
+偏移 0x009f70 (   40816):                 f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x009fef (   40943):             ))
+偏移 0x009ffe (   40958):     
+偏移 0x00a003 (   40963):     # Validate region
+偏移 0x00a019 (   40985):     if config.get("region", False):
+偏移 0x00a03d (   41021):         if not re.match(r"^\$\{\w+\}|\$\{AWS::Region\}|$", region):
+偏移 0x00a081 (   41089):             matches.append(RuleMatch(
+偏移 0x00a0a7 (   41127):                 path,
+偏移 0x00a0bd (   41149):                 f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x00a139 (   41273):             ))
+偏移 0x00a148 (   41288):     
+偏移 0x00a14d (   41293):     # Validate accountId
+偏移 0x00a166 (   41318):     if config.get("accountId", False):
+偏移 0x00a18d (   41357):         if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId\}|aws|lambda|cloudfront|$", account_id):
+偏移 0x00a1ee (   41454):             matches.append(RuleMatch(
+偏移 0x00a214 (   41492):                 path,
+偏移 0x00a22a (   41514):                 f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x00a2a9 (   41641):             ))
+偏移 0x00a2b9 (   41657): def validate_template(template: Dict[str, Any], config: Dict[str, bool]) -> List[RuleMatch]:
+偏移 0x00a316 (   41750):     transforms = get_transforms(template)
+偏移 0x00a340 (   41792):     if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x00a373 (   41843):         return []
+偏移 0x00a385 (   41861):     
+偏移 0x00a38a (   41866):     found_arns = []
+偏移 0x00a39e (   41886):     walk_arn_in_sub(template.get("Resources", {}), ["Resources"], False, found_arns)
+偏移 0x00a3f3 (   41971):     walk_arn_in_sub(template.get("Globals", {}), ["Globals"], False, found_arns)
+偏移 0x00a444 (   42052):     
+偏移 0x00a449 (   42057):     matches = []
+偏移 0x00a45a (   42074):     for path, candidate in found_arns:
+偏移 0x00a481 (   42113):         validate_arn_components(path, candidate, config, matches)
+偏移 0x00a4c3 (   42179):     
+偏移 0x00a4c8 (   42184):     return matches
+偏移 0x00a4dc (   42204): def main():
+偏移 0x00a4e8 (   42216):     try:
+偏移 0x00a4f1 (   42225):         raw_input = input().strip()
+偏移 0x00a515 (   42261):         data = parse_input(raw_input)
+偏移 0x00a53b (   42299):         template = data.get("template", {})
+偏移 0x00a567 (   42343):         config = data.get("config", {
+偏移 0x00a58d (   42381):             "partition": True,
+偏移 0x00a5ac (   42412):             "region": False,
+偏移 0x00a5c9 (   42441):             "accountId": False
+偏移 0x00a5e8 (   42472):         })
+偏移 0x00a5f3 (   42483):         
+偏移 0x00a5fc (   42492):         matches = validate_template(template, config)
+偏移 0x00a632 (   42546):         print(json.dumps([match.to_dict() for match in matches]))
+偏移 0x00a674 (   42612):     except Exception as e:
+偏移 0x00a68f (   42639):         print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+偏移 0x00a6ea (   42730): if __name__ == "__main__":
+偏移 0x00a705 (   42757):     main()
+偏移 0x00a729 (   42793): import json
+偏移 0x00a735 (   42805): import re
+偏移 0x00a73f (   42815): import sys
+偏移 0x00a74a (   42826): from typing import List, Dict, Any, Union, Tuple
+偏移 0x00a77c (   42876): class RuleMatch:
+偏移 0x00a78d (   42893):     def __init__(self, path: List[str], message: str):
+偏移 0x00a7c4 (   42948):         self.path = path
+偏移 0x00a7dd (   42973):         self.message = str(message)
+偏移 0x00a802 (   43010):     def __repr__(self):
+偏移 0x00a81a (   43034):         return f"RuleMatch(path={self.path!r}, message={self.message!r})"
+偏移 0x00a865 (   43109):     def to_dict(self) -> Dict[str, Any]:
+偏移 0x00a88e (   43150):         return {"path": self.path, "message": self.message}
+偏移 0x00a8cb (   43211): def parse_input(raw: str) -> Dict[str, Any]:
+偏移 0x00a8f8 (   43256):     try:
+偏移 0x00a901 (   43265):         return json.loads(raw)
+偏移 0x00a920 (   43296):     except json.JSONDecodeError:
+偏移 0x00a941 (   43329):         try:
+偏移 0x00a94e (   43342):             # Fallback for test cases that might use Python literals
+偏移 0x00a993 (   43411):             import ast
+偏移 0x00a9aa (   43434):             return ast.literal_eval(raw)
+偏移 0x00a9d3 (   43475):         except:
+偏移 0x00a9e3 (   43491):             raise ValueError("Invalid input format")
+偏移 0x00aa19 (   43545): def get_transforms(template: Dict[str, Any]) -> List[str]:
+偏移 0x00aa54 (   43604):     transforms = template.get("Transform", [])
+偏移 0x00aa83 (   43651):     if isinstance(transforms, list):
+偏移 0x00aaa8 (   43688):         return transforms
+偏移 0x00aac2 (   43714):     if transforms:
+偏移 0x00aad5 (   43733):         return [transforms]
+偏移 0x00aaf1 (   43761):     return []
+偏移 0x00ab00 (   43776): def walk(node: Any, path: List[Union[str, int]], in_fn_sub: bool, results: List[Tuple[List[Union[str, int]], List[str]]]) -> None:
+偏移 0x00ab83 (   43907):     if isinstance(node, dict):
+偏移 0x00aba2 (   43938):         for k, v in node.items():
+偏移 0x00abc4 (   43972):             next_in_fn_sub = in_fn_sub or (k == "Fn::Sub")
+偏移 0x00abff (   44031):             walk(v, path + [k], next_in_fn_sub, results)
+偏移 0x00ac38 (   44088):     elif isinstance(node, list):
+偏移 0x00ac59 (   44121):         for i, item in enumerate(node):
+偏移 0x00ac81 (   44161):             walk(item, path + [i], in_fn_sub, results)
+偏移 0x00acb8 (   44216):     elif isinstance(node, str) and in_fn_sub:
+偏移 0x00ace6 (   44262):         # ARN regex pattern to match the first 4 segments
+偏移 0x00ad20 (   44320):         arn_pattern = r"arn:([^:]+):([^:]+):([^:]*):([^:]*):"
+偏移 0x00ad5e (   44382):         for match in re.finditer(arn_pattern, node):
+偏移 0x00ad93 (   44435):             segments = match.groups()
+偏移 0x00adb9 (   44473):             if len(segments) >= 4:
+偏移 0x00addc (   44508):                 results.append((path, segments[:4]))
+偏移 0x00ae12 (   44562): def validate_arn(template: Dict[str, Any], config: Dict[str, bool]) -> List[RuleMatch]:
+偏移 0x00ae6a (   44650):     transforms = get_transforms(template)
+偏移 0x00ae94 (   44692):     if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x00aec7 (   44743):         return []
+偏移 0x00aeda (   44762):     found_arns: List[Tuple[List[Union[str, int]], List[str]]] = []
+偏移 0x00af1d (   44829):     walk(template.get("Resources", {}), ["Resources"], False, found_arns)
+偏移 0x00af67 (   44903):     walk(template.get("Globals", {}), ["Globals"], False, found_arns)
+偏移 0x00afae (   44974):     matches: List[RuleMatch] = []
+偏移 0x00afd1 (   45009):     for path, segments in found_arns:
+偏移 0x00aff7 (   45047):         partition, service, region, account_id = segments
+偏移 0x00b032 (   45106):         # Validate partition segment
+偏移 0x00b057 (   45143):         if config.get("partition", True):
+偏移 0x00b081 (   45185):             if not re.match(r"^\$\{\w+\}|\$\{AWS::Partition\}|$", partition):
+偏移 0x00b0cf (   45263):                 resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x00b117 (   45335):                 matches.append(RuleMatch(
+偏移 0x00b141 (   45377):                     path,
+偏移 0x00b15b (   45403):                     f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x00b1de (   45534):                 ))
+偏移 0x00b1f2 (   45554):         # Validate region segment
+偏移 0x00b214 (   45588):         if config.get("region", False):
+偏移 0x00b23c (   45628):             if not re.match(r"^\$\{\w+\}|\$\{AWS::Region\}|$", region):
+偏移 0x00b284 (   45700):                 resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x00b2cc (   45772):                 matches.append(RuleMatch(
+偏移 0x00b2f6 (   45814):                     path,
+偏移 0x00b310 (   45840):                     f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x00b390 (   45968):                 ))
+偏移 0x00b3a4 (   45988):         # Validate account_id segment
+偏移 0x00b3ca (   46026):         if config.get("accountId", False):
+偏移 0x00b3f5 (   46069):             if not re.match(r"^\$\{\w+\}|\$\{AWS::AccountId\}|aws|lambda|$", account_id):
+偏移 0x00b44f (   46159):                 # Special case for cloudfront
+偏移 0x00b47d (   46205):                 if account_id != "cloudfront":
+偏移 0x00b4ac (   46252):                     resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x00b4f8 (   46328):                     matches.append(RuleMatch(
+偏移 0x00b526 (   46374):                         path,
+偏移 0x00b544 (   46404):                         f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x00b5cb (   46539):                     ))
+偏移 0x00b5e3 (   46563):     return matches
+偏移 0x00b5f7 (   46583): def main():
+偏移 0x00b603 (   46595):     try:
+偏移 0x00b60c (   46604):         input_data = sys.stdin.read()
+偏移 0x00b632 (   46642):         data = parse_input(input_data)
+偏移 0x00b659 (   46681):         template = data.get("template", {})
+偏移 0x00b685 (   46725):         config = data.get("config", {
+偏移 0x00b6ab (   46763):             "partition": True,
+偏移 0x00b6ca (   46794):             "region": False,
+偏移 0x00b6e7 (   46823):             "accountId": False
+偏移 0x00b706 (   46854):         })
+偏移 0x00b711 (   46865):         
+偏移 0x00b71a (   46874):         matches = validate_arn(template, config)
+偏移 0x00b74b (   46923):         print(json.dumps([m.to_dict() for m in matches], indent=2))
+偏移 0x00b78f (   46991):     except Exception as e:
+偏移 0x00b7aa (   47018):         print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+偏移 0x00b805 (   47109): if __name__ == "__main__":
+偏移 0x00b820 (   47136):     main()
+偏移 0x00b844 (   47172): import json
+偏移 0x00b850 (   47184): import re
+偏移 0x00b85a (   47194): import sys
+偏移 0x00b865 (   47205): from typing import List, Dict, Any, Union, Tuple
+偏移 0x00b897 (   47255): class RuleMatch:
+偏移 0x00b8a8 (   47272):     def __init__(self, path: List[str], message: str):
+偏移 0x00b8df (   47327):         self.path = path
+偏移 0x00b8f8 (   47352):         self.message = message
+偏移 0x00b918 (   47384):     def __repr__(self):
+偏移 0x00b930 (   47408):         return f"RuleMatch(path={self.path!r}, message={self.message!r})"
+偏移 0x00b97b (   47483):     def to_dict(self):
+偏移 0x00b992 (   47506):         return {"path": self.path, "message": self.message}
+偏移 0x00b9cf (   47567): def parse_input(raw: str) -> Dict[str, Any]:
+偏移 0x00b9fc (   47612):     try:
+偏移 0x00ba05 (   47621):         return json.loads(raw)
+偏移 0x00ba24 (   47652):     except json.JSONDecodeError:
+偏移 0x00ba45 (   47685):         try:
+偏移 0x00ba52 (   47698):             return ast.literal_eval(raw)
+偏移 0x00ba7b (   47739):         except:
+偏移 0x00ba8b (   47755):             raise ValueError("Invalid input format")
+偏移 0x00bac1 (   47809): def get_transforms(template: Dict[str, Any]) -> List[str]:
+偏移 0x00bafc (   47868):     transforms = template.get("Transform", [])
+偏移 0x00bb2b (   47915):     if isinstance(transforms, list):
+偏移 0x00bb50 (   47952):         return transforms
+偏移 0x00bb6a (   47978):     if transforms:
+偏移 0x00bb7d (   47997):         return [transforms]
+偏移 0x00bb99 (   48025):     return []
+偏移 0x00bba8 (   48040): def walk(node: Any, path: List[str], in_fn_sub: bool, results: List[Tuple[List[str], List[str]]]) -> None:
+偏移 0x00bc13 (   48147):     if isinstance(node, dict):
+偏移 0x00bc32 (   48178):         for k, v in node.items():
+偏移 0x00bc54 (   48212):             next_in_fn_sub = in_fn_sub or (k == "Fn::Sub")
+偏移 0x00bc8f (   48271):             walk(v, path + [k], next_in_fn_sub, results)
+偏移 0x00bcc8 (   48328):     elif isinstance(node, list):
+偏移 0x00bce9 (   48361):         for i, item in enumerate(node):
+偏移 0x00bd11 (   48401):             walk(item, path + [str(i)], in_fn_sub, results)
+偏移 0x00bd4d (   48461):     elif isinstance(node, str) and in_fn_sub:
+偏移 0x00bd7b (   48507):         arn_matches = re.findall(r"arn:([^:]*):([^:]*):([^:]*):([^:]*):", node)
+偏移 0x00bdcb (   48587):         for match in arn_matches:
+偏移 0x00bded (   48621):             results.append((path, match))
+偏移 0x00be18 (   48664): def validate_arn(template: Dict[str, Any], config: Dict[str, bool]) -> List[RuleMatch]:
+偏移 0x00be70 (   48752):     transforms = get_transforms(template)
+偏移 0x00be9a (   48794):     if "AWS::Serverless-2016-10-31" in transforms:
+偏移 0x00becd (   48845):         return []
+偏移 0x00bee0 (   48864):     found_arns = []
+偏移 0x00bef4 (   48884):     walk(template.get("Resources", {}), ["Resources"], False, found_arns)
+偏移 0x00bf3e (   48958):     walk(template.get("Globals", {}), ["Globals"], False, found_arns)
+偏移 0x00bf85 (   49029):     matches = []
+偏移 0x00bf97 (   49047):     for path, (partition, service, region, account_id) in found_arns:
+偏移 0x00bfdd (   49117):         resource_name = path[1] if len(path) > 1 else "Unknown"
+偏移 0x00c01d (   49181):         
+偏移 0x00c026 (   49190):         # Validate partition
+偏移 0x00c043 (   49219):         if config.get("partition", True):
+偏移 0x00c06d (   49261):             if not re.match(r"^(\$\{\w+\}|\$\{AWS::Partition\}|)$", partition):
+偏移 0x00c0bd (   49341):                 matches.append(RuleMatch(
+偏移 0x00c0e7 (   49383):                     path,
+偏移 0x00c101 (   49409):                     f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x00c184 (   49540):                 ))
+偏移 0x00c197 (   49559):         
+偏移 0x00c1a0 (   49568):         # Validate region
+偏移 0x00c1ba (   49594):         if config.get("region", False):
+偏移 0x00c1e2 (   49634):             if not re.match(r"^(\$\{\w+\}|\$\{AWS::Region\}|)$", region):
+偏移 0x00c22c (   49708):                 matches.append(RuleMatch(
+偏移 0x00c256 (   49750):                     path,
+偏移 0x00c270 (   49776):                     f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x00c2f0 (   49904):                 ))
+偏移 0x00c303 (   49923):         
+偏移 0x00c30c (   49932):         # Validate accountId
+偏移 0x00c329 (   49961):         if config.get("accountId", False):
+偏移 0x00c354 (   50004):             if not (re.match(r"^(\$\{\w+\}|\$\{AWS::AccountId\}|aws|lambda|)$", account_id) or 
+偏移 0x00c3b4 (   50100):                    account_id == "cloudfront"):
+偏移 0x00c3e4 (   50148):                 matches.append(RuleMatch(
+偏移 0x00c40e (   50190):                     path,
+偏移 0x00c428 (   50216):                     f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters"
+偏移 0x00c4ab (   50347):                 ))
+偏移 0x00c4bf (   50367):     return matches
+偏移 0x00c4d3 (   50387): def main():
+偏移 0x00c4df (   50399):     try:
+偏移 0x00c4e8 (   50408):         input_data = sys.stdin.read()
+偏移 0x00c50e (   50446):         data = parse_input(input_data)
+偏移 0x00c535 (   50485):         template = data.get("template", {})
+偏移 0x00c561 (   50529):         config = data.get("config", {
+偏移 0x00c587 (   50567):             "partition": True,
+偏移 0x00c5a6 (   50598):             "region": False,
+偏移 0x00c5c3 (   50627):             "accountId": False
+偏移 0x00c5e2 (   50658):         })
+偏移 0x00c5ed (   50669):         
+偏移 0x00c5f6 (   50678):         matches = validate_arn(template, config)
+偏移 0x00c627 (   50727):         print(json.dumps([m.to_dict() for m in matches], indent=2))
+偏移 0x00c66b (   50795):     except Exception as e:
+偏移 0x00c686 (   50822):         print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+偏移 0x00c6e1 (   50913): if __name__ == "__main__":
+偏移 0x00c6fc (   50940):     main()
+偏移 0x00c70b (   50955): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 14 个字符串
+  长度   5: 3 个字符串
+  长度   6: 4 个字符串
+  长度   7: 5 个字符串
+  长度   8: 31 个字符串
+  长度   9: 20 个字符串
+  长度  10: 34 个字符串
+  长度  11: 30 个字符串
+  长度  12: 10 个字符串
+  长度  13: 17 个字符串
+  长度  14: 25 个字符串
+  长度  15: 8 个字符串
+  长度  16: 21 个字符串
+  长度  17: 16 个字符串
+  长度  18: 24 个字符串
+  长度  19: 7 个字符串
+  长度  20: 12 个字符串
+  长度  21: 35 个字符串
+  长度  22: 10 个字符串
+  长度  23: 10 个字符串
+  长度  24: 30 个字符串
+  长度  25: 27 个字符串
+  长度  26: 25 个字符串
+  长度  27: 14 个字符串
+  长度  28: 33 个字符串
+  长度  29: 2 个字符串
+  长度  30: 36 个字符串
+  长度  31: 11 个字符串
+  长度  32: 23 个字符串
+  长度  33: 29 个字符串
+  长度  34: 9 个字符串
+  长度  35: 20 个字符串
+  长度  36: 29 个字符串
+  长度  37: 53 个字符串
+  长度  38: 15 个字符串
+  长度  39: 21 个字符串
+  长度  40: 13 个字符串
+  长度  41: 24 个字符串
+  长度  42: 14 个字符串
+  长度  43: 17 个字符串
+  长度  44: 3 个字符串
+  长度  45: 28 个字符串
+  长度  46: 19 个字符串
+  长度  47: 3 个字符串
+  长度  48: 9 个字符串
+  长度  49: 15 个字符串
+  长度  50: 15 个字符串
+  长度  51: 4 个字符串
+  长度  52: 7 个字符串
+  长度  53: 4 个字符串
+  长度  54: 20 个字符串
+  长度  55: 1 个字符串
+  长度  56: 3 个字符串
+  长度  57: 5 个字符串
+  长度  58: 18 个字符串
+  长度  59: 24 个字符串
+  长度  60: 10 个字符串
+  长度  61: 6 个字符串
+  长度  62: 4 个字符串
+  长度  63: 4 个字符串
+  长度  64: 2 个字符串
+  长度  65: 10 个字符串
+  长度  66: 5 个字符串
+  长度  67: 4 个字符串
+  长度  68: 6 个字符串
+  长度  69: 7 个字符串
+  长度  70: 2 个字符串
+  长度  71: 3 个字符串
+  长度  72: 7 个字符串
+  长度  73: 14 个字符串
+  长度  74: 5 个字符串
+  长度  75: 2 个字符串
+  长度  76: 3 个字符串
+  长度  77: 5 个字符串
+  长度  78: 1 个字符串
+  长度  79: 5 个字符串
+  长度  80: 5 个字符串
+  长度  81: 2 个字符串
+  长度  84: 10 个字符串
+  长度  85: 1 个字符串
+  长度  86: 3 个字符串
+  长度  87: 6 个字符串
+  长度  89: 10 个字符串
+  长度  91: 3 个字符串
+  长度  92: 2 个字符串
+  长度  93: 1 个字符串
+  长度  95: 1 个字符串
+  长度  96: 1 个字符串
+  长度  97: 2 个字符串
+  长度 100: 1 个字符串
+  长度 103: 1 个字符串
+  长度 106: 1 个字符串
+  长度 111: 1 个字符串
+  长度 117: 3 个字符串
+  长度 122: 1 个字符串
+  长度 123: 8 个字符串
+  长度 126: 10 个字符串
+  长度 127: 2 个字符串
+  长度 128: 4 个字符串
+  长度 130: 10 个字符串
+  长度 131: 1 个字符串
+  长度 133: 2 个字符串
+  长度 134: 2 个字符串
+  长度 143: 1 个字符串
+  长度 146: 1 个字符串
+  长度 150: 1 个字符串
+  长度 174: 1 个字符串
+  长度 189: 1 个字符串
+  长度 195: 1 个字符串
+  长度 226: 1 个字符串
+  长度 229: 1 个字符串
+  长度 232: 1 个字符串
+  长度 235: 1 个字符串
+  长度 239: 1 个字符串
+  长度 245: 2 个字符串
+  长度 251: 1 个字符串
+  长度 261: 1 个字符串
+  长度 267: 1 个字符串
+
+最长字符串 (长度 267):
+  偏移: 0x001e24
+  内容:     # {"template": {"Resources": {"MyFunc": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:lambda:us-east-1:123456789012:function:demo"}}}}, "Globals": {}, "Transform": "AWS::Serverless-2016-10-31"}...
+
+包含关键词的字符串:
+
+  关键词 'main' (31 个):
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    ... 还有 21 个
+
+  关键词 'func' (7 个):
+    difftrust.core.function
+    Function
+    Functional Goal: Validate hard-coded ARN attributes in CloudFormation templates to ensure that partition, region, and accountId in the ARN use correct pseudo-parameters or allowed special values.
+    def correct_function(test_input):
+        print(correct_function(test_input))
+        # {"template": {"Resources": {"MyFunc": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:lambda:us-east-1:123456789012:function:demo"}}}}, "Globals": {}, "Transform": "AWS::Serverless-2016-10-31"}, "config": {"partition": true, "region": true, "accountId": true}}
+    {"template": {"Resources": {"MyFunc": {"Properties": {"ArnValue": {"Fn::Sub": "arn:aws:lambda:us-east-1:123456789012:function:demo"}}}}, "Globals": {}, "Transform": "AWS::Serverless-2016-10-31"}, "config": {"partition": true, "region": true, "accountId": true}}
+
+  关键词 'error' (31 个):
+    Otherwise, an error will be reported:
+    Otherwise, an error will be reported:
+    If candidate[2] not in ["cloudfront"], an error will be reported
+    If candidate[2] == "cloudfront", no error will be reported
+    Incorrect template triggers the corresponding number of errors under different configurations
+    New requirement: cloudfront should not report an error when it is located in accountId
+            except json.JSONDecodeError:
+        except json.JSONDecodeError:
+            print(json.dumps([{"path": [], "message": f"Error processing input: {str(e)}"}]))
+        except json.JSONDecodeError:
+    ... 还有 21 个
+
+  关键词 'string' (8 个):
+    Empty string
+    Empty string
+    empty string
+    Only check strings appearing in Fn::Sub
+            # Find all ARNs in Fn::Sub strings
+            # Find all ARNs in Fn::Sub strings
+            # Find all ARNs in Fn::Sub strings
+            # Find all ARNs in Fn::Sub strings
+
+  关键词 'data' (37 个):
+            data = parse_input(test_input)
+            template = data.get("template", {})
+            config = data.get(
+            data = parse_input(raw_input)
+            template = data.get("template", {})
+            config = data.get("config", {
+            data = parse_input(raw_input)
+            template = data.get("template", {})
+            config = data.get("config", {
+            data = parse_input(raw_input)
+    ... 还有 27 个
+
+  关键词 'code' (49 个):
+    5src/cfnlint/rules/resources/HardCodedArnProperties.py
+    Functional Goal: Validate hard-coded ARN attributes in CloudFormation templates to ensure that partition, region, and accountId in the ARN use correct pseudo-parameters or allowed special values.
+    ARN in Resource <LogicalId> contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters
+    ARN in Resource <LogicalId> contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters
+            except json.JSONDecodeError:
+                            "message": f"ARN in Resource {resource_name} contains hardcoded Partition in ARN or incorrectly placed Pseudo Parameters",
+                            "message": f"ARN in Resource {resource_name} contains hardcoded Region in ARN or incorrectly placed Pseudo Parameters",
+                                "message": f"ARN in Resource {resource_name} contains hardcoded AccountId in ARN or incorrectly placed Pseudo Parameters",
+    code
+        except json.JSONDecodeError:
+    ... 还有 39 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_046

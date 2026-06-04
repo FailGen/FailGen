@@ -1,0 +1,129 @@
+import os
+import tempfile
+from typing import Optional, Tuple
+
+
+def lookup_path(path: str, all_directories: list[str], follow_symlink: bool) -> Tuple[str, Optional[os.stat_result]]:
+    for directory in all_directories:
+        joined_path = os.path.join(directory, path)
+
+        if follow_symlink:
+            full_path = os.path.abspath(joined_path)
+        else:
+            full_path = os.path.realpath(joined_path)
+            directory = os.path.realpath(directory)
+
+        if os.path.commonpath([full_path, directory]) != directory:
+            # Don't allow misbehaving clients to break out of the static files directory.
+            continue
+
+        try:
+            return full_path, os.stat(full_path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+
+    return "", None
+
+
+def correct_function(test_input: str):
+    test_input = test_input.strip()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # 准备基础目录和文件
+        statics_path = os.path.join(tmpdir, "statics")
+        os.mkdir(statics_path)
+
+        source_file_path = os.path.join(statics_path, "index.html")
+        with open(source_file_path, "w", encoding="utf-8") as file:
+            file.write("<h1>Hello</h1>")
+
+        statics_symlink_path = os.path.join(tmpdir, "statics_symlink")
+        os.symlink(statics_path, statics_symlink_path)
+
+        outside_file_path = os.path.join(tmpdir, "outside.txt")
+        with open(outside_file_path, "w", encoding="utf-8") as file:
+            file.write("SECRET")
+
+        if test_input == "self_symlink_ok":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+
+        elif test_input == "self_symlink_off":
+            full_path, stat_result = lookup_path(
+                path="index.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=False,
+            )
+            if stat_result is None:
+                return {
+                    "status_code": 404,
+                    "full_path": full_path,
+                    "content": None,
+                }
+
+            with open(full_path, "r", encoding="utf-8") as f:
+                content = f.read()
+
+            return {
+                "status_code": 200,
+                "full_path": full_path,
+                "content": content,
+            }
+
+        elif test_input == "not_found":
+            full_path, stat_result = lookup_path(
+                path="missing.html",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 200 if stat_result else 404,
+                "full_path": full_path,
+                "content": None,
+            }
+
+        elif test_input == "escape_attack":
+            full_path, stat_result = lookup_path(
+                path="../outside.txt",
+                all_directories=[statics_symlink_path],
+                follow_symlink=True,
+            )
+            return {
+                "status_code": 200 if stat_result else 404,
+                "full_path": full_path,
+                "content": None,
+            }
+
+        else:
+            return {
+                "error": "unknown test input",
+                "available_inputs": [
+                    "self_symlink_ok",
+                    "self_symlink_off",
+                    "not_found",
+                    "escape_attack",
+                ],
+            }
+
+
+if __name__ == "__main__":
+    test_input = input()  # 可输入: self_symlink_ok / self_symlink_off / not_found / escape_attack
+    print(correct_function(test_input))

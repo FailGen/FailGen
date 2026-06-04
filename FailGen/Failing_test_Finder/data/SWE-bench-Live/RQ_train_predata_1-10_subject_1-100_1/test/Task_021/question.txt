@@ -1,0 +1,150 @@
+Requirements Document:
+
+Requirement Background
+For CloudFront Distribution rule E3057, it is necessary to verify whether `DefaultCacheBehavior.TargetOriginId` references a valid target source in the current `DistributionConfig`.
+
+Existing Issue
+Previous rules only checked:
+
+`Origins[*].Id`, but not:
+
+`OriginGroups.Items[*].Id`.
+Therefore, when `TargetOriginId` actually references a valid `OriginGroup`, it will be falsely flagged; or the `Id` in `OriginGroups` may be omitted when constructing the list of candidate valid values.
+
+Functional Requirements
+
+When validating `DefaultCacheBehavior.TargetOriginId`:
+
+If `TargetOriginId` is not a string, ignore it and do not report an error;
+
+First check `Origins[*].Id`;
+
+Then check `OriginGroups.Items[*].Id`;
+
+If any valid string `Id` is matched, it is considered passed;
+
+If no match is found, report an error, and the error message should list all collected valid string `Id`s;
+
+If an `Id` is a non-string dynamic value such as `{"Ref": "MyParameter"}`, skip the static validation and do not report an error.
+
+Error Message Requirements: When no valid target is matched, the error message format should be:
+
+"'origin-id' is not one of ['foo', 'bar', 'group-1', 'group-2']"
+Testing Requirements: The following scenarios must be covered:
+
+No error should be reported when the instance type is incorrect;
+No error should be reported when TargetOriginId matches Origins[*].Id;
+An error should be reported when TargetOriginId is not in Origins[*].Id;
+No error should be reported when TargetOriginId is {"Ref": ...};
+No error should be reported when a dynamic value exists in Origins[*].Id;
+OriginGroups.Items[*].Id should be included in the candidate list;
+No error should be reported when TargetOriginId matches OriginGroups.Items[*].Id;
+No error should be reported when a dynamic value exists in OriginGroups.Items[*].Id. The revised test code explanation:
+
+The original pytest core test scenario is as follows:
+
+(
+{
+"DefaultCacheBehavior": {
+
+"TargetOriginId": "origin-id",
+
+},
+
+"Origins": [
+
+{"Id": "foo"},
+
+{"Id": "bar"},
+
+],
+
+"OriginGroups": {
+
+"Items": [
+
+{"Id": "group-1"},
+
+{"Id": "group-2"},
+
+]
+
+},
+
+},
+
+[
+ValidationError(
+
+"'origin-id' is not one of ['foo', 'bar', 'group-1', 'group-2']"
+
+)
+
+],
+
+)
+(
+{
+"DefaultCacheBehavior": {
+
+"TargetOriginId": "origin-id",
+
+},
+
+"Origins": [
+
+{"Id": "foo"},
+
+{"Id": "bar"},
+
+],
+
+"OriginGroups": {
+
+"Items": [
+{"Id": "group-1"},
+
+{"Id": "origin-id"},
+
+]
+},
+
+},
+
+[],
+
+)
+(
+{
+"DefaultCacheBehavior": {
+
+"TargetOriginId": "origin-id",
+
+},
+
+"Origins": [
+{"Id": "foo"},
+
+{"Id": "bar"},
+
+],
+
+"OriginGroups": {
+
+"Items": [
+{"Id": "group-1"},
+
+{"Id": {"Ref": "MyParameter"}},
+
+]
+},
+
+},
+
+[],
+
+) Independent Runnable Implementation Description The following organizes the rule logic in the project into an independent function:
+
+It does not depend on the cfn-lint project inner classes;
+
+Enter a Python... Dictionary; Returns verification results; Facilitates direct manual debugging.

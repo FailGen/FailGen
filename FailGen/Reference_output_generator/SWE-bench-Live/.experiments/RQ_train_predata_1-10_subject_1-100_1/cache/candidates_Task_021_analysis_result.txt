@@ -1,0 +1,2245 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_021
+文件大小: 37520 字节
+提取的字符串数量: 1022
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+Dsrc/cfnlint/rules/resources/cloudfront/DistributionTargetOriginId.py
+signature
+None
+description
+Requirements Document:
+Requirement Background
+For CloudFront Distribution rule E3057, it is necessary to verify whether `DefaultCacheBehavior.TargetOriginId` references a valid target source in the current `DistributionConfig`.
+Existing Issue
+Previous rules only checked:
+`Origins[*].Id`, but not:
+`OriginGroups.Items[*].Id`.
+Therefore, when `TargetOriginId` actually references a valid `OriginGroup`, it will be falsely flagged; or the `Id` in `OriginGroups` may be omitted when constructing the list of candidate valid values.
+Functional Requirements
+When validating `DefaultCacheBehavior.TargetOriginId`:
+If `TargetOriginId` is not a string, ignore it and do not report an error;
+First check `Origins[*].Id`;
+Then check `OriginGroups.Items[*].Id`;
+If any valid string `Id` is matched, it is considered passed;
+If no match is found, report an error, and the error message should list all collected valid string `Id`s;
+If an `Id` is a non-string dynamic value such as `{"Ref": "MyParameter"}`, skip the static validation and do not report an error.
+Error Message Requirements: When no valid target is matched, the error message format should be:
+"'origin-id' is not one of ['foo', 'bar', 'group-1', 'group-2']"
+Testing Requirements: The following scenarios must be covered:
+No error should be reported when the instance type is incorrect;
+No error should be reported when TargetOriginId matches Origins[*].Id;
+An error should be reported when TargetOriginId is not in Origins[*].Id;
+No error should be reported when TargetOriginId is {"Ref": ...};
+No error should be reported when a dynamic value exists in Origins[*].Id;
+OriginGroups.Items[*].Id should be included in the candidate list;
+No error should be reported when TargetOriginId matches OriginGroups.Items[*].Id;
+No error should be reported when a dynamic value exists in OriginGroups.Items[*].Id. The revised test code explanation:
+The original pytest core test scenario is as follows:
+"DefaultCacheBehavior": {
+"TargetOriginId": "origin-id",
+"Origins": [
+{"Id": "foo"},
+{"Id": "bar"},
+"OriginGroups": {
+"Items": [
+{"Id": "group-1"},
+{"Id": "group-2"},
+ValidationError(
+"'origin-id' is not one of ['foo', 'bar', 'group-1', 'group-2']"
+"DefaultCacheBehavior": {
+"TargetOriginId": "origin-id",
+"Origins": [
+{"Id": "foo"},
+{"Id": "bar"},
+"OriginGroups": {
+"Items": [
+{"Id": "group-1"},
+{"Id": "origin-id"},
+"DefaultCacheBehavior": {
+"TargetOriginId": "origin-id",
+"Origins": [
+{"Id": "foo"},
+{"Id": "bar"},
+"OriginGroups": {
+"Items": [
+{"Id": "group-1"},
+{"Id": {"Ref": "MyParameter"}},
+) Independent Runnable Implementation Description The following organizes the rule logic in the project into an independent function:
+It does not depend on the cfn-lint project inner classes;
+Enter a Python... Dictionary; Returns verification results; Facilitates direct manual debugging.
+canonical_solution
+def correct_function(test_input):
+    import ast
+    if isinstance(test_input, str):
+        test_input = ast.literal_eval(test_input)
+    instance = test_input
+    def is_string(value):
+        return isinstance(value, str)
+    if not isinstance(instance, dict):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+    if not isinstance(default_cache_behavior, dict):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    cache_origin_id = default_cache_behavior.get("TargetOriginId")
+    # 非字符串，跳过静态校验
+    if not is_string(cache_origin_id):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    origin_ids = []
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if not is_string(origin_id):
+                return {
+                    "valid": True,
+                    "errors": []
+                }
+            if origin_id == cache_origin_id:
+                return {
+                    "valid": True,
+                    "errors": []
+                }
+            origin_ids.append(origin_id)
+    origin_groups = instance.get("OriginGroups", {})
+    if isinstance(origin_groups, dict):
+        items = origin_groups.get("Items", [])
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                origin_group_id = item.get("Id")
+                if origin_group_id is None:
+                    continue
+                if not is_string(origin_group_id):
+                    return {
+                        "valid": True,
+                        "errors": []
+                    }
+                if origin_group_id == cache_origin_id:
+                    return {
+                        "valid": True,
+                        "errors": []
+                    }
+                origin_ids.append(origin_group_id)
+    return {
+        "valid": False,
+        "errors": [
+            {
+                "rule_id": "E3057",
+                "message": f"{cache_origin_id!r} is not one of {origin_ids!r}",
+                "path": ["DefaultCacheBehavior", "TargetOriginId"]
+            }
+        ]
+    }
+if __name__ == "__main__":
+    # 可直接复制以下任一输入进行调试：
+    # []
+    # {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "origin-id"}]}
+    # {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}]}
+    # {"DefaultCacheBehavior": {"TargetOriginId": {"Ref": "MyParameter"}}, "Origins": [{"Id": "foo"}, {"Id": "bar"}]}
+    # {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": "group-2"}]}}
+    # {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": "origin-id"}]}}
+    # {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": {"Ref": "MyParameter"}}]}}
+    test_input = input()
+    print(correct_function(test_input))
+task_id
+Task_021
+test_cases
+[{"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "origin-id"}]}
+d{"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}]}
+o{"DefaultCacheBehavior": {"TargetOriginId": {"Ref": "MyParameter"}}, "Origins": [{"Id": "foo"}, {"Id": "bar"}]}
+{"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": "group-2"}]}}
+{"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": "origin-id"}]}}
+{"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": {"Ref": "MyParameter"}}]}}
+imports
+constraints
+additional_information
+code
+import json
+from typing import Dict, List, Union
+def validate_distribution_target_origin_id(instance: Union[str, Dict]) -> Dict:
+    """
+    Validates that DefaultCacheBehavior.TargetOriginId references a valid origin ID
+    from either Origins or OriginGroups.
+    """
+    if isinstance(instance, str):
+        try:
+            instance = json.loads(instance)
+        except json.JSONDecodeError:
+            return {"valid": True, "errors": []}
+    if not isinstance(instance, dict):
+        return {"valid": True, "errors": []}
+    default_cache_behavior = instance.get("DefaultCacheBehavior")
+    if not isinstance(default_cache_behavior, dict):
+        return {"valid": True, "errors": []}
+    target_origin_id = default_cache_behavior.get("TargetOriginId")
+    
+    # If TargetOriginId is not a string, skip validation
+    if not isinstance(target_origin_id, str):
+        return {"valid": True, "errors": []}
+    valid_ids = []
+    
+    # Check Origins
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if not isinstance(origin_id, str):
+                continue  # Skip non-string IDs
+            if origin_id == target_origin_id:
+                return {"valid": True, "errors": []}
+            valid_ids.append(origin_id)
+    
+    # Check OriginGroups
+    origin_groups = instance.get("OriginGroups", {})
+    if isinstance(origin_groups, dict):
+        items = origin_groups.get("Items", [])
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                group_id = item.get("Id")
+                if not isinstance(group_id, str):
+                    continue  # Skip non-string IDs
+                if group_id == target_origin_id:
+                    return {"valid": True, "errors": []}
+                valid_ids.append(group_id)
+    
+    # If we get here, the target ID wasn't found
+    return {
+        "valid": False,
+        "errors": [{
+            "rule_id": "E3057",
+            "message": f"'{target_origin_id}' is not one of {valid_ids}",
+            "path": ["DefaultCacheBehavior", "TargetOriginId"]
+        }]
+    }
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = input().strip()
+    
+    # Validate and print results
+    result = validate_distribution_target_origin_id(input_data)
+    print(json.dumps(result, indent=2))
+import json
+from typing import Dict, List, Union
+def validate_distribution_target_origin_id(instance: Union[str, Dict]) -> Dict:
+    """
+    Validates that DefaultCacheBehavior.TargetOriginId references a valid origin ID
+    in either Origins[*].Id or OriginGroups.Items[*].Id.
+    
+    Args:
+        instance: Either a JSON string or a dictionary representing the CloudFront Distribution config
+    
+    Returns:
+        A dictionary with 'valid' (bool) and 'errors' (list) keys
+    """
+    if isinstance(instance, str):
+        try:
+            instance = json.loads(instance)
+        except json.JSONDecodeError:
+            return {"valid": True, "errors": []}
+    if not isinstance(instance, dict):
+        return {"valid": True, "errors": []}
+    default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+    if not isinstance(default_cache_behavior, dict):
+        return {"valid": True, "errors": []}
+    target_origin_id = default_cache_behavior.get("TargetOriginId")
+    
+    # If TargetOriginId is not a string (could be a Ref or other dynamic value)
+    if not isinstance(target_origin_id, str):
+        return {"valid": True, "errors": []}
+    valid_ids = []
+    
+    # Check Origins[*].Id
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if not isinstance(origin_id, str):
+                continue  # Skip non-string IDs (dynamic values)
+            if origin_id == target_origin_id:
+                return {"valid": True, "errors": []}
+            valid_ids.append(origin_id)
+    
+    # Check OriginGroups.Items[*].Id
+    origin_groups = instance.get("OriginGroups", {})
+    if isinstance(origin_groups, dict):
+        items = origin_groups.get("Items", [])
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                origin_group_id = item.get("Id")
+                if not isinstance(origin_group_id, str):
+                    continue  # Skip non-string IDs (dynamic values)
+                if origin_group_id == target_origin_id:
+                    return {"valid": True, "errors": []}
+                valid_ids.append(origin_group_id)
+    
+    # If we get here, the target ID wasn't found in any valid locations
+    if valid_ids:
+        return {
+            "valid": False,
+            "errors": [{
+                "rule_id": "E3057",
+                "message": f"'{target_origin_id}' is not one of {valid_ids}",
+                "path": ["DefaultCacheBehavior", "TargetOriginId"]
+            }]
+        }
+    
+    return {"valid": True, "errors": []}
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = input().strip()
+    
+    # Validate the distribution configuration
+    result = validate_distribution_target_origin_id(input_data)
+    
+    # Print the result as JSON
+    print(json.dumps(result, indent=2))
+h)XO
+import json
+import sys
+def validate_target_origin_id(instance):
+    def is_string(value):
+        return isinstance(value, str)
+    if not isinstance(instance, dict):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+    if not isinstance(default_cache_behavior, dict):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    cache_origin_id = default_cache_behavior.get("TargetOriginId")
+    
+    # If TargetOriginId is not a string, skip validation
+    if not is_string(cache_origin_id):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    valid_ids = []
+    
+    # Check Origins
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if not is_string(origin_id):
+                # Skip validation if any Origin Id is not a string
+                return {
+                    "valid": True,
+                    "errors": []
+                }
+            valid_ids.append(origin_id)
+            if origin_id == cache_origin_id:
+                return {
+                    "valid": True,
+                    "errors": []
+                }
+    # Check OriginGroups
+    origin_groups = instance.get("OriginGroups", {})
+    if isinstance(origin_groups, dict):
+        items = origin_groups.get("Items", [])
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                origin_group_id = item.get("Id")
+                if origin_group_id is None:
+                    continue
+                if not is_string(origin_group_id):
+                    # Skip validation if any OriginGroup Id is not a string
+                    return {
+                        "valid": True,
+                        "errors": []
+                    }
+                valid_ids.append(origin_group_id)
+                if origin_group_id == cache_origin_id:
+                    return {
+                        "valid": True,
+                        "errors": []
+                    }
+    # If we get here, the TargetOriginId didn't match any valid Id
+    return {
+        "valid": False,
+        "errors": [
+            {
+                "rule_id": "E3057",
+                "message": f"'{cache_origin_id}' is not one of {valid_ids}",
+                "path": ["DefaultCacheBehavior", "TargetOriginId"]
+            }
+        ]
+    }
+def main():
+    try:
+        # Read input from stdin
+        input_data = sys.stdin.read()
+        
+        # Parse JSON input
+        instance = json.loads(input_data)
+        
+        # Validate
+        result = validate_target_origin_id(instance)
+        
+        # Output result as JSON
+        print(json.dumps(result, indent=2))
+    except json.JSONDecodeError:
+        print(json.dumps({
+            "valid": True,
+            "errors": []
+        }, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+def validate_distribution_target_origin_id(instance):
+    def is_string(value):
+        return isinstance(value, str)
+    if not isinstance(instance, dict):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+    if not isinstance(default_cache_behavior, dict):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    target_origin_id = default_cache_behavior.get("TargetOriginId")
+    
+    # If TargetOriginId is not a string, ignore validation
+    if not is_string(target_origin_id):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    valid_ids = []
+    
+    # Check Origins[*].Id
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if origin_id is None:
+                continue
+            if not is_string(origin_id):
+                # Skip validation if any Id is dynamic
+                return {
+                    "valid": True,
+                    "errors": []
+                }
+            if origin_id == target_origin_id:
+                return {
+                    "valid": True,
+                    "errors": []
+                }
+            valid_ids.append(origin_id)
+    
+    # Check OriginGroups.Items[*].Id
+    origin_groups = instance.get("OriginGroups", {})
+    if isinstance(origin_groups, dict):
+        items = origin_groups.get("Items", [])
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                origin_group_id = item.get("Id")
+                if origin_group_id is None:
+                    continue
+                if not is_string(origin_group_id):
+                    # Skip validation if any Id is dynamic
+                    return {
+                        "valid": True,
+                        "errors": []
+                    }
+                if origin_group_id == target_origin_id:
+                    return {
+                        "valid": True,
+                        "errors": []
+                    }
+                valid_ids.append(origin_group_id)
+    
+    # If we get here, no match was found
+    if valid_ids:
+        return {
+            "valid": False,
+            "errors": [{
+                "rule_id": "E3057",
+                "message": f"'{target_origin_id}' is not one of {valid_ids}",
+                "path": ["DefaultCacheBehavior", "TargetOriginId"]
+            }]
+        }
+    else:
+        return {
+            "valid": True,
+            "errors": []
+        }
+if __name__ == "__main__":
+    # Read input from stdin
+    input_data = input().strip()
+    
+    try:
+        # Parse the input as JSON
+        instance = json.loads(input_data)
+    except json.JSONDecodeError:
+        # If input is not valid JSON, treat as valid (per specification)
+        print(json.dumps({
+            "valid": True,
+            "errors": []
+        }))
+        exit(0)
+    
+    # Validate and print result
+    result = validate_distribution_target_origin_id(instance)
+    print(json.dumps(result, indent=2))
+import json
+import sys
+def validate_target_origin_id(instance):
+    def is_string(value):
+        return isinstance(value, str)
+    if not isinstance(instance, dict):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+    if not isinstance(default_cache_behavior, dict):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    cache_origin_id = default_cache_behavior.get("TargetOriginId")
+    if not is_string(cache_origin_id):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    valid_ids = []
+    
+    # Check Origins
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if not is_string(origin_id):
+                continue
+            valid_ids.append(origin_id)
+            if origin_id == cache_origin_id:
+                return {
+                    "valid": True,
+                    "errors": []
+                }
+    # Check OriginGroups
+    origin_groups = instance.get("OriginGroups", {})
+    if isinstance(origin_groups, dict):
+        items = origin_groups.get("Items", [])
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                origin_group_id = item.get("Id")
+                if not is_string(origin_group_id):
+                    continue
+                valid_ids.append(origin_group_id)
+                if origin_group_id == cache_origin_id:
+                    return {
+                        "valid": True,
+                        "errors": []
+                    }
+    # If we get here, no match was found
+    return {
+        "valid": False,
+        "errors": [
+            {
+                "rule_id": "E3057",
+                "message": f"'{cache_origin_id}' is not one of {valid_ids}",
+                "path": ["DefaultCacheBehavior", "TargetOriginId"]
+            }
+        ]
+    }
+def main():
+    try:
+        input_data = sys.stdin.read()
+        instance = json.loads(input_data)
+        result = validate_target_origin_id(instance)
+        print(json.dumps(result, indent=2))
+    except json.JSONDecodeError:
+        print(json.dumps({"valid": True, "errors": []}, indent=2))
+if __name__ == "__main__":
+    main()
+h)X5
+import ast
+import json
+import sys
+def validate_distribution_target_origin_id(instance):
+    def is_string(value):
+        return isinstance(value, str)
+    
+    def is_dynamic_value(value):
+        return isinstance(value, dict) and "Ref" in value
+    
+    if not isinstance(instance, dict):
+        return {"valid": True, "errors": []}
+    
+    default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+    if not isinstance(default_cache_behavior, dict):
+        return {"valid": True, "errors": []}
+    
+    cache_origin_id = default_cache_behavior.get("TargetOriginId")
+    
+    # Skip if TargetOriginId is not a string or is a dynamic value
+    if not is_string(cache_origin_id) or is_dynamic_value(cache_origin_id):
+        return {"valid": True, "errors": []}
+    
+    valid_ids = []
+    
+    # Check Origins
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if origin_id is None:
+                continue
+            if is_dynamic_value(origin_id):
+                return {"valid": True, "errors": []}
+            if is_string(origin_id):
+                if origin_id == cache_origin_id:
+                    return {"valid": True, "errors": []}
+                valid_ids.append(origin_id)
+    
+    # Check OriginGroups
+    origin_groups = instance.get("OriginGroups", {})
+    if isinstance(origin_groups, dict):
+        items = origin_groups.get("Items", [])
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                origin_group_id = item.get("Id")
+                if origin_group_id is None:
+                    continue
+                if is_dynamic_value(origin_group_id):
+                    return {"valid": True, "errors": []}
+                if is_string(origin_group_id):
+                    if origin_group_id == cache_origin_id:
+                        return {"valid": True, "errors": []}
+                    valid_ids.append(origin_group_id)
+    
+    # If we got here and didn't find a match, it's an error
+    if cache_origin_id not in valid_ids:
+        return {
+            "valid": False,
+            "errors": [{
+                "rule_id": "E3057",
+                "message": f"'{cache_origin_id}' is not one of {valid_ids}",
+                "path": ["DefaultCacheBehavior", "TargetOriginId"]
+            }]
+        }
+    
+    return {"valid": True, "errors": []}
+def main():
+    try:
+        # Read input from stdin
+        input_data = sys.stdin.read().strip()
+        
+        # Parse the input (could be JSON or Python literal)
+        try:
+            instance = json.loads(input_data)
+        except json.JSONDecodeError:
+            try:
+                instance = ast.literal_eval(input_data)
+            except (ValueError, SyntaxError):
+                instance = None
+        
+        if instance is None:
+            print(json.dumps({"valid": True, "errors": []}))
+            return
+        
+        # Validate and print result
+        result = validate_distribution_target_origin_id(instance)
+        print(json.dumps(result))
+    except Exception as e:
+        print(json.dumps({"valid": True, "errors": []}))
+if __name__ == "__main__":
+    main()
+import ast
+import json
+from typing import Dict, List, Union
+def validate_distribution_target_origin_id(instance: Union[str, Dict]) -> Dict:
+    """Validate CloudFront Distribution TargetOriginId against Origins and OriginGroups."""
+    if isinstance(instance, str):
+        try:
+            instance = ast.literal_eval(instance)
+        except (ValueError, SyntaxError):
+            instance = {}
+    if not isinstance(instance, dict):
+        return {"valid": True, "errors": []}
+    default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+    if not isinstance(default_cache_behavior, dict):
+        return {"valid": True, "errors": []}
+    cache_origin_id = default_cache_behavior.get("TargetOriginId")
+    
+    # If TargetOriginId is not a string, skip validation
+    if not isinstance(cache_origin_id, str):
+        return {"valid": True, "errors": []}
+    origin_ids = []
+    valid = False
+    # Check Origins
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if not isinstance(origin_id, str):
+                continue  # Skip non-string IDs (dynamic values)
+            origin_ids.append(origin_id)
+            if origin_id == cache_origin_id:
+                valid = True
+    # Check OriginGroups if not already valid
+    if not valid:
+        origin_groups = instance.get("OriginGroups", {})
+        if isinstance(origin_groups, dict):
+            items = origin_groups.get("Items", [])
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    origin_group_id = item.get("Id")
+                    if not isinstance(origin_group_id, str):
+                        continue  # Skip non-string IDs (dynamic values)
+                    origin_ids.append(origin_group_id)
+                    if origin_group_id == cache_origin_id:
+                        valid = True
+    if valid:
+        return {"valid": True, "errors": []}
+    else:
+        return {
+            "valid": False,
+            "errors": [{
+                "rule_id": "E3057",
+                "message": f"'{cache_origin_id}' is not one of {origin_ids}",
+                "path": ["DefaultCacheBehavior", "TargetOriginId"]
+            }]
+        }
+if __name__ == "__main__":
+    try:
+        input_data = input().strip()
+        result = validate_distribution_target_origin_id(input_data)
+        print(json.dumps(result, indent=2))
+    except Exception as e:
+        print(json.dumps({"valid": True, "errors": []}, indent=2))
+import json
+import sys
+def validate_distribution_target_origin_id(instance):
+    def is_string(value):
+        return isinstance(value, str)
+    
+    def is_dynamic_value(value):
+        return isinstance(value, dict) and "Ref" in value
+    
+    if not isinstance(instance, dict):
+        return {"valid": True, "errors": []}
+    
+    default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+    if not isinstance(default_cache_behavior, dict):
+        return {"valid": True, "errors": []}
+    
+    target_origin_id = default_cache_behavior.get("TargetOriginId")
+    
+    # If TargetOriginId is not a string, ignore validation
+    if not is_string(target_origin_id):
+        return {"valid": True, "errors": []}
+    
+    valid_ids = []
+    
+    # Check Origins[*].Id
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if origin_id is None:
+                continue
+            if is_dynamic_value(origin_id):
+                return {"valid": True, "errors": []}
+            if is_string(origin_id):
+                if origin_id == target_origin_id:
+                    return {"valid": True, "errors": []}
+                valid_ids.append(origin_id)
+    
+    # Check OriginGroups.Items[*].Id
+    origin_groups = instance.get("OriginGroups", {})
+    if isinstance(origin_groups, dict):
+        items = origin_groups.get("Items", [])
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                origin_group_id = item.get("Id")
+                if origin_group_id is None:
+                    continue
+                if is_dynamic_value(origin_group_id):
+                    return {"valid": True, "errors": []}
+                if is_string(origin_group_id):
+                    if origin_group_id == target_origin_id:
+                        return {"valid": True, "errors": []}
+                    valid_ids.append(origin_group_id)
+    
+    # If we get here and haven't found a match, it's an error
+    return {
+        "valid": False,
+        "errors": [{
+            "rule_id": "E3057",
+            "message": f"'{target_origin_id}' is not one of {valid_ids}",
+            "path": ["DefaultCacheBehavior", "TargetOriginId"]
+        }]
+    }
+def main():
+    try:
+        # Read input from stdin
+        input_data = sys.stdin.read().strip()
+        
+        # Parse JSON input
+        try:
+            instance = json.loads(input_data) if input_data else {}
+        except json.JSONDecodeError:
+            instance = {}
+        
+        # Validate and print result
+        result = validate_distribution_target_origin_id(instance)
+        print(json.dumps(result, indent=2))
+    except Exception as e:
+        print(json.dumps({"valid": False, "errors": [{"message": str(e)}]}, indent=2))
+if __name__ == "__main__":
+    main()
+import json
+import sys
+def validate_distribution_target_origin_id(instance):
+    def is_string(value):
+        return isinstance(value, str)
+    
+    def is_dynamic_value(value):
+        return isinstance(value, dict) and "Ref" in value
+    
+    if not isinstance(instance, dict):
+        return {"valid": True, "errors": []}
+    default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+    if not isinstance(default_cache_behavior, dict):
+        return {"valid": True, "errors": []}
+    cache_origin_id = default_cache_behavior.get("TargetOriginId")
+    
+    # Skip if TargetOriginId is not a string or is a dynamic value
+    if not is_string(cache_origin_id) or is_dynamic_value(cache_origin_id):
+        return {"valid": True, "errors": []}
+    valid_ids = []
+    
+    # Check Origins[*].Id
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if is_dynamic_value(origin_id):
+                return {"valid": True, "errors": []}
+            if is_string(origin_id):
+                if origin_id == cache_origin_id:
+                    return {"valid": True, "errors": []}
+                valid_ids.append(origin_id)
+    
+    # Check OriginGroups.Items[*].Id
+    origin_groups = instance.get("OriginGroups", {})
+    if isinstance(origin_groups, dict):
+        items = origin_groups.get("Items", [])
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                origin_group_id = item.get("Id")
+                if is_dynamic_value(origin_group_id):
+                    return {"valid": True, "errors": []}
+                if is_string(origin_group_id):
+                    if origin_group_id == cache_origin_id:
+                        return {"valid": True, "errors": []}
+                    valid_ids.append(origin_group_id)
+    
+    # If we got here and didn't find a match, return error
+    if cache_origin_id not in valid_ids:
+        return {
+            "valid": False,
+            "errors": [{
+                "rule_id": "E3057",
+                "message": f"'{cache_origin_id}' is not one of {valid_ids}",
+                "path": ["DefaultCacheBehavior", "TargetOriginId"]
+            }]
+        }
+    
+    return {"valid": True, "errors": []}
+def main():
+    try:
+        # Read input from stdin
+        input_data = sys.stdin.read()
+        
+        # Parse JSON input
+        try:
+            instance = json.loads(input_data)
+        except json.JSONDecodeError:
+            instance = None
+        
+        # Validate the input
+        result = validate_distribution_target_origin_id(instance)
+        
+        # Output the result as JSON
+        print(json.dumps(result))
+    except Exception as e:
+        print(json.dumps({"valid": False, "errors": [{"message": str(e)}]}))
+if __name__ == "__main__":
+    main()
+h)X\
+import json
+import sys
+def validate_distribution_target_origin_id(instance):
+    def is_string(value):
+        return isinstance(value, str)
+    if not isinstance(instance, dict):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+    if not isinstance(default_cache_behavior, dict):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    cache_origin_id = default_cache_behavior.get("TargetOriginId")
+    if not is_string(cache_origin_id):
+        return {
+            "valid": True,
+            "errors": []
+        }
+    valid_ids = []
+    # Check Origins
+    origins = instance.get("Origins", [])
+    if isinstance(origins, list):
+        for origin in origins:
+            if not isinstance(origin, dict):
+                continue
+            origin_id = origin.get("Id")
+            if not is_string(origin_id):
+                return {
+                    "valid": True,
+                    "errors": []
+                }
+            if origin_id == cache_origin_id:
+                return {
+                    "valid": True,
+                    "errors": []
+                }
+            valid_ids.append(origin_id)
+    # Check OriginGroups
+    origin_groups = instance.get("OriginGroups", {})
+    if isinstance(origin_groups, dict):
+        items = origin_groups.get("Items", [])
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                origin_group_id = item.get("Id")
+                if origin_group_id is None:
+                    continue
+                if not is_string(origin_group_id):
+                    return {
+                        "valid": True,
+                        "errors": []
+                    }
+                if origin_group_id == cache_origin_id:
+                    return {
+                        "valid": True,
+                        "errors": []
+                    }
+                valid_ids.append(origin_group_id)
+    # If we get here, the target origin ID wasn't found
+    return {
+        "valid": False,
+        "errors": [
+            {
+                "rule_id": "E3057",
+                "message": f"'{cache_origin_id}' is not one of {valid_ids}",
+                "path": ["DefaultCacheBehavior", "TargetOriginId"]
+            }
+        ]
+    }
+def main():
+    try:
+        input_data = sys.stdin.read().strip()
+        if not input_data:
+            instance = {}
+        else:
+            instance = json.loads(input_data)
+        
+        result = validate_distribution_target_origin_id(instance)
+        print(json.dumps(result, indent=2))
+    except json.JSONDecodeError:
+        print(json.dumps({
+            "valid": True,
+            "errors": []
+        }, indent=2))
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): Dsrc/cfnlint/rules/resources/cloudfront/DistributionTargetOriginId.py
+偏移 0x0000c9 (     201): signature
+偏移 0x0000d5 (     213): None
+偏移 0x0000dc (     220): description
+偏移 0x0000ed (     237): Requirements Document:
+偏移 0x000105 (     261): Requirement Background
+偏移 0x00011c (     284): For CloudFront Distribution rule E3057, it is necessary to verify whether `DefaultCacheBehavior.TargetOriginId` references a valid target source in the current `DistributionConfig`.
+偏移 0x0001d3 (     467): Existing Issue
+偏移 0x0001e2 (     482): Previous rules only checked:
+偏移 0x000200 (     512): `Origins[*].Id`, but not:
+偏移 0x00021b (     539): `OriginGroups.Items[*].Id`.
+偏移 0x000237 (     567): Therefore, when `TargetOriginId` actually references a valid `OriginGroup`, it will be falsely flagged; or the `Id` in `OriginGroups` may be omitted when constructing the list of candidate valid values.
+偏移 0x000303 (     771): Functional Requirements
+偏移 0x00031c (     796): When validating `DefaultCacheBehavior.TargetOriginId`:
+偏移 0x000354 (     852): If `TargetOriginId` is not a string, ignore it and do not report an error;
+偏移 0x0003a0 (     928): First check `Origins[*].Id`;
+偏移 0x0003be (     958): Then check `OriginGroups.Items[*].Id`;
+偏移 0x0003e6 (     998): If any valid string `Id` is matched, it is considered passed;
+偏移 0x000425 (    1061): If no match is found, report an error, and the error message should list all collected valid string `Id`s;
+偏移 0x000491 (    1169): If an `Id` is a non-string dynamic value such as `{"Ref": "MyParameter"}`, skip the static validation and do not report an error.
+偏移 0x000514 (    1300): Error Message Requirements: When no valid target is matched, the error message format should be:
+偏移 0x000576 (    1398): "'origin-id' is not one of ['foo', 'bar', 'group-1', 'group-2']"
+偏移 0x0005b7 (    1463): Testing Requirements: The following scenarios must be covered:
+偏移 0x0005f7 (    1527): No error should be reported when the instance type is incorrect;
+偏移 0x000638 (    1592): No error should be reported when TargetOriginId matches Origins[*].Id;
+偏移 0x00067f (    1663): An error should be reported when TargetOriginId is not in Origins[*].Id;
+偏移 0x0006c8 (    1736): No error should be reported when TargetOriginId is {"Ref": ...};
+偏移 0x000709 (    1801): No error should be reported when a dynamic value exists in Origins[*].Id;
+偏移 0x000753 (    1875): OriginGroups.Items[*].Id should be included in the candidate list;
+偏移 0x000796 (    1942): No error should be reported when TargetOriginId matches OriginGroups.Items[*].Id;
+偏移 0x0007e8 (    2024): No error should be reported when a dynamic value exists in OriginGroups.Items[*].Id. The revised test code explanation:
+偏移 0x000861 (    2145): The original pytest core test scenario is as follows:
+偏移 0x00089c (    2204): "DefaultCacheBehavior": {
+偏移 0x0008b7 (    2231): "TargetOriginId": "origin-id",
+偏移 0x0008db (    2267): "Origins": [
+偏移 0x0008e9 (    2281): {"Id": "foo"},
+偏移 0x0008f9 (    2297): {"Id": "bar"},
+偏移 0x00090d (    2317): "OriginGroups": {
+偏移 0x000920 (    2336): "Items": [
+偏移 0x00092c (    2348): {"Id": "group-1"},
+偏移 0x000940 (    2368): {"Id": "group-2"},
+偏移 0x000961 (    2401): ValidationError(
+偏移 0x000973 (    2419): "'origin-id' is not one of ['foo', 'bar', 'group-1', 'group-2']"
+偏移 0x0009c2 (    2498): "DefaultCacheBehavior": {
+偏移 0x0009dd (    2525): "TargetOriginId": "origin-id",
+偏移 0x000a01 (    2561): "Origins": [
+偏移 0x000a0f (    2575): {"Id": "foo"},
+偏移 0x000a1f (    2591): {"Id": "bar"},
+偏移 0x000a33 (    2611): "OriginGroups": {
+偏移 0x000a46 (    2630): "Items": [
+偏移 0x000a51 (    2641): {"Id": "group-1"},
+偏移 0x000a65 (    2661): {"Id": "origin-id"},
+偏移 0x000a90 (    2704): "DefaultCacheBehavior": {
+偏移 0x000aab (    2731): "TargetOriginId": "origin-id",
+偏移 0x000acf (    2767): "Origins": [
+偏移 0x000adc (    2780): {"Id": "foo"},
+偏移 0x000aec (    2796): {"Id": "bar"},
+偏移 0x000b00 (    2816): "OriginGroups": {
+偏移 0x000b13 (    2835): "Items": [
+偏移 0x000b1e (    2846): {"Id": "group-1"},
+偏移 0x000b32 (    2866): {"Id": {"Ref": "MyParameter"}},
+偏移 0x000b62 (    2914): ) Independent Runnable Implementation Description The following organizes the rule logic in the project into an independent function:
+偏移 0x000be9 (    3049): It does not depend on the cfn-lint project inner classes;
+偏移 0x000c24 (    3108): Enter a Python... Dictionary; Returns verification results; Facilitates direct manual debugging.
+偏移 0x000c87 (    3207): canonical_solution
+偏移 0x000c9f (    3231): def correct_function(test_input):
+偏移 0x000cc1 (    3265):     import ast
+偏移 0x000cd1 (    3281):     if isinstance(test_input, str):
+偏移 0x000cf5 (    3317):         test_input = ast.literal_eval(test_input)
+偏移 0x000d28 (    3368):     instance = test_input
+偏移 0x000d43 (    3395):     def is_string(value):
+偏移 0x000d5d (    3421):         return isinstance(value, str)
+偏移 0x000d84 (    3460):     if not isinstance(instance, dict):
+偏移 0x000dab (    3499):         return {
+偏移 0x000dbc (    3516):             "valid": True,
+偏移 0x000dd7 (    3543):             "errors": []
+偏移 0x000df0 (    3568):         }
+偏移 0x000dfb (    3579):     default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+偏移 0x000e41 (    3649):     if not isinstance(default_cache_behavior, dict):
+偏移 0x000e76 (    3702):         return {
+偏移 0x000e87 (    3719):             "valid": True,
+偏移 0x000ea2 (    3746):             "errors": []
+偏移 0x000ebb (    3771):         }
+偏移 0x000ec6 (    3782):     cache_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x000f0a (    3850):     # 非字符串，跳过静态校验
+偏移 0x000f32 (    3890):     if not is_string(cache_origin_id):
+偏移 0x000f59 (    3929):         return {
+偏移 0x000f6a (    3946):             "valid": True,
+偏移 0x000f85 (    3973):             "errors": []
+偏移 0x000f9e (    3998):         }
+偏移 0x000fa9 (    4009):     origin_ids = []
+偏移 0x000fbe (    4030):     origins = instance.get("Origins", [])
+偏移 0x000fe8 (    4072):     if isinstance(origins, list):
+偏移 0x00100a (    4106):         for origin in origins:
+偏移 0x001029 (    4137):             if not isinstance(origin, dict):
+偏移 0x001056 (    4182):                 continue
+偏移 0x00106f (    4207):             origin_id = origin.get("Id")
+偏移 0x001098 (    4248):             if not is_string(origin_id):
+偏移 0x0010c1 (    4289):                 return {
+偏移 0x0010da (    4314):                     "valid": True,
+偏移 0x0010fd (    4349):                     "errors": []
+偏移 0x00111e (    4382):                 }
+偏移 0x001130 (    4400):             if origin_id == cache_origin_id:
+偏移 0x00115d (    4445):                 return {
+偏移 0x001176 (    4470):                     "valid": True,
+偏移 0x001199 (    4505):                     "errors": []
+偏移 0x0011ba (    4538):                 }
+偏移 0x0011cc (    4556):             origin_ids.append(origin_id)
+偏移 0x0011f6 (    4598):     origin_groups = instance.get("OriginGroups", {})
+偏移 0x00122b (    4651):     if isinstance(origin_groups, dict):
+偏移 0x001253 (    4691):         items = origin_groups.get("Items", [])
+偏移 0x001282 (    4738):         if isinstance(items, list):
+偏移 0x0012a6 (    4774):             for item in items:
+偏移 0x0012c5 (    4805):                 if not isinstance(item, dict):
+偏移 0x0012f4 (    4852):                     continue
+偏移 0x001311 (    4881):                 origin_group_id = item.get("Id")
+偏移 0x001342 (    4930):                 if origin_group_id is None:
+偏移 0x00136e (    4974):                     continue
+偏移 0x00138b (    5003):                 if not is_string(origin_group_id):
+偏移 0x0013be (    5054):                     return {
+偏移 0x0013db (    5083):                         "valid": True,
+偏移 0x001402 (    5122):                         "errors": []
+偏移 0x001427 (    5159):                     }
+偏移 0x00143d (    5181):                 if origin_group_id == cache_origin_id:
+偏移 0x001474 (    5236):                     return {
+偏移 0x001491 (    5265):                         "valid": True,
+偏移 0x0014b8 (    5304):                         "errors": []
+偏移 0x0014dd (    5341):                     }
+偏移 0x0014f3 (    5363):                 origin_ids.append(origin_group_id)
+偏移 0x001527 (    5415):     return {
+偏移 0x001534 (    5428):         "valid": False,
+偏移 0x00154c (    5452):         "errors": [
+偏移 0x001560 (    5472):             {
+偏移 0x00156e (    5486):                 "rule_id": "E3057",
+偏移 0x001592 (    5522):                 "message": f"{cache_origin_id!r} is not one of {origin_ids!r}",
+偏移 0x0015e2 (    5602):                 "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x001625 (    5669):             }
+偏移 0x001633 (    5683):         ]
+偏移 0x00163d (    5693):     }
+偏移 0x001645 (    5701): if __name__ == "__main__":
+偏移 0x001660 (    5728):     # 可直接复制以下任一输入进行调试：
+偏移 0x001697 (    5783):     # []
+偏移 0x0016a0 (    5792):     # {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "origin-id"}]}
+偏移 0x001702 (    5890):     # {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}]}
+偏移 0x00176d (    5997):     # {"DefaultCacheBehavior": {"TargetOriginId": {"Ref": "MyParameter"}}, "Origins": [{"Id": "foo"}, {"Id": "bar"}]}
+偏移 0x0017e3 (    6115):     # {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": "group-2"}]}}
+偏移 0x001891 (    6289):     # {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": "origin-id"}]}}
+偏移 0x001941 (    6465):     # {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": {"Ref": "MyParameter"}}]}}
+偏移 0x0019fc (    6652):     test_input = input()
+偏移 0x001a15 (    6677):     print(correct_function(test_input))
+偏移 0x001a41 (    6721): task_id
+偏移 0x001a4b (    6731): Task_021
+偏移 0x001a56 (    6742): test_cases
+偏移 0x001a6f (    6767): [{"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "origin-id"}]}
+偏移 0x001ad0 (    6864): d{"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}]}
+偏移 0x001b3a (    6970): o{"DefaultCacheBehavior": {"TargetOriginId": {"Ref": "MyParameter"}}, "Origins": [{"Id": "foo"}, {"Id": "bar"}]}
+偏移 0x001bb0 (    7088): {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": "group-2"}]}}
+偏移 0x001c5d (    7261): {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": "origin-id"}]}}
+偏移 0x001d0c (    7436): {"DefaultCacheBehavior": {"TargetOriginId": "origin-id"}, "Origins": [{"Id": "foo"}, {"Id": "bar"}], "OriginGroups": {"Items": [{"Id": "group-1"}, {"Id": {"Ref": "MyParameter"}}]}}
+偏移 0x001dc5 (    7621): imports
+偏移 0x001dd0 (    7632): constraints
+偏移 0x001ddf (    7647): additional_information
+偏移 0x001dfb (    7675): code
+偏移 0x001e05 (    7685): import json
+偏移 0x001e11 (    7697): from typing import Dict, List, Union
+偏移 0x001e37 (    7735): def validate_distribution_target_origin_id(instance: Union[str, Dict]) -> Dict:
+偏移 0x001e87 (    7815):     """
+偏移 0x001e8f (    7823):     Validates that DefaultCacheBehavior.TargetOriginId references a valid origin ID
+偏移 0x001ee3 (    7907):     from either Origins or OriginGroups.
+偏移 0x001f0c (    7948):     """
+偏移 0x001f14 (    7956):     if isinstance(instance, str):
+偏移 0x001f36 (    7990):         try:
+偏移 0x001f43 (    8003):             instance = json.loads(instance)
+偏移 0x001f6f (    8047):         except json.JSONDecodeError:
+偏移 0x001f94 (    8084):             return {"valid": True, "errors": []}
+偏移 0x001fc6 (    8134):     if not isinstance(instance, dict):
+偏移 0x001fed (    8173):         return {"valid": True, "errors": []}
+偏移 0x00201b (    8219):     default_cache_behavior = instance.get("DefaultCacheBehavior")
+偏移 0x00205d (    8285):     if not isinstance(default_cache_behavior, dict):
+偏移 0x002092 (    8338):         return {"valid": True, "errors": []}
+偏移 0x0020c0 (    8384):     target_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x002104 (    8452):     
+偏移 0x002109 (    8457):     # If TargetOriginId is not a string, skip validation
+偏移 0x002142 (    8514):     if not isinstance(target_origin_id, str):
+偏移 0x002170 (    8560):         return {"valid": True, "errors": []}
+偏移 0x00219e (    8606):     valid_ids = []
+偏移 0x0021b1 (    8625):     
+偏移 0x0021b6 (    8630):     # Check Origins
+偏移 0x0021ca (    8650):     origins = instance.get("Origins", [])
+偏移 0x0021f4 (    8692):     if isinstance(origins, list):
+偏移 0x002216 (    8726):         for origin in origins:
+偏移 0x002235 (    8757):             if not isinstance(origin, dict):
+偏移 0x002262 (    8802):                 continue
+偏移 0x00227b (    8827):             origin_id = origin.get("Id")
+偏移 0x0022a4 (    8868):             if not isinstance(origin_id, str):
+偏移 0x0022d3 (    8915):                 continue  # Skip non-string IDs
+偏移 0x002303 (    8963):             if origin_id == target_origin_id:
+偏移 0x002331 (    9009):                 return {"valid": True, "errors": []}
+偏移 0x002366 (    9062):             valid_ids.append(origin_id)
+偏移 0x00238e (    9102):     
+偏移 0x002393 (    9107):     # Check OriginGroups
+偏移 0x0023ac (    9132):     origin_groups = instance.get("OriginGroups", {})
+偏移 0x0023e1 (    9185):     if isinstance(origin_groups, dict):
+偏移 0x002409 (    9225):         items = origin_groups.get("Items", [])
+偏移 0x002438 (    9272):         if isinstance(items, list):
+偏移 0x00245c (    9308):             for item in items:
+偏移 0x00247b (    9339):                 if not isinstance(item, dict):
+偏移 0x0024aa (    9386):                     continue
+偏移 0x0024c7 (    9415):                 group_id = item.get("Id")
+偏移 0x0024f1 (    9457):                 if not isinstance(group_id, str):
+偏移 0x002523 (    9507):                     continue  # Skip non-string IDs
+偏移 0x002557 (    9559):                 if group_id == target_origin_id:
+偏移 0x002588 (    9608):                     return {"valid": True, "errors": []}
+偏移 0x0025c1 (    9665):                 valid_ids.append(group_id)
+偏移 0x0025ec (    9708):     
+偏移 0x0025f1 (    9713):     # If we get here, the target ID wasn't found
+偏移 0x002622 (    9762):     return {
+偏移 0x00262f (    9775):         "valid": False,
+偏移 0x002647 (    9799):         "errors": [{
+偏移 0x00265c (    9820):             "rule_id": "E3057",
+偏移 0x00267c (    9852):             "message": f"'{target_origin_id}' is not one of {valid_ids}",
+偏移 0x0026c6 (    9926):             "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x002705 (    9989):         }]
+偏移 0x002710 (   10000):     }
+偏移 0x002717 (   10007): if __name__ == "__main__":
+偏移 0x002732 (   10034):     # Read input from stdin
+偏移 0x00274e (   10062):     input_data = input().strip()
+偏移 0x00276f (   10095):     
+偏移 0x002774 (   10100):     # Validate and print results
+偏移 0x002795 (   10133):     result = validate_distribution_target_origin_id(input_data)
+偏移 0x0027d5 (   10197):     print(json.dumps(result, indent=2))
+偏移 0x002816 (   10262): import json
+偏移 0x002822 (   10274): from typing import Dict, List, Union
+偏移 0x002848 (   10312): def validate_distribution_target_origin_id(instance: Union[str, Dict]) -> Dict:
+偏移 0x002898 (   10392):     """
+偏移 0x0028a0 (   10400):     Validates that DefaultCacheBehavior.TargetOriginId references a valid origin ID
+偏移 0x0028f4 (   10484):     in either Origins[*].Id or OriginGroups.Items[*].Id.
+偏移 0x00292d (   10541):     
+偏移 0x002932 (   10546):     Args:
+偏移 0x00293c (   10556):         instance: Either a JSON string or a dictionary representing the CloudFront Distribution config
+偏移 0x0029a3 (   10659):     
+偏移 0x0029a8 (   10664):     Returns:
+偏移 0x0029b5 (   10677):         A dictionary with 'valid' (bool) and 'errors' (list) keys
+偏移 0x0029f7 (   10743):     """
+偏移 0x0029ff (   10751):     if isinstance(instance, str):
+偏移 0x002a21 (   10785):         try:
+偏移 0x002a2e (   10798):             instance = json.loads(instance)
+偏移 0x002a5a (   10842):         except json.JSONDecodeError:
+偏移 0x002a7f (   10879):             return {"valid": True, "errors": []}
+偏移 0x002ab1 (   10929):     if not isinstance(instance, dict):
+偏移 0x002ad8 (   10968):         return {"valid": True, "errors": []}
+偏移 0x002b06 (   11014):     default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+偏移 0x002b4c (   11084):     if not isinstance(default_cache_behavior, dict):
+偏移 0x002b81 (   11137):         return {"valid": True, "errors": []}
+偏移 0x002baf (   11183):     target_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x002bf3 (   11251):     
+偏移 0x002bf8 (   11256):     # If TargetOriginId is not a string (could be a Ref or other dynamic value)
+偏移 0x002c48 (   11336):     if not isinstance(target_origin_id, str):
+偏移 0x002c76 (   11382):         return {"valid": True, "errors": []}
+偏移 0x002ca4 (   11428):     valid_ids = []
+偏移 0x002cb7 (   11447):     
+偏移 0x002cbc (   11452):     # Check Origins[*].Id
+偏移 0x002cd6 (   11478):     origins = instance.get("Origins", [])
+偏移 0x002d00 (   11520):     if isinstance(origins, list):
+偏移 0x002d22 (   11554):         for origin in origins:
+偏移 0x002d41 (   11585):             if not isinstance(origin, dict):
+偏移 0x002d6e (   11630):                 continue
+偏移 0x002d87 (   11655):             origin_id = origin.get("Id")
+偏移 0x002db0 (   11696):             if not isinstance(origin_id, str):
+偏移 0x002ddf (   11743):                 continue  # Skip non-string IDs (dynamic values)
+偏移 0x002e20 (   11808):             if origin_id == target_origin_id:
+偏移 0x002e4e (   11854):                 return {"valid": True, "errors": []}
+偏移 0x002e83 (   11907):             valid_ids.append(origin_id)
+偏移 0x002eab (   11947):     
+偏移 0x002eb0 (   11952):     # Check OriginGroups.Items[*].Id
+偏移 0x002ed5 (   11989):     origin_groups = instance.get("OriginGroups", {})
+偏移 0x002f0a (   12042):     if isinstance(origin_groups, dict):
+偏移 0x002f32 (   12082):         items = origin_groups.get("Items", [])
+偏移 0x002f61 (   12129):         if isinstance(items, list):
+偏移 0x002f85 (   12165):             for item in items:
+偏移 0x002fa4 (   12196):                 if not isinstance(item, dict):
+偏移 0x002fd3 (   12243):                     continue
+偏移 0x002ff0 (   12272):                 origin_group_id = item.get("Id")
+偏移 0x003021 (   12321):                 if not isinstance(origin_group_id, str):
+偏移 0x00305a (   12378):                     continue  # Skip non-string IDs (dynamic values)
+偏移 0x00309f (   12447):                 if origin_group_id == target_origin_id:
+偏移 0x0030d7 (   12503):                     return {"valid": True, "errors": []}
+偏移 0x003110 (   12560):                 valid_ids.append(origin_group_id)
+偏移 0x003142 (   12610):     
+偏移 0x003147 (   12615):     # If we get here, the target ID wasn't found in any valid locations
+偏移 0x00318f (   12687):     if valid_ids:
+偏移 0x0031a1 (   12705):         return {
+偏移 0x0031b2 (   12722):             "valid": False,
+偏移 0x0031ce (   12750):             "errors": [{
+偏移 0x0031e7 (   12775):                 "rule_id": "E3057",
+偏移 0x00320b (   12811):                 "message": f"'{target_origin_id}' is not one of {valid_ids}",
+偏移 0x003259 (   12889):                 "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x00329c (   12956):             }]
+偏移 0x0032ab (   12971):         }
+偏移 0x0032b5 (   12981):     
+偏移 0x0032ba (   12986):     return {"valid": True, "errors": []}
+偏移 0x0032e4 (   13028): if __name__ == "__main__":
+偏移 0x0032ff (   13055):     # Read input from stdin
+偏移 0x00331b (   13083):     input_data = input().strip()
+偏移 0x00333c (   13116):     
+偏移 0x003341 (   13121):     # Validate the distribution configuration
+偏移 0x00336f (   13167):     result = validate_distribution_target_origin_id(input_data)
+偏移 0x0033af (   13231):     
+偏移 0x0033b4 (   13236):     # Print the result as JSON
+偏移 0x0033d3 (   13267):     print(json.dumps(result, indent=2))
+偏移 0x00340d (   13325): h)XO
+偏移 0x003414 (   13332): import json
+偏移 0x003420 (   13344): import sys
+偏移 0x00342c (   13356): def validate_target_origin_id(instance):
+偏移 0x003455 (   13397):     def is_string(value):
+偏移 0x00346f (   13423):         return isinstance(value, str)
+偏移 0x003496 (   13462):     if not isinstance(instance, dict):
+偏移 0x0034bd (   13501):         return {
+偏移 0x0034ce (   13518):             "valid": True,
+偏移 0x0034e9 (   13545):             "errors": []
+偏移 0x003502 (   13570):         }
+偏移 0x00350d (   13581):     default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+偏移 0x003553 (   13651):     if not isinstance(default_cache_behavior, dict):
+偏移 0x003588 (   13704):         return {
+偏移 0x003599 (   13721):             "valid": True,
+偏移 0x0035b4 (   13748):             "errors": []
+偏移 0x0035cd (   13773):         }
+偏移 0x0035d8 (   13784):     cache_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x00361b (   13851):     
+偏移 0x003620 (   13856):     # If TargetOriginId is not a string, skip validation
+偏移 0x003659 (   13913):     if not is_string(cache_origin_id):
+偏移 0x003680 (   13952):         return {
+偏移 0x003691 (   13969):             "valid": True,
+偏移 0x0036ac (   13996):             "errors": []
+偏移 0x0036c5 (   14021):         }
+偏移 0x0036d0 (   14032):     valid_ids = []
+偏移 0x0036e3 (   14051):     
+偏移 0x0036e8 (   14056):     # Check Origins
+偏移 0x0036fc (   14076):     origins = instance.get("Origins", [])
+偏移 0x003726 (   14118):     if isinstance(origins, list):
+偏移 0x003748 (   14152):         for origin in origins:
+偏移 0x003767 (   14183):             if not isinstance(origin, dict):
+偏移 0x003794 (   14228):                 continue
+偏移 0x0037ad (   14253):             origin_id = origin.get("Id")
+偏移 0x0037d6 (   14294):             if not is_string(origin_id):
+偏移 0x0037ff (   14335):                 # Skip validation if any Origin Id is not a string
+偏移 0x003842 (   14402):                 return {
+偏移 0x00385b (   14427):                     "valid": True,
+偏移 0x00387e (   14462):                     "errors": []
+偏移 0x00389f (   14495):                 }
+偏移 0x0038b1 (   14513):             valid_ids.append(origin_id)
+偏移 0x0038d9 (   14553):             if origin_id == cache_origin_id:
+偏移 0x003906 (   14598):                 return {
+偏移 0x00391f (   14623):                     "valid": True,
+偏移 0x003942 (   14658):                     "errors": []
+偏移 0x003963 (   14691):                 }
+偏移 0x003976 (   14710):     # Check OriginGroups
+偏移 0x00398f (   14735):     origin_groups = instance.get("OriginGroups", {})
+偏移 0x0039c4 (   14788):     if isinstance(origin_groups, dict):
+偏移 0x0039ec (   14828):         items = origin_groups.get("Items", [])
+偏移 0x003a1b (   14875):         if isinstance(items, list):
+偏移 0x003a3f (   14911):             for item in items:
+偏移 0x003a5e (   14942):                 if not isinstance(item, dict):
+偏移 0x003a8d (   14989):                     continue
+偏移 0x003aaa (   15018):                 origin_group_id = item.get("Id")
+偏移 0x003adb (   15067):                 if origin_group_id is None:
+偏移 0x003b07 (   15111):                     continue
+偏移 0x003b24 (   15140):                 if not is_string(origin_group_id):
+偏移 0x003b57 (   15191):                     # Skip validation if any OriginGroup Id is not a string
+偏移 0x003ba3 (   15267):                     return {
+偏移 0x003bc0 (   15296):                         "valid": True,
+偏移 0x003be7 (   15335):                         "errors": []
+偏移 0x003c0c (   15372):                     }
+偏移 0x003c22 (   15394):                 valid_ids.append(origin_group_id)
+偏移 0x003c54 (   15444):                 if origin_group_id == cache_origin_id:
+偏移 0x003c8b (   15499):                     return {
+偏移 0x003ca8 (   15528):                         "valid": True,
+偏移 0x003ccf (   15567):                         "errors": []
+偏移 0x003cf4 (   15604):                     }
+偏移 0x003d0b (   15627):     # If we get here, the TargetOriginId didn't match any valid Id
+偏移 0x003d4e (   15694):     return {
+偏移 0x003d5b (   15707):         "valid": False,
+偏移 0x003d73 (   15731):         "errors": [
+偏移 0x003d87 (   15751):             {
+偏移 0x003d95 (   15765):                 "rule_id": "E3057",
+偏移 0x003db9 (   15801):                 "message": f"'{cache_origin_id}' is not one of {valid_ids}",
+偏移 0x003e06 (   15878):                 "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x003e49 (   15945):             }
+偏移 0x003e57 (   15959):         ]
+偏移 0x003e61 (   15969):     }
+偏移 0x003e68 (   15976): def main():
+偏移 0x003e74 (   15988):     try:
+偏移 0x003e7d (   15997):         # Read input from stdin
+偏移 0x003e9d (   16029):         input_data = sys.stdin.read()
+偏移 0x003ec3 (   16067):         
+偏移 0x003ecc (   16076):         # Parse JSON input
+偏移 0x003ee7 (   16103):         instance = json.loads(input_data)
+偏移 0x003f11 (   16145):         
+偏移 0x003f1a (   16154):         # Validate
+偏移 0x003f2d (   16173):         result = validate_target_origin_id(instance)
+偏移 0x003f62 (   16226):         
+偏移 0x003f6b (   16235):         # Output result as JSON
+偏移 0x003f8b (   16267):         print(json.dumps(result, indent=2))
+偏移 0x003fb7 (   16311):     except json.JSONDecodeError:
+偏移 0x003fd8 (   16344):         print(json.dumps({
+偏移 0x003ff3 (   16371):             "valid": True,
+偏移 0x00400e (   16398):             "errors": []
+偏移 0x004027 (   16423):         }, indent=2))
+偏移 0x00403e (   16446): if __name__ == "__main__":
+偏移 0x004059 (   16473):     main()
+偏移 0x00407d (   16509): import json
+偏移 0x00408a (   16522): def validate_distribution_target_origin_id(instance):
+偏移 0x0040c0 (   16576):     def is_string(value):
+偏移 0x0040da (   16602):         return isinstance(value, str)
+偏移 0x004101 (   16641):     if not isinstance(instance, dict):
+偏移 0x004128 (   16680):         return {
+偏移 0x004139 (   16697):             "valid": True,
+偏移 0x004154 (   16724):             "errors": []
+偏移 0x00416d (   16749):         }
+偏移 0x004178 (   16760):     default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+偏移 0x0041be (   16830):     if not isinstance(default_cache_behavior, dict):
+偏移 0x0041f3 (   16883):         return {
+偏移 0x004204 (   16900):             "valid": True,
+偏移 0x00421f (   16927):             "errors": []
+偏移 0x004238 (   16952):         }
+偏移 0x004243 (   16963):     target_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x004287 (   17031):     
+偏移 0x00428c (   17036):     # If TargetOriginId is not a string, ignore validation
+偏移 0x0042c7 (   17095):     if not is_string(target_origin_id):
+偏移 0x0042ef (   17135):         return {
+偏移 0x004300 (   17152):             "valid": True,
+偏移 0x00431b (   17179):             "errors": []
+偏移 0x004334 (   17204):         }
+偏移 0x00433f (   17215):     valid_ids = []
+偏移 0x004352 (   17234):     
+偏移 0x004357 (   17239):     # Check Origins[*].Id
+偏移 0x004371 (   17265):     origins = instance.get("Origins", [])
+偏移 0x00439b (   17307):     if isinstance(origins, list):
+偏移 0x0043bd (   17341):         for origin in origins:
+偏移 0x0043dc (   17372):             if not isinstance(origin, dict):
+偏移 0x004409 (   17417):                 continue
+偏移 0x004422 (   17442):             origin_id = origin.get("Id")
+偏移 0x00444b (   17483):             if origin_id is None:
+偏移 0x00446d (   17517):                 continue
+偏移 0x004486 (   17542):             if not is_string(origin_id):
+偏移 0x0044af (   17583):                 # Skip validation if any Id is dynamic
+偏移 0x0044e6 (   17638):                 return {
+偏移 0x0044ff (   17663):                     "valid": True,
+偏移 0x004522 (   17698):                     "errors": []
+偏移 0x004543 (   17731):                 }
+偏移 0x004555 (   17749):             if origin_id == target_origin_id:
+偏移 0x004583 (   17795):                 return {
+偏移 0x00459c (   17820):                     "valid": True,
+偏移 0x0045bf (   17855):                     "errors": []
+偏移 0x0045e0 (   17888):                 }
+偏移 0x0045f2 (   17906):             valid_ids.append(origin_id)
+偏移 0x00461a (   17946):     
+偏移 0x00461f (   17951):     # Check OriginGroups.Items[*].Id
+偏移 0x004644 (   17988):     origin_groups = instance.get("OriginGroups", {})
+偏移 0x004679 (   18041):     if isinstance(origin_groups, dict):
+偏移 0x0046a1 (   18081):         items = origin_groups.get("Items", [])
+偏移 0x0046d0 (   18128):         if isinstance(items, list):
+偏移 0x0046f4 (   18164):             for item in items:
+偏移 0x004713 (   18195):                 if not isinstance(item, dict):
+偏移 0x004742 (   18242):                     continue
+偏移 0x00475f (   18271):                 origin_group_id = item.get("Id")
+偏移 0x004790 (   18320):                 if origin_group_id is None:
+偏移 0x0047bc (   18364):                     continue
+偏移 0x0047d9 (   18393):                 if not is_string(origin_group_id):
+偏移 0x00480c (   18444):                     # Skip validation if any Id is dynamic
+偏移 0x004847 (   18503):                     return {
+偏移 0x004864 (   18532):                         "valid": True,
+偏移 0x00488b (   18571):                         "errors": []
+偏移 0x0048b0 (   18608):                     }
+偏移 0x0048c6 (   18630):                 if origin_group_id == target_origin_id:
+偏移 0x0048fe (   18686):                     return {
+偏移 0x00491b (   18715):                         "valid": True,
+偏移 0x004942 (   18754):                         "errors": []
+偏移 0x004967 (   18791):                     }
+偏移 0x00497d (   18813):                 valid_ids.append(origin_group_id)
+偏移 0x0049af (   18863):     
+偏移 0x0049b4 (   18868):     # If we get here, no match was found
+偏移 0x0049dd (   18909):     if valid_ids:
+偏移 0x0049ef (   18927):         return {
+偏移 0x004a00 (   18944):             "valid": False,
+偏移 0x004a1c (   18972):             "errors": [{
+偏移 0x004a35 (   18997):                 "rule_id": "E3057",
+偏移 0x004a59 (   19033):                 "message": f"'{target_origin_id}' is not one of {valid_ids}",
+偏移 0x004aa7 (   19111):                 "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x004aea (   19178):             }]
+偏移 0x004af9 (   19193):         }
+偏移 0x004b03 (   19203):     else:
+偏移 0x004b0d (   19213):         return {
+偏移 0x004b1e (   19230):             "valid": True,
+偏移 0x004b39 (   19257):             "errors": []
+偏移 0x004b52 (   19282):         }
+偏移 0x004b5d (   19293): if __name__ == "__main__":
+偏移 0x004b78 (   19320):     # Read input from stdin
+偏移 0x004b94 (   19348):     input_data = input().strip()
+偏移 0x004bb5 (   19381):     
+偏移 0x004bba (   19386):     try:
+偏移 0x004bc3 (   19395):         # Parse the input as JSON
+偏移 0x004be5 (   19429):         instance = json.loads(input_data)
+偏移 0x004c0f (   19471):     except json.JSONDecodeError:
+偏移 0x004c30 (   19504):         # If input is not valid JSON, treat as valid (per specification)
+偏移 0x004c79 (   19577):         print(json.dumps({
+偏移 0x004c94 (   19604):             "valid": True,
+偏移 0x004caf (   19631):             "errors": []
+偏移 0x004cc8 (   19656):         }))
+偏移 0x004cd4 (   19668):         exit(0)
+偏移 0x004ce4 (   19684):     
+偏移 0x004ce9 (   19689):     # Validate and print result
+偏移 0x004d09 (   19721):     result = validate_distribution_target_origin_id(instance)
+偏移 0x004d47 (   19783):     print(json.dumps(result, indent=2))
+偏移 0x004d88 (   19848): import json
+偏移 0x004d94 (   19860): import sys
+偏移 0x004da0 (   19872): def validate_target_origin_id(instance):
+偏移 0x004dc9 (   19913):     def is_string(value):
+偏移 0x004de3 (   19939):         return isinstance(value, str)
+偏移 0x004e0a (   19978):     if not isinstance(instance, dict):
+偏移 0x004e31 (   20017):         return {
+偏移 0x004e42 (   20034):             "valid": True,
+偏移 0x004e5d (   20061):             "errors": []
+偏移 0x004e76 (   20086):         }
+偏移 0x004e81 (   20097):     default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+偏移 0x004ec7 (   20167):     if not isinstance(default_cache_behavior, dict):
+偏移 0x004efc (   20220):         return {
+偏移 0x004f0d (   20237):             "valid": True,
+偏移 0x004f28 (   20264):             "errors": []
+偏移 0x004f41 (   20289):         }
+偏移 0x004f4c (   20300):     cache_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x004f8f (   20367):     if not is_string(cache_origin_id):
+偏移 0x004fb6 (   20406):         return {
+偏移 0x004fc7 (   20423):             "valid": True,
+偏移 0x004fe2 (   20450):             "errors": []
+偏移 0x004ffb (   20475):         }
+偏移 0x005006 (   20486):     valid_ids = []
+偏移 0x005019 (   20505):     
+偏移 0x00501e (   20510):     # Check Origins
+偏移 0x005032 (   20530):     origins = instance.get("Origins", [])
+偏移 0x00505c (   20572):     if isinstance(origins, list):
+偏移 0x00507e (   20606):         for origin in origins:
+偏移 0x00509d (   20637):             if not isinstance(origin, dict):
+偏移 0x0050ca (   20682):                 continue
+偏移 0x0050e3 (   20707):             origin_id = origin.get("Id")
+偏移 0x00510c (   20748):             if not is_string(origin_id):
+偏移 0x005135 (   20789):                 continue
+偏移 0x00514e (   20814):             valid_ids.append(origin_id)
+偏移 0x005176 (   20854):             if origin_id == cache_origin_id:
+偏移 0x0051a3 (   20899):                 return {
+偏移 0x0051bc (   20924):                     "valid": True,
+偏移 0x0051df (   20959):                     "errors": []
+偏移 0x005200 (   20992):                 }
+偏移 0x005213 (   21011):     # Check OriginGroups
+偏移 0x00522c (   21036):     origin_groups = instance.get("OriginGroups", {})
+偏移 0x005261 (   21089):     if isinstance(origin_groups, dict):
+偏移 0x005289 (   21129):         items = origin_groups.get("Items", [])
+偏移 0x0052b8 (   21176):         if isinstance(items, list):
+偏移 0x0052dc (   21212):             for item in items:
+偏移 0x0052fb (   21243):                 if not isinstance(item, dict):
+偏移 0x00532a (   21290):                     continue
+偏移 0x005347 (   21319):                 origin_group_id = item.get("Id")
+偏移 0x005378 (   21368):                 if not is_string(origin_group_id):
+偏移 0x0053ab (   21419):                     continue
+偏移 0x0053c8 (   21448):                 valid_ids.append(origin_group_id)
+偏移 0x0053fa (   21498):                 if origin_group_id == cache_origin_id:
+偏移 0x005431 (   21553):                     return {
+偏移 0x00544e (   21582):                         "valid": True,
+偏移 0x005475 (   21621):                         "errors": []
+偏移 0x00549a (   21658):                     }
+偏移 0x0054b1 (   21681):     # If we get here, no match was found
+偏移 0x0054da (   21722):     return {
+偏移 0x0054e7 (   21735):         "valid": False,
+偏移 0x0054ff (   21759):         "errors": [
+偏移 0x005513 (   21779):             {
+偏移 0x005521 (   21793):                 "rule_id": "E3057",
+偏移 0x005545 (   21829):                 "message": f"'{cache_origin_id}' is not one of {valid_ids}",
+偏移 0x005592 (   21906):                 "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x0055d5 (   21973):             }
+偏移 0x0055e3 (   21987):         ]
+偏移 0x0055ed (   21997):     }
+偏移 0x0055f4 (   22004): def main():
+偏移 0x005600 (   22016):     try:
+偏移 0x005609 (   22025):         input_data = sys.stdin.read()
+偏移 0x00562f (   22063):         instance = json.loads(input_data)
+偏移 0x005659 (   22105):         result = validate_target_origin_id(instance)
+偏移 0x00568e (   22158):         print(json.dumps(result, indent=2))
+偏移 0x0056ba (   22202):     except json.JSONDecodeError:
+偏移 0x0056db (   22235):         print(json.dumps({"valid": True, "errors": []}, indent=2))
+偏移 0x00571f (   22303): if __name__ == "__main__":
+偏移 0x00573a (   22330):     main()
+偏移 0x005757 (   22359): h)X5
+偏移 0x00575e (   22366): import ast
+偏移 0x005769 (   22377): import json
+偏移 0x005775 (   22389): import sys
+偏移 0x005781 (   22401): def validate_distribution_target_origin_id(instance):
+偏移 0x0057b7 (   22455):     def is_string(value):
+偏移 0x0057d1 (   22481):         return isinstance(value, str)
+偏移 0x0057f7 (   22519):     
+偏移 0x0057fc (   22524):     def is_dynamic_value(value):
+偏移 0x00581d (   22557):         return isinstance(value, dict) and "Ref" in value
+偏移 0x005857 (   22615):     
+偏移 0x00585c (   22620):     if not isinstance(instance, dict):
+偏移 0x005883 (   22659):         return {"valid": True, "errors": []}
+偏移 0x0058b0 (   22704):     
+偏移 0x0058b5 (   22709):     default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+偏移 0x0058fb (   22779):     if not isinstance(default_cache_behavior, dict):
+偏移 0x005930 (   22832):         return {"valid": True, "errors": []}
+偏移 0x00595d (   22877):     
+偏移 0x005962 (   22882):     cache_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x0059a5 (   22949):     
+偏移 0x0059aa (   22954):     # Skip if TargetOriginId is not a string or is a dynamic value
+偏移 0x0059ed (   23021):     if not is_string(cache_origin_id) or is_dynamic_value(cache_origin_id):
+偏移 0x005a39 (   23097):         return {"valid": True, "errors": []}
+偏移 0x005a66 (   23142):     
+偏移 0x005a6b (   23147):     valid_ids = []
+偏移 0x005a7e (   23166):     
+偏移 0x005a83 (   23171):     # Check Origins
+偏移 0x005a97 (   23191):     origins = instance.get("Origins", [])
+偏移 0x005ac1 (   23233):     if isinstance(origins, list):
+偏移 0x005ae3 (   23267):         for origin in origins:
+偏移 0x005b02 (   23298):             if not isinstance(origin, dict):
+偏移 0x005b2f (   23343):                 continue
+偏移 0x005b48 (   23368):             origin_id = origin.get("Id")
+偏移 0x005b71 (   23409):             if origin_id is None:
+偏移 0x005b93 (   23443):                 continue
+偏移 0x005bac (   23468):             if is_dynamic_value(origin_id):
+偏移 0x005bd8 (   23512):                 return {"valid": True, "errors": []}
+偏移 0x005c0d (   23565):             if is_string(origin_id):
+偏移 0x005c32 (   23602):                 if origin_id == cache_origin_id:
+偏移 0x005c63 (   23651):                     return {"valid": True, "errors": []}
+偏移 0x005c9c (   23708):                 valid_ids.append(origin_id)
+偏移 0x005cc8 (   23752):     
+偏移 0x005ccd (   23757):     # Check OriginGroups
+偏移 0x005ce6 (   23782):     origin_groups = instance.get("OriginGroups", {})
+偏移 0x005d1b (   23835):     if isinstance(origin_groups, dict):
+偏移 0x005d43 (   23875):         items = origin_groups.get("Items", [])
+偏移 0x005d72 (   23922):         if isinstance(items, list):
+偏移 0x005d96 (   23958):             for item in items:
+偏移 0x005db5 (   23989):                 if not isinstance(item, dict):
+偏移 0x005de4 (   24036):                     continue
+偏移 0x005e01 (   24065):                 origin_group_id = item.get("Id")
+偏移 0x005e32 (   24114):                 if origin_group_id is None:
+偏移 0x005e5e (   24158):                     continue
+偏移 0x005e7b (   24187):                 if is_dynamic_value(origin_group_id):
+偏移 0x005eb1 (   24241):                     return {"valid": True, "errors": []}
+偏移 0x005eea (   24298):                 if is_string(origin_group_id):
+偏移 0x005f19 (   24345):                     if origin_group_id == cache_origin_id:
+偏移 0x005f54 (   24404):                         return {"valid": True, "errors": []}
+偏移 0x005f91 (   24465):                     valid_ids.append(origin_group_id)
+偏移 0x005fc7 (   24519):     
+偏移 0x005fcc (   24524):     # If we got here and didn't find a match, it's an error
+偏移 0x006008 (   24584):     if cache_origin_id not in valid_ids:
+偏移 0x006031 (   24625):         return {
+偏移 0x006042 (   24642):             "valid": False,
+偏移 0x00605e (   24670):             "errors": [{
+偏移 0x006077 (   24695):                 "rule_id": "E3057",
+偏移 0x00609b (   24731):                 "message": f"'{cache_origin_id}' is not one of {valid_ids}",
+偏移 0x0060e8 (   24808):                 "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x00612b (   24875):             }]
+偏移 0x00613a (   24890):         }
+偏移 0x006144 (   24900):     
+偏移 0x006149 (   24905):     return {"valid": True, "errors": []}
+偏移 0x006173 (   24947): def main():
+偏移 0x00617f (   24959):     try:
+偏移 0x006188 (   24968):         # Read input from stdin
+偏移 0x0061a8 (   25000):         input_data = sys.stdin.read().strip()
+偏移 0x0061d6 (   25046):         
+偏移 0x0061df (   25055):         # Parse the input (could be JSON or Python literal)
+偏移 0x00621b (   25115):         try:
+偏移 0x006228 (   25128):             instance = json.loads(input_data)
+偏移 0x006256 (   25174):         except json.JSONDecodeError:
+偏移 0x00627b (   25211):             try:
+偏移 0x00628c (   25228):                 instance = ast.literal_eval(input_data)
+偏移 0x0062c4 (   25284):             except (ValueError, SyntaxError):
+偏移 0x0062f2 (   25330):                 instance = None
+偏移 0x006312 (   25362):         
+偏移 0x00631b (   25371):         if instance is None:
+偏移 0x006338 (   25400):             print(json.dumps({"valid": True, "errors": []}))
+偏移 0x006375 (   25461):             return
+偏移 0x006388 (   25480):         
+偏移 0x006391 (   25489):         # Validate and print result
+偏移 0x0063b5 (   25525):         result = validate_distribution_target_origin_id(instance)
+偏移 0x0063f7 (   25591):         print(json.dumps(result))
+偏移 0x006419 (   25625):     except Exception as e:
+偏移 0x006434 (   25652):         print(json.dumps({"valid": True, "errors": []}))
+偏移 0x00646e (   25710): if __name__ == "__main__":
+偏移 0x006489 (   25737):     main()
+偏移 0x0064ad (   25773): import ast
+偏移 0x0064b8 (   25784): import json
+偏移 0x0064c4 (   25796): from typing import Dict, List, Union
+偏移 0x0064ea (   25834): def validate_distribution_target_origin_id(instance: Union[str, Dict]) -> Dict:
+偏移 0x00653a (   25914):     """Validate CloudFront Distribution TargetOriginId against Origins and OriginGroups."""
+偏移 0x006596 (   26006):     if isinstance(instance, str):
+偏移 0x0065b8 (   26040):         try:
+偏移 0x0065c5 (   26053):             instance = ast.literal_eval(instance)
+偏移 0x0065f7 (   26103):         except (ValueError, SyntaxError):
+偏移 0x006621 (   26145):             instance = {}
+偏移 0x00663c (   26172):     if not isinstance(instance, dict):
+偏移 0x006663 (   26211):         return {"valid": True, "errors": []}
+偏移 0x006691 (   26257):     default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+偏移 0x0066d7 (   26327):     if not isinstance(default_cache_behavior, dict):
+偏移 0x00670c (   26380):         return {"valid": True, "errors": []}
+偏移 0x00673a (   26426):     cache_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x00677d (   26493):     
+偏移 0x006782 (   26498):     # If TargetOriginId is not a string, skip validation
+偏移 0x0067bb (   26555):     if not isinstance(cache_origin_id, str):
+偏移 0x0067e8 (   26600):         return {"valid": True, "errors": []}
+偏移 0x006816 (   26646):     origin_ids = []
+偏移 0x00682a (   26666):     valid = False
+偏移 0x00683d (   26685):     # Check Origins
+偏移 0x006851 (   26705):     origins = instance.get("Origins", [])
+偏移 0x00687b (   26747):     if isinstance(origins, list):
+偏移 0x00689d (   26781):         for origin in origins:
+偏移 0x0068bc (   26812):             if not isinstance(origin, dict):
+偏移 0x0068e9 (   26857):                 continue
+偏移 0x006902 (   26882):             origin_id = origin.get("Id")
+偏移 0x00692b (   26923):             if not isinstance(origin_id, str):
+偏移 0x00695a (   26970):                 continue  # Skip non-string IDs (dynamic values)
+偏移 0x00699b (   27035):             origin_ids.append(origin_id)
+偏移 0x0069c4 (   27076):             if origin_id == cache_origin_id:
+偏移 0x0069f1 (   27121):                 valid = True
+偏移 0x006a0f (   27151):     # Check OriginGroups if not already valid
+偏移 0x006a3d (   27197):     if not valid:
+偏移 0x006a4f (   27215):         origin_groups = instance.get("OriginGroups", {})
+偏移 0x006a88 (   27272):         if isinstance(origin_groups, dict):
+偏移 0x006ab4 (   27316):             items = origin_groups.get("Items", [])
+偏移 0x006ae7 (   27367):             if isinstance(items, list):
+偏移 0x006b0f (   27407):                 for item in items:
+偏移 0x006b32 (   27442):                     if not isinstance(item, dict):
+偏移 0x006b65 (   27493):                         continue
+偏移 0x006b86 (   27526):                     origin_group_id = item.get("Id")
+偏移 0x006bbb (   27579):                     if not isinstance(origin_group_id, str):
+偏移 0x006bf8 (   27640):                         continue  # Skip non-string IDs (dynamic values)
+偏移 0x006c41 (   27713):                     origin_ids.append(origin_group_id)
+偏移 0x006c78 (   27768):                     if origin_group_id == cache_origin_id:
+偏移 0x006cb3 (   27827):                         valid = True
+偏移 0x006cd9 (   27865):     if valid:
+偏移 0x006ce7 (   27879):         return {"valid": True, "errors": []}
+偏移 0x006d14 (   27924):     else:
+偏移 0x006d1e (   27934):         return {
+偏移 0x006d2f (   27951):             "valid": False,
+偏移 0x006d4b (   27979):             "errors": [{
+偏移 0x006d64 (   28004):                 "rule_id": "E3057",
+偏移 0x006d88 (   28040):                 "message": f"'{cache_origin_id}' is not one of {origin_ids}",
+偏移 0x006dd6 (   28118):                 "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x006e19 (   28185):             }]
+偏移 0x006e28 (   28200):         }
+偏移 0x006e33 (   28211): if __name__ == "__main__":
+偏移 0x006e4e (   28238):     try:
+偏移 0x006e57 (   28247):         input_data = input().strip()
+偏移 0x006e7c (   28284):         result = validate_distribution_target_origin_id(input_data)
+偏移 0x006ec0 (   28352):         print(json.dumps(result, indent=2))
+偏移 0x006eec (   28396):     except Exception as e:
+偏移 0x006f07 (   28423):         print(json.dumps({"valid": True, "errors": []}, indent=2))
+偏移 0x006f63 (   28515): import json
+偏移 0x006f6f (   28527): import sys
+偏移 0x006f7b (   28539): def validate_distribution_target_origin_id(instance):
+偏移 0x006fb1 (   28593):     def is_string(value):
+偏移 0x006fcb (   28619):         return isinstance(value, str)
+偏移 0x006ff1 (   28657):     
+偏移 0x006ff6 (   28662):     def is_dynamic_value(value):
+偏移 0x007017 (   28695):         return isinstance(value, dict) and "Ref" in value
+偏移 0x007051 (   28753):     
+偏移 0x007056 (   28758):     if not isinstance(instance, dict):
+偏移 0x00707d (   28797):         return {"valid": True, "errors": []}
+偏移 0x0070aa (   28842):     
+偏移 0x0070af (   28847):     default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+偏移 0x0070f5 (   28917):     if not isinstance(default_cache_behavior, dict):
+偏移 0x00712a (   28970):         return {"valid": True, "errors": []}
+偏移 0x007157 (   29015):     
+偏移 0x00715c (   29020):     target_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x0071a0 (   29088):     
+偏移 0x0071a5 (   29093):     # If TargetOriginId is not a string, ignore validation
+偏移 0x0071e0 (   29152):     if not is_string(target_origin_id):
+偏移 0x007208 (   29192):         return {"valid": True, "errors": []}
+偏移 0x007235 (   29237):     
+偏移 0x00723a (   29242):     valid_ids = []
+偏移 0x00724d (   29261):     
+偏移 0x007252 (   29266):     # Check Origins[*].Id
+偏移 0x00726c (   29292):     origins = instance.get("Origins", [])
+偏移 0x007296 (   29334):     if isinstance(origins, list):
+偏移 0x0072b8 (   29368):         for origin in origins:
+偏移 0x0072d7 (   29399):             if not isinstance(origin, dict):
+偏移 0x007304 (   29444):                 continue
+偏移 0x00731d (   29469):             origin_id = origin.get("Id")
+偏移 0x007346 (   29510):             if origin_id is None:
+偏移 0x007368 (   29544):                 continue
+偏移 0x007381 (   29569):             if is_dynamic_value(origin_id):
+偏移 0x0073ad (   29613):                 return {"valid": True, "errors": []}
+偏移 0x0073e2 (   29666):             if is_string(origin_id):
+偏移 0x007407 (   29703):                 if origin_id == target_origin_id:
+偏移 0x007439 (   29753):                     return {"valid": True, "errors": []}
+偏移 0x007472 (   29810):                 valid_ids.append(origin_id)
+偏移 0x00749e (   29854):     
+偏移 0x0074a3 (   29859):     # Check OriginGroups.Items[*].Id
+偏移 0x0074c8 (   29896):     origin_groups = instance.get("OriginGroups", {})
+偏移 0x0074fd (   29949):     if isinstance(origin_groups, dict):
+偏移 0x007525 (   29989):         items = origin_groups.get("Items", [])
+偏移 0x007554 (   30036):         if isinstance(items, list):
+偏移 0x007578 (   30072):             for item in items:
+偏移 0x007597 (   30103):                 if not isinstance(item, dict):
+偏移 0x0075c6 (   30150):                     continue
+偏移 0x0075e3 (   30179):                 origin_group_id = item.get("Id")
+偏移 0x007614 (   30228):                 if origin_group_id is None:
+偏移 0x007640 (   30272):                     continue
+偏移 0x00765d (   30301):                 if is_dynamic_value(origin_group_id):
+偏移 0x007693 (   30355):                     return {"valid": True, "errors": []}
+偏移 0x0076cc (   30412):                 if is_string(origin_group_id):
+偏移 0x0076fb (   30459):                     if origin_group_id == target_origin_id:
+偏移 0x007737 (   30519):                         return {"valid": True, "errors": []}
+偏移 0x007774 (   30580):                     valid_ids.append(origin_group_id)
+偏移 0x0077aa (   30634):     
+偏移 0x0077af (   30639):     # If we get here and haven't found a match, it's an error
+偏移 0x0077ed (   30701):     return {
+偏移 0x0077fa (   30714):         "valid": False,
+偏移 0x007812 (   30738):         "errors": [{
+偏移 0x007827 (   30759):             "rule_id": "E3057",
+偏移 0x007847 (   30791):             "message": f"'{target_origin_id}' is not one of {valid_ids}",
+偏移 0x007891 (   30865):             "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x0078d0 (   30928):         }]
+偏移 0x0078db (   30939):     }
+偏移 0x0078e2 (   30946): def main():
+偏移 0x0078ee (   30958):     try:
+偏移 0x0078f7 (   30967):         # Read input from stdin
+偏移 0x007917 (   30999):         input_data = sys.stdin.read().strip()
+偏移 0x007945 (   31045):         
+偏移 0x00794e (   31054):         # Parse JSON input
+偏移 0x007969 (   31081):         try:
+偏移 0x007976 (   31094):             instance = json.loads(input_data) if input_data else {}
+偏移 0x0079ba (   31162):         except json.JSONDecodeError:
+偏移 0x0079df (   31199):             instance = {}
+偏移 0x0079f9 (   31225):         
+偏移 0x007a02 (   31234):         # Validate and print result
+偏移 0x007a26 (   31270):         result = validate_distribution_target_origin_id(instance)
+偏移 0x007a68 (   31336):         print(json.dumps(result, indent=2))
+偏移 0x007a94 (   31380):     except Exception as e:
+偏移 0x007aaf (   31407):         print(json.dumps({"valid": False, "errors": [{"message": str(e)}]}, indent=2))
+偏移 0x007b07 (   31495): if __name__ == "__main__":
+偏移 0x007b22 (   31522):     main()
+偏移 0x007b46 (   31558): import json
+偏移 0x007b52 (   31570): import sys
+偏移 0x007b5e (   31582): def validate_distribution_target_origin_id(instance):
+偏移 0x007b94 (   31636):     def is_string(value):
+偏移 0x007bae (   31662):         return isinstance(value, str)
+偏移 0x007bd4 (   31700):     
+偏移 0x007bd9 (   31705):     def is_dynamic_value(value):
+偏移 0x007bfa (   31738):         return isinstance(value, dict) and "Ref" in value
+偏移 0x007c34 (   31796):     
+偏移 0x007c39 (   31801):     if not isinstance(instance, dict):
+偏移 0x007c60 (   31840):         return {"valid": True, "errors": []}
+偏移 0x007c8e (   31886):     default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+偏移 0x007cd4 (   31956):     if not isinstance(default_cache_behavior, dict):
+偏移 0x007d09 (   32009):         return {"valid": True, "errors": []}
+偏移 0x007d37 (   32055):     cache_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x007d7a (   32122):     
+偏移 0x007d7f (   32127):     # Skip if TargetOriginId is not a string or is a dynamic value
+偏移 0x007dc2 (   32194):     if not is_string(cache_origin_id) or is_dynamic_value(cache_origin_id):
+偏移 0x007e0e (   32270):         return {"valid": True, "errors": []}
+偏移 0x007e3c (   32316):     valid_ids = []
+偏移 0x007e4f (   32335):     
+偏移 0x007e54 (   32340):     # Check Origins[*].Id
+偏移 0x007e6e (   32366):     origins = instance.get("Origins", [])
+偏移 0x007e98 (   32408):     if isinstance(origins, list):
+偏移 0x007eba (   32442):         for origin in origins:
+偏移 0x007ed9 (   32473):             if not isinstance(origin, dict):
+偏移 0x007f06 (   32518):                 continue
+偏移 0x007f1f (   32543):             origin_id = origin.get("Id")
+偏移 0x007f48 (   32584):             if is_dynamic_value(origin_id):
+偏移 0x007f74 (   32628):                 return {"valid": True, "errors": []}
+偏移 0x007fa9 (   32681):             if is_string(origin_id):
+偏移 0x007fce (   32718):                 if origin_id == cache_origin_id:
+偏移 0x007fff (   32767):                     return {"valid": True, "errors": []}
+偏移 0x008038 (   32824):                 valid_ids.append(origin_id)
+偏移 0x008064 (   32868):     
+偏移 0x008069 (   32873):     # Check OriginGroups.Items[*].Id
+偏移 0x00808e (   32910):     origin_groups = instance.get("OriginGroups", {})
+偏移 0x0080c3 (   32963):     if isinstance(origin_groups, dict):
+偏移 0x0080eb (   33003):         items = origin_groups.get("Items", [])
+偏移 0x00811a (   33050):         if isinstance(items, list):
+偏移 0x00813e (   33086):             for item in items:
+偏移 0x00815d (   33117):                 if not isinstance(item, dict):
+偏移 0x00818c (   33164):                     continue
+偏移 0x0081a9 (   33193):                 origin_group_id = item.get("Id")
+偏移 0x0081da (   33242):                 if is_dynamic_value(origin_group_id):
+偏移 0x008210 (   33296):                     return {"valid": True, "errors": []}
+偏移 0x008249 (   33353):                 if is_string(origin_group_id):
+偏移 0x008278 (   33400):                     if origin_group_id == cache_origin_id:
+偏移 0x0082b3 (   33459):                         return {"valid": True, "errors": []}
+偏移 0x0082f0 (   33520):                     valid_ids.append(origin_group_id)
+偏移 0x008326 (   33574):     
+偏移 0x00832b (   33579):     # If we got here and didn't find a match, return error
+偏移 0x008366 (   33638):     if cache_origin_id not in valid_ids:
+偏移 0x00838f (   33679):         return {
+偏移 0x0083a0 (   33696):             "valid": False,
+偏移 0x0083bc (   33724):             "errors": [{
+偏移 0x0083d5 (   33749):                 "rule_id": "E3057",
+偏移 0x0083f9 (   33785):                 "message": f"'{cache_origin_id}' is not one of {valid_ids}",
+偏移 0x008446 (   33862):                 "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x008489 (   33929):             }]
+偏移 0x008498 (   33944):         }
+偏移 0x0084a2 (   33954):     
+偏移 0x0084a7 (   33959):     return {"valid": True, "errors": []}
+偏移 0x0084d1 (   34001): def main():
+偏移 0x0084dd (   34013):     try:
+偏移 0x0084e6 (   34022):         # Read input from stdin
+偏移 0x008506 (   34054):         input_data = sys.stdin.read()
+偏移 0x00852c (   34092):         
+偏移 0x008535 (   34101):         # Parse JSON input
+偏移 0x008550 (   34128):         try:
+偏移 0x00855d (   34141):             instance = json.loads(input_data)
+偏移 0x00858b (   34187):         except json.JSONDecodeError:
+偏移 0x0085b0 (   34224):             instance = None
+偏移 0x0085cc (   34252):         
+偏移 0x0085d5 (   34261):         # Validate the input
+偏移 0x0085f2 (   34290):         result = validate_distribution_target_origin_id(instance)
+偏移 0x008634 (   34356):         
+偏移 0x00863d (   34365):         # Output the result as JSON
+偏移 0x008661 (   34401):         print(json.dumps(result))
+偏移 0x008683 (   34435):     except Exception as e:
+偏移 0x00869e (   34462):         print(json.dumps({"valid": False, "errors": [{"message": str(e)}]}))
+偏移 0x0086ec (   34540): if __name__ == "__main__":
+偏移 0x008707 (   34567):     main()
+偏移 0x008724 (   34596): h)X\
+偏移 0x00872b (   34603): import json
+偏移 0x008737 (   34615): import sys
+偏移 0x008743 (   34627): def validate_distribution_target_origin_id(instance):
+偏移 0x008779 (   34681):     def is_string(value):
+偏移 0x008793 (   34707):         return isinstance(value, str)
+偏移 0x0087ba (   34746):     if not isinstance(instance, dict):
+偏移 0x0087e1 (   34785):         return {
+偏移 0x0087f2 (   34802):             "valid": True,
+偏移 0x00880d (   34829):             "errors": []
+偏移 0x008826 (   34854):         }
+偏移 0x008831 (   34865):     default_cache_behavior = instance.get("DefaultCacheBehavior", {})
+偏移 0x008877 (   34935):     if not isinstance(default_cache_behavior, dict):
+偏移 0x0088ac (   34988):         return {
+偏移 0x0088bd (   35005):             "valid": True,
+偏移 0x0088d8 (   35032):             "errors": []
+偏移 0x0088f1 (   35057):         }
+偏移 0x0088fc (   35068):     cache_origin_id = default_cache_behavior.get("TargetOriginId")
+偏移 0x00893f (   35135):     if not is_string(cache_origin_id):
+偏移 0x008966 (   35174):         return {
+偏移 0x008977 (   35191):             "valid": True,
+偏移 0x008992 (   35218):             "errors": []
+偏移 0x0089ab (   35243):         }
+偏移 0x0089b6 (   35254):     valid_ids = []
+偏移 0x0089ca (   35274):     # Check Origins
+偏移 0x0089de (   35294):     origins = instance.get("Origins", [])
+偏移 0x008a08 (   35336):     if isinstance(origins, list):
+偏移 0x008a2a (   35370):         for origin in origins:
+偏移 0x008a49 (   35401):             if not isinstance(origin, dict):
+偏移 0x008a76 (   35446):                 continue
+偏移 0x008a8f (   35471):             origin_id = origin.get("Id")
+偏移 0x008ab8 (   35512):             if not is_string(origin_id):
+偏移 0x008ae1 (   35553):                 return {
+偏移 0x008afa (   35578):                     "valid": True,
+偏移 0x008b1d (   35613):                     "errors": []
+偏移 0x008b3e (   35646):                 }
+偏移 0x008b50 (   35664):             if origin_id == cache_origin_id:
+偏移 0x008b7d (   35709):                 return {
+偏移 0x008b96 (   35734):                     "valid": True,
+偏移 0x008bb9 (   35769):                     "errors": []
+偏移 0x008bda (   35802):                 }
+偏移 0x008bec (   35820):             valid_ids.append(origin_id)
+偏移 0x008c15 (   35861):     # Check OriginGroups
+偏移 0x008c2e (   35886):     origin_groups = instance.get("OriginGroups", {})
+偏移 0x008c63 (   35939):     if isinstance(origin_groups, dict):
+偏移 0x008c8b (   35979):         items = origin_groups.get("Items", [])
+偏移 0x008cba (   36026):         if isinstance(items, list):
+偏移 0x008cde (   36062):             for item in items:
+偏移 0x008cfd (   36093):                 if not isinstance(item, dict):
+偏移 0x008d2c (   36140):                     continue
+偏移 0x008d49 (   36169):                 origin_group_id = item.get("Id")
+偏移 0x008d7a (   36218):                 if origin_group_id is None:
+偏移 0x008da6 (   36262):                     continue
+偏移 0x008dc3 (   36291):                 if not is_string(origin_group_id):
+偏移 0x008df6 (   36342):                     return {
+偏移 0x008e13 (   36371):                         "valid": True,
+偏移 0x008e3a (   36410):                         "errors": []
+偏移 0x008e5f (   36447):                     }
+偏移 0x008e75 (   36469):                 if origin_group_id == cache_origin_id:
+偏移 0x008eac (   36524):                     return {
+偏移 0x008ec9 (   36553):                         "valid": True,
+偏移 0x008ef0 (   36592):                         "errors": []
+偏移 0x008f15 (   36629):                     }
+偏移 0x008f2b (   36651):                 valid_ids.append(origin_group_id)
+偏移 0x008f5e (   36702):     # If we get here, the target origin ID wasn't found
+偏移 0x008f96 (   36758):     return {
+偏移 0x008fa3 (   36771):         "valid": False,
+偏移 0x008fbb (   36795):         "errors": [
+偏移 0x008fcf (   36815):             {
+偏移 0x008fdd (   36829):                 "rule_id": "E3057",
+偏移 0x009001 (   36865):                 "message": f"'{cache_origin_id}' is not one of {valid_ids}",
+偏移 0x00904e (   36942):                 "path": ["DefaultCacheBehavior", "TargetOriginId"]
+偏移 0x009091 (   37009):             }
+偏移 0x00909f (   37023):         ]
+偏移 0x0090a9 (   37033):     }
+偏移 0x0090b0 (   37040): def main():
+偏移 0x0090bc (   37052):     try:
+偏移 0x0090c5 (   37061):         input_data = sys.stdin.read().strip()
+偏移 0x0090f3 (   37107):         if not input_data:
+偏移 0x00910e (   37134):             instance = {}
+偏移 0x009128 (   37160):         else:
+偏移 0x009136 (   37174):             instance = json.loads(input_data)
+偏移 0x009164 (   37220):         
+偏移 0x00916d (   37229):         result = validate_distribution_target_origin_id(instance)
+偏移 0x0091af (   37295):         print(json.dumps(result, indent=2))
+偏移 0x0091db (   37339):     except json.JSONDecodeError:
+偏移 0x0091fc (   37372):         print(json.dumps({
+偏移 0x009217 (   37399):             "valid": True,
+偏移 0x009232 (   37426):             "errors": []
+偏移 0x00924b (   37451):         }, indent=2))
+偏移 0x009262 (   37474): if __name__ == "__main__":
+偏移 0x00927d (   37501):     main()
+偏移 0x00928c (   37516): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 58 个字符串
+  长度   5: 6 个字符串
+  长度   7: 6 个字符串
+  长度   8: 23 个字符串
+  长度   9: 29 个字符串
+  长度  10: 20 个字符串
+  长度  11: 19 个字符串
+  长度  12: 16 个字符串
+  长度  13: 11 个字符串
+  长度  14: 13 个字符串
+  长度  15: 1 个字符串
+  长度  16: 23 个字符串
+  长度  17: 17 个字符串
+  长度  18: 16 个字符串
+  长度  19: 12 个字符串
+  长度  20: 3 个字符串
+  长度  21: 11 个字符串
+  长度  22: 4 个字符串
+  长度  23: 8 个字符串
+  长度  24: 54 个字符串
+  长度  25: 20 个字符串
+  长度  26: 41 个字符串
+  长度  27: 10 个字符串
+  长度  28: 32 个字符串
+  长度  30: 25 个字符串
+  长度  31: 10 个字符串
+  长度  32: 21 个字符串
+  长度  33: 21 个字符串
+  长度  34: 10 个字符串
+  长度  35: 23 个字符串
+  长度  36: 26 个字符串
+  长度  37: 11 个字符串
+  长度  38: 25 个字符串
+  长度  39: 23 个字符串
+  长度  40: 28 个字符串
+  长度  41: 16 个字符串
+  长度  42: 1 个字符串
+  长度  43: 20 个字符串
+  长度  44: 36 个字符串
+  长度  45: 14 个字符串
+  长度  46: 26 个字符串
+  长度  47: 1 个字符串
+  长度  48: 15 个字符串
+  长度  49: 9 个字符串
+  长度  50: 8 个字符串
+  长度  51: 1 个字符串
+  长度  52: 29 个字符串
+  长度  53: 12 个字符串
+  长度  54: 7 个字符串
+  长度  55: 4 个字符串
+  长度  56: 15 个字符串
+  长度  57: 4 个字符串
+  长度  58: 7 个字符串
+  长度  59: 3 个字符串
+  长度  60: 5 个字符串
+  长度  61: 3 个字符串
+  长度  62: 3 个字符串
+  长度  63: 2 个字符串
+  长度  64: 6 个字符串
+  长度  65: 6 个字符串
+  长度  66: 23 个字符串
+  长度  67: 6 个字符串
+  长度  68: 1 个字符串
+  长度  69: 11 个字符串
+  长度  70: 1 个字符串
+  长度  71: 1 个字符串
+  长度  72: 3 个字符串
+  长度  73: 3 个字符串
+  长度  74: 1 个字符串
+  长度  75: 3 个字符串
+  长度  76: 6 个字符串
+  长度  77: 3 个字符串
+  长度  79: 5 个字符串
+  长度  81: 1 个字符串
+  长度  83: 2 个字符串
+  长度  86: 1 个字符串
+  长度  91: 1 个字符串
+  长度  92: 1 个字符串
+  长度  96: 2 个字符串
+  长度  97: 1 个字符串
+  长度 101: 1 个字符串
+  长度 102: 1 个字符串
+  长度 106: 2 个字符串
+  长度 112: 1 个字符串
+  长度 117: 1 个字符串
+  长度 119: 1 个字符串
+  长度 129: 1 个字符串
+  长度 133: 1 个字符串
+  长度 167: 1 个字符串
+  长度 169: 1 个字符串
+  长度 173: 1 个字符串
+  长度 175: 1 个字符串
+  长度 180: 1 个字符串
+  长度 181: 1 个字符串
+  长度 186: 1 个字符串
+  长度 202: 1 个字符串
+
+最长字符串 (长度 202):
+  偏移: 0x000237
+  内容: Therefore, when `TargetOriginId` actually references a valid `OriginGroup`, it will be falsely flagged; or the `Id` in `OriginGroups` may be omitted when constructing the list of candidate valid value...
+
+包含关键词的字符串:
+
+  关键词 'main' (23 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    ... 还有 13 个
+
+  关键词 'func' (6 个):
+    difftrust.core.function
+    Function
+    Functional Requirements
+    ) Independent Runnable Implementation Description The following organizes the rule logic in the project into an independent function:
+    def correct_function(test_input):
+        print(correct_function(test_input))
+
+  关键词 'error' (121 个):
+    If `TargetOriginId` is not a string, ignore it and do not report an error;
+    If no match is found, report an error, and the error message should list all collected valid string `Id`s;
+    If an `Id` is a non-string dynamic value such as `{"Ref": "MyParameter"}`, skip the static validation and do not report an error.
+    Error Message Requirements: When no valid target is matched, the error message format should be:
+    No error should be reported when the instance type is incorrect;
+    No error should be reported when TargetOriginId matches Origins[*].Id;
+    An error should be reported when TargetOriginId is not in Origins[*].Id;
+    No error should be reported when TargetOriginId is {"Ref": ...};
+    No error should be reported when a dynamic value exists in Origins[*].Id;
+    No error should be reported when TargetOriginId matches OriginGroups.Items[*].Id;
+    ... 还有 111 个
+
+  关键词 'string' (53 个):
+    If `TargetOriginId` is not a string, ignore it and do not report an error;
+    If any valid string `Id` is matched, it is considered passed;
+    If no match is found, report an error, and the error message should list all collected valid string `Id`s;
+    If an `Id` is a non-string dynamic value such as `{"Ref": "MyParameter"}`, skip the static validation and do not report an error.
+        def is_string(value):
+        if not is_string(cache_origin_id):
+                if not is_string(origin_id):
+                    if not is_string(origin_group_id):
+        # If TargetOriginId is not a string, skip validation
+                    continue  # Skip non-string IDs
+    ... 还有 43 个
+
+  关键词 'data' (22 个):
+        input_data = input().strip()
+        result = validate_distribution_target_origin_id(input_data)
+        input_data = input().strip()
+        result = validate_distribution_target_origin_id(input_data)
+            input_data = sys.stdin.read()
+            instance = json.loads(input_data)
+        input_data = input().strip()
+            instance = json.loads(input_data)
+            input_data = sys.stdin.read()
+            instance = json.loads(input_data)
+    ... 还有 12 个
+
+  关键词 'code' (11 个):
+    No error should be reported when a dynamic value exists in OriginGroups.Items[*].Id. The revised test code explanation:
+    code
+            except json.JSONDecodeError:
+            except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+        except json.JSONDecodeError:
+            except json.JSONDecodeError:
+            except json.JSONDecodeError:
+            except json.JSONDecodeError:
+    ... 还有 1 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_021

@@ -1,0 +1,184 @@
+def correct_function(test_input):
+    import json
+
+    class Tensor:
+        def __init__(self, name, shape=None, value=None, symbolic=False):
+            self.name = name
+            self.shape = shape
+            self.value = value
+            self.symbolic = symbolic
+
+        def __repr__(self):
+            return (
+                f"Tensor(name={self.name}, shape={self.shape}, symbolic={self.symbolic})"
+            )
+
+    class Functional:
+        def __init__(self, inputs, outputs, name="functional", trainable=True):
+            self.inputs = inputs
+            self.outputs = outputs
+            self.name = name
+            self.trainable = trainable
+
+        def get_config(self):
+            def encode_tensors(tensors):
+                if isinstance(tensors, Tensor):
+                    return {
+                        "__tensor__": True,
+                        "name": tensors.name,
+                        "shape": list(tensors.shape) if tensors.shape is not None else None,
+                    }
+                if isinstance(tensors, dict):
+                    return {k: encode_tensors(v) for k, v in tensors.items()}
+                if isinstance(tensors, tuple):
+                    return {
+                        "__type__": "tuple",
+                        "items": [encode_tensors(v) for v in tensors],
+                    }
+                if isinstance(tensors, list):
+                    return [encode_tensors(v) for v in tensors]
+                return tensors
+
+            return {
+                "name": self.name,
+                "trainable": self.trainable,
+                "input_layers": encode_tensors(self.inputs),
+                "output_layers": encode_tensors(self.outputs),
+            }
+
+        @classmethod
+        def from_config(cls, config):
+            return functional_from_config(cls, config)
+
+        def __call__(self, x):
+            symbolic = isinstance(x, Tensor)
+
+            def clone_structure(tensors):
+                if isinstance(tensors, Tensor):
+                    return Tensor(
+                        name=tensors.name,
+                        shape=tensors.shape,
+                        value=None if symbolic else "fake_numeric_output",
+                        symbolic=symbolic,
+                    )
+                if isinstance(tensors, dict):
+                    return {k: clone_structure(v) for k, v in tensors.items()}
+                if isinstance(tensors, tuple):
+                    return tuple([clone_structure(v) for v in tensors])
+                if isinstance(tensors, list):
+                    return [clone_structure(v) for v in tensors]
+                return tensors
+
+            return clone_structure(self.outputs)
+
+    def functional_from_config(cls, config, custom_objects=None):
+        name = config.get("name")
+        trainable = config.get("trainable")
+
+        def get_tensor(tensor_config):
+            return Tensor(
+                name=tensor_config["name"],
+                shape=tuple(tensor_config["shape"]) if tensor_config["shape"] is not None else None,
+                symbolic=True,
+            )
+
+        def map_tensors(tensors):
+            if isinstance(tensors, dict):
+                if tensors.get("__tensor__") is True:
+                    return get_tensor(tensors)
+                if tensors.get("__type__") == "tuple":
+                    return tuple([map_tensors(v) for v in tensors["items"]])
+                return {k: map_tensors(v) for k, v in tensors.items()}
+            if isinstance(tensors, list):
+                return [map_tensors(v) for v in tensors]
+            return tensors
+
+        input_tensors = map_tensors(config["input_layers"])
+        output_tensors = map_tensors(config["output_layers"])
+
+        if isinstance(input_tensors, list) and len(input_tensors) == 1:
+            input_tensors = input_tensors[0]
+        if isinstance(output_tensors, list) and len(output_tensors) == 1:
+            output_tensors = output_tensors[0]
+
+        return cls(
+            inputs=input_tensors,
+            outputs=output_tensors,
+            name=name,
+            trainable=trainable,
+        )
+
+    def build_model(out_type):
+        inputs = Tensor(name="input", shape=(2, 3), symbolic=True)
+        output_a = Tensor(name="output_a", shape=(2, 4), symbolic=True)
+        output_b = Tensor(name="output_b", shape=(2, 5), symbolic=True)
+
+        if out_type == "dict":
+            outputs = {"a": output_a, "b": output_b}
+        elif out_type == "tuple":
+            outputs = (output_a, output_b)
+        else:
+            outputs = [output_a, output_b]
+
+        return Functional(inputs, outputs)
+
+    def run_single_test(out_type):
+        model = build_model(out_type)
+        config = model.get_config()
+        model_restored = Functional.from_config(config)
+
+        eager_input = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+        eager_out = model_restored(eager_input)
+
+        symbolic_input = Tensor(name="new_input", shape=(2, 3), symbolic=True)
+        symbolic_out = model_restored(symbolic_input)
+
+        return {
+            "case": out_type,
+            "config_output_type": type(config["output_layers"]).__name__,
+            "restored_outputs_type": type(model_restored.outputs).__name__,
+            "eager_output_type": type(eager_out).__name__,
+            "symbolic_output_type": type(symbolic_out).__name__,
+            "pass": (
+                type(model_restored.outputs).__name__ == out_type
+                and type(eager_out).__name__ == out_type
+                and type(symbolic_out).__name__ == out_type
+            ),
+        }
+
+    if isinstance(test_input, str):
+        test_input = test_input.strip()
+        try:
+            parsed = json.loads(test_input)
+            test_input = parsed
+        except Exception:
+            pass
+
+    if test_input == "all":
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "results": [
+                run_single_test("list"),
+                run_single_test("tuple"),
+                run_single_test("dict"),
+            ],
+        }
+
+    if test_input in ("list", "tuple", "dict"):
+        return {
+            "manual_test_inputs": ["list", "tuple", "dict", "all"],
+            "result": run_single_test(test_input),
+        }
+
+    return {
+        "manual_test_inputs": ["list", "tuple", "dict", "all"],
+        "usage": "请输入 list / tuple / dict / all 进行调试",
+    }
+
+
+if __name__ == "__main__":
+    test_input = input()  # 可手工输入：list
+                          # 可手工输入：tuple
+                          # 可手工输入：dict
+                          # 可手工输入：all
+    print(correct_function(test_input))

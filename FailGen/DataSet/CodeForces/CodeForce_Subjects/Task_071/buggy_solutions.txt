@@ -1,0 +1,165 @@
+import sys
+MOD = 10**9 + 7
+def main():
+    input = sys.stdin.read().split()
+    ptr = 0
+    n = int(input[ptr])
+    ptr += 1
+    
+    a = list(map(int, input[ptr:ptr+n]))
+    ptr += n
+    
+    adj = [[] for _ in range(n+1)]  # 1-based
+    for i in range(1, n+1):
+        parts = list(map(int, input[ptr:ptr+1+int(input[ptr])]))
+        ptr += len(parts)
+        ci = parts[0]
+        if ci > 0:
+            adj[i] = parts[1:]
+    
+    q = int(input[ptr])
+    ptr += 1
+    
+    queries = []
+    type1_queries = []
+    type2_updates = []
+    
+    max_k = 0
+    original_a = a.copy()
+    
+    for _ in range(q):
+        parts = input[ptr:ptr+4] if input[ptr] == '1' else input[ptr:ptr+3]
+        if input[ptr] == '1':
+            typ, k, l, r = map(int, parts)
+            queries.append((1, k, l, r))
+            if k > max_k:
+                max_k = k
+            ptr += 4
+        else:
+            typ, i, x = map(int, parts)
+            queries.append((2, i, x))
+            ptr += 3
+    
+    # Precompute for each day up to max_k
+    # We need to process type 2 updates first
+    current_a = original_a.copy()
+    
+    # Process all type 2 updates first (they modify initial state)
+    type2_updates = []
+    for query in queries:
+        if query[0] == 2:
+            i, x = query[1], query[2]
+            type2_updates.append((i, x))
+    
+    # Apply all type2 updates to initial a
+    modified_a = original_a.copy()
+    for i, x in type2_updates:
+        modified_a[i-1] += x
+    
+    # Now process type1 queries with the modified initial a
+    # Precompute day 0 to max_k
+    max_possible_k = max_k if max_k > 0 else 0
+    
+    # Initialize dp: dp[k][i] represents a_i after k days
+    dp = [[0]*(n+1) for _ in range(max_possible_k + 1)]
+    for i in range(1, n+1):
+        dp[0][i] = modified_a[i-1]
+    
+    for day in range(1, max_possible_k + 1):
+        # Stage 1: each chef can choose to multiply by their skill
+        after_stage1 = [0]*(n+1)
+        for i in range(1, n+1):
+            # Chef i will multiply if it increases their value (or same)
+            # Compare i*a_i vs a_i
+            if i * dp[day-1][i] > dp[day-1][i]:
+                after_stage1[i] = i * dp[day-1][i]
+            else:
+                after_stage1[i] = dp[day-1][i]
+        
+        # Stage 2: copying
+        after_stage2 = [0]*(n+1)
+        for i in range(1, n+1):
+            max_val = after_stage1[i]
+            for j in adj[i]:
+                if after_stage1[j] > 0:
+                    max_val += after_stage1[j]
+            after_stage2[i] = max_val
+        
+        for i in range(1, n+1):
+            dp[day][i] = after_stage2[i]
+    
+    # Now answer queries
+    output = []
+    current_a_for_queries = modified_a.copy()
+    # We need to track the initial state for each query (type2 are cumulative)
+    # So we need to process queries in order, applying type2 as we go
+    # But our dp is precomputed with all type2 applied at start
+    # So we need to adjust for queries that come after type2
+    
+    # Alternative approach: since type1 queries are independent, we can use the precomputed dp
+    # But type2 queries affect future type1 queries, so we need to track the initial state
+    
+    # Reset to original a, then apply type2 in order
+    temp_a = original_a.copy()
+    for query in queries:
+        if query[0] == 1:
+            typ, k, l, r = query
+            total = 0
+            for i in range(l, r+1):
+                total += dp[k][i]
+            output.append(total % MOD)
+        else:
+            typ, i, x = query
+            temp_a[i-1] += x
+            # We need to recompute dp since initial state changed
+            # But with q up to 2e5, this is not feasible
+            # So the initial approach won't work for type2 queries after type1
+            
+    # The above approach fails when there are type2 queries after type1
+    # So we need a different approach: for each type1 query, we need to start from the current initial state
+    
+    # Let's reimplement with processing queries in order, maintaining current_a, and for each type1 query,
+    # compute the result by simulating up to k days
+    
+    # Reset
+    current_a = original_a.copy()
+    output = []
+    
+    for query in queries:
+        if query[0] == 2:
+            typ, i, x = query
+            current_a[i-1] += x
+        else:
+            typ, k, l, r = query
+            # Simulate k days starting from current_a
+            a_sim = current_a.copy()
+            for _ in range(k):
+                # Stage 1
+                after_stage1 = []
+                for idx in range(n):
+                    i = idx + 1
+                    val = a_sim[idx]
+                    if i * val > val:
+                        after_stage1.append(i * val)
+                    else:
+                        after_stage1.append(val)
+                
+                # Stage 2
+                after_stage2 = after_stage1.copy()
+                for idx in range(n):
+                    i = idx + 1
+                    max_val = after_stage1[idx]
+                    for j in adj[i]:
+                        j_idx = j - 1
+                        if after_stage1[j_idx] > 0:
+                            max_val += after_stage1[j_idx]
+                    after_stage2[idx] = max_val
+                
+                a_sim = after_stage2
+            
+            total = sum(a_sim[l-1:r])
+            output.append(total % MOD)
+    
+    print('\n'.join(map(str, output)))
+if __name__ == '__main__':
+    main()

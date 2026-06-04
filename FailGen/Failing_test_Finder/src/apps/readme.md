@@ -1,0 +1,2 @@
+这个目录下只需要改generate_solutions_gif_mcts_discriminator.py
+test_util可能需要改，跟着测试打印日志看一遍，没报错就算了，结果正常

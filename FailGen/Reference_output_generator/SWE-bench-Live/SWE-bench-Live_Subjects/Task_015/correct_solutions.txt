@@ -1,0 +1,93 @@
+from urllib.parse import urlsplit, unquote
+
+
+def correct_function(test_input):
+    """
+    独立版 get_link_attribute 核心逻辑。
+    输入格式：
+        href|base_url
+    例如：
+        https://weasyprint.org|https://weasyprint.org
+
+    返回：
+        {
+            "result": ('url', ('internal', 'frag')) / ('url', ('external', uri)) / None,
+            "logs": [...]
+        }
+    """
+
+    def is_malformed_url(url):
+        # 为了便于独立运行和复现测试场景，这里人工补充一条简单规则：
+        # 原问题中类似 https://weasyprint.org] 需要视为 malformed。
+        if not url:
+            return False
+        return ']' in url or '[' in url
+
+    def safe_urlsplit(url, kind, logs):
+        if is_malformed_url(url):
+            logs.append(f"Malformed {kind}: {url}")
+            raise ValueError(f"Malformed {kind}: {url}")
+        return urlsplit(url)
+
+    if "|" in test_input:
+        href, base_url = test_input.split("|", 1)
+    else:
+        href, base_url = test_input, ""
+
+    href = href.strip()
+    base_url = base_url.strip()
+
+    logs = []
+
+    # 模拟 attr_value = element.get(attr_name, '').strip()
+    attr_value = href
+
+    if attr_value.startswith("#") and len(attr_value) > 1:
+        return {
+            "result": ('url', ('internal', unquote(attr_value[1:]))),
+            "logs": logs
+        }
+
+    uri = attr_value if attr_value else None
+
+    if uri:
+        if base_url:
+            try:
+                parsed = safe_urlsplit(uri, "URL", logs)
+            except ValueError:
+                pass
+            else:
+                try:
+                    parsed_base = safe_urlsplit(base_url, "base URL", logs)
+                except ValueError:
+                    pass
+                else:
+                    # Compare with fragments removed
+                    # SplitResult: (scheme, netloc, path, query, fragment)
+                    if parsed.fragment and parsed[:4] == parsed_base[:4]:
+                        return {
+                            "result": ('url', ('internal', unquote(parsed.fragment))),
+                            "logs": logs
+                        }
+        return {
+            "result": ('url', ('external', uri)),
+            "logs": logs
+        }
+
+    return {
+        "result": None,
+        "logs": logs
+    }
+
+
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+
+    # 可手工调试输入示例：
+    # https://weasyprint.org]|<inline HTML>
+    # https://weasyprint.org]|https://weasyprint.org]
+    # https://weasyprint.org/|https://weasyprint.org]
+    # https://weasyprint.org|https://weasyprint.org
+    # #section1|https://weasyprint.org
+    # https://weasyprint.org/page#frag|https://weasyprint.org/page

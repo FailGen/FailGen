@@ -1,0 +1,2874 @@
+================================================================================
+二进制文件可读内容提取结果
+================================================================================
+源文件: candidates_Task_027
+文件大小: 70846 字节
+提取的字符串数量: 1338
+最小字符串长度: 4
+================================================================================
+
+【提取的文本内容】
+
+difftrust.core.function
+Function
+spec
+difftrust.core.specification
+Specification
+name
+)conan/tools/cmake/cmakedeps2/cmakedeps.py
+signature
+None
+description
+Requirements Document:
+Requirement Background
+Change Source: CMakeConfigDeps adds CMAKE_PREFER_CONFIG / [incubating][CMakeDeps] Adding more CMake paths #17668 The goal is to:
+Set CMAKE_FIND_PACKAGE_PREFER_CONFIG ON when generating conan_cmakedeps_paths.cmake
+Add more CMake search paths:
+CMAKE_PROGRAM_PATH
+CMAKE_LIBRARY_PATH
+CMAKE_INCLUDE_PATH
+CMAKE_FRAMEWORK_PATH
+CMAKE_MODULE_PATH
+Generate <PkgName>_DIR for packages
+Generate CONAN_RUNTIME_LIB_DIRS and CMAKE_VS_DEBUGGER_ENVIRONMENT if a runtime directory exists
+Core Functionality Requirements
+The generated CMake content must include:
+set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)
+For each dependency package, if it is a CMakeDeps... For build mode, write: `set(<pkg_name>_DIR "${CMAKE_CURRENT_LIST_DIR}")`
+If `find_mode=none`, then if `<name>-config.cmake` or `<name>Config.cmake` exists in its directory, write it to that directory.
+CMAKE_PROGRAM_PATH
+Collects only bindirs from direct build/tool ​​dependencies
+dependencies
+CMAKE_LIBRARY_PATH
+Collects libdirs from host/test dependencies
+CMAKE_INCLUDE_PATH
+Collects includedirs from host/test dependencies
+CMAKE_FRAMEWORK_PATH
+Collects frameworkdirs from host/test dependencies
+CMAKE_MODULE_PATH
+Collects builddirs from all dependencies
+Path Collection Rules
+host_test_reqs = host + test
+all_reqs = host + test + direct_build
+CMAKE_PROGRAM_PATH only comes from bindirs of dependencies where req.direct == True in all_reqs
+CMAKE_LIBRARY_PATH, CMAKE_INCLUDE_PATH, and CMAKE_FRAMEWORK_PATH only come from host_test_reqs
+CMAKE_MODULE_PATH comes from all_reqs
+Key Test Point
+find_program() can pass CMAKE_PROGRAM_PATH Utility Programs
+`find_file()` can find header files via `CMAKE_INCLUDE_PATH`
+`find_library()` can find library files via `CMAKE_LIBRARY_PATH`
+Direct dependency paths are correctly written
+Transitive dependencies:
+`CMAKE_LIBRARY_PATH` / `CMAKE_INCLUDE_PATH` allow transitive dependencies
+`CMAKE_PROGRAM_PATH` only contains direct entries, not transitive dependencies
+Test Code Summary
+Test 1: find_program path
+class TestCMakeDepsPaths:
+@pytest.mark.parametrize("requires, tool_requires", [(True, False), (False, True), (True, True)])
+def test_find_program_path(self, requires, tool_requires):
+assert "Found hello prog" in c.out
+if requires and tool_requires:
+assert "There is already a 'tool/1.0' package contributing to Test 2: Finding file/find library paths
+def test_find_include_and_lib_paths(self):
+assert "Found hello header" in c.out
+assert "Found hello lib" in c.out
+Test 3: Direct dependency path writing
+def test_cmakedeps_direct_deps_paths():
+assert re.search(r"list\(PREPEND CMAKE_PROGRAM_PATH \".*/bin\"", cmake_paths)
+assert re.search(r"list\(PREPEND CMAKE_LIBRARY_PATH \".*/mylib\"", cmake_paths)
+assert re.search(r"list\(PREPEND CMAKE_INCLUDE_PATH \".*/myincludes\"", cmake_paths)
+Test 4: Transitive dependency path writing
+def test_cmakedeps_transitive_paths(): 
+... 
+assert re.search(r"list\(PREPEND CMAKE_PROGRAM_PATH \".*/libb.*/p/binb\"\)", cmake_paths) 
+assert not re.search(r"list\(PREPEND CMAKE_PROGRAM_PATH /bina\"", cmake_paths) 
+assert re.search(r"list\(PREPEND CMAKE_LIBRARY_PATH \".*/libb.*/p/libb\" \".*/liba.*/p/liba\"\)", cmake_paths) 
+assert re.search(r"list\(PREPEND CMAKE_INCLUDE_PATH \".*/libb.*/p/includeb\" \".*/liba.*/p/includea\"\)", cmake_paths)
+canonical_solution
+def correct_function(test_input):
+    import json
+    data = json.loads(test_input)
+    def normalize(path):
+        return path.replace("\\", "/")
+    def quote_join(paths):
+        if not paths:
+            return ""
+        return " ".join(f"\"{normalize(p)}\"" for p in paths)
+    def get_cmake_paths(reqs, field):
+        result = []
+        for item in reqs:
+            dep = item["dep"]
+            package_folder = normalize(dep.get("package_folder", ""))
+            subdirs = dep.get(field, []) or []
+            for sub in subdirs:
+                if package_folder and sub:
+                    result.append(f"{package_folder}/{sub}".replace("//", "/"))
+                elif package_folder:
+                    result.append(package_folder)
+                elif sub:
+                    result.append(normalize(sub))
+        return result
+    def generate_cmakedeps_paths(input_data):
+        host_req = input_data.get("host", [])
+        build_req = input_data.get("build", [])
+        test_req = input_data.get("test", [])
+        host_test_reqs = host_req + test_req
+        all_reqs = host_test_reqs + build_req
+        lines = []
+        lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+        lines.append("")
+        pkg_paths = {}
+        for item in all_reqs:
+            dep = item["dep"]
+            pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+            find_mode = dep.get("cmake_find_mode", "config").lower()
+            if find_mode == "none":
+                builddirs = dep.get("builddirs", [])
+                build_dir = builddirs[0] if builddirs else ""
+                package_folder = normalize(dep.get("package_folder", ""))
+                pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+                config_files = dep.get("config_files", [])
+                expected1 = f"{pkg_name}-config.cmake"
+                expected2 = f"{pkg_name}Config.cmake"
+                if expected1 in config_files or expected2 in config_files:
+                    pkg_paths[pkg_name] = pkg_folder
+                continue
+            pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+        for pkg_name, folder in pkg_paths.items():
+            lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+        host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+        if host_runtime_dirs:
+            runtime_joined = quote_join(host_runtime_dirs)
+            lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+            lines.append('# Only for VS, needs CMake>=3.27')
+            lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+        direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+        cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+        cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+        cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+        cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+        cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+        if cmake_program_path:
+            lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+        if cmake_library_path:
+            lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+        if cmake_include_path:
+            lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+        if cmake_framework_path:
+            lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+        lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+        if cmake_module_path:
+            lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+        return "\n".join(lines)
+    output = generate_cmakedeps_paths(data)
+    test_name = data.get("run_test")
+    if not test_name:
+        return output
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "prefer_config": 'set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)' in output,
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    return output
+if __name__ == "__main__":
+    test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+    print(correct_function(test_input))
+    # 可用测试输入 1：直依赖路径
+    # {"run_test":"test_cmakedeps_direct_deps_paths","host":[{"direct":true,"dep":{"name":"lib","pkg_name":"lib","package_folder":"/root/lib/1.0/p","includedirs":["myincludes"],"libdirs":["mylib"],"bindirs":["bin"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+    # 可用测试输入 2：传递依赖路径
+    # {"run_test":"test_cmakedeps_transitive_paths","host":[{"direct":true,"dep":{"name":"libb","pkg_name":"libb","package_folder":"/root/libb/1.0/p","includedirs":["includeb"],"libdirs":["libb"],"bindirs":["binb"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}},{"direct":false,"dep":{"name":"liba","pkg_name":"liba","package_folder":"/root/liba/1.0/p","includedirs":["includea"],"libdirs":["liba"],"bindirs":["bina"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+    # 可用测试输入 3：find include/lib
+find include/lib
+    # {"run_test":"test_find_include_and_lib_paths","host":[{"direct":true,"dep":{"name":"hello","pkg_name":"hello","package_folder":"/root/hello/1.0/p","includedirs":["include"],"libdirs":["lib"],"bindirs":[],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+    # 可用测试输入 4：find program
+find program
+    # {"run_test":"test_find_program_path","host":[],"build":[{"direct":true,"dep":{"name":"tool","pkg_name":"tool","package_folder":"/root/tool/1.0/p","includedirs":[],"libdirs":[],"bindirs":["bin"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"test":[]}
+    # 可用测试输入 5：直接查看生成的 cmake 文件
+ cmake 
+    # {"host":[{"direct":true,"dep":{"name":"hello","pkg_name":"hello","package_folder":"/root/hello/1.0/p","includedirs":["include"],"libdirs":["lib"],"bindirs":["bin"],"builddirs":["cmake"],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[],"host_runtime_dirs":["/root/hello/1.0/p/bin"]}
+task_id
+Task_027
+test_cases
+{"host":[{"direct":true,"dep":{"name":"hello","pkg_name":"hello","package_folder":"/root/hello/1.0/p","includedirs":["include"],"libdirs":["lib"],"bindirs":["bin"],"builddirs":["cmake"],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[],"host_runtime_dirs":["/root/hello/1.0/p/bin"]}
+{"run_test":"test_find_program_path","host":[],"build":[{"direct":true,"dep":{"name":"tool","pkg_name":"tool","package_folder":"/root/tool/1.0/p","includedirs":[],"libdirs":[],"bindirs":["bin"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"test":[]}
+{"run_test":"test_find_include_and_lib_paths","host":[{"direct":true,"dep":{"name":"hello","pkg_name":"hello","package_folder":"/root/hello/1.0/p","includedirs":["include"],"libdirs":["lib"],"bindirs":[],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+{"run_test":"test_cmakedeps_transitive_paths","host":[{"direct":true,"dep":{"name":"libb","pkg_name":"libb","package_folder":"/root/libb/1.0/p","includedirs":["includeb"],"libdirs":["libb"],"bindirs":["binb"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}},{"direct":false,"dep":{"name":"liba","pkg_name":"liba","package_folder":"/root/liba/1.0/p","includedirs":["includea"],"libdirs":["liba"],"bindirs":["bina"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+{"run_test":"test_cmakedeps_direct_deps_paths","host":[{"direct":true,"dep":{"name":"lib","pkg_name":"lib","package_folder":"/root/lib/1.0/p","includedirs":["myincludes"],"libdirs":["mylib"],"bindirs":["bin"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+imports
+constraints
+additional_information
+code
+import json
+def normalize(path):
+    return path.replace("\\", "/")
+def quote_join(paths):
+    if not paths:
+        return ""
+    return " ".join(f"\"{normalize(p)}\"" for p in paths)
+def get_cmake_paths(reqs, field):
+    result = []
+    for item in reqs:
+        dep = item["dep"]
+        package_folder = normalize(dep.get("package_folder", ""))
+        subdirs = dep.get(field, []) or []
+        for sub in subdirs:
+            if package_folder and sub:
+                result.append(f"{package_folder}/{sub}".replace("//", "/"))
+            elif package_folder:
+                result.append(package_folder)
+            elif sub:
+                result.append(normalize(sub))
+    return result
+def generate_cmakedeps_paths(input_data):
+    host_req = input_data.get("host", [])
+    build_req = input_data.get("build", [])
+    test_req = input_data.get("test", [])
+    host_test_reqs = host_req + test_req
+    all_reqs = host_test_reqs + build_req
+    lines = []
+    lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+    pkg_paths = {}
+    for item in all_reqs:
+        dep = item["dep"]
+        pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+        find_mode = dep.get("cmake_find_mode", "config").lower()
+        if find_mode == "none":
+            builddirs = dep.get("builddirs", [])
+            build_dir = builddirs[0] if builddirs else ""
+            package_folder = normalize(dep.get("package_folder", ""))
+            pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+            config_files = dep.get("config_files", [])
+            expected1 = f"{pkg_name}-config.cmake"
+            expected2 = f"{pkg_name}Config.cmake"
+            if expected1 in config_files or expected2 in config_files:
+                pkg_paths[pkg_name] = pkg_folder
+            continue
+        pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+    for pkg_name, folder in pkg_paths.items():
+        lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+    host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+    if host_runtime_dirs:
+        runtime_joined = quote_join(host_runtime_dirs)
+        lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+        lines.append('# Only for VS, needs CMake>=3.27')
+        lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+    direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+    cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+    cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+    cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+    cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+    cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+    if cmake_program_path:
+        lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+    if cmake_library_path:
+        lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+    if cmake_include_path:
+        lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+    if cmake_framework_path:
+        lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+    lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+    if cmake_module_path:
+        lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+    return "\n".join(lines)
+def run_test(test_name, output):
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    return output
+if __name__ == "__main__":
+    test_input = input()
+    data = json.loads(test_input)
+    
+    output = generate_cmakedeps_paths(data)
+    
+    test_name = data.get("run_test")
+    if test_name:
+        result = run_test(test_name, output)
+        print(json.dumps(result))
+    else:
+        print(output)
+import json
+def normalize(path):
+    return path.replace("\\", "/")
+def quote_join(paths):
+    if not paths:
+        return ""
+    return " ".join(f"\"{normalize(p)}\"" for p in paths)
+def get_cmake_paths(reqs, field):
+    result = []
+    for item in reqs:
+        dep = item["dep"]
+        package_folder = normalize(dep.get("package_folder", ""))
+        subdirs = dep.get(field, []) or []
+        for sub in subdirs:
+            if package_folder and sub:
+                result.append(f"{package_folder}/{sub}".replace("//", "/"))
+            elif package_folder:
+                result.append(package_folder)
+            elif sub:
+                result.append(normalize(sub))
+    return result
+def generate_cmakedeps_paths(input_data):
+    host_req = input_data.get("host", [])
+    build_req = input_data.get("build", [])
+    test_req = input_data.get("test", [])
+    host_test_reqs = host_req + test_req
+    all_reqs = host_test_reqs + build_req
+    lines = []
+    lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+    pkg_paths = {}
+    for item in all_reqs:
+        dep = item["dep"]
+        pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+        find_mode = dep.get("cmake_find_mode", "config").lower()
+        if find_mode == "none":
+            builddirs = dep.get("builddirs", [])
+            build_dir = builddirs[0] if builddirs else ""
+            package_folder = normalize(dep.get("package_folder", ""))
+            pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+            config_files = dep.get("config_files", [])
+            expected1 = f"{pkg_name}-config.cmake"
+            expected2 = f"{pkg_name}Config.cmake"
+            if expected1 in config_files or expected2 in config_files:
+                pkg_paths[pkg_name] = pkg_folder
+            continue
+        pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+    for pkg_name, folder in pkg_paths.items():
+        lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+    host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+    if host_runtime_dirs:
+        runtime_joined = quote_join(host_runtime_dirs)
+        lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+        lines.append('# Only for VS, needs CMake>=3.27')
+        lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+    direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+    cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+    cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+    cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+    cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+    cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+    if cmake_program_path:
+        lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+    if cmake_library_path:
+        lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+    if cmake_include_path:
+        lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+    if cmake_framework_path:
+        lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+    lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+    if cmake_module_path:
+        lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+    return "\n".join(lines)
+def main():
+    test_input = input()
+    data = json.loads(test_input)
+    output = generate_cmakedeps_paths(data)
+    test_name = data.get("run_test")
+    if not test_name:
+        print(output)
+        return
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+        print(json.dumps(result))
+        return
+    if test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+        print(json.dumps(result))
+        return
+    if test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+        print(json.dumps(result))
+        return
+    if test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+        print(json.dumps(result))
+        return
+    print(output)
+if __name__ == "__main__":
+    main()
+import json
+def normalize(path):
+    return path.replace("\\", "/")
+def quote_join(paths):
+    if not paths:
+        return ""
+    return " ".join(f"\"{normalize(p)}\"" for p in paths)
+def get_cmake_paths(reqs, field):
+    result = []
+    for item in reqs:
+        dep = item["dep"]
+        package_folder = normalize(dep.get("package_folder", ""))
+        subdirs = dep.get(field, []) or []
+        for sub in subdirs:
+            if package_folder and sub:
+                result.append(f"{package_folder}/{sub}".replace("//", "/"))
+            elif package_folder:
+                result.append(package_folder)
+            elif sub:
+                result.append(normalize(sub))
+    return result
+def generate_cmakedeps_paths(input_data):
+    host_req = input_data.get("host", [])
+    build_req = input_data.get("build", [])
+    test_req = input_data.get("test", [])
+    host_test_reqs = host_req + test_req
+    all_reqs = host_test_reqs + build_req
+    lines = []
+    lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+    pkg_paths = {}
+    for item in all_reqs:
+        dep = item["dep"]
+        pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+        find_mode = dep.get("cmake_find_mode", "config").lower()
+        if find_mode == "none":
+            builddirs = dep.get("builddirs", [])
+            build_dir = builddirs[0] if builddirs else ""
+            package_folder = normalize(dep.get("package_folder", ""))
+            pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+            config_files = dep.get("config_files", [])
+            expected1 = f"{pkg_name}-config.cmake"
+            expected2 = f"{pkg_name}Config.cmake"
+            if expected1 in config_files or expected2 in config_files:
+                pkg_paths[pkg_name] = pkg_folder
+            continue
+        pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+    for pkg_name, folder in pkg_paths.items():
+        lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+    host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+    if host_runtime_dirs:
+        runtime_joined = quote_join(host_runtime_dirs)
+        lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+        lines.append('# Only for VS, needs CMake>=3.27')
+        lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+    direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+    cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+    cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+    cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+    cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+    cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+    if cmake_program_path:
+        lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+    if cmake_library_path:
+        lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+    if cmake_include_path:
+        lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+    if cmake_framework_path:
+        lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+    lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+    if cmake_module_path:
+        lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+    return "\n".join(lines)
+def main():
+    test_input = input()
+    data = json.loads(test_input)
+    output = generate_cmakedeps_paths(data)
+    test_name = data.get("run_test")
+    if not test_name:
+        print(output)
+        return
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+        print(json.dumps(result))
+        return
+    if test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+        print(json.dumps(result))
+        return
+    if test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+        print(json.dumps(result))
+        return
+    if test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+        print(json.dumps(result))
+        return
+    print(output)
+if __name__ == "__main__":
+    main()
+h%X<
+import json
+def normalize(path):
+    return path.replace("\\", "/")
+def quote_join(paths):
+    if not paths:
+        return ""
+    return " ".join(f"\"{normalize(p)}\"" for p in paths)
+def get_cmake_paths(reqs, field):
+    result = []
+    for item in reqs:
+        dep = item["dep"]
+        package_folder = normalize(dep.get("package_folder", ""))
+        subdirs = dep.get(field, []) or []
+        for sub in subdirs:
+            if package_folder and sub:
+                result.append(f"{package_folder}/{sub}".replace("//", "/"))
+            elif package_folder:
+                result.append(package_folder)
+            elif sub:
+                result.append(normalize(sub))
+    return result
+def generate_cmakedeps_paths(input_data):
+    host_req = input_data.get("host", [])
+    build_req = input_data.get("build", [])
+    test_req = input_data.get("test", [])
+    host_test_reqs = host_req + test_req
+    all_reqs = host_test_reqs + build_req
+    lines = []
+    lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+    pkg_paths = {}
+    for item in all_reqs:
+        dep = item["dep"]
+        pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+        find_mode = dep.get("cmake_find_mode", "config").lower()
+        if find_mode == "none":
+            builddirs = dep.get("builddirs", [])
+            build_dir = builddirs[0] if builddirs else ""
+            package_folder = normalize(dep.get("package_folder", ""))
+            pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+            config_files = dep.get("config_files", [])
+            expected1 = f"{pkg_name}-config.cmake"
+            expected2 = f"{pkg_name}Config.cmake"
+            if expected1 in config_files or expected2 in config_files:
+                pkg_paths[pkg_name] = pkg_folder
+            continue
+        pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+    for pkg_name, folder in pkg_paths.items():
+        lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+    host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+    if host_runtime_dirs:
+        runtime_joined = quote_join(host_runtime_dirs)
+        lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+        lines.append('# Only for VS, needs CMake>=3.27')
+        lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+    direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+    cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+    cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+    cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+    cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+    cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+    if cmake_program_path:
+        lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+    if cmake_library_path:
+        lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+    if cmake_include_path:
+        lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+    if cmake_framework_path:
+        lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+    lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+    if cmake_module_path:
+        lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+    return "\n".join(lines)
+def run_test(test_name, output):
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    return output
+if __name__ == "__main__":
+    test_input = input()
+    data = json.loads(test_input)
+    
+    output = generate_cmakedeps_paths(data)
+    
+    test_name = data.get("run_test")
+    if test_name:
+        result = run_test(test_name, output)
+        print(json.dumps(result))
+    else:
+        print(output)
+h%X(
+import json
+def normalize(path):
+    return path.replace("\\", "/")
+def quote_join(paths):
+    if not paths:
+        return ""
+    return " ".join(f"\"{normalize(p)}\"" for p in paths)
+def get_cmake_paths(reqs, field):
+    result = []
+    for item in reqs:
+        dep = item["dep"]
+        package_folder = normalize(dep.get("package_folder", ""))
+        subdirs = dep.get(field, []) or []
+        for sub in subdirs:
+            if package_folder and sub:
+                result.append(f"{package_folder}/{sub}".replace("//", "/"))
+            elif package_folder:
+                result.append(package_folder)
+            elif sub:
+                result.append(normalize(sub))
+    return result
+def generate_cmakedeps_paths(input_data):
+    host_req = input_data.get("host", [])
+    build_req = input_data.get("build", [])
+    test_req = input_data.get("test", [])
+    host_test_reqs = host_req + test_req
+    all_reqs = host_test_reqs + build_req
+    lines = []
+    lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+    pkg_paths = {}
+    for item in all_reqs:
+        dep = item["dep"]
+        pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+        find_mode = dep.get("cmake_find_mode", "config").lower()
+        if find_mode == "none":
+            builddirs = dep.get("builddirs", [])
+            build_dir = builddirs[0] if builddirs else ""
+            package_folder = normalize(dep.get("package_folder", ""))
+            pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+            config_files = dep.get("config_files", [])
+            expected1 = f"{pkg_name}-config.cmake"
+            expected2 = f"{pkg_name}Config.cmake"
+            if expected1 in config_files or expected2 in config_files:
+                pkg_paths[pkg_name] = pkg_folder
+            continue
+        pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+    for pkg_name, folder in pkg_paths.items():
+        lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+    host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+    if host_runtime_dirs:
+        runtime_joined = quote_join(host_runtime_dirs)
+        lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+        lines.append('# Only for VS, needs CMake>=3.27')
+        lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+    direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+    cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+    cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+    cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+    cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+    cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+    if cmake_program_path:
+        lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+    if cmake_library_path:
+        lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+    if cmake_include_path:
+        lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+    if cmake_framework_path:
+        lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+    lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+    if cmake_module_path:
+        lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+    return "\n".join(lines)
+def main():
+    test_input = input()
+    data = json.loads(test_input)
+    output = generate_cmakedeps_paths(data)
+    test_name = data.get("run_test")
+    if not test_name:
+        print(output)
+        return
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        print(json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}))
+    elif test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        print(json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}))
+    elif test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        print(json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}))
+    elif test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        print(json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}))
+    else:
+        print(output)
+if __name__ == "__main__":
+    main()
+import json
+def normalize(path):
+    return path.replace("\\", "/")
+def quote_join(paths):
+    if not paths:
+        return ""
+    return " ".join(f"\"{normalize(p)}\"" for p in paths)
+def get_cmake_paths(reqs, field):
+    result = []
+    for item in reqs:
+        dep = item["dep"]
+        package_folder = normalize(dep.get("package_folder", ""))
+        subdirs = dep.get(field, []) or []
+        for sub in subdirs:
+            if package_folder and sub:
+                result.append(f"{package_folder}/{sub}".replace("//", "/"))
+            elif package_folder:
+                result.append(package_folder)
+            elif sub:
+                result.append(normalize(sub))
+    return result
+def generate_cmakedeps_paths(input_data):
+    host_req = input_data.get("host", [])
+    build_req = input_data.get("build", [])
+    test_req = input_data.get("test", [])
+    host_test_reqs = host_req + test_req
+    all_reqs = host_test_reqs + build_req
+    lines = []
+    lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+    pkg_paths = {}
+    for item in all_reqs:
+        dep = item["dep"]
+        pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+        find_mode = dep.get("cmake_find_mode", "config").lower()
+        if find_mode == "none":
+            builddirs = dep.get("builddirs", [])
+            build_dir = builddirs[0] if builddirs else ""
+            package_folder = normalize(dep.get("package_folder", ""))
+            pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+            config_files = dep.get("config_files", [])
+            expected1 = f"{pkg_name}-config.cmake"
+            expected2 = f"{pkg_name}Config.cmake"
+            if expected1 in config_files or expected2 in config_files:
+                pkg_paths[pkg_name] = pkg_folder
+            continue
+        pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+    for pkg_name, folder in pkg_paths.items():
+        lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+    host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+    if host_runtime_dirs:
+        runtime_joined = quote_join(host_runtime_dirs)
+        lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+        lines.append('# Only for VS, needs CMake>=3.27')
+        lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+    direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+    cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+    cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+    cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+    cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+    cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+    if cmake_program_path:
+        lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+    if cmake_library_path:
+        lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+    if cmake_include_path:
+        lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+    if cmake_framework_path:
+        lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+    lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+    if cmake_module_path:
+        lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+    return "\n".join(lines)
+def correct_function(test_input):
+    data = json.loads(test_input)
+    output = generate_cmakedeps_paths(data)
+    test_name = data.get("run_test")
+    if not test_name:
+        return output
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    return output
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h%Xm
+import json
+def normalize(path):
+    return path.replace("\\", "/")
+def quote_join(paths):
+    if not paths:
+        return ""
+    return " ".join(f"\"{normalize(p)}\"" for p in paths)
+def get_cmake_paths(reqs, field):
+    result = []
+    for item in reqs:
+        dep = item["dep"]
+        package_folder = normalize(dep.get("package_folder", ""))
+        subdirs = dep.get(field, []) or []
+        for sub in subdirs:
+            if package_folder and sub:
+                result.append(f"{package_folder}/{sub}".replace("//", "/"))
+            elif package_folder:
+                result.append(package_folder)
+            elif sub:
+                result.append(normalize(sub))
+    return result
+def generate_cmakedeps_paths(input_data):
+    host_req = input_data.get("host", [])
+    build_req = input_data.get("build", [])
+    test_req = input_data.get("test", [])
+    host_test_reqs = host_req + test_req
+    all_reqs = host_test_reqs + build_req
+    lines = []
+    lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+    pkg_paths = {}
+    for item in all_reqs:
+        dep = item["dep"]
+        pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+        find_mode = dep.get("cmake_find_mode", "config").lower()
+        if find_mode == "none":
+            builddirs = dep.get("builddirs", [])
+            build_dir = builddirs[0] if builddirs else ""
+            package_folder = normalize(dep.get("package_folder", ""))
+            pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+            config_files = dep.get("config_files", [])
+            expected1 = f"{pkg_name}-config.cmake"
+            expected2 = f"{pkg_name}Config.cmake"
+            if expected1 in config_files or expected2 in config_files:
+                pkg_paths[pkg_name] = pkg_folder
+            continue
+        pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+    for pkg_name, folder in pkg_paths.items():
+        lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+    host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+    if host_runtime_dirs:
+        runtime_joined = quote_join(host_runtime_dirs)
+        lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+        lines.append('# Only for VS, needs CMake>=3.27')
+        lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+    direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+    cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+    cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+    cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+    cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+    cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+    if cmake_program_path:
+        lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+    if cmake_library_path:
+        lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+    if cmake_include_path:
+        lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+    if cmake_framework_path:
+        lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+    lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+    if cmake_module_path:
+        lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+    return "\n".join(lines)
+def correct_function(test_input):
+    data = json.loads(test_input)
+    output = generate_cmakedeps_paths(data)
+    test_name = data.get("run_test")
+    if not test_name:
+        return output
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    return output
+if __name__ == "__main__":
+    test_input = input()
+    result = correct_function(test_input)
+    if isinstance(result, dict):
+        print(json.dumps(result))
+    else:
+        print(result)
+h%X5
+import json
+def normalize(path):
+    return path.replace("\\", "/")
+def quote_join(paths):
+    if not paths:
+        return ""
+    return " ".join(f'"{normalize(p)}"' for p in paths)
+def get_cmake_paths(reqs, field):
+    result = []
+    for item in reqs:
+        dep = item["dep"]
+        package_folder = normalize(dep.get("package_folder", ""))
+        subdirs = dep.get(field, []) or []
+        for sub in subdirs:
+            if package_folder and sub:
+                result.append(f"{package_folder}/{sub}".replace("//", "/"))
+            elif package_folder:
+                result.append(package_folder)
+            elif sub:
+                result.append(normalize(sub))
+    return result
+def generate_cmakedeps_paths(input_data):
+    host_req = input_data.get("host", [])
+    build_req = input_data.get("build", [])
+    test_req = input_data.get("test", [])
+    host_test_reqs = host_req + test_req
+    all_reqs = host_test_reqs + build_req
+    lines = []
+    lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+    pkg_paths = {}
+    for item in all_reqs:
+        dep = item["dep"]
+        pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+        find_mode = dep.get("cmake_find_mode", "config").lower()
+        if find_mode == "none":
+            builddirs = dep.get("builddirs", [])
+            build_dir = builddirs[0] if builddirs else ""
+            package_folder = normalize(dep.get("package_folder", ""))
+            pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+            config_files = dep.get("config_files", [])
+            expected1 = f"{pkg_name}-config.cmake"
+            expected2 = f"{pkg_name}Config.cmake"
+            if expected1 in config_files or expected2 in config_files:
+                pkg_paths[pkg_name] = pkg_folder
+            continue
+        pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+    for pkg_name, folder in pkg_paths.items():
+        lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+    host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+    if host_runtime_dirs:
+        runtime_joined = quote_join(host_runtime_dirs)
+        lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+        lines.append('# Only for VS, needs CMake>=3.27')
+        lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+    direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+    cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+    cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+    cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+    cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+    cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+    if cmake_program_path:
+        lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+    if cmake_library_path:
+        lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+    if cmake_include_path:
+        lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+    if cmake_framework_path:
+        lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+    lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+    if cmake_module_path:
+        lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+    return "\n".join(lines)
+def run_test(test_name, output):
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    return output
+if __name__ == "__main__":
+    test_input = input()
+    data = json.loads(test_input)
+    output = generate_cmakedeps_paths(data)
+    
+    test_name = data.get("run_test")
+    if test_name:
+        result = run_test(test_name, output)
+        print(json.dumps(result))
+    else:
+        print(output)
+h%X8
+import json
+def normalize(path):
+    return path.replace("\\", "/")
+def quote_join(paths):
+    if not paths:
+        return ""
+    return " ".join(f"\"{normalize(p)}\"" for p in paths)
+def get_cmake_paths(reqs, field):
+    result = []
+    for item in reqs:
+        dep = item["dep"]
+        package_folder = normalize(dep.get("package_folder", ""))
+        subdirs = dep.get(field, []) or []
+        for sub in subdirs:
+            if package_folder and sub:
+                result.append(f"{package_folder}/{sub}".replace("//", "/"))
+            elif package_folder:
+                result.append(package_folder)
+            elif sub:
+                result.append(normalize(sub))
+    return result
+def generate_cmakedeps_paths(input_data):
+    host_req = input_data.get("host", [])
+    build_req = input_data.get("build", [])
+    test_req = input_data.get("test", [])
+    host_test_reqs = host_req + test_req
+    all_reqs = host_test_reqs + build_req
+    lines = []
+    lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+    pkg_paths = {}
+    for item in all_reqs:
+        dep = item["dep"]
+        pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+        find_mode = dep.get("cmake_find_mode", "config").lower()
+        if find_mode == "none":
+            builddirs = dep.get("builddirs", [])
+            build_dir = builddirs[0] if builddirs else ""
+            package_folder = normalize(dep.get("package_folder", ""))
+            pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+            config_files = dep.get("config_files", [])
+            expected1 = f"{pkg_name}-config.cmake"
+            expected2 = f"{pkg_name}Config.cmake"
+            if expected1 in config_files or expected2 in config_files:
+                pkg_paths[pkg_name] = pkg_folder
+            continue
+        pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+    for pkg_name, folder in pkg_paths.items():
+        lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+    host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+    if host_runtime_dirs:
+        runtime_joined = quote_join(host_runtime_dirs)
+        lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+        lines.append('# Only for VS, needs CMake>=3.27')
+        lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+    direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+    cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+    cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+    cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+    cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+    cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+    if cmake_program_path:
+        lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+    if cmake_library_path:
+        lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+    if cmake_include_path:
+        lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+    if cmake_framework_path:
+        lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+    lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+    if cmake_module_path:
+        lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+    return "\n".join(lines)
+def correct_function(test_input):
+    data = json.loads(test_input)
+    output = generate_cmakedeps_paths(data)
+    test_name = data.get("run_test")
+    if not test_name:
+        return output
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        return json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output})
+    if test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        return json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output})
+    if test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        return json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output})
+    if test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        return json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output})
+    return output
+if __name__ == "__main__":
+    test_input = input()
+    print(correct_function(test_input))
+h%XL
+import json
+def normalize(path):
+    return path.replace("\\", "/")
+def quote_join(paths):
+    if not paths:
+        return ""
+    return " ".join(f'"{normalize(p)}"' for p in paths)
+def get_cmake_paths(reqs, field):
+    result = []
+    for item in reqs:
+        dep = item["dep"]
+        package_folder = normalize(dep.get("package_folder", ""))
+        subdirs = dep.get(field, []) or []
+        for sub in subdirs:
+            if package_folder and sub:
+                result.append(f"{package_folder}/{sub}".replace("//", "/"))
+            elif package_folder:
+                result.append(package_folder)
+            elif sub:
+                result.append(normalize(sub))
+    return result
+def generate_cmakedeps_paths(input_data):
+    host_req = input_data.get("host", [])
+    build_req = input_data.get("build", [])
+    test_req = input_data.get("test", [])
+    host_test_reqs = host_req + test_req
+    all_reqs = host_test_reqs + build_req
+    lines = []
+    lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+    pkg_paths = {}
+    for item in all_reqs:
+        dep = item["dep"]
+        pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+        find_mode = dep.get("cmake_find_mode", "config").lower()
+        if find_mode == "none":
+            builddirs = dep.get("builddirs", [])
+            build_dir = builddirs[0] if builddirs else ""
+            package_folder = normalize(dep.get("package_folder", ""))
+            pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+            config_files = dep.get("config_files", [])
+            expected1 = f"{pkg_name}-config.cmake"
+            expected2 = f"{pkg_name}Config.cmake"
+            if expected1 in config_files or expected2 in config_files:
+                pkg_paths[pkg_name] = pkg_folder
+            continue
+        pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+    for pkg_name, folder in pkg_paths.items():
+        lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+    host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+    if host_runtime_dirs:
+        runtime_joined = quote_join(host_runtime_dirs)
+        lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined})")
+        lines.append('# Only for VS, needs CMake>=3.27')
+        lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+    direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+    cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+    cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+    cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+    cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+    cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+    if cmake_program_path:
+        lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+    if cmake_library_path:
+        lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+    if cmake_include_path:
+        lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+    if cmake_framework_path:
+        lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+    lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+    if cmake_module_path:
+        lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+    return "\n".join(lines)
+def run_test(test_name, output):
+    if test_name == "test_cmakedeps_direct_deps_paths":
+        checks = {
+            "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+            "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+            "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_cmakedeps_transitive_paths":
+        checks = {
+            "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+            "program_not_bina": '/bina"' not in output,
+            "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+            "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_include_and_lib_paths":
+        checks = {
+            "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+            "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    if test_name == "test_find_program_path":
+        checks = {
+            "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+        }
+        return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+    return output
+def main():
+    input_data = input()
+    data = json.loads(input_data)
+    output = generate_cmakedeps_paths(data)
+    
+    test_name = data.get("run_test")
+    if test_name:
+        result = run_test(test_name, output)
+        print(json.dumps(result))
+    else:
+        print(output)
+if __name__ == "__main__":
+    main()
+ube.
+
+================================================================================
+
+【详细信息（含偏移地址）】
+
+偏移 0x000010 (      16): difftrust.core.function
+偏移 0x00002a (      42): Function
+偏移 0x00003d (      61): spec
+偏移 0x000044 (      68): difftrust.core.specification
+偏移 0x000063 (      99): Specification
+偏移 0x00007b (     123): name
+偏移 0x000081 (     129): )conan/tools/cmake/cmakedeps2/cmakedeps.py
+偏移 0x0000ae (     174): signature
+偏移 0x0000ba (     186): None
+偏移 0x0000c1 (     193): description
+偏移 0x0000d2 (     210): Requirements Document:
+偏移 0x0000ea (     234): Requirement Background
+偏移 0x000102 (     258): Change Source: CMakeConfigDeps adds CMAKE_PREFER_CONFIG / [incubating][CMakeDeps] Adding more CMake paths #17668 The goal is to:
+偏移 0x000184 (     388): Set CMAKE_FIND_PACKAGE_PREFER_CONFIG ON when generating conan_cmakedeps_paths.cmake
+偏移 0x0001d9 (     473): Add more CMake search paths:
+偏移 0x0001f7 (     503): CMAKE_PROGRAM_PATH
+偏移 0x00020b (     523): CMAKE_LIBRARY_PATH
+偏移 0x00021f (     543): CMAKE_INCLUDE_PATH
+偏移 0x000233 (     563): CMAKE_FRAMEWORK_PATH
+偏移 0x000249 (     585): CMAKE_MODULE_PATH
+偏移 0x00025c (     604): Generate <PkgName>_DIR for packages
+偏移 0x000281 (     641): Generate CONAN_RUNTIME_LIB_DIRS and CMAKE_VS_DEBUGGER_ENVIRONMENT if a runtime directory exists
+偏移 0x0002e2 (     738): Core Functionality Requirements
+偏移 0x000303 (     771): The generated CMake content must include:
+偏移 0x00032e (     814): set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)
+偏移 0x000358 (     856): For each dependency package, if it is a CMakeDeps... For build mode, write: `set(<pkg_name>_DIR "${CMAKE_CURRENT_LIST_DIR}")`
+偏移 0x0003d6 (     982): If `find_mode=none`, then if `<name>-config.cmake` or `<name>Config.cmake` exists in its directory, write it to that directory.
+偏移 0x000457 (    1111): CMAKE_PROGRAM_PATH
+偏移 0x00046b (    1131): Collects only bindirs from direct build/tool ​​dependencies
+偏移 0x00049e (    1182): dependencies
+偏移 0x0004ac (    1196): CMAKE_LIBRARY_PATH
+偏移 0x0004bf (    1215): Collects libdirs from host/test dependencies
+偏移 0x0004ed (    1261): CMAKE_INCLUDE_PATH
+偏移 0x000500 (    1280): Collects includedirs from host/test dependencies
+偏移 0x000532 (    1330): CMAKE_FRAMEWORK_PATH
+偏移 0x000547 (    1351): Collects frameworkdirs from host/test dependencies
+偏移 0x00057b (    1403): CMAKE_MODULE_PATH
+偏移 0x00058d (    1421): Collects builddirs from all dependencies
+偏移 0x0005b6 (    1462): Path Collection Rules
+偏移 0x0005cd (    1485): host_test_reqs = host + test
+偏移 0x0005eb (    1515): all_reqs = host + test + direct_build
+偏移 0x000612 (    1554): CMAKE_PROGRAM_PATH only comes from bindirs of dependencies where req.direct == True in all_reqs
+偏移 0x000673 (    1651): CMAKE_LIBRARY_PATH, CMAKE_INCLUDE_PATH, and CMAKE_FRAMEWORK_PATH only come from host_test_reqs
+偏移 0x0006d3 (    1747): CMAKE_MODULE_PATH comes from all_reqs
+偏移 0x0006f9 (    1785): Key Test Point
+偏移 0x000709 (    1801): find_program() can pass CMAKE_PROGRAM_PATH Utility Programs
+偏移 0x000746 (    1862): `find_file()` can find header files via `CMAKE_INCLUDE_PATH`
+偏移 0x000784 (    1924): `find_library()` can find library files via `CMAKE_LIBRARY_PATH`
+偏移 0x0007c6 (    1990): Direct dependency paths are correctly written
+偏移 0x0007f5 (    2037): Transitive dependencies:
+偏移 0x00080f (    2063): `CMAKE_LIBRARY_PATH` / `CMAKE_INCLUDE_PATH` allow transitive dependencies
+偏移 0x00085a (    2138): `CMAKE_PROGRAM_PATH` only contains direct entries, not transitive dependencies
+偏移 0x0008aa (    2218): Test Code Summary
+偏移 0x0008bd (    2237): Test 1: find_program path
+偏移 0x0008d8 (    2264): class TestCMakeDepsPaths:
+偏移 0x0008f3 (    2291): @pytest.mark.parametrize("requires, tool_requires", [(True, False), (False, True), (True, True)])
+偏移 0x000956 (    2390): def test_find_program_path(self, requires, tool_requires):
+偏移 0x000996 (    2454): assert "Found hello prog" in c.out
+偏移 0x0009ba (    2490): if requires and tool_requires:
+偏移 0x0009da (    2522): assert "There is already a 'tool/1.0' package contributing to Test 2: Finding file/find library paths
+偏移 0x000a41 (    2625): def test_find_include_and_lib_paths(self):
+偏移 0x000a71 (    2673): assert "Found hello header" in c.out
+偏移 0x000a97 (    2711): assert "Found hello lib" in c.out
+偏移 0x000aba (    2746): Test 3: Direct dependency path writing
+偏移 0x000ae2 (    2786): def test_cmakedeps_direct_deps_paths():
+偏移 0x000b0f (    2831): assert re.search(r"list\(PREPEND CMAKE_PROGRAM_PATH \".*/bin\"", cmake_paths)
+偏移 0x000b5e (    2910): assert re.search(r"list\(PREPEND CMAKE_LIBRARY_PATH \".*/mylib\"", cmake_paths)
+偏移 0x000baf (    2991): assert re.search(r"list\(PREPEND CMAKE_INCLUDE_PATH \".*/myincludes\"", cmake_paths)
+偏移 0x000c05 (    3077): Test 4: Transitive dependency path writing
+偏移 0x000c31 (    3121): def test_cmakedeps_transitive_paths(): 
+偏移 0x000c59 (    3161): ... 
+偏移 0x000c5e (    3166): assert re.search(r"list\(PREPEND CMAKE_PROGRAM_PATH \".*/libb.*/p/binb\"\)", cmake_paths) 
+偏移 0x000cb9 (    3257): assert not re.search(r"list\(PREPEND CMAKE_PROGRAM_PATH /bina\"", cmake_paths) 
+偏移 0x000d09 (    3337): assert re.search(r"list\(PREPEND CMAKE_LIBRARY_PATH \".*/libb.*/p/libb\" \".*/liba.*/p/liba\"\)", cmake_paths) 
+偏移 0x000d79 (    3449): assert re.search(r"list\(PREPEND CMAKE_INCLUDE_PATH \".*/libb.*/p/includeb\" \".*/liba.*/p/includea\"\)", cmake_paths)
+偏移 0x000df2 (    3570): canonical_solution
+偏移 0x000e0a (    3594): def correct_function(test_input):
+偏移 0x000e2c (    3628):     import json
+偏移 0x000e3d (    3645):     data = json.loads(test_input)
+偏移 0x000e60 (    3680):     def normalize(path):
+偏移 0x000e79 (    3705):         return path.replace("\\", "/")
+偏移 0x000ea1 (    3745):     def quote_join(paths):
+偏移 0x000ebc (    3772):         if not paths:
+偏移 0x000ed2 (    3794):             return ""
+偏移 0x000ee8 (    3816):         return " ".join(f"\"{normalize(p)}\"" for p in paths)
+偏移 0x000f27 (    3879):     def get_cmake_paths(reqs, field):
+偏移 0x000f4d (    3917):         result = []
+偏移 0x000f61 (    3937):         for item in reqs:
+偏移 0x000f7b (    3963):             dep = item["dep"]
+偏移 0x000f99 (    3993):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x000fdf (    4063):             subdirs = dep.get(field, []) or []
+偏移 0x00100e (    4110):             for sub in subdirs:
+偏移 0x00102e (    4142):                 if package_folder and sub:
+偏移 0x001059 (    4185):                     result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x0010a9 (    4265):                 elif package_folder:
+偏移 0x0010ce (    4302):                     result.append(package_folder)
+偏移 0x001100 (    4352):                 elif sub:
+偏移 0x00111a (    4378):                     result.append(normalize(sub))
+偏移 0x00114c (    4428):         return result
+偏移 0x001163 (    4451):     def generate_cmakedeps_paths(input_data):
+偏移 0x001191 (    4497):         host_req = input_data.get("host", [])
+偏移 0x0011bf (    4543):         build_req = input_data.get("build", [])
+偏移 0x0011ef (    4591):         test_req = input_data.get("test", [])
+偏移 0x00121e (    4638):         host_test_reqs = host_req + test_req
+偏移 0x00124b (    4683):         all_reqs = host_test_reqs + build_req
+偏移 0x00127a (    4730):         lines = []
+偏移 0x00128d (    4749):         lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x0012ce (    4814):         lines.append("")
+偏移 0x0012e8 (    4840):         pkg_paths = {}
+偏移 0x0012ff (    4863):         for item in all_reqs:
+偏移 0x00131d (    4893):             dep = item["dep"]
+偏移 0x00133b (    4923):             pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x001382 (    4994):             find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x0013c8 (    5064):             if find_mode == "none":
+偏移 0x0013ec (    5100):                 builddirs = dep.get("builddirs", [])
+偏移 0x001421 (    5153):                 build_dir = builddirs[0] if builddirs else ""
+偏移 0x00145f (    5215):                 package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x0014a9 (    5289):                 pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x00151a (    5402):                 config_files = dep.get("config_files", [])
+偏移 0x001555 (    5461):                 expected1 = f"{pkg_name}-config.cmake"
+偏移 0x00158c (    5516):                 expected2 = f"{pkg_name}Config.cmake"
+偏移 0x0015c2 (    5570):                 if expected1 in config_files or expected2 in config_files:
+偏移 0x00160d (    5645):                     pkg_paths[pkg_name] = pkg_folder
+偏移 0x001642 (    5698):                 continue
+偏移 0x00165c (    5724):             pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x00169b (    5787):         for pkg_name, folder in pkg_paths.items():
+偏移 0x0016ce (    5838):             lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x00170d (    5901):         host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x001751 (    5969):         if host_runtime_dirs:
+偏移 0x00176f (    5999):             runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x0017aa (    6058):             lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+偏移 0x0017f5 (    6133):             lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x001832 (    6194):             lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x00189a (    6298):         direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x0018f1 (    6385):         cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x00193e (    6462):         cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x001986 (    6534):         cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x0019d2 (    6610):         cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x001a22 (    6690):         cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x001a66 (    6758):         if cmake_program_path:
+偏移 0x001a85 (    6789):             lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x001ae4 (    6884):         if cmake_library_path:
+偏移 0x001b03 (    6915):             lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x001b62 (    7010):         if cmake_include_path:
+偏移 0x001b81 (    7041):             lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x001be0 (    7136):         if cmake_framework_path:
+偏移 0x001c01 (    7169):             lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x001c65 (    7269):         lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x001cbd (    7357):         if cmake_module_path:
+偏移 0x001cdb (    7387):             lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x001d39 (    7481):         return "\n".join(lines)
+偏移 0x001d5a (    7514):     output = generate_cmakedeps_paths(data)
+偏移 0x001d87 (    7559):     test_name = data.get("run_test")
+偏移 0x001dac (    7596):     if not test_name:
+偏移 0x001dc2 (    7618):         return output
+偏移 0x001dd9 (    7641):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x001e11 (    7697):         checks = {
+偏移 0x001e24 (    7716):             "prefer_config": 'set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)' in output,
+偏移 0x001e77 (    7799):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x001ed7 (    7895):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x001f39 (    7993):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x001fa0 (    8096):         }
+偏移 0x001faa (    8106):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x002010 (    8208):     if test_name == "test_cmakedeps_transitive_paths":
+偏移 0x002047 (    8263):         checks = {
+偏移 0x00205a (    8282):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x0020c7 (    8391):             "program_not_bina": '/bina"' not in output,
+偏移 0x0020ff (    8447):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x002182 (    8578):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x002215 (    8725):         }
+偏移 0x00221f (    8735):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x002285 (    8837):     if test_name == "test_find_include_and_lib_paths":
+偏移 0x0022bc (    8892):         checks = {
+偏移 0x0022cf (    8911):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x002339 (    9017):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x0023a7 (    9127):         }
+偏移 0x0023b1 (    9137):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x002417 (    9239):     if test_name == "test_find_program_path":
+偏移 0x002445 (    9285):         checks = {
+偏移 0x002458 (    9304):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x0024c1 (    9409):         }
+偏移 0x0024cb (    9419):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x002531 (    9521):     return output
+偏移 0x002545 (    9541): if __name__ == "__main__":
+偏移 0x002560 (    9568):     test_input = input()  # 这里请你给出几个测试输入方便我手工调试
+偏移 0x0025b6 (    9654):     print(correct_function(test_input))
+偏移 0x0025df (    9695):     # 可用测试输入 1：直依赖路径
+偏移 0x00260c (    9740):     # {"run_test":"test_cmakedeps_direct_deps_paths","host":[{"direct":true,"dep":{"name":"lib","pkg_name":"lib","package_folder":"/root/lib/1.0/p","includedirs":["myincludes"],"libdirs":["mylib"],"bindirs":["bin"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+偏移 0x00273a (   10042):     # 可用测试输入 2：传递依赖路径
+偏移 0x00276a (   10090):     # {"run_test":"test_cmakedeps_transitive_paths","host":[{"direct":true,"dep":{"name":"libb","pkg_name":"libb","package_folder":"/root/libb/1.0/p","includedirs":["includeb"],"libdirs":["libb"],"bindirs":["binb"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}},{"direct":false,"dep":{"name":"liba","pkg_name":"liba","package_folder":"/root/liba/1.0/p","includedirs":["includea"],"libdirs":["liba"],"bindirs":["bina"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+偏移 0x002973 (   10611):     # 可用测试输入 3：find include/lib
+偏移 0x002990 (   10640): find include/lib
+偏移 0x0029a1 (   10657):     # {"run_test":"test_find_include_and_lib_paths","host":[{"direct":true,"dep":{"name":"hello","pkg_name":"hello","package_folder":"/root/hello/1.0/p","includedirs":["include"],"libdirs":["lib"],"bindirs":[],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+偏移 0x002aca (   10954):     # 可用测试输入 4：find program
+偏移 0x002ae7 (   10983): find program
+偏移 0x002af4 (   10996):     # {"run_test":"test_find_program_path","host":[],"build":[{"direct":true,"dep":{"name":"tool","pkg_name":"tool","package_folder":"/root/tool/1.0/p","includedirs":[],"libdirs":[],"bindirs":["bin"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"test":[]}
+偏移 0x002c08 (   11272):     # 可用测试输入 5：直接查看生成的 cmake 文件
+偏移 0x002c3a (   11322):  cmake 
+偏移 0x002c48 (   11336):     # {"host":[{"direct":true,"dep":{"name":"hello","pkg_name":"hello","package_folder":"/root/hello/1.0/p","includedirs":["include"],"libdirs":["lib"],"bindirs":["bin"],"builddirs":["cmake"],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[],"host_runtime_dirs":["/root/hello/1.0/p/bin"]}
+偏移 0x002d7f (   11647): task_id
+偏移 0x002d89 (   11657): Task_027
+偏移 0x002d94 (   11668): test_cases
+偏移 0x002da9 (   11689): {"host":[{"direct":true,"dep":{"name":"hello","pkg_name":"hello","package_folder":"/root/hello/1.0/p","includedirs":["include"],"libdirs":["lib"],"bindirs":["bin"],"builddirs":["cmake"],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[],"host_runtime_dirs":["/root/hello/1.0/p/bin"]}
+偏移 0x002ee0 (   12000): {"run_test":"test_find_program_path","host":[],"build":[{"direct":true,"dep":{"name":"tool","pkg_name":"tool","package_folder":"/root/tool/1.0/p","includedirs":[],"libdirs":[],"bindirs":["bin"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"test":[]}
+偏移 0x002ff5 (   12277): {"run_test":"test_find_include_and_lib_paths","host":[{"direct":true,"dep":{"name":"hello","pkg_name":"hello","package_folder":"/root/hello/1.0/p","includedirs":["include"],"libdirs":["lib"],"bindirs":[],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+偏移 0x00311f (   12575): {"run_test":"test_cmakedeps_transitive_paths","host":[{"direct":true,"dep":{"name":"libb","pkg_name":"libb","package_folder":"/root/libb/1.0/p","includedirs":["includeb"],"libdirs":["libb"],"bindirs":["binb"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}},{"direct":false,"dep":{"name":"liba","pkg_name":"liba","package_folder":"/root/liba/1.0/p","includedirs":["includea"],"libdirs":["liba"],"bindirs":["bina"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+偏移 0x003329 (   13097): {"run_test":"test_cmakedeps_direct_deps_paths","host":[{"direct":true,"dep":{"name":"lib","pkg_name":"lib","package_folder":"/root/lib/1.0/p","includedirs":["myincludes"],"libdirs":["mylib"],"bindirs":["bin"],"builddirs":[],"frameworkdirs":[],"cmake_find_mode":"config"}}],"build":[],"test":[]}
+偏移 0x003454 (   13396): imports
+偏移 0x00345f (   13407): constraints
+偏移 0x00346e (   13422): additional_information
+偏移 0x00348a (   13450): code
+偏移 0x003494 (   13460): import json
+偏移 0x0034a1 (   13473): def normalize(path):
+偏移 0x0034b6 (   13494):     return path.replace("\\", "/")
+偏移 0x0034da (   13530): def quote_join(paths):
+偏移 0x0034f1 (   13553):     if not paths:
+偏移 0x003503 (   13571):         return ""
+偏移 0x003515 (   13589):     return " ".join(f"\"{normalize(p)}\"" for p in paths)
+偏移 0x003550 (   13648): def get_cmake_paths(reqs, field):
+偏移 0x003572 (   13682):     result = []
+偏移 0x003582 (   13698):     for item in reqs:
+偏移 0x003598 (   13720):         dep = item["dep"]
+偏移 0x0035b2 (   13746):         package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x0035f4 (   13812):         subdirs = dep.get(field, []) or []
+偏移 0x00361f (   13855):         for sub in subdirs:
+偏移 0x00363b (   13883):             if package_folder and sub:
+偏移 0x003662 (   13922):                 result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x0036ae (   13998):             elif package_folder:
+偏移 0x0036cf (   14031):                 result.append(package_folder)
+偏移 0x0036fd (   14077):             elif sub:
+偏移 0x003713 (   14099):                 result.append(normalize(sub))
+偏移 0x003741 (   14145):     return result
+偏移 0x003754 (   14164): def generate_cmakedeps_paths(input_data):
+偏移 0x00377e (   14206):     host_req = input_data.get("host", [])
+偏移 0x0037a8 (   14248):     build_req = input_data.get("build", [])
+偏移 0x0037d4 (   14292):     test_req = input_data.get("test", [])
+偏移 0x0037ff (   14335):     host_test_reqs = host_req + test_req
+偏移 0x003828 (   14376):     all_reqs = host_test_reqs + build_req
+偏移 0x003853 (   14419):     lines = []
+偏移 0x003862 (   14434):     lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x0038a0 (   14496):     pkg_paths = {}
+偏移 0x0038b3 (   14515):     for item in all_reqs:
+偏移 0x0038cd (   14541):         dep = item["dep"]
+偏移 0x0038e7 (   14567):         pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x00392a (   14634):         find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x00396c (   14700):         if find_mode == "none":
+偏移 0x00398c (   14732):             builddirs = dep.get("builddirs", [])
+偏移 0x0039bd (   14781):             build_dir = builddirs[0] if builddirs else ""
+偏移 0x0039f7 (   14839):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x003a3d (   14909):             pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x003aaa (   15018):             config_files = dep.get("config_files", [])
+偏移 0x003ae1 (   15073):             expected1 = f"{pkg_name}-config.cmake"
+偏移 0x003b14 (   15124):             expected2 = f"{pkg_name}Config.cmake"
+偏移 0x003b46 (   15174):             if expected1 in config_files or expected2 in config_files:
+偏移 0x003b8d (   15245):                 pkg_paths[pkg_name] = pkg_folder
+偏移 0x003bbe (   15294):             continue
+偏移 0x003bd4 (   15316):         pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x003c0f (   15375):     for pkg_name, folder in pkg_paths.items():
+偏移 0x003c3e (   15422):         lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x003c79 (   15481):     host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x003cb9 (   15545):     if host_runtime_dirs:
+偏移 0x003cd3 (   15571):         runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x003d0a (   15626):         lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+偏移 0x003d51 (   15697):         lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x003d8a (   15754):         lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x003dee (   15854):     direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x003e41 (   15937):     cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x003e8a (   16010):     cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x003ece (   16078):     cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x003f16 (   16150):     cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x003f62 (   16226):     cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x003fa2 (   16290):     if cmake_program_path:
+偏移 0x003fbd (   16317):         lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x004018 (   16408):     if cmake_library_path:
+偏移 0x004033 (   16435):         lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x00408e (   16526):     if cmake_include_path:
+偏移 0x0040a9 (   16553):         lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x004104 (   16644):     if cmake_framework_path:
+偏移 0x004121 (   16673):         lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x004181 (   16769):     lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x0041d5 (   16853):     if cmake_module_path:
+偏移 0x0041ef (   16879):         lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x004249 (   16969):     return "\n".join(lines)
+偏移 0x004266 (   16998): def run_test(test_name, output):
+偏移 0x004287 (   17031):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x0042bf (   17087):         checks = {
+偏移 0x0042d2 (   17106):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x004332 (   17202):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x004394 (   17300):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x0043fb (   17403):         }
+偏移 0x004405 (   17413):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00446b (   17515):     if test_name == "test_cmakedeps_transitive_paths":
+偏移 0x0044a2 (   17570):         checks = {
+偏移 0x0044b5 (   17589):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x004522 (   17698):             "program_not_bina": '/bina"' not in output,
+偏移 0x00455a (   17754):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x0045dd (   17885):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x004670 (   18032):         }
+偏移 0x00467a (   18042):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x0046e0 (   18144):     if test_name == "test_find_include_and_lib_paths":
+偏移 0x004717 (   18199):         checks = {
+偏移 0x00472a (   18218):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x004794 (   18324):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x004802 (   18434):         }
+偏移 0x00480c (   18444):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x004872 (   18546):     if test_name == "test_find_program_path":
+偏移 0x0048a0 (   18592):         checks = {
+偏移 0x0048b3 (   18611):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x00491c (   18716):         }
+偏移 0x004926 (   18726):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00498c (   18828):     return output
+偏移 0x00499f (   18847): if __name__ == "__main__":
+偏移 0x0049ba (   18874):     test_input = input()
+偏移 0x0049d3 (   18899):     data = json.loads(test_input)
+偏移 0x0049f5 (   18933):     
+偏移 0x0049fa (   18938):     output = generate_cmakedeps_paths(data)
+偏移 0x004a26 (   18982):     
+偏移 0x004a2b (   18987):     test_name = data.get("run_test")
+偏移 0x004a50 (   19024):     if test_name:
+偏移 0x004a62 (   19042):         result = run_test(test_name, output)
+偏移 0x004a8f (   19087):         print(json.dumps(result))
+偏移 0x004ab1 (   19121):     else:
+偏移 0x004abb (   19131):         print(output)
+偏移 0x004aea (   19178): import json
+偏移 0x004af7 (   19191): def normalize(path):
+偏移 0x004b0c (   19212):     return path.replace("\\", "/")
+偏移 0x004b30 (   19248): def quote_join(paths):
+偏移 0x004b47 (   19271):     if not paths:
+偏移 0x004b59 (   19289):         return ""
+偏移 0x004b6b (   19307):     return " ".join(f"\"{normalize(p)}\"" for p in paths)
+偏移 0x004ba6 (   19366): def get_cmake_paths(reqs, field):
+偏移 0x004bc8 (   19400):     result = []
+偏移 0x004bd8 (   19416):     for item in reqs:
+偏移 0x004bee (   19438):         dep = item["dep"]
+偏移 0x004c08 (   19464):         package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x004c4a (   19530):         subdirs = dep.get(field, []) or []
+偏移 0x004c75 (   19573):         for sub in subdirs:
+偏移 0x004c91 (   19601):             if package_folder and sub:
+偏移 0x004cb8 (   19640):                 result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x004d04 (   19716):             elif package_folder:
+偏移 0x004d25 (   19749):                 result.append(package_folder)
+偏移 0x004d53 (   19795):             elif sub:
+偏移 0x004d69 (   19817):                 result.append(normalize(sub))
+偏移 0x004d97 (   19863):     return result
+偏移 0x004daa (   19882): def generate_cmakedeps_paths(input_data):
+偏移 0x004dd4 (   19924):     host_req = input_data.get("host", [])
+偏移 0x004dfe (   19966):     build_req = input_data.get("build", [])
+偏移 0x004e2a (   20010):     test_req = input_data.get("test", [])
+偏移 0x004e55 (   20053):     host_test_reqs = host_req + test_req
+偏移 0x004e7e (   20094):     all_reqs = host_test_reqs + build_req
+偏移 0x004ea9 (   20137):     lines = []
+偏移 0x004eb8 (   20152):     lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x004ef6 (   20214):     pkg_paths = {}
+偏移 0x004f09 (   20233):     for item in all_reqs:
+偏移 0x004f23 (   20259):         dep = item["dep"]
+偏移 0x004f3d (   20285):         pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x004f80 (   20352):         find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x004fc2 (   20418):         if find_mode == "none":
+偏移 0x004fe2 (   20450):             builddirs = dep.get("builddirs", [])
+偏移 0x005013 (   20499):             build_dir = builddirs[0] if builddirs else ""
+偏移 0x00504d (   20557):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x005093 (   20627):             pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x005100 (   20736):             config_files = dep.get("config_files", [])
+偏移 0x005137 (   20791):             expected1 = f"{pkg_name}-config.cmake"
+偏移 0x00516a (   20842):             expected2 = f"{pkg_name}Config.cmake"
+偏移 0x00519c (   20892):             if expected1 in config_files or expected2 in config_files:
+偏移 0x0051e3 (   20963):                 pkg_paths[pkg_name] = pkg_folder
+偏移 0x005214 (   21012):             continue
+偏移 0x00522a (   21034):         pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x005265 (   21093):     for pkg_name, folder in pkg_paths.items():
+偏移 0x005294 (   21140):         lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x0052cf (   21199):     host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x00530f (   21263):     if host_runtime_dirs:
+偏移 0x005329 (   21289):         runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x005360 (   21344):         lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+偏移 0x0053a7 (   21415):         lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x0053e0 (   21472):         lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x005444 (   21572):     direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x005497 (   21655):     cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x0054e0 (   21728):     cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x005524 (   21796):     cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x00556c (   21868):     cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x0055b8 (   21944):     cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x0055f8 (   22008):     if cmake_program_path:
+偏移 0x005613 (   22035):         lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x00566e (   22126):     if cmake_library_path:
+偏移 0x005689 (   22153):         lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x0056e4 (   22244):     if cmake_include_path:
+偏移 0x0056ff (   22271):         lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x00575a (   22362):     if cmake_framework_path:
+偏移 0x005777 (   22391):         lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x0057d7 (   22487):     lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x00582b (   22571):     if cmake_module_path:
+偏移 0x005845 (   22597):         lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x00589f (   22687):     return "\n".join(lines)
+偏移 0x0058bc (   22716): def main():
+偏移 0x0058c8 (   22728):     test_input = input()
+偏移 0x0058e1 (   22753):     data = json.loads(test_input)
+偏移 0x005903 (   22787):     output = generate_cmakedeps_paths(data)
+偏移 0x005930 (   22832):     test_name = data.get("run_test")
+偏移 0x005955 (   22869):     if not test_name:
+偏移 0x00596b (   22891):         print(output)
+偏移 0x005981 (   22913):         return
+偏移 0x005991 (   22929):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x0059c9 (   22985):         checks = {
+偏移 0x0059dc (   23004):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x005a3c (   23100):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x005a9e (   23198):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x005b05 (   23301):         }
+偏移 0x005b0f (   23311):         result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x005b76 (   23414):         print(json.dumps(result))
+偏移 0x005b98 (   23448):         return
+偏移 0x005ba8 (   23464):     if test_name == "test_cmakedeps_transitive_paths":
+偏移 0x005bdf (   23519):         checks = {
+偏移 0x005bf2 (   23538):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x005c5f (   23647):             "program_not_bina": '/bina"' not in output,
+偏移 0x005c97 (   23703):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x005d1a (   23834):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x005dad (   23981):         }
+偏移 0x005db7 (   23991):         result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x005e1e (   24094):         print(json.dumps(result))
+偏移 0x005e40 (   24128):         return
+偏移 0x005e50 (   24144):     if test_name == "test_find_include_and_lib_paths":
+偏移 0x005e87 (   24199):         checks = {
+偏移 0x005e9a (   24218):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x005f04 (   24324):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x005f72 (   24434):         }
+偏移 0x005f7c (   24444):         result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x005fe3 (   24547):         print(json.dumps(result))
+偏移 0x006005 (   24581):         return
+偏移 0x006015 (   24597):     if test_name == "test_find_program_path":
+偏移 0x006043 (   24643):         checks = {
+偏移 0x006056 (   24662):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x0060bf (   24767):         }
+偏移 0x0060c9 (   24777):         result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x006130 (   24880):         print(json.dumps(result))
+偏移 0x006152 (   24914):         return
+偏移 0x006162 (   24930):     print(output)
+偏移 0x006175 (   24949): if __name__ == "__main__":
+偏移 0x006190 (   24976):     main()
+偏移 0x0061b4 (   25012): import json
+偏移 0x0061c1 (   25025): def normalize(path):
+偏移 0x0061d6 (   25046):     return path.replace("\\", "/")
+偏移 0x0061fa (   25082): def quote_join(paths):
+偏移 0x006211 (   25105):     if not paths:
+偏移 0x006223 (   25123):         return ""
+偏移 0x006235 (   25141):     return " ".join(f"\"{normalize(p)}\"" for p in paths)
+偏移 0x006270 (   25200): def get_cmake_paths(reqs, field):
+偏移 0x006292 (   25234):     result = []
+偏移 0x0062a2 (   25250):     for item in reqs:
+偏移 0x0062b8 (   25272):         dep = item["dep"]
+偏移 0x0062d2 (   25298):         package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x006314 (   25364):         subdirs = dep.get(field, []) or []
+偏移 0x00633f (   25407):         for sub in subdirs:
+偏移 0x00635b (   25435):             if package_folder and sub:
+偏移 0x006382 (   25474):                 result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x0063ce (   25550):             elif package_folder:
+偏移 0x0063ef (   25583):                 result.append(package_folder)
+偏移 0x00641d (   25629):             elif sub:
+偏移 0x006433 (   25651):                 result.append(normalize(sub))
+偏移 0x006461 (   25697):     return result
+偏移 0x006474 (   25716): def generate_cmakedeps_paths(input_data):
+偏移 0x00649e (   25758):     host_req = input_data.get("host", [])
+偏移 0x0064c8 (   25800):     build_req = input_data.get("build", [])
+偏移 0x0064f4 (   25844):     test_req = input_data.get("test", [])
+偏移 0x00651f (   25887):     host_test_reqs = host_req + test_req
+偏移 0x006548 (   25928):     all_reqs = host_test_reqs + build_req
+偏移 0x006573 (   25971):     lines = []
+偏移 0x006582 (   25986):     lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x0065c0 (   26048):     pkg_paths = {}
+偏移 0x0065d3 (   26067):     for item in all_reqs:
+偏移 0x0065ed (   26093):         dep = item["dep"]
+偏移 0x006607 (   26119):         pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x00664a (   26186):         find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x00668c (   26252):         if find_mode == "none":
+偏移 0x0066ac (   26284):             builddirs = dep.get("builddirs", [])
+偏移 0x0066dd (   26333):             build_dir = builddirs[0] if builddirs else ""
+偏移 0x006717 (   26391):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00675d (   26461):             pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x0067ca (   26570):             config_files = dep.get("config_files", [])
+偏移 0x006801 (   26625):             expected1 = f"{pkg_name}-config.cmake"
+偏移 0x006834 (   26676):             expected2 = f"{pkg_name}Config.cmake"
+偏移 0x006866 (   26726):             if expected1 in config_files or expected2 in config_files:
+偏移 0x0068ad (   26797):                 pkg_paths[pkg_name] = pkg_folder
+偏移 0x0068de (   26846):             continue
+偏移 0x0068f4 (   26868):         pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x00692f (   26927):     for pkg_name, folder in pkg_paths.items():
+偏移 0x00695e (   26974):         lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x006999 (   27033):     host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x0069d9 (   27097):     if host_runtime_dirs:
+偏移 0x0069f3 (   27123):         runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x006a2a (   27178):         lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+偏移 0x006a71 (   27249):         lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x006aaa (   27306):         lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x006b0e (   27406):     direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x006b61 (   27489):     cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x006baa (   27562):     cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x006bee (   27630):     cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x006c36 (   27702):     cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x006c82 (   27778):     cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x006cc2 (   27842):     if cmake_program_path:
+偏移 0x006cdd (   27869):         lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x006d38 (   27960):     if cmake_library_path:
+偏移 0x006d53 (   27987):         lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x006dae (   28078):     if cmake_include_path:
+偏移 0x006dc9 (   28105):         lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x006e24 (   28196):     if cmake_framework_path:
+偏移 0x006e41 (   28225):         lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x006ea1 (   28321):     lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x006ef5 (   28405):     if cmake_module_path:
+偏移 0x006f0f (   28431):         lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x006f69 (   28521):     return "\n".join(lines)
+偏移 0x006f86 (   28550): def main():
+偏移 0x006f92 (   28562):     test_input = input()
+偏移 0x006fab (   28587):     data = json.loads(test_input)
+偏移 0x006fcd (   28621):     output = generate_cmakedeps_paths(data)
+偏移 0x006ffa (   28666):     test_name = data.get("run_test")
+偏移 0x00701f (   28703):     if not test_name:
+偏移 0x007035 (   28725):         print(output)
+偏移 0x00704b (   28747):         return
+偏移 0x00705b (   28763):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x007093 (   28819):         checks = {
+偏移 0x0070a6 (   28838):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x007106 (   28934):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x007168 (   29032):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x0071cf (   29135):         }
+偏移 0x0071d9 (   29145):         result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x007240 (   29248):         print(json.dumps(result))
+偏移 0x007262 (   29282):         return
+偏移 0x007272 (   29298):     if test_name == "test_cmakedeps_transitive_paths":
+偏移 0x0072a9 (   29353):         checks = {
+偏移 0x0072bc (   29372):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x007329 (   29481):             "program_not_bina": '/bina"' not in output,
+偏移 0x007361 (   29537):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x0073e4 (   29668):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x007477 (   29815):         }
+偏移 0x007481 (   29825):         result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x0074e8 (   29928):         print(json.dumps(result))
+偏移 0x00750a (   29962):         return
+偏移 0x00751a (   29978):     if test_name == "test_find_include_and_lib_paths":
+偏移 0x007551 (   30033):         checks = {
+偏移 0x007564 (   30052):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x0075ce (   30158):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x00763c (   30268):         }
+偏移 0x007646 (   30278):         result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x0076ad (   30381):         print(json.dumps(result))
+偏移 0x0076cf (   30415):         return
+偏移 0x0076df (   30431):     if test_name == "test_find_program_path":
+偏移 0x00770d (   30477):         checks = {
+偏移 0x007720 (   30496):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x007789 (   30601):         }
+偏移 0x007793 (   30611):         result = {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x0077fa (   30714):         print(json.dumps(result))
+偏移 0x00781c (   30748):         return
+偏移 0x00782c (   30764):     print(output)
+偏移 0x00783f (   30783): if __name__ == "__main__":
+偏移 0x00785a (   30810):     main()
+偏移 0x007877 (   30839): h%X<
+偏移 0x00787e (   30846): import json
+偏移 0x00788b (   30859): def normalize(path):
+偏移 0x0078a0 (   30880):     return path.replace("\\", "/")
+偏移 0x0078c4 (   30916): def quote_join(paths):
+偏移 0x0078db (   30939):     if not paths:
+偏移 0x0078ed (   30957):         return ""
+偏移 0x0078ff (   30975):     return " ".join(f"\"{normalize(p)}\"" for p in paths)
+偏移 0x00793a (   31034): def get_cmake_paths(reqs, field):
+偏移 0x00795c (   31068):     result = []
+偏移 0x00796c (   31084):     for item in reqs:
+偏移 0x007982 (   31106):         dep = item["dep"]
+偏移 0x00799c (   31132):         package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x0079de (   31198):         subdirs = dep.get(field, []) or []
+偏移 0x007a09 (   31241):         for sub in subdirs:
+偏移 0x007a25 (   31269):             if package_folder and sub:
+偏移 0x007a4c (   31308):                 result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x007a98 (   31384):             elif package_folder:
+偏移 0x007ab9 (   31417):                 result.append(package_folder)
+偏移 0x007ae7 (   31463):             elif sub:
+偏移 0x007afd (   31485):                 result.append(normalize(sub))
+偏移 0x007b2b (   31531):     return result
+偏移 0x007b3e (   31550): def generate_cmakedeps_paths(input_data):
+偏移 0x007b68 (   31592):     host_req = input_data.get("host", [])
+偏移 0x007b92 (   31634):     build_req = input_data.get("build", [])
+偏移 0x007bbe (   31678):     test_req = input_data.get("test", [])
+偏移 0x007be9 (   31721):     host_test_reqs = host_req + test_req
+偏移 0x007c12 (   31762):     all_reqs = host_test_reqs + build_req
+偏移 0x007c3d (   31805):     lines = []
+偏移 0x007c4c (   31820):     lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x007c8a (   31882):     pkg_paths = {}
+偏移 0x007c9d (   31901):     for item in all_reqs:
+偏移 0x007cb7 (   31927):         dep = item["dep"]
+偏移 0x007cd1 (   31953):         pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x007d14 (   32020):         find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x007d56 (   32086):         if find_mode == "none":
+偏移 0x007d76 (   32118):             builddirs = dep.get("builddirs", [])
+偏移 0x007da7 (   32167):             build_dir = builddirs[0] if builddirs else ""
+偏移 0x007de1 (   32225):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x007e27 (   32295):             pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x007e94 (   32404):             config_files = dep.get("config_files", [])
+偏移 0x007ecb (   32459):             expected1 = f"{pkg_name}-config.cmake"
+偏移 0x007efe (   32510):             expected2 = f"{pkg_name}Config.cmake"
+偏移 0x007f30 (   32560):             if expected1 in config_files or expected2 in config_files:
+偏移 0x007f77 (   32631):                 pkg_paths[pkg_name] = pkg_folder
+偏移 0x007fa8 (   32680):             continue
+偏移 0x007fbe (   32702):         pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x007ff9 (   32761):     for pkg_name, folder in pkg_paths.items():
+偏移 0x008028 (   32808):         lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x008063 (   32867):     host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x0080a3 (   32931):     if host_runtime_dirs:
+偏移 0x0080bd (   32957):         runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x0080f4 (   33012):         lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+偏移 0x00813b (   33083):         lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x008174 (   33140):         lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x0081d8 (   33240):     direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x00822b (   33323):     cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x008274 (   33396):     cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x0082b8 (   33464):     cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x008300 (   33536):     cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x00834c (   33612):     cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x00838c (   33676):     if cmake_program_path:
+偏移 0x0083a7 (   33703):         lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x008402 (   33794):     if cmake_library_path:
+偏移 0x00841d (   33821):         lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x008478 (   33912):     if cmake_include_path:
+偏移 0x008493 (   33939):         lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x0084ee (   34030):     if cmake_framework_path:
+偏移 0x00850b (   34059):         lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x00856b (   34155):     lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x0085bf (   34239):     if cmake_module_path:
+偏移 0x0085d9 (   34265):         lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x008633 (   34355):     return "\n".join(lines)
+偏移 0x008650 (   34384): def run_test(test_name, output):
+偏移 0x008671 (   34417):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x0086a9 (   34473):         checks = {
+偏移 0x0086bc (   34492):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x00871c (   34588):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x00877e (   34686):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x0087e5 (   34789):         }
+偏移 0x0087ef (   34799):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x008855 (   34901):     if test_name == "test_cmakedeps_transitive_paths":
+偏移 0x00888c (   34956):         checks = {
+偏移 0x00889f (   34975):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x00890c (   35084):             "program_not_bina": '/bina"' not in output,
+偏移 0x008944 (   35140):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x0089c7 (   35271):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x008a5a (   35418):         }
+偏移 0x008a64 (   35428):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x008aca (   35530):     if test_name == "test_find_include_and_lib_paths":
+偏移 0x008b01 (   35585):         checks = {
+偏移 0x008b14 (   35604):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x008b7e (   35710):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x008bec (   35820):         }
+偏移 0x008bf6 (   35830):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x008c5c (   35932):     if test_name == "test_find_program_path":
+偏移 0x008c8a (   35978):         checks = {
+偏移 0x008c9d (   35997):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x008d06 (   36102):         }
+偏移 0x008d10 (   36112):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x008d76 (   36214):     return output
+偏移 0x008d89 (   36233): if __name__ == "__main__":
+偏移 0x008da4 (   36260):     test_input = input()
+偏移 0x008dbd (   36285):     data = json.loads(test_input)
+偏移 0x008ddf (   36319):     
+偏移 0x008de4 (   36324):     output = generate_cmakedeps_paths(data)
+偏移 0x008e10 (   36368):     
+偏移 0x008e15 (   36373):     test_name = data.get("run_test")
+偏移 0x008e3a (   36410):     if test_name:
+偏移 0x008e4c (   36428):         result = run_test(test_name, output)
+偏移 0x008e79 (   36473):         print(json.dumps(result))
+偏移 0x008e9b (   36507):     else:
+偏移 0x008ea5 (   36517):         print(output)
+偏移 0x008ecd (   36557): h%X(
+偏移 0x008ed4 (   36564): import json
+偏移 0x008ee1 (   36577): def normalize(path):
+偏移 0x008ef6 (   36598):     return path.replace("\\", "/")
+偏移 0x008f1a (   36634): def quote_join(paths):
+偏移 0x008f31 (   36657):     if not paths:
+偏移 0x008f43 (   36675):         return ""
+偏移 0x008f55 (   36693):     return " ".join(f"\"{normalize(p)}\"" for p in paths)
+偏移 0x008f90 (   36752): def get_cmake_paths(reqs, field):
+偏移 0x008fb2 (   36786):     result = []
+偏移 0x008fc2 (   36802):     for item in reqs:
+偏移 0x008fd8 (   36824):         dep = item["dep"]
+偏移 0x008ff2 (   36850):         package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x009034 (   36916):         subdirs = dep.get(field, []) or []
+偏移 0x00905f (   36959):         for sub in subdirs:
+偏移 0x00907b (   36987):             if package_folder and sub:
+偏移 0x0090a2 (   37026):                 result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x0090ee (   37102):             elif package_folder:
+偏移 0x00910f (   37135):                 result.append(package_folder)
+偏移 0x00913d (   37181):             elif sub:
+偏移 0x009153 (   37203):                 result.append(normalize(sub))
+偏移 0x009181 (   37249):     return result
+偏移 0x009194 (   37268): def generate_cmakedeps_paths(input_data):
+偏移 0x0091be (   37310):     host_req = input_data.get("host", [])
+偏移 0x0091e8 (   37352):     build_req = input_data.get("build", [])
+偏移 0x009214 (   37396):     test_req = input_data.get("test", [])
+偏移 0x00923f (   37439):     host_test_reqs = host_req + test_req
+偏移 0x009268 (   37480):     all_reqs = host_test_reqs + build_req
+偏移 0x009293 (   37523):     lines = []
+偏移 0x0092a2 (   37538):     lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x0092e0 (   37600):     pkg_paths = {}
+偏移 0x0092f3 (   37619):     for item in all_reqs:
+偏移 0x00930d (   37645):         dep = item["dep"]
+偏移 0x009327 (   37671):         pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x00936a (   37738):         find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x0093ac (   37804):         if find_mode == "none":
+偏移 0x0093cc (   37836):             builddirs = dep.get("builddirs", [])
+偏移 0x0093fd (   37885):             build_dir = builddirs[0] if builddirs else ""
+偏移 0x009437 (   37943):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00947d (   38013):             pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x0094ea (   38122):             config_files = dep.get("config_files", [])
+偏移 0x009521 (   38177):             expected1 = f"{pkg_name}-config.cmake"
+偏移 0x009554 (   38228):             expected2 = f"{pkg_name}Config.cmake"
+偏移 0x009586 (   38278):             if expected1 in config_files or expected2 in config_files:
+偏移 0x0095cd (   38349):                 pkg_paths[pkg_name] = pkg_folder
+偏移 0x0095fe (   38398):             continue
+偏移 0x009614 (   38420):         pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x00964f (   38479):     for pkg_name, folder in pkg_paths.items():
+偏移 0x00967e (   38526):         lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x0096b9 (   38585):     host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x0096f9 (   38649):     if host_runtime_dirs:
+偏移 0x009713 (   38675):         runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x00974a (   38730):         lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+偏移 0x009791 (   38801):         lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x0097ca (   38858):         lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x00982e (   38958):     direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x009881 (   39041):     cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x0098ca (   39114):     cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x00990e (   39182):     cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x009956 (   39254):     cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x0099a2 (   39330):     cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x0099e2 (   39394):     if cmake_program_path:
+偏移 0x0099fd (   39421):         lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x009a58 (   39512):     if cmake_library_path:
+偏移 0x009a73 (   39539):         lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x009ace (   39630):     if cmake_include_path:
+偏移 0x009ae9 (   39657):         lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x009b44 (   39748):     if cmake_framework_path:
+偏移 0x009b61 (   39777):         lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x009bc1 (   39873):     lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x009c15 (   39957):     if cmake_module_path:
+偏移 0x009c2f (   39983):         lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x009c89 (   40073):     return "\n".join(lines)
+偏移 0x009ca6 (   40102): def main():
+偏移 0x009cb2 (   40114):     test_input = input()
+偏移 0x009ccb (   40139):     data = json.loads(test_input)
+偏移 0x009ced (   40173):     output = generate_cmakedeps_paths(data)
+偏移 0x009d1a (   40218):     test_name = data.get("run_test")
+偏移 0x009d3f (   40255):     if not test_name:
+偏移 0x009d55 (   40277):         print(output)
+偏移 0x009d6b (   40299):         return
+偏移 0x009d7b (   40315):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x009db3 (   40371):         checks = {
+偏移 0x009dc6 (   40390):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x009e26 (   40486):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x009e88 (   40584):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x009eef (   40687):         }
+偏移 0x009ef9 (   40697):         print(json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}))
+偏移 0x009f6b (   40811):     elif test_name == "test_cmakedeps_transitive_paths":
+偏移 0x009fa4 (   40868):         checks = {
+偏移 0x009fb7 (   40887):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x00a024 (   40996):             "program_not_bina": '/bina"' not in output,
+偏移 0x00a05c (   41052):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x00a0df (   41183):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x00a172 (   41330):         }
+偏移 0x00a17c (   41340):         print(json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}))
+偏移 0x00a1ee (   41454):     elif test_name == "test_find_include_and_lib_paths":
+偏移 0x00a227 (   41511):         checks = {
+偏移 0x00a23a (   41530):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x00a2a4 (   41636):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x00a312 (   41746):         }
+偏移 0x00a31c (   41756):         print(json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}))
+偏移 0x00a38e (   41870):     elif test_name == "test_find_program_path":
+偏移 0x00a3be (   41918):         checks = {
+偏移 0x00a3d1 (   41937):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x00a43a (   42042):         }
+偏移 0x00a444 (   42052):         print(json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}))
+偏移 0x00a4b6 (   42166):     else:
+偏移 0x00a4c0 (   42176):         print(output)
+偏移 0x00a4d7 (   42199): if __name__ == "__main__":
+偏移 0x00a4f2 (   42226):     main()
+偏移 0x00a516 (   42262): import json
+偏移 0x00a523 (   42275): def normalize(path):
+偏移 0x00a538 (   42296):     return path.replace("\\", "/")
+偏移 0x00a55c (   42332): def quote_join(paths):
+偏移 0x00a573 (   42355):     if not paths:
+偏移 0x00a585 (   42373):         return ""
+偏移 0x00a597 (   42391):     return " ".join(f"\"{normalize(p)}\"" for p in paths)
+偏移 0x00a5d2 (   42450): def get_cmake_paths(reqs, field):
+偏移 0x00a5f4 (   42484):     result = []
+偏移 0x00a604 (   42500):     for item in reqs:
+偏移 0x00a61a (   42522):         dep = item["dep"]
+偏移 0x00a634 (   42548):         package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00a676 (   42614):         subdirs = dep.get(field, []) or []
+偏移 0x00a6a1 (   42657):         for sub in subdirs:
+偏移 0x00a6bd (   42685):             if package_folder and sub:
+偏移 0x00a6e4 (   42724):                 result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x00a730 (   42800):             elif package_folder:
+偏移 0x00a751 (   42833):                 result.append(package_folder)
+偏移 0x00a77f (   42879):             elif sub:
+偏移 0x00a795 (   42901):                 result.append(normalize(sub))
+偏移 0x00a7c3 (   42947):     return result
+偏移 0x00a7d6 (   42966): def generate_cmakedeps_paths(input_data):
+偏移 0x00a800 (   43008):     host_req = input_data.get("host", [])
+偏移 0x00a82a (   43050):     build_req = input_data.get("build", [])
+偏移 0x00a856 (   43094):     test_req = input_data.get("test", [])
+偏移 0x00a881 (   43137):     host_test_reqs = host_req + test_req
+偏移 0x00a8aa (   43178):     all_reqs = host_test_reqs + build_req
+偏移 0x00a8d5 (   43221):     lines = []
+偏移 0x00a8e4 (   43236):     lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x00a922 (   43298):     pkg_paths = {}
+偏移 0x00a935 (   43317):     for item in all_reqs:
+偏移 0x00a94f (   43343):         dep = item["dep"]
+偏移 0x00a969 (   43369):         pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x00a9ac (   43436):         find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x00a9ee (   43502):         if find_mode == "none":
+偏移 0x00aa0e (   43534):             builddirs = dep.get("builddirs", [])
+偏移 0x00aa3f (   43583):             build_dir = builddirs[0] if builddirs else ""
+偏移 0x00aa79 (   43641):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00aabf (   43711):             pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x00ab2c (   43820):             config_files = dep.get("config_files", [])
+偏移 0x00ab63 (   43875):             expected1 = f"{pkg_name}-config.cmake"
+偏移 0x00ab96 (   43926):             expected2 = f"{pkg_name}Config.cmake"
+偏移 0x00abc8 (   43976):             if expected1 in config_files or expected2 in config_files:
+偏移 0x00ac0f (   44047):                 pkg_paths[pkg_name] = pkg_folder
+偏移 0x00ac40 (   44096):             continue
+偏移 0x00ac56 (   44118):         pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x00ac91 (   44177):     for pkg_name, folder in pkg_paths.items():
+偏移 0x00acc0 (   44224):         lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x00acfb (   44283):     host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x00ad3b (   44347):     if host_runtime_dirs:
+偏移 0x00ad55 (   44373):         runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x00ad8c (   44428):         lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+偏移 0x00add3 (   44499):         lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x00ae0c (   44556):         lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x00ae70 (   44656):     direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x00aec3 (   44739):     cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x00af0c (   44812):     cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x00af50 (   44880):     cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x00af98 (   44952):     cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x00afe4 (   45028):     cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x00b024 (   45092):     if cmake_program_path:
+偏移 0x00b03f (   45119):         lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x00b09a (   45210):     if cmake_library_path:
+偏移 0x00b0b5 (   45237):         lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x00b110 (   45328):     if cmake_include_path:
+偏移 0x00b12b (   45355):         lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x00b186 (   45446):     if cmake_framework_path:
+偏移 0x00b1a3 (   45475):         lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x00b203 (   45571):     lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x00b257 (   45655):     if cmake_module_path:
+偏移 0x00b271 (   45681):         lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x00b2cb (   45771):     return "\n".join(lines)
+偏移 0x00b2e8 (   45800): def correct_function(test_input):
+偏移 0x00b30a (   45834):     data = json.loads(test_input)
+偏移 0x00b32c (   45868):     output = generate_cmakedeps_paths(data)
+偏移 0x00b359 (   45913):     test_name = data.get("run_test")
+偏移 0x00b37e (   45950):     if not test_name:
+偏移 0x00b394 (   45972):         return output
+偏移 0x00b3ab (   45995):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x00b3e3 (   46051):         checks = {
+偏移 0x00b3f6 (   46070):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x00b456 (   46166):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x00b4b8 (   46264):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x00b51f (   46367):         }
+偏移 0x00b529 (   46377):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00b58f (   46479):     if test_name == "test_cmakedeps_transitive_paths":
+偏移 0x00b5c6 (   46534):         checks = {
+偏移 0x00b5d9 (   46553):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x00b646 (   46662):             "program_not_bina": '/bina"' not in output,
+偏移 0x00b67e (   46718):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x00b701 (   46849):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x00b794 (   46996):         }
+偏移 0x00b79e (   47006):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00b804 (   47108):     if test_name == "test_find_include_and_lib_paths":
+偏移 0x00b83b (   47163):         checks = {
+偏移 0x00b84e (   47182):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x00b8b8 (   47288):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x00b926 (   47398):         }
+偏移 0x00b930 (   47408):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00b996 (   47510):     if test_name == "test_find_program_path":
+偏移 0x00b9c4 (   47556):         checks = {
+偏移 0x00b9d7 (   47575):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x00ba40 (   47680):         }
+偏移 0x00ba4a (   47690):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00bab0 (   47792):     return output
+偏移 0x00bac3 (   47811): if __name__ == "__main__":
+偏移 0x00bade (   47838):     test_input = input()
+偏移 0x00baf7 (   47863):     print(correct_function(test_input))
+偏移 0x00bb31 (   47921): h%Xm
+偏移 0x00bb38 (   47928): import json
+偏移 0x00bb45 (   47941): def normalize(path):
+偏移 0x00bb5a (   47962):     return path.replace("\\", "/")
+偏移 0x00bb7e (   47998): def quote_join(paths):
+偏移 0x00bb95 (   48021):     if not paths:
+偏移 0x00bba7 (   48039):         return ""
+偏移 0x00bbb9 (   48057):     return " ".join(f"\"{normalize(p)}\"" for p in paths)
+偏移 0x00bbf4 (   48116): def get_cmake_paths(reqs, field):
+偏移 0x00bc16 (   48150):     result = []
+偏移 0x00bc26 (   48166):     for item in reqs:
+偏移 0x00bc3c (   48188):         dep = item["dep"]
+偏移 0x00bc56 (   48214):         package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00bc98 (   48280):         subdirs = dep.get(field, []) or []
+偏移 0x00bcc3 (   48323):         for sub in subdirs:
+偏移 0x00bcdf (   48351):             if package_folder and sub:
+偏移 0x00bd06 (   48390):                 result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x00bd52 (   48466):             elif package_folder:
+偏移 0x00bd73 (   48499):                 result.append(package_folder)
+偏移 0x00bda1 (   48545):             elif sub:
+偏移 0x00bdb7 (   48567):                 result.append(normalize(sub))
+偏移 0x00bde5 (   48613):     return result
+偏移 0x00bdf8 (   48632): def generate_cmakedeps_paths(input_data):
+偏移 0x00be22 (   48674):     host_req = input_data.get("host", [])
+偏移 0x00be4c (   48716):     build_req = input_data.get("build", [])
+偏移 0x00be78 (   48760):     test_req = input_data.get("test", [])
+偏移 0x00bea3 (   48803):     host_test_reqs = host_req + test_req
+偏移 0x00becc (   48844):     all_reqs = host_test_reqs + build_req
+偏移 0x00bef7 (   48887):     lines = []
+偏移 0x00bf06 (   48902):     lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x00bf44 (   48964):     pkg_paths = {}
+偏移 0x00bf57 (   48983):     for item in all_reqs:
+偏移 0x00bf71 (   49009):         dep = item["dep"]
+偏移 0x00bf8b (   49035):         pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x00bfce (   49102):         find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x00c010 (   49168):         if find_mode == "none":
+偏移 0x00c030 (   49200):             builddirs = dep.get("builddirs", [])
+偏移 0x00c061 (   49249):             build_dir = builddirs[0] if builddirs else ""
+偏移 0x00c09b (   49307):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00c0e1 (   49377):             pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x00c14e (   49486):             config_files = dep.get("config_files", [])
+偏移 0x00c185 (   49541):             expected1 = f"{pkg_name}-config.cmake"
+偏移 0x00c1b8 (   49592):             expected2 = f"{pkg_name}Config.cmake"
+偏移 0x00c1ea (   49642):             if expected1 in config_files or expected2 in config_files:
+偏移 0x00c231 (   49713):                 pkg_paths[pkg_name] = pkg_folder
+偏移 0x00c262 (   49762):             continue
+偏移 0x00c278 (   49784):         pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x00c2b3 (   49843):     for pkg_name, folder in pkg_paths.items():
+偏移 0x00c2e2 (   49890):         lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x00c31d (   49949):     host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x00c35d (   50013):     if host_runtime_dirs:
+偏移 0x00c377 (   50039):         runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x00c3ae (   50094):         lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+偏移 0x00c3f5 (   50165):         lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x00c42e (   50222):         lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x00c492 (   50322):     direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x00c4e5 (   50405):     cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x00c52e (   50478):     cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x00c572 (   50546):     cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x00c5ba (   50618):     cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x00c606 (   50694):     cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x00c646 (   50758):     if cmake_program_path:
+偏移 0x00c661 (   50785):         lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x00c6bc (   50876):     if cmake_library_path:
+偏移 0x00c6d7 (   50903):         lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x00c732 (   50994):     if cmake_include_path:
+偏移 0x00c74d (   51021):         lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x00c7a8 (   51112):     if cmake_framework_path:
+偏移 0x00c7c5 (   51141):         lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x00c825 (   51237):     lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x00c879 (   51321):     if cmake_module_path:
+偏移 0x00c893 (   51347):         lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x00c8ed (   51437):     return "\n".join(lines)
+偏移 0x00c90a (   51466): def correct_function(test_input):
+偏移 0x00c92c (   51500):     data = json.loads(test_input)
+偏移 0x00c94e (   51534):     output = generate_cmakedeps_paths(data)
+偏移 0x00c97b (   51579):     test_name = data.get("run_test")
+偏移 0x00c9a0 (   51616):     if not test_name:
+偏移 0x00c9b6 (   51638):         return output
+偏移 0x00c9cd (   51661):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x00ca05 (   51717):         checks = {
+偏移 0x00ca18 (   51736):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x00ca78 (   51832):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x00cada (   51930):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x00cb41 (   52033):         }
+偏移 0x00cb4b (   52043):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00cbb1 (   52145):     if test_name == "test_cmakedeps_transitive_paths":
+偏移 0x00cbe8 (   52200):         checks = {
+偏移 0x00cbfb (   52219):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x00cc68 (   52328):             "program_not_bina": '/bina"' not in output,
+偏移 0x00cca0 (   52384):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x00cd23 (   52515):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x00cdb6 (   52662):         }
+偏移 0x00cdc0 (   52672):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00ce26 (   52774):     if test_name == "test_find_include_and_lib_paths":
+偏移 0x00ce5d (   52829):         checks = {
+偏移 0x00ce70 (   52848):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x00ceda (   52954):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x00cf48 (   53064):         }
+偏移 0x00cf52 (   53074):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00cfb8 (   53176):     if test_name == "test_find_program_path":
+偏移 0x00cfe6 (   53222):         checks = {
+偏移 0x00cff9 (   53241):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x00d062 (   53346):         }
+偏移 0x00d06c (   53356):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00d0d2 (   53458):     return output
+偏移 0x00d0e5 (   53477): if __name__ == "__main__":
+偏移 0x00d100 (   53504):     test_input = input()
+偏移 0x00d119 (   53529):     result = correct_function(test_input)
+偏移 0x00d143 (   53571):     if isinstance(result, dict):
+偏移 0x00d164 (   53604):         print(json.dumps(result))
+偏移 0x00d186 (   53638):     else:
+偏移 0x00d190 (   53648):         print(result)
+偏移 0x00d1b8 (   53688): h%X5
+偏移 0x00d1bf (   53695): import json
+偏移 0x00d1cc (   53708): def normalize(path):
+偏移 0x00d1e1 (   53729):     return path.replace("\\", "/")
+偏移 0x00d205 (   53765): def quote_join(paths):
+偏移 0x00d21c (   53788):     if not paths:
+偏移 0x00d22e (   53806):         return ""
+偏移 0x00d240 (   53824):     return " ".join(f'"{normalize(p)}"' for p in paths)
+偏移 0x00d279 (   53881): def get_cmake_paths(reqs, field):
+偏移 0x00d29b (   53915):     result = []
+偏移 0x00d2ab (   53931):     for item in reqs:
+偏移 0x00d2c1 (   53953):         dep = item["dep"]
+偏移 0x00d2db (   53979):         package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00d31d (   54045):         subdirs = dep.get(field, []) or []
+偏移 0x00d348 (   54088):         for sub in subdirs:
+偏移 0x00d364 (   54116):             if package_folder and sub:
+偏移 0x00d38b (   54155):                 result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x00d3d7 (   54231):             elif package_folder:
+偏移 0x00d3f8 (   54264):                 result.append(package_folder)
+偏移 0x00d426 (   54310):             elif sub:
+偏移 0x00d43c (   54332):                 result.append(normalize(sub))
+偏移 0x00d46a (   54378):     return result
+偏移 0x00d47d (   54397): def generate_cmakedeps_paths(input_data):
+偏移 0x00d4a7 (   54439):     host_req = input_data.get("host", [])
+偏移 0x00d4d1 (   54481):     build_req = input_data.get("build", [])
+偏移 0x00d4fd (   54525):     test_req = input_data.get("test", [])
+偏移 0x00d528 (   54568):     host_test_reqs = host_req + test_req
+偏移 0x00d551 (   54609):     all_reqs = host_test_reqs + build_req
+偏移 0x00d57c (   54652):     lines = []
+偏移 0x00d58b (   54667):     lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x00d5c9 (   54729):     pkg_paths = {}
+偏移 0x00d5dc (   54748):     for item in all_reqs:
+偏移 0x00d5f6 (   54774):         dep = item["dep"]
+偏移 0x00d610 (   54800):         pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x00d653 (   54867):         find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x00d695 (   54933):         if find_mode == "none":
+偏移 0x00d6b5 (   54965):             builddirs = dep.get("builddirs", [])
+偏移 0x00d6e6 (   55014):             build_dir = builddirs[0] if builddirs else ""
+偏移 0x00d720 (   55072):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00d766 (   55142):             pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x00d7d3 (   55251):             config_files = dep.get("config_files", [])
+偏移 0x00d80a (   55306):             expected1 = f"{pkg_name}-config.cmake"
+偏移 0x00d83d (   55357):             expected2 = f"{pkg_name}Config.cmake"
+偏移 0x00d86f (   55407):             if expected1 in config_files or expected2 in config_files:
+偏移 0x00d8b6 (   55478):                 pkg_paths[pkg_name] = pkg_folder
+偏移 0x00d8e7 (   55527):             continue
+偏移 0x00d8fd (   55549):         pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x00d938 (   55608):     for pkg_name, folder in pkg_paths.items():
+偏移 0x00d967 (   55655):         lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x00d9a2 (   55714):     host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x00d9e2 (   55778):     if host_runtime_dirs:
+偏移 0x00d9fc (   55804):         runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x00da33 (   55859):         lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+偏移 0x00da7a (   55930):         lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x00dab3 (   55987):         lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x00db17 (   56087):     direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x00db6a (   56170):     cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x00dbb3 (   56243):     cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x00dbf7 (   56311):     cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x00dc3f (   56383):     cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x00dc8b (   56459):     cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x00dccb (   56523):     if cmake_program_path:
+偏移 0x00dce6 (   56550):         lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x00dd41 (   56641):     if cmake_library_path:
+偏移 0x00dd5c (   56668):         lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x00ddb7 (   56759):     if cmake_include_path:
+偏移 0x00ddd2 (   56786):         lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x00de2d (   56877):     if cmake_framework_path:
+偏移 0x00de4a (   56906):         lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x00deaa (   57002):     lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x00defe (   57086):     if cmake_module_path:
+偏移 0x00df18 (   57112):         lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x00df72 (   57202):     return "\n".join(lines)
+偏移 0x00df8f (   57231): def run_test(test_name, output):
+偏移 0x00dfb0 (   57264):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x00dfe8 (   57320):         checks = {
+偏移 0x00dffb (   57339):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x00e05b (   57435):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x00e0bd (   57533):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x00e124 (   57636):         }
+偏移 0x00e12e (   57646):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00e194 (   57748):     if test_name == "test_cmakedeps_transitive_paths":
+偏移 0x00e1cb (   57803):         checks = {
+偏移 0x00e1de (   57822):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x00e24b (   57931):             "program_not_bina": '/bina"' not in output,
+偏移 0x00e283 (   57987):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x00e306 (   58118):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x00e399 (   58265):         }
+偏移 0x00e3a3 (   58275):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00e409 (   58377):     if test_name == "test_find_include_and_lib_paths":
+偏移 0x00e440 (   58432):         checks = {
+偏移 0x00e453 (   58451):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x00e4bd (   58557):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x00e52b (   58667):         }
+偏移 0x00e535 (   58677):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00e59b (   58779):     if test_name == "test_find_program_path":
+偏移 0x00e5c9 (   58825):         checks = {
+偏移 0x00e5dc (   58844):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x00e645 (   58949):         }
+偏移 0x00e64f (   58959):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x00e6b5 (   59061):     return output
+偏移 0x00e6c8 (   59080): if __name__ == "__main__":
+偏移 0x00e6e3 (   59107):     test_input = input()
+偏移 0x00e6fc (   59132):     data = json.loads(test_input)
+偏移 0x00e71e (   59166):     output = generate_cmakedeps_paths(data)
+偏移 0x00e74a (   59210):     
+偏移 0x00e74f (   59215):     test_name = data.get("run_test")
+偏移 0x00e774 (   59252):     if test_name:
+偏移 0x00e786 (   59270):         result = run_test(test_name, output)
+偏移 0x00e7b3 (   59315):         print(json.dumps(result))
+偏移 0x00e7d5 (   59349):     else:
+偏移 0x00e7df (   59359):         print(output)
+偏移 0x00e807 (   59399): h%X8
+偏移 0x00e80e (   59406): import json
+偏移 0x00e81b (   59419): def normalize(path):
+偏移 0x00e830 (   59440):     return path.replace("\\", "/")
+偏移 0x00e854 (   59476): def quote_join(paths):
+偏移 0x00e86b (   59499):     if not paths:
+偏移 0x00e87d (   59517):         return ""
+偏移 0x00e88f (   59535):     return " ".join(f"\"{normalize(p)}\"" for p in paths)
+偏移 0x00e8ca (   59594): def get_cmake_paths(reqs, field):
+偏移 0x00e8ec (   59628):     result = []
+偏移 0x00e8fc (   59644):     for item in reqs:
+偏移 0x00e912 (   59666):         dep = item["dep"]
+偏移 0x00e92c (   59692):         package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00e96e (   59758):         subdirs = dep.get(field, []) or []
+偏移 0x00e999 (   59801):         for sub in subdirs:
+偏移 0x00e9b5 (   59829):             if package_folder and sub:
+偏移 0x00e9dc (   59868):                 result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x00ea28 (   59944):             elif package_folder:
+偏移 0x00ea49 (   59977):                 result.append(package_folder)
+偏移 0x00ea77 (   60023):             elif sub:
+偏移 0x00ea8d (   60045):                 result.append(normalize(sub))
+偏移 0x00eabb (   60091):     return result
+偏移 0x00eace (   60110): def generate_cmakedeps_paths(input_data):
+偏移 0x00eaf8 (   60152):     host_req = input_data.get("host", [])
+偏移 0x00eb22 (   60194):     build_req = input_data.get("build", [])
+偏移 0x00eb4e (   60238):     test_req = input_data.get("test", [])
+偏移 0x00eb79 (   60281):     host_test_reqs = host_req + test_req
+偏移 0x00eba2 (   60322):     all_reqs = host_test_reqs + build_req
+偏移 0x00ebcd (   60365):     lines = []
+偏移 0x00ebdc (   60380):     lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x00ec1a (   60442):     pkg_paths = {}
+偏移 0x00ec2d (   60461):     for item in all_reqs:
+偏移 0x00ec47 (   60487):         dep = item["dep"]
+偏移 0x00ec61 (   60513):         pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x00eca4 (   60580):         find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x00ece6 (   60646):         if find_mode == "none":
+偏移 0x00ed06 (   60678):             builddirs = dep.get("builddirs", [])
+偏移 0x00ed37 (   60727):             build_dir = builddirs[0] if builddirs else ""
+偏移 0x00ed71 (   60785):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00edb7 (   60855):             pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x00ee24 (   60964):             config_files = dep.get("config_files", [])
+偏移 0x00ee5b (   61019):             expected1 = f"{pkg_name}-config.cmake"
+偏移 0x00ee8e (   61070):             expected2 = f"{pkg_name}Config.cmake"
+偏移 0x00eec0 (   61120):             if expected1 in config_files or expected2 in config_files:
+偏移 0x00ef07 (   61191):                 pkg_paths[pkg_name] = pkg_folder
+偏移 0x00ef38 (   61240):             continue
+偏移 0x00ef4e (   61262):         pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x00ef89 (   61321):     for pkg_name, folder in pkg_paths.items():
+偏移 0x00efb8 (   61368):         lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x00eff3 (   61427):     host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x00f033 (   61491):     if host_runtime_dirs:
+偏移 0x00f04d (   61517):         runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x00f084 (   61572):         lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined} )")
+偏移 0x00f0cb (   61643):         lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x00f104 (   61700):         lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x00f168 (   61800):     direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x00f1bb (   61883):     cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x00f204 (   61956):     cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x00f248 (   62024):     cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x00f290 (   62096):     cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x00f2dc (   62172):     cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x00f31c (   62236):     if cmake_program_path:
+偏移 0x00f337 (   62263):         lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x00f392 (   62354):     if cmake_library_path:
+偏移 0x00f3ad (   62381):         lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x00f408 (   62472):     if cmake_include_path:
+偏移 0x00f423 (   62499):         lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x00f47e (   62590):     if cmake_framework_path:
+偏移 0x00f49b (   62619):         lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x00f4fb (   62715):     lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x00f54f (   62799):     if cmake_module_path:
+偏移 0x00f569 (   62825):         lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x00f5c3 (   62915):     return "\n".join(lines)
+偏移 0x00f5e0 (   62944): def correct_function(test_input):
+偏移 0x00f602 (   62978):     data = json.loads(test_input)
+偏移 0x00f624 (   63012):     output = generate_cmakedeps_paths(data)
+偏移 0x00f651 (   63057):     test_name = data.get("run_test")
+偏移 0x00f676 (   63094):     if not test_name:
+偏移 0x00f68c (   63116):         return output
+偏移 0x00f6a3 (   63139):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x00f6db (   63195):         checks = {
+偏移 0x00f6ee (   63214):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x00f74e (   63310):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x00f7b0 (   63408):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x00f817 (   63511):         }
+偏移 0x00f821 (   63521):         return json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output})
+偏移 0x00f893 (   63635):     if test_name == "test_cmakedeps_transitive_paths":
+偏移 0x00f8ca (   63690):         checks = {
+偏移 0x00f8dd (   63709):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x00f94a (   63818):             "program_not_bina": '/bina"' not in output,
+偏移 0x00f982 (   63874):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x00fa05 (   64005):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x00fa98 (   64152):         }
+偏移 0x00faa2 (   64162):         return json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output})
+偏移 0x00fb14 (   64276):     if test_name == "test_find_include_and_lib_paths":
+偏移 0x00fb4b (   64331):         checks = {
+偏移 0x00fb5e (   64350):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x00fbc8 (   64456):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x00fc36 (   64566):         }
+偏移 0x00fc40 (   64576):         return json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output})
+偏移 0x00fcb2 (   64690):     if test_name == "test_find_program_path":
+偏移 0x00fce0 (   64736):         checks = {
+偏移 0x00fcf3 (   64755):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x00fd5c (   64860):         }
+偏移 0x00fd66 (   64870):         return json.dumps({"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output})
+偏移 0x00fdd8 (   64984):     return output
+偏移 0x00fdeb (   65003): if __name__ == "__main__":
+偏移 0x00fe06 (   65030):     test_input = input()
+偏移 0x00fe1f (   65055):     print(correct_function(test_input))
+偏移 0x00fe59 (   65113): h%XL
+偏移 0x00fe60 (   65120): import json
+偏移 0x00fe6d (   65133): def normalize(path):
+偏移 0x00fe82 (   65154):     return path.replace("\\", "/")
+偏移 0x00fea6 (   65190): def quote_join(paths):
+偏移 0x00febd (   65213):     if not paths:
+偏移 0x00fecf (   65231):         return ""
+偏移 0x00fee1 (   65249):     return " ".join(f'"{normalize(p)}"' for p in paths)
+偏移 0x00ff1a (   65306): def get_cmake_paths(reqs, field):
+偏移 0x00ff3c (   65340):     result = []
+偏移 0x00ff4c (   65356):     for item in reqs:
+偏移 0x00ff62 (   65378):         dep = item["dep"]
+偏移 0x00ff7c (   65404):         package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x00ffbe (   65470):         subdirs = dep.get(field, []) or []
+偏移 0x00ffe9 (   65513):         for sub in subdirs:
+偏移 0x010005 (   65541):             if package_folder and sub:
+偏移 0x01002c (   65580):                 result.append(f"{package_folder}/{sub}".replace("//", "/"))
+偏移 0x010078 (   65656):             elif package_folder:
+偏移 0x010099 (   65689):                 result.append(package_folder)
+偏移 0x0100c7 (   65735):             elif sub:
+偏移 0x0100dd (   65757):                 result.append(normalize(sub))
+偏移 0x01010b (   65803):     return result
+偏移 0x01011e (   65822): def generate_cmakedeps_paths(input_data):
+偏移 0x010148 (   65864):     host_req = input_data.get("host", [])
+偏移 0x010172 (   65906):     build_req = input_data.get("build", [])
+偏移 0x01019e (   65950):     test_req = input_data.get("test", [])
+偏移 0x0101c9 (   65993):     host_test_reqs = host_req + test_req
+偏移 0x0101f2 (   66034):     all_reqs = host_test_reqs + build_req
+偏移 0x01021d (   66077):     lines = []
+偏移 0x01022c (   66092):     lines.append("set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)")
+偏移 0x01026a (   66154):     pkg_paths = {}
+偏移 0x01027d (   66173):     for item in all_reqs:
+偏移 0x010297 (   66199):         dep = item["dep"]
+偏移 0x0102b1 (   66225):         pkg_name = dep.get("pkg_name", dep.get("name", "unknown"))
+偏移 0x0102f4 (   66292):         find_mode = dep.get("cmake_find_mode", "config").lower()
+偏移 0x010336 (   66358):         if find_mode == "none":
+偏移 0x010356 (   66390):             builddirs = dep.get("builddirs", [])
+偏移 0x010387 (   66439):             build_dir = builddirs[0] if builddirs else ""
+偏移 0x0103c1 (   66497):             package_folder = normalize(dep.get("package_folder", ""))
+偏移 0x010407 (   66567):             pkg_folder = f"{package_folder}/{build_dir}".replace("//", "/") if build_dir else package_folder
+偏移 0x010474 (   66676):             config_files = dep.get("config_files", [])
+偏移 0x0104ab (   66731):             expected1 = f"{pkg_name}-config.cmake"
+偏移 0x0104de (   66782):             expected2 = f"{pkg_name}Config.cmake"
+偏移 0x010510 (   66832):             if expected1 in config_files or expected2 in config_files:
+偏移 0x010557 (   66903):                 pkg_paths[pkg_name] = pkg_folder
+偏移 0x010588 (   66952):             continue
+偏移 0x01059e (   66974):         pkg_paths[pkg_name] = "${CMAKE_CURRENT_LIST_DIR}"
+偏移 0x0105d9 (   67033):     for pkg_name, folder in pkg_paths.items():
+偏移 0x010608 (   67080):         lines.append(f"set({pkg_name}_DIR \"{folder}\")")
+偏移 0x010643 (   67139):     host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+偏移 0x010683 (   67203):     if host_runtime_dirs:
+偏移 0x01069d (   67229):         runtime_joined = quote_join(host_runtime_dirs)
+偏移 0x0106d4 (   67284):         lines.append(f"set(CONAN_RUNTIME_LIB_DIRS {runtime_joined})")
+偏移 0x01071a (   67354):         lines.append('# Only for VS, needs CMake>=3.27')
+偏移 0x010753 (   67411):         lines.append('set(CMAKE_VS_DEBUGGER_ENVIRONMENT "PATH=${CONAN_RUNTIME_LIB_DIRS};%PATH%")')
+偏移 0x0107b7 (   67511):     direct_program_reqs = [item for item in all_reqs if item.get("direct", False)]
+偏移 0x01080a (   67594):     cmake_program_path = get_cmake_paths(direct_program_reqs, "bindirs")
+偏移 0x010853 (   67667):     cmake_library_path = get_cmake_paths(host_test_reqs, "libdirs")
+偏移 0x010897 (   67735):     cmake_include_path = get_cmake_paths(host_test_reqs, "includedirs")
+偏移 0x0108df (   67807):     cmake_framework_path = get_cmake_paths(host_test_reqs, "frameworkdirs")
+偏移 0x01092b (   67883):     cmake_module_path = get_cmake_paths(all_reqs, "builddirs")
+偏移 0x01096b (   67947):     if cmake_program_path:
+偏移 0x010986 (   67974):         lines.append(f"list(PREPEND CMAKE_PROGRAM_PATH {quote_join(cmake_program_path)})")
+偏移 0x0109e1 (   68065):     if cmake_library_path:
+偏移 0x0109fc (   68092):         lines.append(f"list(PREPEND CMAKE_LIBRARY_PATH {quote_join(cmake_library_path)})")
+偏移 0x010a57 (   68183):     if cmake_include_path:
+偏移 0x010a72 (   68210):         lines.append(f"list(PREPEND CMAKE_INCLUDE_PATH {quote_join(cmake_include_path)})")
+偏移 0x010acd (   68301):     if cmake_framework_path:
+偏移 0x010aea (   68330):         lines.append(f"list(PREPEND CMAKE_FRAMEWORK_PATH {quote_join(cmake_framework_path)})")
+偏移 0x010b4a (   68426):     lines.append("# Definition of CMAKE_MODULE_PATH to be able to include(module)")
+偏移 0x010b9e (   68510):     if cmake_module_path:
+偏移 0x010bb8 (   68536):         lines.append(f"list(PREPEND CMAKE_MODULE_PATH {quote_join(cmake_module_path)})")
+偏移 0x010c12 (   68626):     return "\n".join(lines)
+偏移 0x010c2f (   68655): def run_test(test_name, output):
+偏移 0x010c50 (   68688):     if test_name == "test_cmakedeps_direct_deps_paths":
+偏移 0x010c88 (   68744):         checks = {
+偏移 0x010c9b (   68763):             "program_path": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/lib/1.0/p/bin")' in output,
+偏移 0x010cfb (   68859):             "library_path": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/lib/1.0/p/mylib")' in output,
+偏移 0x010d5d (   68957):             "include_path": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/lib/1.0/p/myincludes")' in output,
+偏移 0x010dc4 (   69060):         }
+偏移 0x010dce (   69070):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x010e34 (   69172):     if test_name == "test_cmakedeps_transitive_paths":
+偏移 0x010e6b (   69227):         checks = {
+偏移 0x010e7e (   69246):             "program_has_direct_binb": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/libb/1.0/p/binb")' in output,
+偏移 0x010eeb (   69355):             "program_not_bina": '/bina"' not in output,
+偏移 0x010f23 (   69411):             "library_has_libb_liba": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/libb/1.0/p/libb" "/root/liba/1.0/p/liba")' in output,
+偏移 0x010fa6 (   69542):             "include_has_includeb_includea": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/libb/1.0/p/includeb" "/root/liba/1.0/p/includea")' in output,
+偏移 0x011039 (   69689):         }
+偏移 0x011043 (   69699):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x0110a9 (   69801):     if test_name == "test_find_include_and_lib_paths":
+偏移 0x0110e0 (   69856):         checks = {
+偏移 0x0110f3 (   69875):             "library_path_present": 'list(PREPEND CMAKE_LIBRARY_PATH "/root/hello/1.0/p/lib")' in output,
+偏移 0x01115d (   69981):             "include_path_present": 'list(PREPEND CMAKE_INCLUDE_PATH "/root/hello/1.0/p/include")' in output,
+偏移 0x0111cb (   70091):         }
+偏移 0x0111d5 (   70101):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x01123b (   70203):     if test_name == "test_find_program_path":
+偏移 0x011269 (   70249):         checks = {
+偏移 0x01127c (   70268):             "program_path_present": 'list(PREPEND CMAKE_PROGRAM_PATH "/root/tool/1.0/p/bin")' in output,
+偏移 0x0112e5 (   70373):         }
+偏移 0x0112ef (   70383):         return {"test": test_name, "pass": all(checks.values()), "checks": checks, "output": output}
+偏移 0x011355 (   70485):     return output
+偏移 0x011368 (   70504): def main():
+偏移 0x011374 (   70516):     input_data = input()
+偏移 0x01138d (   70541):     data = json.loads(input_data)
+偏移 0x0113af (   70575):     output = generate_cmakedeps_paths(data)
+偏移 0x0113db (   70619):     
+偏移 0x0113e0 (   70624):     test_name = data.get("run_test")
+偏移 0x011405 (   70661):     if test_name:
+偏移 0x011417 (   70679):         result = run_test(test_name, output)
+偏移 0x011444 (   70724):         print(json.dumps(result))
+偏移 0x011466 (   70758):     else:
+偏移 0x011470 (   70768):         print(output)
+偏移 0x011487 (   70791): if __name__ == "__main__":
+偏移 0x0114a2 (   70818):     main()
+偏移 0x0114ba (   70842): ube.
+
+================================================================================
+
+【统计信息】
+
+字符串长度分布:
+  长度   4: 18 个字符串
+  长度   7: 3 个字符串
+  长度   8: 2 个字符串
+  长度   9: 51 个字符串
+  长度  10: 5 个字符串
+  长度  11: 16 个字符串
+  长度  12: 2 个字符串
+  长度  13: 1 个字符串
+  长度  14: 22 个字符串
+  长度  15: 11 个字符串
+  长度  16: 1 个字符串
+  长度  17: 47 个字符串
+  长度  18: 62 个字符串
+  长度  19: 1 个字符串
+  长度  20: 23 个字符串
+  长度  21: 45 个字符串
+  长度  22: 14 个字符串
+  长度  23: 1 个字符串
+  长度  24: 14 个字符串
+  长度  25: 54 个字符串
+  长度  26: 42 个字符串
+  长度  27: 21 个字符串
+  长度  28: 13 个字符串
+  长度  29: 5 个字符串
+  长度  30: 4 个字符串
+  长度  31: 15 个字符串
+  长度  32: 16 个字符串
+  长度  33: 39 个字符串
+  长度  34: 11 个字符串
+  长度  35: 2 个字符串
+  长度  36: 13 个字符串
+  长度  37: 3 个字符串
+  长度  38: 12 个字符串
+  长度  39: 5 个字符串
+  长度  40: 12 个字符串
+  长度  41: 42 个字符串
+  长度  42: 14 个字符串
+  长度  43: 21 个字符串
+  长度  44: 6 个字符串
+  长度  45: 35 个字符串
+  长度  46: 11 个字符串
+  长度  47: 3 个字符串
+  长度  48: 21 个字符串
+  长度  49: 12 个字符串
+  长度  50: 12 个字符串
+  长度  52: 2 个字符串
+  长度  53: 1 个字符串
+  长度  54: 41 个字符串
+  长度  55: 24 个字符串
+  长度  56: 12 个字符串
+  长度  57: 38 个字符串
+  长度  58: 3 个字符串
+  长度  59: 2 个字符串
+  长度  60: 12 个字符串
+  长度  61: 4 个字符串
+  长度  62: 10 个字符串
+  长度  63: 10 个字符串
+  长度  64: 12 个字符串
+  长度  65: 10 个字符串
+  长度  66: 11 个字符串
+  长度  67: 11 个字符串
+  长度  68: 1 个字符串
+  长度  69: 12 个字符串
+  长度  70: 20 个字符串
+  长度  71: 11 个字符串
+  长度  72: 10 个字符串
+  长度  73: 2 个字符串
+  长度  74: 2 个字符串
+  长度  75: 21 个字符串
+  长度  76: 1 个字符串
+  长度  77: 1 个字符串
+  长度  78: 1 个字符串
+  长度  79: 4 个字符串
+  长度  82: 11 个字符串
+  长度  83: 11 个字符串
+  长度  84: 1 个字符串
+  长度  86: 1 个字符串
+  长度  87: 1 个字符串
+  长度  88: 10 个字符串
+  长度  90: 31 个字符串
+  长度  92: 1 个字符串
+  长度  94: 14 个字符串
+  长度  95: 13 个字符串
+  长度  97: 12 个字符串
+  长度  98: 11 个字符串
+  长度 100: 28 个字符串
+  长度 101: 1 个字符串
+  长度 102: 20 个字符串
+  长度 104: 11 个字符串
+  长度 105: 11 个字符串
+  长度 108: 21 个字符串
+  长度 109: 11 个字符串
+  长度 111: 1 个字符串
+  长度 112: 9 个字符串
+  长度 118: 1 个字符串
+  长度 125: 1 个字符串
+  长度 127: 1 个字符串
+  长度 128: 1 个字符串
+  长度 130: 11 个字符串
+  长度 146: 11 个字符串
+  长度 268: 1 个字符串
+  长度 274: 1 个字符串
+  长度 289: 1 个字符串
+  长度 294: 1 个字符串
+  长度 295: 1 个字符串
+  长度 300: 1 个字符串
+  长度 302: 1 个字符串
+  长度 308: 1 个字符串
+  长度 513: 1 个字符串
+  长度 519: 1 个字符串
+
+最长字符串 (长度 519):
+  偏移: 0x00276a
+  内容:     # {"run_test":"test_cmakedeps_transitive_paths","host":[{"direct":true,"dep":{"name":"libb","pkg_name":"libb","package_folder":"/root/libb/1.0/p","includedirs":["includeb"],"libdirs":["libb"],"bin...
+
+包含关键词的字符串:
+
+  关键词 'main' (19 个):
+    if __name__ == "__main__":
+    if __name__ == "__main__":
+    def main():
+    if __name__ == "__main__":
+        main()
+    def main():
+    if __name__ == "__main__":
+        main()
+    if __name__ == "__main__":
+    def main():
+    ... 还有 9 个
+
+  关键词 'func' (11 个):
+    difftrust.core.function
+    Function
+    Core Functionality Requirements
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    def correct_function(test_input):
+        print(correct_function(test_input))
+    def correct_function(test_input):
+        result = correct_function(test_input)
+    def correct_function(test_input):
+    ... 还有 1 个
+
+  关键词 'data' (89 个):
+        data = json.loads(test_input)
+        def generate_cmakedeps_paths(input_data):
+            host_req = input_data.get("host", [])
+            build_req = input_data.get("build", [])
+            test_req = input_data.get("test", [])
+            host_runtime_dirs = input_data.get("host_runtime_dirs", [])
+        output = generate_cmakedeps_paths(data)
+        test_name = data.get("run_test")
+    def generate_cmakedeps_paths(input_data):
+        host_req = input_data.get("host", [])
+    ... 还有 79 个
+
+  关键词 'code' (2 个):
+    Test Code Summary
+    code
+
+  关键词 'file' (25 个):
+    `find_file()` can find header files via `CMAKE_INCLUDE_PATH`
+    `find_library()` can find library files via `CMAKE_LIBRARY_PATH`
+    assert "There is already a 'tool/1.0' package contributing to Test 2: Finding file/find library paths
+                    config_files = dep.get("config_files", [])
+                    if expected1 in config_files or expected2 in config_files:
+                config_files = dep.get("config_files", [])
+                if expected1 in config_files or expected2 in config_files:
+                config_files = dep.get("config_files", [])
+                if expected1 in config_files or expected2 in config_files:
+                config_files = dep.get("config_files", [])
+    ... 还有 15 个
+
+  关键词 'task' (2 个):
+    task_id
+    Task_027

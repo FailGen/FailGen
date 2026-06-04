@@ -1,0 +1,1 @@
+{"title": "CUSTOM SCHEMA TITLE", "type": "object", "$schema": "https://json-schema.org/draft/2020-12/schema", "$comment": "Default values are sourced from `config_manager.py`."}

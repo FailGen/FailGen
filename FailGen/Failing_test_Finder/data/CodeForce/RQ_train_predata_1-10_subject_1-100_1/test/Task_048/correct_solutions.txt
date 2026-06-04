@@ -1,0 +1,201 @@
+import sys
+
+input_data = sys.stdin.buffer.read().split()
+it = iter(input_data)
+
+def read():
+    return int(next(it))
+
+def ksm(x, k, Mod):
+    ans = 1 % Mod
+    x %= Mod
+    while k:
+        if k & 1:
+            ans = ans * x % Mod
+        x = x * x % Mod
+        k >>= 1
+    return ans
+
+class Po:
+    __slots__ = ("fl", "v", "cnt")
+    def __init__(self, fl=0, v=-1, cnt=0):
+        self.fl = fl
+        self.v = v
+        self.cnt = cnt
+
+    def add_op(self, other):   # 对应 operator+
+        a, b = self, other
+        if a.fl > b.fl:
+            a, b = b, a
+        if a.fl == 0:
+            if b.fl == 0:
+                return Po(0, -1, a.cnt + b.cnt)
+            elif b.v != -1:
+                return Po(1, b.v, a.cnt + b.cnt)
+            else:
+                return Po(1, -1, 0)
+        else:
+            if a.v != -1 and a.v == b.v:
+                return Po(1, a.v, a.cnt + b.cnt)
+            else:
+                return Po(1, -1, 0)
+
+    def mul_op(self, other):   # 对应 operator*
+        a, b = self, other
+        if a.fl > b.fl:
+            a, b = b, a
+        if a.fl == 0:
+            if b.fl == 0:
+                return Po(0, -1, a.cnt + b.cnt + 1)
+            elif b.v != -1:
+                return Po(0, -1, a.cnt + b.cnt)
+            else:
+                return Po(1, -1, 0)
+        else:
+            if a.v != -1 and b.v != -1:
+                return Po(1, a.v ^ b.v, a.cnt + b.cnt)
+            else:
+                return Po(1, -1, 0)
+
+    def getval(self, Mod, w):
+        if self.fl == 0:
+            return ksm(2, w * (self.cnt + 1), Mod)
+        elif self.v != -1:
+            return ksm(2, w * self.cnt, Mod)
+        return 0
+
+
+# 线段树节点池
+tr = [None]   # 1-based
+lc = [0]
+rc = [0]
+
+def new_node(val):
+    tr.append(val)
+    lc.append(0)
+    rc.append(0)
+    return len(tr) - 1
+
+
+n = read()
+m = read()
+t = read()
+w = read()
+
+K = n & -n
+lgK = K.bit_length() - 1
+
+id_arr = [0] * K
+for i in range(K):
+    id_arr[i] = ((id_arr[i >> 1] >> 1) | ((i & 1) << (lgK - 1))) if K > 1 else 0
+
+num = [-1] * n
+cnt = [0] * K
+sum_arr = [0] * K
+
+Cnt = 0
+for i in range(n):
+    x = i % K
+    cnt[x] += 1
+    if cnt[x] != 1:
+        Cnt += 1
+
+val = [None] * 35
+val[0] = Po(0, -1, 0)
+for i in range(1, lgK + 1):
+    if t & (1 << (lgK - i)):
+        val[i] = val[i - 1].add_op(val[i - 1])
+    else:
+        val[i] = val[i - 1].mul_op(val[i - 1])
+
+Fl = 0
+
+class SegmentTree:
+    def new_point(self, l, r):
+        length = r - l + 1
+        k = length.bit_length() - 1
+        return new_node(Po(val[k].fl, val[k].v, val[k].cnt))
+
+    def pushup(self, x, l, r):
+        k = (r - l + 1).bit_length() - 1
+        if t & (1 << (lgK - k)):
+            tr[x] = tr[lc[x]].add_op(tr[rc[x]])
+        else:
+            tr[x] = tr[lc[x]].mul_op(tr[rc[x]])
+
+    def update(self, x, l, r, pos, v):
+        if x == 0:
+            x = self.new_point(l, r)
+        if l == r:
+            tr[x] = Po(1, v, 0) if v != -1 else Po(0, -1, 0)
+            return x
+        mid = (l + r) >> 1
+        if pos <= mid:
+            lc[x] = self.update(lc[x], l, mid, pos, v)
+            if rc[x] == 0:
+                rc[x] = self.new_point(mid + 1, r)
+        else:
+            rc[x] = self.update(rc[x], mid + 1, r, pos, v)
+            if lc[x] == 0:
+                lc[x] = self.new_point(l, mid)
+        self.pushup(x, l, r)
+        return x
+
+ST = SegmentTree()
+rt = ST.new_point(0, K - 1)
+
+def update_pos(x, v):
+    global Fl, Cnt, rt
+    lst = num[x]
+    num[x] = v
+    x %= K
+
+    if cnt[x] == 0 and sum_arr[x] > 0:
+        Fl -= 1
+
+    if lst != -1:
+        sum_arr[x] ^= lst
+
+    if v != -1:
+        sum_arr[x] ^= v
+        if lst != -1:
+            rt = ST.update(rt, 0, K - 1, id_arr[x], sum_arr[x])
+        else:
+            cnt[x] -= 1
+            if cnt[x] == 0:
+                rt = ST.update(rt, 0, K - 1, id_arr[x], sum_arr[x])
+            else:
+                Cnt -= 1
+    else:
+        if lst == -1:
+            rt = ST.update(rt, 0, K - 1, id_arr[x], -1)
+        else:
+            cnt[x] += 1
+            if cnt[x] == 1:
+                rt = ST.update(rt, 0, K - 1, id_arr[x], -1)
+            else:
+                Cnt += 1
+
+    if cnt[x] == 0 and sum_arr[x] > 0:
+        Fl += 1
+
+
+for _ in range(m):
+    x = read() - 1
+    v = read()
+    update_pos(x, v)
+
+m = read()
+out = []
+for _ in range(m):
+    x = read() - 1
+    v = read()
+    Mod = read()
+    update_pos(x, v)
+    if t < K:
+        ans = tr[rt].getval(Mod, w) * ksm((1 << w) % Mod, Cnt, Mod) % Mod
+    else:
+        ans = (1 if Fl == 0 else 0) * ksm((1 << w) % Mod, Cnt, Mod) % Mod
+    out.append(str(ans))
+
+sys.stdout.write("\n".join(out))

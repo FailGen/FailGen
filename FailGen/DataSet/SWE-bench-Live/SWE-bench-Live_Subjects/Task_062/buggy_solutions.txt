@@ -1,0 +1,112 @@
+def correct_function(test_input):
+    import json
+
+    def supported_cppstd(settings):
+        compiler = settings.get("compiler")
+        version = settings.get("compiler.version")
+        current = settings.get("compiler.cppstd")
+
+        if compiler != "msvc" or not version or current is None:
+            return None
+
+        try:
+            current_int = int(current)
+        except Exception:
+            return [current]
+
+        # 独立可运行的简化兼容集合
+        # 保证当前值在候选中，避免被忽略
+        candidates = [14, 17, 20, 23]
+        candidates = [str(v) for v in candidates if v <= current_int]
+        if str(current_int) not in candidates:
+            candidates.append(str(current_int))
+        return candidates
+
+    def supported_cstd(settings):
+        current = settings.get("compiler.cstd")
+        if current is None:
+            return None
+        try:
+            current_int = int(str(current).replace("gnu", "").replace("c", ""))
+            base = [90, 99, 11, 17]
+            vals = [str(v) for v in base if v <= current_int]
+            if str(current) not in vals:
+                vals.append(str(current))
+            return vals
+        except Exception:
+            return [str(current)]
+
+    def build_compatibility(settings, extension_properties=None):
+        extension_properties = extension_properties or {}
+        compiler = settings.get("compiler")
+        compiler_version = settings.get("compiler.version")
+        cppstd = settings.get("compiler.cppstd")
+
+        if not compiler or not compiler_version:
+            return []
+
+        base = dict(settings)
+        factors = []
+
+        if cppstd is not None and extension_properties.get("compatibility_cppstd") is not False:
+            cppstd_possible_values = supported_cppstd(settings)
+            if cppstd_possible_values is not None:
+                factors.append([{"compiler.cppstd": v} for v in cppstd_possible_values])
+
+        cstd = settings.get("compiler.cstd")
+        if cstd is not None and extension_properties.get("compatibility_cstd") is not False:
+            cstd_possible_values = supported_cstd(settings)
+            if cstd_possible_values is not None:
+                factors.append([{"compiler.cstd": v} for v in cstd_possible_values if v != cstd])
+
+        if compiler == "msvc":
+            msvc_fallback = {"194": "193"}.get(compiler_version)
+            if msvc_fallback:
+                factors.append([{"compiler.version": msvc_fallback}])
+
+        combinations = []
+        for factor in factors:
+            if not combinations:
+                combinations = list(factor)
+                continue
+            new_combinations = []
+            for comb in combinations:
+                for f in factor:
+                    comb = comb.copy()
+                    comb.update(f)
+                    new_combinations.append(comb)
+            combinations = new_combinations
+        ret = []
+        seen = set()
+        for comb in combinations:
+            configuration = base.copy()
+            configuration.update(comb)
+            normalized = tuple(sorted(configuration.items()))
+            if normalized not in seen:
+                seen.add(normalized)
+                ret.append(configuration)
+        return ret
+
+    data = json.loads(test_input)
+    settings = data.get("settings", {})
+    extension_properties = data.get("extension_properties", {})
+
+    compat_list = build_compatibility(settings, extension_properties)
+
+    return json.dumps({
+        "input_settings": settings,
+        "compatibility_configurations": compat_list
+    }, ensure_ascii=False, indent=2)
+
+
+if __name__ == "__main__":
+    # 可直接复制以下任意一行到运行输入中进行手工调试：
+    # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+    # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+    # {"settings":{"compiler":"msvc","compiler.version":"193","compiler.runtime":"dynamic","compiler.cppstd":"17"}}
+    # {"settings":{"compiler":"gcc","compiler.version":"13","compiler.cppstd":"20"}}
+    # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20","compiler.cstd":"17"}}
+    # {"settings":{"compiler":"msvc","compiler.version":"194","compiler.runtime":"dynamic","compiler.cppstd":"20"},"extension_properties":{"compatibility_cppstd":false}}
+    # {"settings":{"compiler":"msvc","compiler.runtime":"dynamic","compiler.cppstd":"20"}}
+    test_input = input()
+    print(correct_function(test_input))

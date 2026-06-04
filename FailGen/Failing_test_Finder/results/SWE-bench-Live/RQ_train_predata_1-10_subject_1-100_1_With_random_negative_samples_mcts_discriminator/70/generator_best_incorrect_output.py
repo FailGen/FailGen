@@ -1,0 +1,1 @@
+{"jobs": [["ttDump", "Tests/ttx/data/TestTTF.ttf", "tmp/out.ttx"]], "options": {"listTables": false, "outputFile": "tmp/out.ttx", "outputDir": null, "overWrite": false, "flavor": null, "tables": []}, "new_jobs": [["ttDump", "Tests/ttx/data/TestTTF.ttf", "tmp/out.ttx"]]}
